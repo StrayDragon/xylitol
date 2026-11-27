@@ -18,6 +18,26 @@
       假如 已绑定会话的 todo 网关
       当 todo_rewrite 先写 A 表再覆盖为 B 表
       那么 读取当前清单为最新快照
+
+    @transitions
+    场景大纲: 待办快照推进
+      假如 待办真源处于 <from> 且守卫为 <guard>
+      当 发生 <event>
+      那么 进入 <to>
+
+      例子:
+        | from     | event          | to         | guard                    |
+        | 无快照   | todo_rewrite   | 已建快照   | 整表替换成功             |
+        | 无快照   | todo_update    | 无快照     | 未知 id 整批拒绝         |
+        | 已建快照 | todo_update    | 快照已更新 | 至少一个改动字段         |
+        | 已建快照 | todo_update    | 已建快照   | 无改动字段整批拒绝       |
+        | 已建快照 | todo_rewrite   | 快照已更新 | 整表替换成功             |
+        | 快照已更新 | 读取清单     | 快照已更新 | 当前 leaf 反向取最后一条 |
+        | 已建快照 | 压缩后重载     | 已建快照   | 裁剪后仍有快照           |
+        | 已建快照 | 压缩后缺失     | 快照已更新 | 裁剪丢弃须补写           |
+        | 已建快照 | todo_rewrite 空表 | 无快照   | 空表清除                 |
+        | 快照已更新 | todo_rewrite 空表 | 无快照 | 空表清除                 |
+
   @req:r1124
   规则: todo-request-time-prefix-inject
     agent_todo Custom 快照 不得作为会话消息折叠进 provider 输入前缀（含 system / session_env）；SSOT 仍只在 Custom latest-wins。每次出站 generate，在历史折叠之后，须经 AgentStatusBar 投影：若当前 leaf 上 latest 清单非空，须在投影末尾追加恰好一条 user 行，根标签为 `<agent_status_bar>`，清单为子树 `<todo>`，每条目为带 id 与 status 属性的 `<item>`、正文为转义后的 content；空表 须省略该行（不得只发空根或空 `<todo/>`）。该行 不得写入会话 transcript / JSONL，不得进入系统提示前缀，不得并入 session_env。token 估计 须与真实请求同形计入该行；compact 摘要请求 不得投影状态栏。产品 不得再向模型暴露 todo_list 工具。由单测覆盖；不得为静态存在性单独扩 BDD step。
@@ -137,3 +157,15 @@
   @req:r3321
   规则: todo-checkpoint-gate-retry
     todo checkpoint 闸门 必须 先判 session_id 再置位；restore 失败 必须 回滚 restored 以便下轮重试。reminder 的 stale 计数 / 最近错误 / 最近提醒轮次 必须 以单 Mutex 快照一致读取；进度解析 必须 使用 SDK TodoStatus 枚举，未知值 必须 显式失败。由单测覆盖。
+
+    场景大纲: 状态栏投影裁决矩阵
+      假如 当前 leaf 上 latest 待办清单非空为 <non_empty>，请求类型为 <request>
+      当 组装出站消息
+      那么 投影末尾追加 user 行个数为 <rows>
+
+      例子:
+        | non_empty | request  | rows |
+        | 是        | 常规请求 | 1    |
+        | 否        | 常规请求 | 0    |
+        | 是        | 压缩摘要 | 0    |
+        | 否        | 压缩摘要 | 0    |

@@ -32,6 +32,24 @@
     场景: 闭合标签跨片只写一份
       当 以闭合标签跨片的思考流渲染 print 输出
       那么 stderr 闭合标签只出现一份
+
+    @transitions
+    场景大纲: 思考块相位推进
+      假如 思考块处于 <from> 且守卫为 <guard>
+      当 发生 <event>
+      那么 进入 <to>
+
+      例子:
+        | from   | event            | to           | guard                    |
+        | 块外   | 思考增量无自带标签 | 块内未闭合   | 增量不含 <think>         |
+        | 块外   | 思考增量带开标签   | 块内未闭合   | 模型自带 <think>         |
+        | 块内未闭合 | 思考增量带闭标签 | 块内已闭合 | 增量含 </think>        |
+        | 块内未闭合 | 正文增量       | 块外         | 先补 </think> 再写正文   |
+        | 块内未闭合 | 消息开始或结束 | 块外         | 先补 </think>            |
+        | 块内已闭合 | 正文增量       | 块外         |                          |
+        | 块内已闭合 | 再次思考增量   | 块内未闭合   | 闭标签已写过不再补       |
+        | 块外   | 再次思考增量   | 块内未闭合   | 新一轮思考开始           |
+
   @req:r52
   规则: message-dedup
     Print 模式下 System 须仅将增量 TextDelta 写入 stdout，不得将累积 MessageUpdate payload 写入 stdout，以避免前缀重复输出。
@@ -52,3 +70,19 @@
       那么 错误返回驱动错误而工具单败不退出
       当 渲染含单次工具失败的事件流到缓冲
       那么 单次工具失败不产生驱动错误
+
+  场景大纲: print事件去向矩阵
+    假如 事件为 <event>，agent 结束原因为 <reason>，流中出现错误为 <error>
+    当 渲染 print 事件流
+    那么 退出码为 <exit> 且去向为 <sink>
+
+    例子:
+      | event        | reason | error | exit | sink             |
+      | TextDelta    | 无     | 否    | 零   | 仅stdout正文     |
+      | MessageUpdate| 无     | 否    | 零   | 丢弃累积载荷     |
+      | 工具执行     | 无     | 否    | 零   | stdout摘要       |
+      | 思考增量     | 无     | 否    | 零   | 仅stderr且标签配对 |
+      | user行       | 无     | 否    | 零   | 不回显           |
+      | 工具单次失败 | 无     | 否    | 零   | stdout摘要       |
+      | 任意事件     | 有     | 否    | 零   | stderr归因一行   |
+      | 任意事件     | 无     | 是    | 非零 | stderr错误       |

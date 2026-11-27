@@ -27,12 +27,34 @@
       那么 应答为产品成功且 id 回显
       并且 不暴露 /api/v1 产品 REST
 
+    场景大纲: 产品入口判定
+      假如 客户端访问 <入口形态>
+      当 server 处理该请求
+      那么 <产品地位>
+
+      例子:
+        | 入口形态 | 产品地位 |
+        | POST /rpc | 产品真源入口 |
+        | WS /rpc | 产品真源入口且同一方法表 |
+        | /api/v1 REST | 不得作为产品真源 |
+
   @req:r1533
   规则: server 健康与 RPC
     启动 server 必须暴露 POST /rpc、WS /rpc 与 GET /healthz。
     场景: 运行时在线于基建
       当 启动 app::server 运行时
       那么 暴露 POST /rpc、WS /rpc 与 GET /healthz
+
+    场景大纲: server 端点暴露判定
+      假如 server 完成 <启动阶段>
+      当 枚举监听端点
+      那么 <暴露要求>
+
+      例子:
+        | 启动阶段 | 暴露要求 |
+        | 监听就绪 | POST /rpc 必须暴露 |
+        | 监听就绪 | WS /rpc 必须暴露 |
+        | 监听就绪 | GET /healthz 必须暴露 |
 
   @req:r1534
   规则: agent 可无会话跑一轮

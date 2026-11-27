@@ -230,6 +230,17 @@
       当 读取恢复会话校验顺序
       那么 恢复前完成同一 CWD 校验
 
+    场景大纲: 工作目录校验裁决表
+      假如 会话记录的存储 cwd 为 "<stored>" 且回退 cwd 为 "<fallback>"
+      当 校验两者可访问性
+      那么 加载处置为 "<verdict>"
+
+      例子:
+        | stored    | fallback | verdict              |
+        | 可访问    | 任意     | 用存储 cwd 加载      |
+        | 不可访问  | 可访问   | 回退 cwd 挽救        |
+        | 不可访问  | 不可访问 | 报错并同时携带两路径 |
+
   @req:r1095
   规则: 日志条目驼峰
     Session persisted JSONL 须以 camelCase 为唯一磁盘格式 SSOT：header 行内嵌 format 字段，每行含 seq；SessionEntry type 判别为 message、compaction、branchSummary、modelChange、thinkingLevelChange、custom、customMessage、label、sessionInfo。新写入的 bang-bash 须使用 type=message 且 message.role=bashExecution，不得再写出顶层 type=bashExecution 或 bash_execution。新写入的 header.version 须等于 SESSION_VERSION（8）。不得再写出 parent_id 或 version≤5 作为新会话真源；旧格式文件 不得被自动迁移为现行日志格式（见 s26 旧格式边界）、不得提供长期 serde alias 或旧顶层 bash 升格为合法上下文。
@@ -258,6 +269,22 @@
       假如 目录中植入含坏 JSON 行的现行日志格式会话 "mixed"
       当 加载会话 "mixed"
       那么 坏行被跳过且其余条目正常加载
+
+    场景大纲: 加载容错处置矩阵
+      假如 会话文件包含 <异常形态>
+      当 加载或枚举该会话
+      那么 <处置> 且 <观测>
+
+      例子:
+        | 异常形态 | 处置 | 观测 |
+        | 坏 JSON 行 | 跳过该行 | 记录明文 warn |
+        | 未知条目 type | 跳过该行 | 记录明文 warn |
+        | snake_case 旧 type | 跳过该行 | 记录明文 warn |
+        | 旧 untagged content | 跳过该行 | 记录明文 warn |
+        | 尾部半行 | 打开快检时截断 | 不并入会话 |
+        | 明文 warn 超过 3 条 | 继续跳过坏行 | 改记单条省略标记 |
+        | header version 不等于 8 | 拒载整个会话 | 可操作错误含文件版本 |
+        | format 名非现行日志格式 | 拒载整个会话 | 可操作错误 |
 
   @req:r1099
   规则: list-sessions-resilient
@@ -372,6 +399,17 @@
       假如 进程 A 持有已物化会话写占用后退出
       当 进程 B 打开同一会话写入
       那么 进程 B 可以追加
+
+    场景大纲: 跨进程写占用状态转换表
+      假如 会话写占用处于 "<from>" 状态
+      当 发生 "<event>" 且守卫 "<guard>" 成立
+      那么 写占用进入 "<to>" 状态
+
+      例子:
+        | from   | event      | guard        | to     |
+        | 未占用 | 写占用请求 | 无持有者     | 已占用 |
+        | 已占用 | 写占用请求 | 持有者为他人 | 已占用 |
+        | 已占用 | 持有者退出 | 释放不撤销锁 | 未占用 |
 
   @req:r2938
   规则: 会话条目分页读取

@@ -1,6 +1,6 @@
 # language: zh-CN
-# purpose: Live 输出进引擎 scrollback（非 Codex 式 transcript 浏览面）；分支回看走会话树。
-
+# purpose: 产品 live 输出写入引擎 scrollback，历史回看经会话树而非独立浏览面。
+@flow
 功能: app-tui-transcript
 
   @req:r1339
@@ -63,6 +63,19 @@
       当 左键单击折叠命中表中的簇头三角列
       那么 结算行外显 Thought 7s 且不再出现流式 Thinking 头
       并且 思考块头不含括号组合键
+
+    场景大纲: 思考块呈现裁决表
+      假如 思考通道处于 "<phase>" 且用户展开态为 "<expanded>"
+      当 渲染思考块
+      那么 外显为 "<shown>"
+
+      例子:
+        | phase | expanded | shown                      |
+        | 流式  | 否       | 一行 Thinking 头           |
+        | 流式  | 是       | Thinking 头与增量正文      |
+        | 结束  | 否       | Thought 或 Thought Ns 摘要 |
+        | 结束  | 是       | Thought 头与全文           |
+
   @req:r1373
   规则: product-bash-result-scrollback
     产品 TUI 在 idle bang 提交时 须立即将命令写入 live scrollback 可着色块；执行中 须为 pending 轨色，且输出事件（bash/output）到达时 须在同一块内增量刷新（保持 pending 轨）；完成后 须按成功或失败或 cancelled 切换轨色；resume 重建时，同一 bash_id 有 done 结果 须只显示 done（不得重复），仅 running 无 done 的 须组合渲染为 interrupted（命令 + 中断提示，全文路径若在）；bang Esc 取消 须在该块内呈现 (cancelled) 而非 agent 的 Aborted；exit_code 非 0 须以 error 前景或 error 轨强调；不得默认整行铺 tool-*-bg；不得为此引入 Codex 式 TranscriptView。
@@ -419,3 +432,19 @@
       假如 run_code 完成但无 details
       当 TUI 应用工具结束事件
       那么 工具块只显示结果文本
+
+  场景大纲: 可展开块折叠推进
+    假如 块处于 <from>，块类型为 <kind>
+    当 执行 <event>
+    那么 块进入 <to>
+
+    例子:
+      | from   | kind     | event        | to     |
+      | 已展开 | thinking | 左键点击块头 | 已折叠 |
+      | 已折叠 | thinking | 左键点击块头 | 已展开 |
+      | 已展开 | tool     | 左键点击工具块头 | 已折叠 |
+      | 已折叠 | tool     | 左键点击工具块头 | 已展开 |
+      | 已折叠 | thinking | 流式新增增量 | 已折叠 |
+      | 已折叠 | thinking | 结算时长     | 已折叠 |
+      | 已展开 | diff     | 左键点击diff块头 | 已折叠 |
+      | 已折叠 | diff     | 左键点击diff块头 | 已展开 |

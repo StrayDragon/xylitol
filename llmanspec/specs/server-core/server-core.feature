@@ -88,6 +88,8 @@
         | from     | event             | to     |
         | starting | assembly_complete | ready  |
         | starting | assembly_fail     | failed |
+        | ready    | graceful_stop     | stopping |
+        | ready    | assembly_fail     | failed |
 
   @req:r1787
   规则: serve 注册文件发现契约
@@ -429,6 +431,27 @@
       当 读回事件
       那么 seq 值为 1,2,3（严格递增）
 
+    场景大纲: 订阅重放与再同步状态转换表
+      假如 会话 journal 处于 "<journal>" 状态且订阅携带 last_seq 为 "<last_seq>"
+      当 订阅确立并请求重放
+      那么 订阅进入 "<phase>" 状态且应答形状为 "<answer>"
+
+      例子:
+        | journal   | last_seq | phase        | answer                 |
+        | unwrapped | 0        | replayed     | 全量事实事件回放 |
+        | unwrapped | 5        | replayed     | 从 last_seq+1 起回放 |
+        | wrapped   | 0        | resync_issued | session/resync_required |
+        | wrapped   | 5        | resync_issued | session/resync_required |
+
+  @req:r1807
+  规则: journal 环形缓冲
+    Host 须维护每会话最近 N 个事实事件的环形 journal（默认 1024）；journal 环绕超过客户端 last_seq 时，Host 须向该客户端发出 session/resync_required。容量按条数计，不按字节计。
+
+    场景: 再同步时包裹
+      假如 向会话 append 1025 个事实事件（journal 容量=1024）
+      当 last_seq=0 的客户端经 POST /rpc 订阅
+      那么 server 发送 session/resync_required 因最早事件已丢失
+
   @req:r2932
   规则: 会话槽释放
     会话槽 须在最后一条事件订阅连接消失且宽限到期后从 Host 的会话表移除，不得随进程常驻；释放前 须确认无进行中的回合且无订阅者。释放 须同时清空该槽的驱动，不得因槽与驱动互相持有而无法回收。释放 不得删除会话数据，也不得改变跨进程重启后序号从头开始的既有行为。宽限到期驱逐 须 与同会话订阅绑定互斥：驱逐提交前 在互斥区内重检回合标志与订阅者，重连绑定 先于 驱逐提交 则放弃驱逐；重连在驱逐提交后到达 须 取得续接序号水位的新槽，不得 绑定已出表的旧槽。进行中回合标志 须由随事件流生命周期存在的守卫承载：正常收尾、任务 panic 与流提前丢弃 均须自动复位，不得留下永久 busy 的槽。
@@ -437,6 +460,24 @@
       假如 会话槽已产生若干事件后被释放
       当 同会话以更大 last_seq 重新订阅
       那么 重建槽的下一事件序号大于客户端 last_seq
+
+    @transitions
+    场景大纲: 会话槽生命周期推进
+      假如 会话槽当前处于 <from> 且守卫为 <guard>
+      当 发生 <event>
+      那么 会话槽进入 <to>
+
+      例子:
+        | from | event        | to     | guard                    |
+        | 占用 | 最后订阅消失 | 宽限   | 非干净断开且宽限非零     |
+        | 占用 | 最后订阅消失 | 驱逐   | 干净断开                 |
+        | 占用 | 最后订阅消失 | 驱逐   | 宽限为零                 |
+        | 占用 | 最后订阅消失 | 占用   | 仍有进行中回合           |
+        | 宽限 | 宽限到期     | 驱逐   | 无进行中回合且无订阅者   |
+        | 宽限 | 宽限到期     | 宽限   | 仍有订阅者               |
+        | 宽限 | 重连绑定     | 占用   | 驱逐提交前完成绑定       |
+        | 驱逐 | 重新订阅     | 占用   | 以更大 last_seq 续接     |
+        | 驱逐 | 保持移除     | 驱逐   |                          |
 
   @req:r3355
   规则: WS 连接活性心跳
@@ -447,15 +488,6 @@
       当 连续两个心跳周期过去
       那么 Host 按非干净断开清理该订阅
 
-    @req:r1807
-  规则: journal 环形缓冲
-    Host 须维护每会话最近 N 个事实事件的环形 journal（默认 1024）；journal 环绕超过客户端 last_seq 时，Host 须向该客户端发出 session/resync_required。容量按条数计，不按字节计。
-
-    场景: 再同步时包裹
-      假如 向会话 append 1025 个事实事件（journal 容量=1024）
-      当 last_seq=0 的客户端经 POST /rpc 订阅
-      那么 server 发送 session/resync_required 因最早事件已丢失
-
   @req:r1808
   规则: resync 流程
     收到 session/resync_required 后，客户端 须以更新的 last_seq（如 0 全量重放）再次订阅以恢复事件流。
@@ -464,6 +496,19 @@
       假如 客户端收到 session/resync_required
       当 客户端以 last_seq=0 再次经 POST /rpc 订阅
       那么 server 从 journal 重放全部可用事件
+
+    @flow
+    场景大纲: 再同步恢复推进
+      假如 订阅流程处于 <from> 且守卫为 <guard>
+      当 发生 <event>
+      那么 进入 <to>
+
+      例子:
+        | from       | event              | to         | guard                |
+        | 已订阅     | 收到再同步要求     | 重置水位   | session/resync_required |
+        | 重置水位   | 置 last_seq 为 0   | 重新订阅   | 水位已重置           |
+        | 重新订阅   | 经 POST /rpc 订阅  | 重放       | last_seq 为 0        |
+        | 重放       | journal 回放       | 已订阅     | 事件流恢复           |
 
   @req:r1809
   规则: WS 事件推送
@@ -540,6 +585,19 @@
       假如 60s 内无客户端 POST /rpc 调用 approve_tool
       当 server 将 call_id 标记为 expired
       那么 agent 收到 ApprovalTimeout 错误
+
+    场景大纲: 审批条目状态转换表
+      假如 审批门中存在 call id 为 "<call_id>" 的条目且处于 "<from>" 状态
+      当 发生 "<event>"
+      那么 条目进入 "<to>" 状态
+      并且 门对该 call 的应答处置为 "<verdict>"
+
+      例子:
+        | from     | event          | to       | verdict        |
+        | pending  | approve_true   | consumed | 首个应答胜出并恢复批准 |
+        | pending  | approve_false  | consumed | 首个应答胜出并恢复拒绝 |
+        | pending  | answer         | consumed | 首个问卷应答胜出 |
+        | pending  | timeout_60s    | expired  | 以 ApprovalTimeout 收口 |
 
   @req:r1774
   规则: no-conflict-arbitration

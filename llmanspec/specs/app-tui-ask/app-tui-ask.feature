@@ -1,6 +1,6 @@
 # language: zh-CN
-# purpose: 产品 TUI 内置工具 ask：澄清/分叉问卷、仅 TUI 装配、Choice 槽与 scrollback 人话摘要。
-
+# purpose: 产品 TUI 内置工具 ask 提供澄清问卷，经 Choice 槽作答并落 scrollback 人话摘要。
+@flow
 功能: app-tui-ask
 
   @req:r1167
@@ -63,3 +63,19 @@
   @req:r3339
   规则: choice-review-tab-explicit
     ChoicePrompt 多问题问卷的 Review 页 须 以显式页状态表达；不得 以 tab==questions.len() 越界下标编码，任何移动 不得 panic。由单测覆盖。
+
+  场景大纲: 问卷选择槽推进
+    假如 选择槽处于 <from>，请求来源为 <source>
+    当 执行 <event>
+    那么 选择槽进入 <to>
+
+    例子:
+      | from       | source   | event        | to          |
+      | 槽空闲     | 本机工具 | 挂载问卷     | 等待作答    |
+      | 等待作答   | 本机工具 | 用户提交     | 已作答      |
+      | 等待作答   | 本机工具 | 用户按Esc    | 已跳过      |
+      | 已作答     | 本机工具 | 工具返回结果 | 槽空闲      |
+      | 已跳过     | 本机工具 | 工具返回结果 | 槽空闲      |
+      | 槽空闲     | 远端请求 | 挂载远端问卷 | 等待作答    |
+      | 槽空闲     | 远端请求 | 队列已满     | 已拒绝      |
+      | 已拒绝     | 远端请求 | 请求收尾     | 槽空闲      |

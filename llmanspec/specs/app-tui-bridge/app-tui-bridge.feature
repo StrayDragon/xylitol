@@ -21,6 +21,24 @@
       那么 相位仍忙碌且 status 为 Follow-up pending
       当 注入空队列的 AgentEnd
       那么 相位回到 idle
+
+    @transitions
+    场景大纲: 忙碌相位推进
+      假如 桥相位处于 <from> 且守卫为 <guard>
+      当 发生 <event>
+      那么 进入 <to>
+
+      例子:
+        | from   | event          | to     | guard                    |
+        | 空闲   | 提交 prompt    | 忙碌   | 收到 AgentStart          |
+        | 空闲   | steer          | 忙碌   | steer 入队               |
+        | 忙碌   | 中间 StepEnd   | 忙碌   | 不是整轮结束             |
+        | 忙碌   | AgentEnd       | 忙碌   | steer 队列非空           |
+        | 忙碌   | AgentEnd       | 忙碌   | follow-up 队列非空       |
+        | 忙碌   | AgentEnd       | 空闲   | 两队列皆空               |
+        | 忙碌   | 非中止 Error   | 空闲   | follow-up 为空           |
+        | 忙碌   | 下一条 AgentStart | 忙碌 | 无缝续接                 |
+
   @req:r3306
   规则: agent-end-reason-notice
     bridge 收到 AgentEnd.reason 为 Some 时 须按 app-tui-fixed-zone 固定词在滚动提示呈现对应归因（UserCancel 取消 / ModelError 模型错误 / MiddlewareStop 中间件停止 / MiddlewareFault 中间件故障 / ModalityUnsupported 模态不支持 / StepLimit 步数上限）；reason 为 None 时 不得新增通知。该行为 须有可执行 BDD 场景。
@@ -185,6 +203,28 @@
       假如 会话条目数超过端侧窗口上限
       当 按窗口上限裁剪滚动区
       那么 最旧部分替换为顶部提示行且提示行可点击加载更早
+
+  场景大纲: 桥缝事件分流矩阵
+    假如 注入事件为 <event>，其 kind 为 <kind>，follow-up 队列为空为 <empty>
+    当 经桥缝 apply_xy_event
+    那么 投影为 <projection>
+
+    例子:
+      | event                | kind    | empty | projection        |
+      | MessageUpdate 元数据 | 任意    | 是    | 降级不 panic      |
+      | AgentStart           | 任意    | 是    | 相位忙碌          |
+      | StepEnd 中间         | 任意    | 是    | 相位保持忙碌      |
+      | AgentEnd             | 任意    | 否    | Follow-up pending |
+      | AgentEnd             | 任意    | 是    | 相位 idle         |
+      | Error                | Aborted | 是    | 滚动提示且 idle   |
+      | Error                | Provider| 是    | 粘性 Error 行     |
+      | CompactionStart      | 任意    | 是    | Compacting 占位块 |
+      | CompactionEnd 成功   | 任意    | 是    | 就地完成块        |
+      | CompactionEnd 失败   | 任意    | 是    | 就地短失败态      |
+      | AutoRetryStart       | 任意    | 是    | Retry n/max       |
+      | AutoRetryEnd 失败    | 任意    | 是    | 提示且 Working    |
+      | ToolExecutionEnd     | write   | 是    | 同块正文不外显    |
+      | ToolExecutionEnd     | edit    | 是    | diff 合入同块     |
   @req:r3328
   规则: streaming-reset-single-entry
     streaming 缓冲（assistant / thinking / think_id / clock / role）复位 须经单一入口（clear_streaming_buffers 或等价）；abort 收口与 resume/travel 重建 不得各自手工清空字段。由单测覆盖。

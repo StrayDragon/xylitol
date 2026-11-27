@@ -14,6 +14,24 @@
       当 运行 before_llm_request
       那么 分别注入建计划契约、当前任务或局部重规划指令
 
+    场景大纲: 容器阶段判定
+      假如 会话 workflow 状态为 <from>
+      当 发生 <event>
+      那么 阶段为 <to>
+
+      例子:
+        | from                     | event      | to               |
+        | 无 workflow              | 求值阶段   | Contract         |
+        | Contract                 | 写入计划   | Executing        |
+        | Executing                | 遇 blocked | AwaitingApproval |
+        | AwaitingApproval         | 用户批准   | Executing        |
+        | Executing                | 任务失败   | Replanning       |
+        | Replanning               | 重规划写入 | Executing        |
+        | Executing                | 进入子计划 | SubWorkflow      |
+        | SubWorkflow              | 子计划完成 | Executing        |
+        | Executing                | 全部完成   | Summarizing      |
+        | Summarizing              | 总结完成   | Done             |
+
   @req:r2966
   规则: workflow-tools
     workflow 插件 须提供 `workflow_write`、`workflow_read` 与 `workflow_fail` 工具。`workflow_write` 须在工具边界校验 DAG 与重规划约束；成功 须 append `custom_type = "workflow"` 的 CustomEntry 并发布 `WorkflowUpdated`；失败 须返回 `InvalidArgs` 且不写入。`workflow_read` 须返回最新 workflow JSON。`workflow_fail` 须接受可选 `task_id`（缺省当前 `in_progress`）与必填 `reason`：目标任务非 completed 时置 failed、写 `output_ref = failure:<reason>`、append 新 workflow 条目并发布 `WorkflowUpdated`；completed、任务不存在或无 `in_progress` 时 须返回 `InvalidArgs` 且不写入。workflow 插件停用时 不得注册这三个工具或中间件。所有任务状态写入 必须 经转移表：Pending→InProgress；InProgress→Completed / Failed / Blocked；Blocked→InProgress（批准消费）；Failed→InProgress（仅 replan 入口）；Completed 锁定（replan 显式入口仅可改下游）。`workflow_write` 路径同样经表校验状态增量（replan 允许集例外）。非法写入 必须 返回 LLM 可见错误且不写入；存量事实 必须 按表容忍投影。由插件单测覆盖。
@@ -27,6 +45,20 @@
       假如 workflow 插件启用且 workflow 含一个 in_progress 任务
       当 模型调用 workflow_fail 并给出原因
       那么 该任务状态为 failed 且下一轮 before_llm_request 注入局部重规划指令
+
+    场景大纲: 任务状态转移
+      假如 任务当前状态为 <from>
+      当 发生事件 <event>
+      那么 任务状态为 <to>
+
+      例子:
+        | from       | event   | to         |
+        | Pending    | Start   | InProgress |
+        | InProgress | Finish  | Completed  |
+        | InProgress | Fail    | Failed     |
+        | InProgress | Block   | Blocked    |
+        | Blocked    | Approve | InProgress |
+        | Failed     | Replan  | InProgress |
 
   @req:r2969
   规则: nested-workflow

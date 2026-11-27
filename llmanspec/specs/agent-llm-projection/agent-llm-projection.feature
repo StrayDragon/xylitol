@@ -1,7 +1,7 @@
 # language: zh-CN
-# purpose: "AgentMessage 会话真源与 project_for_llm 投影缝：protocol 根消息词表、agent 投影边界、对 xylitol-official-plugin-provider-openai DTO 的依赖分界。"
+# purpose: AgentMessage 作为会话真源，经 project_for_llm 投影为模型消息词表。
 # c2833 拆分承接：自 plugins/xylitol-official-plugin-provider-openai/llmanspec/specs/provider-openai 平移（bridge-rootside-rules），原文保 id。
-
+@flow
 功能: agent-llm-projection
 
   @req:r1543
@@ -31,3 +31,19 @@
       假如 会话先写入一条 context_reminder 提醒行再写入用户消息
       当 构建 LLM 投影
       那么 提醒以 system-reminder 行出现在用户消息之前
+
+  场景大纲: 会话消息投影推进
+    假如 消息处于 <from>，消息来源为 <origin>
+    当 执行 <event>
+    那么 投影进入 <to>
+
+    例子:
+      | from       | origin | event        | to          |
+      | 待投影     | 会话   | 执行投影     | 模型已就绪  |
+      | 待投影     | 环境   | 折叠环境消息 | 模型已就绪  |
+      | 模型已就绪 | 会话   | 追加消息     | 待投影      |
+      | 模型已就绪 | 环境   | 追加提醒行   | 待投影      |
+      | 待投影     | 工作流 | 注入控制块   | 已拒绝      |
+      | 已拒绝     | 工作流 | 改写投影     | 模型已就绪  |
+      | 模型已就绪 | 会话   | 清空投影     | 待投影      |
+      | 已拒绝     | 工作流 | 清空投影     | 待投影      |

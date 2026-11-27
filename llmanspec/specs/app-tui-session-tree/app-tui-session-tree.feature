@@ -1,6 +1,6 @@
 # language: zh-CN
-# purpose: 产品 TUI 会话树：双 Esc /slash 开 MessageHistory 活树；travel/filter/fold/fork/label 经 Driver（非 c491 假树）。
-
+# purpose: 产品 TUI 会话树经 Driver 提供 travel、过滤、折叠、分叉与标签，双 Esc 或斜杠打开。
+@flow
 功能: app-tui-session-tree
 
   @req:r1325
@@ -105,3 +105,23 @@
   @req:r1331
   规则: demo-travel-notice-trailing
     agent_demo 会话树 travel 重建 transcript 后 须与产品同源：history @ 通知 须尾插于路径条目之后；不得在 clear 后先插 ScrollNotice 再推路径（旧顶插）。
+
+  场景大纲: 会话树活树操作推进
+    假如 会话树处于 <from>，操作通道为 <path>
+    当 执行 <event>
+    那么 会话树进入 <to>
+
+    例子:
+      | from     | path   | event        | to          |
+      | 未打开   | 产品端 | 双Esc开树    | 已打开      |
+      | 已打开   | 产品端 | 键入搜索串   | 已过滤      |
+      | 已打开   | 产品端 | 切换过滤模式 | 已过滤      |
+      | 已过滤   | 产品端 | 折叠子树     | 已折叠      |
+      | 已折叠   | 产品端 | 展开子树     | 已打开      |
+      | 已打开   | 产品端 | Enter旅行    | 已关闭      |
+      | 已打开   | 产品端 | ShiftF分叉   | 已关闭      |
+      | 已打开   | 产品端 | ShiftL标标签  | 已打开      |
+      | 未打开   | 演示端 | 双Esc开样例树 | 已打开     |
+      | 已打开   | 演示端 | Enter演示旅行 | 已关闭     |
+      | 已关闭   | 产品端 | 重置树槽     | 未打开      |
+      | 已关闭   | 演示端 | 重置样例树槽 | 未打开      |

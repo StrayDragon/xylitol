@@ -1,6 +1,7 @@
 # language: zh-CN
 # purpose: 运行时配置 — 分层加载（global → project → --config）、深合并、secret.env、settings；配置节由插件声明（core 只做 loader + 注册表），引导段 xylitol，未知键两阶段校验，schema-first。仅 config.yaml + secret.env，不支持 config.local。
 
+@flow
 功能: runtime-config
 
   @req:r1723
@@ -256,6 +257,18 @@
   @req:r3076
   规则: config-drop-in-fragments
     配置加载 须在每层 config.yaml 之后按文件名升序合并同层 `conf.d/*.yaml` 片段（global 层与 project 层各一次），再进入下一层与 `--config`；片段 须按普通配置片段解析（锚点、x- 前缀载体剥离、未知键硬失败同样适用），不得因此恢复通用 include / presets / import；片段解析或校验失败 须使加载失败且错误含片段文件路径。由配置插件单测覆盖。
+
+    场景大纲: 片段合并裁决表
+      假如 同层 conf.d 片段解析为 "<parse>" 且含未知键为 "<unknown>"
+      当 按文件名升序合并片段
+      那么 加载结果为 "<result>"
+
+      例子:
+        | parse | unknown | result                   |
+        | 成功  | 无      | 合并生效                 |
+        | 失败  | 任意    | 加载失败且错误含片段路径 |
+        | 成功  | 有      | 硬失败                   |
+
   @req:r3064
   规则: serve-config
     运行时配置必须接受可选顶层 serve 块：lifecycle 为 last-client 或 persistent，idle_timeout 为时长或 false。缺省（不写该块）为 last-client 与约 30 秒。idle_timeout 为 false 时自动拉起必须按 persistent。该块仅约束自动拉起的 Host；显式 serve 缺省仍 persistent。由配置插件单测覆盖。
@@ -317,6 +330,22 @@
       假如 配置含两条同 id 的 context_inject 注入器
       当 校验配置
       那么 校验报错
+
+    场景大纲: 注入器三层覆盖推进
+      假如 注入器合并当前处于 <from>
+      当 发生 <event>
+      那么 合并结果进入 <to>
+
+      例子:
+        | from     | event             | to           |
+        | 无注入器 | global 层有该 id  | 已收录全局   |
+        | 无注入器 | project 层有该 id | 已收录项目   |
+        | 无注入器 | user 层有该 id    | 已收录用户   |
+        | 已收录全局 | project 层同 id | 已替换为项目 |
+        | 已收录项目 | user 层同 id      | 已替换为用户 |
+        | 已收录项目 | project 层重复 id | 校验报错     |
+        | 已收录用户 | 注册表再注册同 id | 注册报错     |
+        | 校验报错   | 重新加载配置      | 无注入器     |
 
   @req:r3346
   规则: settings-read-modify-write-locked

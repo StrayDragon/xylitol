@@ -1,6 +1,6 @@
 # language: zh-CN
-# purpose: 测试基础设施：Fake/Faux provider、临时目录 RAII、TUI E2E 隔离。
-
+# purpose: 测试基础设施提供假 provider、临时目录 RAII 清理与 TUI 端到端隔离。
+@flow
 功能: test-infra
 
   @req:r39
@@ -49,3 +49,24 @@
   @req:r3238
   规则: mcp-stateful-fixture
     MCP 状态化 fixture 须位于 tests/support/，使用 Python 官方 SDK mcp==2.3.0 的 MCPServer 与 PEP 723 inline metadata；uv run 直接运行且不初始化 venv；现有 minimal fixture 不得改动；CI 须安装 uv 并运行 fixture self-check。
+
+  场景大纲: 临时产物清理推进
+    假如 测试资源处于 <from>，资源类型为 <kind>
+    当 执行 <event>
+    那么 测试资源进入 <to>
+
+    例子:
+      | from     | kind     | event        | to          |
+      | 未创建   | 临时目录 | 创建资源     | 已创建      |
+      | 已创建   | 临时目录 | 测试结束     | 已清理      |
+      | 未创建   | 端到端会话 | 创建会话资源 | 已创建      |
+      | 已创建   | 端到端会话 | 会话结束     | 已清理      |
+      | 已创建   | 端到端会话 | 测试panic    | 已清理      |
+      | 未创建   | MCP夹具  | 自检通过     | 已创建      |
+      | 未创建   | MCP夹具  | 自检失败     | 已跳过      |
+      | 已清理   | 临时目录 | 创建资源     | 已创建      |
+      | 已跳过   | MCP夹具  | 重跑自检     | 已创建      |
+      | 已清理   | 临时目录 | 重新创建     | 未创建      |
+      | 已清理   | 端到端会话 | 重新创建会话 | 未创建    |
+      | 已创建   | MCP夹具  | 释放夹具     | 未创建      |
+      | 已跳过   | MCP夹具  | 放弃夹具     | 未创建      |

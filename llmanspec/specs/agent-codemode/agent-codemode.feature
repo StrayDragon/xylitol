@@ -138,3 +138,16 @@
       假如 脚本调用 text(值)
       当 执行脚本并记录结果
       那么 信封含该文本项
+
+  场景大纲: 工具暴露面裁决矩阵
+    假如 工具声明的暴露为 <exposure>
+    当 生成模型工具表与 codemode catalog 与内联声明
+    那么 可见性为 <visibility>
+
+    例子:
+      | exposure   | visibility                  |
+      | direct     | 模型可见且catalog且内联     |
+      | model-only | 模型可见且catalog不含且内联 |
+      | codemode   | 模型不可见且catalog且内联   |
+      | deferred   | 模型不可见且catalog不内联   |
+      | hidden     | 模型不可见且catalog不含     |

@@ -51,6 +51,21 @@
       当 再打开场景槽
       那么 槽内列出场景 id 与描述
 
+    @transitions
+    场景大纲: 场景槽开合推进
+      假如 场景槽处于 <from> 且守卫为 <guard>
+      当 发生 <event>
+      那么 进入 <to>
+
+      例子:
+        | from   | event          | to       | guard                    |
+        | 已关闭 | 输入 /designing | 已打开   | designing 组合内         |
+        | 已关闭 | 非 designing 组合输入 /designing | 已关闭 | 未知斜杠      |
+        | 已打开 | 选中场景       | 已关闭   | 注入同一画布             |
+        | 已打开 | 关闭场景槽     | 已关闭   | 关槽成功                 |
+        | 已打开 | 选中未知场景   | 已打开   | 短错误提示且不崩溃       |
+        | 已关闭 | 产品 TUI 打开  | 已关闭   | 不得出现该槽             |
+
   @req:r2908
   规则: designing-preview-isolation
     designing preview 必须新建隔离会话，不得覆写用户装载前的当前 session 文件内容。未知场景 必须短错误提示且不得崩溃。注入 必须在本进程完成。
@@ -66,3 +81,17 @@
     场景: designing注入缺席来自线协议命令
       当 枚举跨进程公开命令
       那么 不含场景装载命令
+
+  场景大纲: designing叶可见性矩阵
+    假如 构建档为 <profile>，子命令为 <sub>，TTY 裸跑为 <bare>
+    当 解析 CLI 入口
+    那么 结果为 <outcome>
+
+    例子:
+      | profile | sub      | bare | outcome          |
+      | debug   | designing| 否   | 进入designing    |
+      | debug   | tui      | 是   | 进入产品TUI      |
+      | debug   | tui      | 否   | 进入产品TUI      |
+      | release | designing| 否   | 未知子命令失败   |
+      | release | tui      | 是   | 进入产品TUI      |
+      | debug   | preview  | 否   | 未知子命令失败   |

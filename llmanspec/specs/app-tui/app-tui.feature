@@ -1,6 +1,6 @@
 # language: zh-CN
-# purpose: 跨切面不变量索引。产品细节见 app-tui-*；引擎/harness 见 package-tui-*；CLI 默认进 TUI 见 cli-entry。
-
+# purpose: 产品 TUI 面只承担面本地能力，其余能力交给 host 角色执行。
+@flow
 功能: app-tui
 
   @req:r1164
@@ -49,3 +49,19 @@
   @req:r3338
   规则: overlay-focus-single-truth
     overlay 焦点 须 由单一状态对象承载（root 焦点 / overlay 焦点 / 恢复态）；hidden overlay 不得被聚焦；对账入口 须 单点，不得 散写三字段。由单测覆盖。
+
+  场景大纲: 面板槽生命周期推进
+    假如 面板槽处于 <from>，面板类别为 <panel>
+    当 执行 <event>
+    那么 面板槽进入 <to>
+
+    例子:
+      | from     | panel  | event        | to          |
+      | 已关闭   | MCP    | 打开面板     | 待授权      |
+      | 已关闭   | 资源   | 打开资源面板 | 已打开      |
+      | 待授权   | MCP    | 请求授权意图 | 待授权      |
+      | 待授权   | MCP    | 授权成功     | 已关闭      |
+      | 待授权   | MCP    | 授权失败     | 待授权      |
+      | 已打开   | 资源   | 关闭面板     | 已关闭      |
+      | 已关闭   | 资源   | 打开面板资源 | 已打开      |
+      | 已打开   | MCP    | 关闭MCP面板  | 已关闭      |

@@ -18,6 +18,7 @@ preserve_patterns = [
   "在此行下方添加你的规则",
   "NOTE:",
   "WORKAROUND",
+  "@llmanspec",
 ]
 exclude = [
   ".uncomment.toml",

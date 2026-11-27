@@ -73,6 +73,20 @@
       假如 TTY
       当 xylitol tui
       那么 进入产品 TUI
+
+    场景大纲: 表面意图裁决表
+      假如 显式表面动词为 "<verb>" 且一次性 prompt 为 "<prompt>" 且 stdin 为 "<tty>"
+      当 解析表面意图
+      那么 表面模式为 "<mode>"
+
+      例子:
+        | verb  | prompt | tty  | mode  |
+        | tui   | 任意   | 任意 | TUI   |
+        | print | 任意   | 任意 | Print |
+        | 无    | 有     | 任意 | Print |
+        | 无    | 无     | 是   | TUI   |
+        | 无    | 无     | 否   | Print |
+
   @req:r1382
   规则: print-requires-prompt
     print 须有非空 prompt；不得使用 Hello! 占位。
@@ -222,6 +236,30 @@
       当 产品 TUI 尝试 attach
       那么 非零退出且不替换该 Host
 
+    @flow
+    场景大纲: 本机Host确保推进
+      假如 确保流程处于 <from> 且守卫为 <guard>
+      当 发生 <event>
+      那么 进入 <to>
+
+      例子:
+        | from     | event        | to           | guard                   |
+        | 启动     | 判定确保目标 | 健康检查     | 确保口且未关闭确保      |
+        | 启动     | 判定确保目标 | 直接 attach  | 关闭确保                |
+        | 启动     | 判定确保目标 | 直接 attach  | 显式 attach 指向非确保口 |
+        | 健康检查 | 探测 Host    | 就绪裁决     | Host 在听               |
+        | 健康检查 | 探测 Host    | 拉起 Host    | Host 未在听             |
+        | 就绪裁决 | 比较版本     | 直接 attach  | 版本与客户端相同        |
+        | 就绪裁决 | 比较版本     | 替换 Host    | 版本旧于客户端          |
+        | 就绪裁决 | 比较版本     | 失败收口     | 版本新于客户端          |
+        | 就绪裁决 | 比较版本     | 失败收口     | 版本无法比较            |
+        | 替换 Host | 请求退出     | 拉起 Host    | 旧进程已退出            |
+        | 拉起 Host | 等待就绪     | 直接 attach  | Host 就绪               |
+        | 拉起 Host | 等待就绪     | 失败收口     | 就绪超时                |
+        | 拉起 Host | 等待就绪     | 失败收口     | 拉起失败                |
+        | 直接 attach | 结束       | 收口         | 无失败                  |
+        | 失败收口 | 结束         | 收口         | 非零退出                |
+
   @req:r3073
   规则: config-subcommands
     CLI 须提供顶层管理动词 config，叶子仅 schema / check / show / init；不得 提供 set / import / migrate / build 等未交付动词。config schema 须 输出 JSON Schema（可按域过滤）；config check 须 校验配置并报告未知键与迁移提示；config show 须 输出生效配置并可标注来源；config init 须 生成最小可运行配置。
@@ -256,6 +294,23 @@
     场景: 同传信任标志硬失败
       当 命令行同传 --trust 与 --no-trust
       那么 报错退出且未进入 trust 门禁
+
+    场景大纲: 表面意图裁决矩阵
+      假如 argv 动词为 <verb>，stdout 为 TTY 为 <tty>
+      当 解析表面意图
+      那么 进入 <surface>
+
+      例子:
+        | verb      | tty | surface     |
+        | 无        | 是  | 产品TUI     |
+        | 无        | 否  | 非表面动词  |
+        | tui       | 是  | 产品TUI     |
+        | tui       | 否  | 产品TUI     |
+        | tui run   | 是  | 产品TUI     |
+        | print     | 是  | 一次性print |
+        | print     | 否  | 一次性print |
+        | serve     | 是  | 非表面动词  |
+        | plugins   | 是  | 非表面动词  |
 
   @req:r3363
   规则: plugin-subcommand-surface

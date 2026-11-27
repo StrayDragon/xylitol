@@ -90,6 +90,19 @@
       当 执行 turn 后 threshold auto 检查
       那么 不发生 compaction
 
+    场景大纲: 触发路径裁决表
+      假如 压缩路径为 "<path>" 且 enabled 为 "<enabled>" 且占用超有效阈值为 "<over>"
+      当 裁决是否压缩
+      那么 结果为 "<verdict>"
+
+      例子:
+        | path       | enabled | over | verdict   |
+        | threshold  | true    | 是   | 触发      |
+        | threshold  | true    | 否   | 不触发    |
+        | threshold  | false   | 是   | 不触发    |
+        | 手动 force | false   | 否   | 触发      |
+        | overflow   | false   | 否   | 触发      |
+
   @req:r1417
   规则: compact 摘要
     Compaction 须将较早消息摘要为 CompactionEntry，同时保留最近 N 轮。
@@ -322,6 +335,31 @@
       并且 非 abort 的 assistant 回合刚落定
       当 执行 turn 后 threshold auto 检查
       那么 发生 compaction 且 CompactionStart reason 含 threshold
+
+    @flow
+    场景大纲: 回合收尾压缩分流推进
+      假如 收尾检查处于 <from> 且守卫为 <guard>
+      当 发生 <event>
+      那么 进入 <to>
+
+      例子:
+        | from     | event              | to               | guard                    |
+        | 回合收尾 | 检查 compaction    | overflow 检查    | compaction enabled       |
+        | 回合收尾 | 检查 compaction    | 收尾结束         | compaction 未启用        |
+        | 回合收尾 | 检查 compaction    | 收尾结束         | 回合已 abort             |
+        | 回合收尾 | 检查 compaction    | 收尾结束         | assistant 相对压缩陈旧   |
+        | overflow 检查 | 判定溢出        | overflow 压缩    | sameModel 且判定 overflow |
+        | overflow 检查 | 判定溢出        | 一次失败         | 本回合已做过 recovery     |
+        | overflow 检查 | 判定溢出        | 收尾结束         | 非 sameModel              |
+        | overflow 检查 | 判定溢出        | 收尾结束         | 非 overflow               |
+        | overflow 压缩 | 压缩并重试      | 重试             | will_retry 为 true        |
+        | overflow 压缩 | 压缩并重试      | 收尾结束         | stop_reason 为成功 stop   |
+        | 一次失败  | 结束             | 收尾结束         | 固定失败说明文案          |
+        | 重试      | 重试后再检查     | 收尾结束         | 重试已完成                |
+        | 收尾结束  | 检查 compaction  | threshold 检查   | compaction enabled       |
+        | threshold 检查 | 判定阈值      | threshold 压缩   | 估计超 window 减 reserve  |
+        | threshold 检查 | 判定阈值      | 收尾结束         | 估计未超 reserve          |
+        | threshold 压缩 | 压缩完成       | 收尾结束         | CompactionEnd 已发出      |
 
   @req:r1411
   规则: force 可选 instructions

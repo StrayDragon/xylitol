@@ -1,6 +1,6 @@
 # language: zh-CN
-# purpose: Debug 观察与 provider trace 管线：env 驱动激活的 fastrace 时间线 + log 文件 + provider-trace.jsonl（~/.xylitol/logs/），file-only 不毁 TUI 渲染，在组合根 app::cli::run 统一装配；禁止 tracing 双栈；低频跨层 span 可关联；导出名与父子树对齐 infra-otel 产品词汇。
-
+# purpose: 观测管线在组合根一次性装配 fastrace 时间线与文件日志，且只写文件不写标准输出。
+@flow
 功能: infra-observability
 
   @req:r1461
@@ -55,3 +55,19 @@
   @req:r3003
   规则: rutis-异步错误出口
     Kernel 装配 rutis 根上下文时 须安装自定义 ErrorSink，把无人 await 的 rutis 错误经 log 门面写入既有 file-only 观测管线（target 固定为 xylitol::rutis）；须 NEVER 沿用默认 sink 直写 stderr。sink 须保留 ErrorKind 结构、不得把错误文本当作控制流判断，也不得与 log 后端重复输出。 由 kernel ErrorSink 单测覆盖，不单独扩 BDD step。
+
+  场景大纲: 观测后端装配推进
+    假如 观测装配处于 <from>，构建配置为 <build>
+    当 执行 <event>
+    那么 观测装配进入 <to>
+
+    例子:
+      | from     | build   | event        | to          |
+      | 未装配   | 调试构建 | 组合根装配   | 本地已就绪  |
+      | 未装配   | 发布构建 | 发布构建装配 | 闸已关闭    |
+      | 闸已关闭 | 发布构建 | 打开调试环境变量 | 本地已就绪 |
+      | 闸已关闭 | 发布构建 | 打开追踪环境变量 | 本地已就绪 |
+      | 本地已就绪 | 调试构建 | 打开远程OTLP出口 | 远程已就绪 |
+      | 远程已就绪 | 调试构建 | 关闭远程出口   | 本地已就绪  |
+      | 本地已就绪 | 调试构建 | 重新装配       | 未装配      |
+      | 闸已关闭 | 发布构建 | 重新装配         | 未装配      |

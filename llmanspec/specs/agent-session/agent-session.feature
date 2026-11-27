@@ -1,6 +1,7 @@
 # language: zh-CN
 # purpose: Agent 会话管理 — 会话生命周期、能力状态、prompt 构造与回合编排。
 
+@flow
 功能: agent-session
   背景:
     假如 有一个临时工作目录
@@ -225,6 +226,25 @@
       当 经播种路径构建 LLM history
       那么 history 不含 "clean" 的 interrupted 提示
       并且 有 done 的 running 不产出任何投影且 done 照常折叠
+
+    @flow
+    场景大纲: bang 生命周期投影推进
+      假如 bang 条目处于 <from> 且守卫为 <guard>
+      当 发生 <event>
+      那么 进入 <to>
+
+      例子:
+        | from     | event          | to           | guard                      |
+        | 开始执行 | 写入 running   | 运行中       | bash_id 与 command 已记录  |
+        | 运行中   | 执行完成       | 已落 done    | 执行完成                   |
+        | 运行中   | 执行取消       | 已落 done    | 取消                       |
+        | 运行中   | 会话中断       | 中断提示     | 同 bash_id 无 done         |
+        | 运行中   | 排除上下文     | 不投影       | exclude_from_context       |
+        | 已落 done | 构建 LLM 历史 | 投影 done    | 状态为 done                |
+        | 中断提示 | 构建 LLM 历史  | 投影中断行   | 未被排除                   |
+        | 不投影   | 构建 LLM 历史  | 无投影       | exclude_from_context       |
+        | 运行中   | 构建 LLM 历史  | 无投影       | running 条目               |
+
   @req:r1082
   规则: 持久化带 tag 的 agent 部件
     ReAct/session 将 AssistantMessage/UserMessage 持久化为 SessionEntry::Message 时 须写出 domain-message dm1 的 tagged content；从 store 恢复为 AgentMessage（as_agent_message 或等价）时 须只接受 tagged 部件；遇旧 untagged/裸字符串 content 不得静默当成合法对话上下文（须跳过该条目并可观测，对齐 agent-session-store s20），不得把 thinking 与 text 糊成单一 Text。
@@ -280,3 +300,21 @@
   @req:r3214
   规则: 前缀 epoch 稳定
     上下文投影 须标记最新 epoch（compaction）；同一 epoch 内追加尾部节点后，既有投影消息 须逐字节保持前缀。投影前缀指纹 须覆盖规范化 JSON（键排序、时间戳归零）；新 epoch 须产生新指纹。
+
+    场景大纲: bang生命周期条目推进
+      假如 bang 记录当前处于 <from>
+      当 发生 <event>
+      那么 记录状态为 <to>
+
+      例子:
+        | from    | event           | to          |
+        | 未开始  | 开始执行        | running     |
+        | running | 正常完成        | done        |
+        | running | 取消或中止      | done        |
+        | running | 会话中断无 done | interrupted |
+        | done    | 再次投影        | done        |
+        | done    | 会话恢复重建    | done        |
+        | interrupted | 再次投影     | interrupted |
+        | done    | 新一次 bang      | 未开始      |
+        | interrupted | 新一次 bang  | 未开始      |
+        | 未开始  | 旧条目无 status | done        |

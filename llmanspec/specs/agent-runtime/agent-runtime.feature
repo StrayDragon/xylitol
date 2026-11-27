@@ -178,6 +178,22 @@
       当 检查 bash 结果
       那么 cancelled 为 true
 
+    @flow
+    场景大纲: 中止处理推进
+      假如 中止流程处于 <from> 且守卫为 <guard>
+      当 发生 <event>
+      那么 进入 <to>
+
+      例子:
+        | from     | event        | to           | guard                    |
+        | 收到中止 | 投递信箱     | 取消当前回合 | 立即投递不等待回执       |
+        | 取消当前回合 | 取消令牌  | 取消工具     | 当前 CancellationToken   |
+        | 取消工具 | 中止交互 bash | 清理队列     | 进行中工具              |
+        | 取消工具 | 中止交互 bash | 清理队列     | 交互 bash 在运行        |
+        | 清理队列 | 清空 steer    | 保留续跑     | steer 队列非空           |
+        | 清理队列 | 清空 steer    | 保留续跑     | steer 队列为空           |
+        | 保留续跑 | 结束         | 中止收口     | follow_up FIFO 保持      |
+
   @req:r1029
   规则: abort-resets-token
     每次提交 须安装新 CancellationToken；abort 后下一次提交 不得因沿用已取消 token 立刻 aborted。
@@ -195,6 +211,19 @@
       假如 配置了 mock 模型 test-model 且慢速流式 40 段间隔 20 毫秒
       当 经 Driver 启动会话并在首个 TextDelta 后 abort
       那么 事件流包含 aborted 错误
+
+    @flow
+    场景大纲: 模型流中止推进
+      假如 模型流处于 <from> 且守卫为 <guard>
+      当 发生 <event>
+      那么 进入 <to>
+
+      例子:
+        | from     | event            | to           | guard                |
+        | 流进行中 | 应用面经 Driver::abort | 取消令牌 | 收到 abort           |
+        | 取消令牌 | 检查取消         | 停止 poll    | cancel 已置位        |
+        | 停止 poll | 丢弃流          | 产出 aborted | provider stream 已 drop |
+        | 产出 aborted | 结束         | 中止收口     | 事件流含 aborted     |
 
   @req:r3376
   规则: abort 轮次结束墙钟落盘
@@ -480,6 +509,20 @@
       假如 注册两个 before_tool 中间件且首个对首个调用返回 stop
       当 运行 AgentRuntime 触发两个工具调用
       那么 第二个中间件已被调用且其工具未执行
+
+    场景大纲: 单次工具调用裁决流程
+      假如 调用 "<call>" 已登记意图且脚本 hook 裁决为 "<hook>"
+      当 依次经 AgentHooks、before_tool 中间件、权限引擎与装配表裁决
+      那么 该调用终态为 "<outcome>" 且执行 "<executed>"
+
+      例子:
+        | call            | hook    | outcome  | executed        |
+        | bash            | allowed | executed | 最终工具名与最终参数 |
+        | bash            | blocked | blocked  | 不执行 |
+        | read_to_write   | allowed | blocked  | 不执行 |
+        | read_to_serial  | allowed | executed | 单独成窗且不并行 |
+        | read_to_missing | allowed | unknown  | 不执行 |
+        | bash            | allowed | stopped  | 不执行 |
 
   @req:r2923
   规则: loop-middleware-bounded

@@ -2,6 +2,7 @@
 # purpose: Provider 装配：方言插件直接 impl XyModel；组合根按 api/kind 调度工厂。
 # c2833: bridge 侧适配器行为已随 provider-openai 迁子根；本 cap 收窄为根侧装配/结构 mandate（one-path-one-root）。
 
+@flow
 功能: infra-provider
 
   @req:r1497
@@ -136,3 +137,19 @@
       假如 一个 Done 之后仍有 chunk 的流
       当 校验 chunk 流终态
       那么 校验器报错
+
+    场景大纲: chunk流终态推进
+      假如 流当前处于 <from>
+      当 收到 <event>
+      那么 流进入 <to>
+
+      例子:
+        | from          | event          | to         |
+        | 起始          | 首个 chunk     | 产出中     |
+        | 产出中        | ToolCallStart  | 工具调用中 |
+        | 工具调用中    | ToolCallEnd    | 产出中     |
+        | 产出中        | Done           | 已终态     |
+        | 工具调用中    | Done           | 已终态     |
+        | 产出中        | EOF            | 报错       |
+        | 工具调用中    | EOF            | 补空参后报错 |
+        | 已终态        | 任意 chunk     | 报错       |

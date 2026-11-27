@@ -93,6 +93,25 @@
       并且 提交 "/session-new"
       并且 提交 "/session-name 名字"
       那么 新建一次且 clone 走 Fork(At) 且命名经 seam 写入
+
+    @flow
+    场景大纲: 会话生命周期命令推进
+      假如 命令处理处于 <from> 且守卫为 <guard>
+      当 发生 <event>
+      那么 进入 <to>
+
+      例子:
+        | from     | event            | to         | guard                    |
+        | 空闲输入 | 提交 /session-new 无参 | 新建会话   | 已解析为 SessionNew      |
+        | 空闲输入 | 提交 /session-new 或 clone 且忙碌 | 拒绝 | busy 且不得入 steer |
+        | 空闲输入 | 提交 /session-new 带参 | usage 拒绝 | 参数非空                 |
+        | 空闲输入 | 提交 /session-clone 无参 | 克隆会话 | 当前存在 leaf            |
+        | 空闲输入 | 提交 /session-clone 无 leaf | 提示拒绝 | 无 leaf                  |
+        | 空闲输入 | 提交 /session-name 无参 | 显示名称   | 参数为空                 |
+        | 空闲输入 | 提交 /session-name 有参 | 写入名称   | 换行已 trim              |
+        | 空闲输入 | 提交 /session-name 且忙碌 | 写入名称 | busy 仍 Allow 且不入 steer |
+        | 新建会话 | 切换并清空 transcript | 空闲输入 | 新建成功                 |
+
   @req:r1191
   规则: slash-reload
     产品 TUI idle 时 须解析无参 /reload：触发当前已注册的宿主热重载机制，并按端侧本地机制重载 keybindings、themes，以滚动提示汇总各步骤成功/失败诊断；宿主机制集合 须 由注册表决定。agent/bang busy 时 须拒绝且 不得调用重载。启动后的进行中交互（status `Reloading`、输入软闸、Esc/Ctrl+C 协作取消、失败/取消可见）须满足 ath28/atc25/ati43。不得改写已持久化 session 历史或清空已渲染 transcript 历史块；SlashCommandSource 须列出 reload；带参 须 usage 错误或不识别为成功路径。
@@ -153,6 +172,24 @@
       当 提交声明为 Inline 的无参 /model
       那么 模型列表 effect 在 bang 结束前挂载生效
 
+    @transitions
+    场景大纲: 命令执行类分流
+      假如 命令执行处于 <from> 且守卫为 <guard>
+      当 发生 <event>
+      那么 进入 <to>
+
+      例子:
+        | from   | event          | to     | guard                    |
+        | 空闲   | 提交命令       | 独占   | 执行类为 Exclusive        |
+        | 空闲   | 提交命令       | 行内   | 执行类为 Inline           |
+        | 空闲   | 提交命令       | 排队   | 执行类为 Queued           |
+        | 行内   | 效果挂载       | 空闲   | 不 await 远程 unary       |
+        | 独占   | 会话循环完成   | 空闲   | 命令执行完毕              |
+        | 排队   | 循环归还       | 空闲   | 循环可用                  |
+        | 独占   | 循环占用中     | 排队   | 新命令声明为 Queued       |
+        | 行内   | 保持挂载       | 行内   |                          |
+        | 排队   | 保持排队       | 排队   |                          |
+
   @req:r2984
   规则: slash-capabilities
     产品 TUI 须解析无参 `/capabilities`（别名 `/caps`）：打开替换 editor 槽的能力覆盖盘 SelectList（对齐 /mcp），汇总 须含 enabled/total 与待生效状态；行 须含能力 id、类型（tool/mcp）与开关态。Enter 须 toggle 当前项并经共享 dispatch 提交 `SetCapability`，槽 须保持打开并刷新；Esc 关槽 不得 abort agent。存在待生效覆盖时 status 区 须显示 `Next turn: capability overlay`。带参 须 usage 错误；busy 时 须为 BusySlashPolicy Allow 且 Exec=Inline。SlashCommandSource 须列出 capabilities。
@@ -198,3 +235,21 @@
       假如 `/mcp` 详情超过视口高度
       当 按 PageDown 到底
       那么 末段字段可见且不触发 agent
+
+  场景大纲: 忙碌斜杠准入矩阵
+    假如 agent 忙碌为 <busy>，斜杠为 <slash>
+    当 提交该斜杠
+    那么 结果为 <outcome>
+
+    例子:
+      | busy | slash                          | outcome        |
+      | 是   | /session-resume                | 打开面板可浏览 |
+      | 是   | /session-compact               | 执行压缩       |
+      | 是   | /reload                        | 拒绝且提示     |
+      | 是   | /mcp                           | 打开面板       |
+      | 是   | /theme dark                    | 应用主题       |
+      | 是   | /model                         | 打开模型列表   |
+      | 是   | /session-import a.jsonl        | 拒绝且不导入   |
+      | 否   | /session-tree                  | 打开会话树     |
+      | 否   | /session-fork                  | 分叉并切换     |
+      | 否   | /nope                          | 系统错误行     |

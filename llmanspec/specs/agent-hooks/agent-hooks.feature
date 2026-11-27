@@ -2,6 +2,7 @@
 # purpose: 脚本/库 hooks：工具与 provider 生命周期经瀑布事件分发；官方 hooks 插件监听这些事件，内部仍跑 stdin/stdout JSON。XyHookBus 精选导出与可取消/可修改语义。
 # c2922: r1-r3（HookDispatcher stdin-JSON/block-allow/三层合并机制细节）为 rutis P1（hook 层替换为事件+waterfall）重审对象——机制锚定场景冻结新增，行为语义场景照常演进；映射备忘见该 change research/。
 
+@flow
 功能: agent-hooks
 
   @req:r1
@@ -68,6 +69,21 @@
   @req:r1011
   规则: hook 环境
     Hook 脚本 须经 stdin 接收事件上下文 JSON，并继承配置的环境变量。
+
+    场景大纲: hook瀑布链推进
+      假如 分发链当前处于 <from>
+      当 发生 <event>
+      那么 链进入 <to>
+
+      例子:
+        | from       | event              | to        |
+        | 待分发     | 脚本返回 allow     | 继续下一个 |
+        | 待分发     | 脚本返回 modify    | 参数已更新 |
+        | 参数已更新 | 下一个脚本 allow   | 继续下一个 |
+        | 待分发     | 脚本返回 block     | 已阻止     |
+        | 待分发     | 脚本执行失败       | 已阻止     |
+        | 待分发     | 脚本执行失败且 fail_open | 已放行告警 |
+        | 继续下一个 | 无更多脚本         | 已放行     |
     场景: stdin接收事件JSON
       假如 注册了匹配 before_provider_request 的 hook 且 provider 为 deepseek
       当 provider 请求发送前

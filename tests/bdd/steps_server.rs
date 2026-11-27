@@ -3584,6 +3584,7 @@ async fn w_rdy_transition(server_test: &ServerTest, event: String) {
             gateway.set_host(xylitol_kernel::occupancy::host_state_for_test().expect("HostState"))
         }
         "assembly_fail" => gateway.mark_failed(),
+        "graceful_stop" => gateway.mark_shutting_down(),
         other => panic!("unknown assembly event: {other}"),
     }
 }

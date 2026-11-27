@@ -75,6 +75,23 @@
       当 读取首回合工具定稿门禁
       那么 无配置立即定稿且有配置时首回合后门闸定稿
 
+    场景大纲: 工具表冻结生命周期
+      假如 工具表当前处于 <from>
+      当 发生 <event>
+      那么 工具表进入 <to>
+
+      例子:
+        | from        | event              | to          |
+        | Assembling  | 无配置装配         | Frozen      |
+        | Assembling  | 准备事件 settle    | Frozen      |
+        | Assembling  | 门闸超时           | Frozen      |
+        | Frozen      | idle 重载          | Assembling  |
+        | Frozen      | 切换会话           | Assembling  |
+        | Frozen      | 恢复会话           | Assembling  |
+        | Assembling  | 生成期间应用工具   | Assembling  |
+        | Assembling  | 能力覆盖重定稿     | Frozen      |
+        | Assembling  | 下一次生成重定稿   | Frozen      |
+
   @req:r2934
   规则: mcp-result-truncate
     MCP 工具结果 须有单次输出上限：超过上限的单段文本结果 须在进入会话历史之前被截断，并在截断处标注保留与丢弃字节数及上限，不得静默丢内容。上限 须与既有内置工具截断同一口径（50 KiB），不得复用观测 IO 常量。含图片等多分片的工具结果 须整体保留，不得为截断而拍平结构化分片。错误结果 与非 MCP 工具 不得被本上限截断。截断能力 须由 MCP 侧装配（有 servers 才注册），不得硬编码进工具适配器，也须可卸载。
@@ -120,6 +137,21 @@
   @req:r3294
   规则: mcp-host-resource-lease
     MCP 连接 须由 host 作为资源租约管理：session attach 获取 claim，clean detach / session eviction 释放 claim；同 key 复用；最后一个 claim 释放后，连接保留 keep_alive_ms + idle_ttl_ms 后关闭；延迟期内新 claim 须复用未关闭连接。Shared 跨 session，Workspace 同 workspace，Session 单 session 且结束即关（忽略 keep_alive_ms / idle_ttl_ms）；有状态 server 须用 Session。租约相位 须显式建模（Leased / IdleGrace / Closed）并以相位为权威、claims 降为观测；延迟关闭任务 须可取消（新 claim 到达时中止旧任务，插件卸载时不得残留触发）；空闲过期 须计入独立的 idle_closes 观测，不得计入重建/重连计数。LoadedResourcesSnapshot 只含当前 session claim，不得聚合 idle 或其他 session 的连接。由单测覆盖，不扩 BDD step。
+
+    @transitions
+    场景大纲: 租约相位推进
+      假如 租约当前处于 <from> 且守卫为 <guard>
+      当 发生 <event>
+      那么 租约进入 <to>
+
+      例子:
+        | from      | event        | to        | guard                      |
+        | Leased    | 释放 claim   | IdleGrace | 最后一个 claim 释放        |
+        | Leased    | 释放 claim   | Leased    | 仍有其他 claim             |
+        | IdleGrace | 获取 claim   | Leased    | 延迟期内到达               |
+        | IdleGrace | 延迟到期     | Closed    | 无 claim 且相位为 IdleGrace |
+        | Closed    | 获取 claim   | Leased    | 同 key 重新获取            |
+        | Closed    | 保持关闭     | Closed    |                            |
 
   @req:r3235
   规则: mcp-canonical-transport

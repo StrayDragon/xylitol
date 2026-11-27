@@ -1,6 +1,7 @@
 # language: zh-CN
 # purpose: 经 shell 子进程执行 Bash 命令，含流式输出与取消。
 
+@flow
 功能: infra-bash
 
   @req:r1429
@@ -91,3 +92,15 @@
   @req:r3351
   规则: bash-result-outcome
     bash 结果 须 以显式结局枚举（完成 / 被终止 / 超时）表达；exit_code 语义单一（仅真实退出码，无退出码时为 None）。由单测覆盖。
+
+    场景大纲: bash执行结局流程
+      假如 执行器处于 <from>
+      当 发生 <event>
+      那么 执行结局为 <to>
+
+      例子:
+        | from       | event        | to        |
+        | 运行中     | 进程正常退出 | Completed |
+        | 运行中     | 取消令牌触发 | Killed    |
+        | 运行中     | 调用方超时   | TimedOut  |
+        | 运行中     | 启动前已取消 | Killed    |

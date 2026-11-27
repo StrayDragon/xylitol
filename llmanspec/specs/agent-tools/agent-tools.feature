@@ -163,6 +163,21 @@
       当 调用bash命令 "sleep 2"
       那么 退出码为 0
 
+    场景大纲: 工具等待上界裁决流程
+      假如 工具 "<tool>" 收到模型侧 timeout 输入 "<requested>"
+      当 工具解析超时并按默认值补齐后钳制到全局上界
+      那么 生效等待为 "<effective>" 且 "<verdict>"
+
+      例子:
+        | tool | requested | effective  | verdict |
+        | bash | 省略      | 120 秒     | 计时器武装 |
+        | bash | 10        | 10 秒      | 计时器武装 |
+        | bash | 900       | 600 秒     | 钳制到全局上界 |
+        | bash | 0         | 不生效     | 参数非法拒绝 |
+        | grep | 省略      | 60 秒      | 计时器武装 |
+        | find | 省略      | 60 秒      | 计时器武装 |
+        | read | 省略      | 30 秒      | 计时器武装且无每调用参数 |
+
   @req:r1149
   规则: grep-find-timeout-schema
     grep 与 find 的 parameters schema 须暴露可选 timeout（秒）；行为遵循 t24。
@@ -575,6 +590,21 @@
       当 运行 AgentRuntime
       那么 mcp 假工具与两侧 ParallelSafe 均无执行时间重叠
 
+    @flow
+    场景大纲: 工具批窗口推进
+      假如 批调度处于 <from> 且守卫为 <guard>
+      当 发生 <event>
+      那么 进入 <to>
+
+      例子:
+        | from   | event          | to       | guard                    |
+        | 批未分窗 | 遇到 ParallelSafe 工具 | 并行窗 | 非 mcp 前缀且 trait 标并行 |
+        | 批未分窗 | 遇到 mcp 前缀工具 | 屏障窗   | 无论 trait 声明如何       |
+        | 批未分窗 | 遇到未知工具   | 屏障窗   | 缺省为 Barrier           |
+        | 并行窗 | 遇到屏障工具   | 屏障窗   | 先关闭并行窗             |
+        | 屏障窗 | 屏障执行完毕   | 批未分窗 | 继续下一项               |
+        | 并行窗 | 批内无更多工具 | 批未分窗 | 并行窗收尾               |
+
   @req:r1152
   规则: ask-tui-only-builtin
     内置工具 ask 须以 TypedTool 存在于 infra；schema 须含 questions 数组（每题 id/prompt/mode/options，option.description 可选）；execute 成功结果 须为 status 为 skipped 或 answered 的 JSON。default_tools 不得包含 ask；仅 TUI 装配路径 MAY 经 ToolSet plus 注入。ask 须为 Barrier Sequential。Abort 不得伪装为 skipped。
@@ -670,3 +700,16 @@
   @req:r3303
   规则: goal-tool-contract
     模型工具 goal_set / goal_status / goal_pause / goal_resume / goal_clear 须由 goal 插件或 automation 插件注册并绑定当前 session；工具只追加 automation 事实，不得直接调用 evaluator 或触发提交；goal_set 须取代旧 active goal；acceptance 上限 4000 字符且不得为空；非法 goal_id 须返回可分类错误；goal_* 不得计入核心 7 工具闭集。
+
+    场景大纲: 工具批调度分类矩阵
+      假如 批模式为 <mode>，工具公开名为 <name>，trait 并发声明为 <trait_mode>
+      当 计算批调度窗口
+      那么 该工具进入 <window>
+
+      例子:
+        | mode             | name      | trait_mode | window   |
+        | barrier_parallel | read      | Parallel   | 并行窗   |
+        | barrier_parallel | write     | Sequential | 屏障窗   |
+        | barrier_parallel | mcp__x    | Parallel   | 屏障窗   |
+        | barrier_parallel | 未注册    | 无         | 屏障窗   |
+        | sequential       | read      | Parallel   | 屏障窗   |

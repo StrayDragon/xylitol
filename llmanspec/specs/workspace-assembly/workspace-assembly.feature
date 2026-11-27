@@ -1,8 +1,8 @@
 # language: zh-CN
-# purpose: 装配官方插件时，未配置的 MCP 与 hooks 不得连外进程。ReAct 循环留在执行权威，作为不可配置核心插件。跨端仍走 JSON-RPC 2.0 文本信封（wire 格式 jsonrpc）。仅 plugin-sdk 与 kernel 可声明 rutis；仅 kernel 可声明 rutis-loader。
-# scope-note: 不写会话实例化、hooks 改走事件总线、热路径耗时。叶子插件经装配适配层使用 rutis-bridge 不在本文件范围。不钉 crate 路径与类型名。未配置 MCP、信封宣告、无会话跑一轮 与既有 capability 同观察点，本文件从装配视角再锁。
-
+# purpose: 装配官方插件时未配置的 MCP 与 hooks 不连外进程，跨端走 JSON-RPC 2.0 信封。
+@flow
 功能: workspace-assembly
+# scope-note: 不写会话实例化、hooks 改走事件总线、热路径耗时。叶子插件经装配适配层使用 rutis-bridge 不在本文件范围。不钉 crate 路径与类型名。未配置 MCP、信封宣告、无会话跑一轮 与既有 capability 同观察点，本文件从装配视角再锁。
 
   @req:r2910
   规则: 仅装配适配层依赖 rutis
@@ -58,3 +58,26 @@
   @req:r3314
   规则: context-inject-default-assembly
     context-inject 插件 必须 默认装配（未配置也装配，内置 drift 注入器）；不得 因未配置而跳过。
+
+  场景大纲: 插件装配推进
+    假如 插件处于 <from>，插件类别为 <kind>
+    当 执行 <event>
+    那么 插件进入 <to>
+
+    例子:
+      | from     | kind   | event        | to          |
+      | 未装配   | MCP    | 配置为空     | 已跳过      |
+      | 未装配   | MCP    | 配置有服务   | 已装配      |
+      | 未装配   | hooks  | 脚本配置为空 | 已跳过      |
+      | 未装配   | hooks  | 配置有脚本   | 已装配      |
+      | 未装配   | codemode | 插件未启用 | 已跳过      |
+      | 未装配   | codemode | 配置启用   | 已装配      |
+      | 已装配   | MCP    | 停用配置     | 已停用      |
+      | 已装配   | hooks  | 停用脚本配置 | 已停用      |
+      | 已装配   | codemode | 关闭开关   | 已停用      |
+      | 已跳过   | codemode | 配置启用     | 已装配      |
+      | 已停用   | MCP    | 重新配置MCP  | 未装配      |
+      | 已停用   | hooks  | 重新配置hooks | 未装配     |
+      | 已停用   | codemode | 重新配置codemode | 未装配 |
+      | 已跳过   | MCP    | 重新配置MCP空配置 | 未装配 |
+      | 已跳过   | hooks  | 重新配置hooks空配置 | 未装配 |

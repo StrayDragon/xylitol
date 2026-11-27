@@ -80,6 +80,21 @@
       假如 沙箱引擎已初始化
       当 检查写入路径 "/project/src/main.rs"
       那么 结果应为允许
+
+    场景大纲: 文件系统权限裁决矩阵
+      假如 权限配置 enabled 为 <enabled>，write_denied 命中为 <denied>，write_allowed 非空为 <write_list>，read_allowed 非空为 <read_list>
+      当 以 <op> 检查路径
+      那么 裁决为 <verdict>
+
+      例子:
+        | enabled | op    | denied | write_list | read_list | verdict   |
+        | 否      | write | 是     | 是         | 是        | Allow     |
+        | 是      | write | 是     | 否         | 否        | Deny      |
+        | 是      | write | 否     | 是         | 否        | Deny      |
+        | 是      | write | 否     | 否         | 否        | Allow     |
+        | 是      | read  | 否     | 否         | 是        | Deny      |
+        | 是      | read  | 否     | 否         | 否        | Allow     |
+
   @req:r66
   规则: 网络权限检查
     Bash 执行 须对命令文本中出现的 URL 检查 XyPermission 的 network.allowed_domains 与 network.denied_domains。域被拒绝或（allowed_domains 非空时）不在允许列表时，执行 须被阻止。
@@ -141,6 +156,21 @@
       假如 目录有 trust 所需输入、无存储决策、默认策略 Ask 且 has_ui=false
       当 调用解析
       那么 结果非 trusted 且原因为 FallbackNoUi
+
+    @flow
+    场景大纲: 信任解析优先级推进
+      假如 解析入口为 <from> 且守卫为 <guard>
+      当 判定 <event>
+      那么 解析进入 <to>
+
+      例子:
+        | from     | event              | to       | guard             |
+        | 解析入口 | 应用显式 CLI 覆盖  | 覆盖裁决 | 显式 CLI 覆盖     |
+        | 解析入口 | 检查 trust 所需输入 | 自动信任 | 无 trust 所需输入 |
+        | 解析入口 | 查找持久 store     | 存储裁决 | 持久 store 命中   |
+        | 解析入口 | 判定默认策略       | UI 提示  | has_ui 为 true    |
+        | UI 提示  | 用户确认           | 提示裁决 | 用户确认          |
+        | UI 提示  | 回退 deny          | 回退裁决 | 回退              |
   @req:r74
   规则: 信任 UI 回调注入
     trust resolver 须接受 app 步骤的 on_prompt 回调，不得直接做终端 I/O。app/ 层负责提供提示回调；agent/ 与 infra/ 层对 trust 决策 须保持 UI 无关。

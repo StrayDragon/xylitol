@@ -33,6 +33,19 @@
       当 以合法 otlp-http 配置尝试构建 OTLP reporter
       那么 成功构建出可安装的 reporter
 
+    场景大纲: OTLP出口装配矩阵
+      假如 feature otel 启用为 <feature>，exporter 为 <exporter>，endpoint 与凭据解析为 <resolved>，reporter 构建为 <build>
+      当 尝试构建 OTLP reporter
+      那么 出口为 <outcome>
+
+      例子:
+        | feature | exporter  | resolved | build | outcome    |
+        | 否      | otlp-http | 是       | 是    | 未装配     |
+        | 是      | none      | 否       | 否    | 未装配     |
+        | 是      | otlp-http | 否       | 否    | 未装配且诊断 |
+        | 是      | otlp-http | 是       | 失败  | 未装配且诊断 |
+        | 是      | otlp-http | 是       | 成功  | 已装配     |
+
   @req:r1488
   规则: otel-fanout-with-file
     当本地 provider-trace FileReporter 与 OTLP Reporter 同时满足开启条件时，组合根 须使用 fan-out（或等价）同时投递同一批 SpanRecord；任一侧失败 不得静默关掉另一侧的既有闸门语义（OTLP 侧失败按 otel3 降级）。
@@ -137,6 +150,19 @@
       当 流式生成收到首个文本增量后放弃该流
       那么 llm.request 以 ERROR/aborted 收口并按档 flush 输入输出且不伪造 usage
 
+    @transitions
+    场景大纲: 生成观测收口推进
+      假如 llm.request 观测处于 <from> 且守卫为 <guard>
+      当 发生 <event>
+      那么 进入 <to>
+
+      例子:
+        | from   | event          | to         | guard                    |
+        | 观测中 | 收到 Done      | 已完成     | 携带 usage               |
+        | 观测中 | 用户 abort     | 已中止     | 未见成功 Done            |
+        | 观测中 | 流被丢弃       | 已中止     | 等价 drop 流             |
+        | 观测中 | 缓冲输入输出   | 观测中     | observation_io ≠ none    |
+
   @req:r1475
   规则: otel-parallel-tool-spans
     当低频观测 span 激活且 barrier_parallel 并行窗内并发执行多个工具时，各 tool.execute 须仍为同一 agent.iteration（进而同一 agent.turn）的子 span 并共享 trace_id；须携带可区分的 tool_id（及可选 tool_batch.mode / tool_batch.barrier_index）；不得为并发工具各自创建无关的 SpanContext::random 根 span；并发任务 须使用扇出前捕获的显式 parent，不得依赖全局 parent slot 的竞态读写。由单测或 obs 窄读覆盖，不得为静态存在性单独扩 BDD step。
@@ -160,6 +186,19 @@
       假如 mock 模型先 tool 后无 tool
       当 以观测闸开启运行一次带工具调用的 agent 回合
       那么 agent.turn 不携带 ERROR 或 aborted 终态
+
+    @transitions
+    场景大纲: 回合终态推进
+      假如 agent.turn 处于 <from> 且守卫为 <guard>
+      当 发生 <event>
+      那么 进入 <to>
+
+      例子:
+        | from   | event          | to       | guard                    |
+        | 回合中 | 正常完成       | 已完成   | 结束原因为 Ok            |
+        | 回合中 | 用户 abort     | 已中止   | cancel 令牌触发          |
+        | 回合中 | 等价取消       | 已中止   | StepEndReason::Aborted   |
+
   @req:r1479
   规则: otel-token-estimate-settlement-once
     当低频观测 span 激活且完成一次 TurnSettled（无随后 AfterCompaction 失效）时，导出的 token.estimate span 计数 须为 1 且挂在该 agent.turn 下；不得再出现同秒同 tokens 的第二 token.estimate（含独立根）。由 SpanCollectScope 或 provider-trace 窄读覆盖，不得为静态存在性单独扩 BDD step。
