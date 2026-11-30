@@ -911,6 +911,14 @@ impl SessionSlot {
     }
 }
 
+fn slot_ask_gateway(slot: Arc<SessionSlot>) -> Arc<SlotAskGateway> {
+    Arc::new(SlotAskGateway { slot })
+}
+
+pub fn ask_gateway(slot: Arc<SessionSlot>) -> Arc<dyn AskUserGateway> {
+    slot_ask_gateway(slot)
+}
+
 struct SlotAskGateway {
     slot: Arc<SessionSlot>,
 }
@@ -1441,7 +1449,7 @@ pub async fn materialize_writer_at(
     }
     let _ = project_trusted_for(host, workspace);
     driver.bind_session(&slot.session_id).await?;
-    let ask_gateway = Arc::new(SlotAskGateway { slot: slot.clone() });
+    let ask_gateway = slot_ask_gateway(slot.clone());
     driver.install_ask_tool(ask_gateway.clone());
     xylitol_plugin_sdk::mcp::set_mcp_elicitation_gateway(ask_gateway);
     xylitol_plugin_sdk::mcp::set_mcp_oauth_gateway(Arc::new(HostOAuthGateway::with_slot(
@@ -3220,35 +3228,6 @@ mod tests {
             },
         );
         assert!(SessionSlot::observe_passes(&approval));
-    }
-
-    #[tokio::test]
-    async fn expired_approval_maps_to_timeout() {
-        let slot = SessionSlot::with_seq("s0", broadcast::channel(16).0, None, 1);
-        let (tx, mut rx) = mpsc::channel(8);
-        slot.add_subscriber(tx).await;
-        let gateway = SlotAskGateway { slot: slot.clone() };
-        let pending = tokio::spawn(async move {
-            gateway
-                .prompt(AskArgs {
-                    questions: Vec::new(),
-                })
-                .await
-        });
-        let note = rx.recv().await.expect("question notification");
-        let call_id = note.params["call_id"]
-            .as_str()
-            .expect("call id in params")
-            .to_string();
-        assert!(slot.gateway.expire(&call_id));
-        let err = pending
-            .await
-            .expect("prompt task")
-            .expect_err("expired approval must fail");
-        assert!(
-            matches!(err, XyToolError::Timeout(_)),
-            "expected ApprovalTimeout, got {err:?}"
-        );
     }
 
     #[tokio::test]

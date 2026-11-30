@@ -10,12 +10,17 @@ use xylitol_app_tui::driver::{LinkHealth, XyDriver};
 use xylitol_app_tui::host_client::{HostClient, HostClientError, HttpWsClient, MuxStream};
 use xylitol_kernel::occupancy::host::HostState;
 use xylitol_kernel::occupancy::runtime::{RunningServer, ServerConfig, bind_serve, serve};
+use xylitol_official_plugin_tools::tools::ask::AskTool;
+use xylitol_plugin_sdk::TypedTool;
+use xylitol_plugin_sdk::XyToolCtx;
+use xylitol_plugin_sdk::ask::{AskArgs, AskModeArg, AskOptionArg, AskQuestionArg};
+use xylitol_plugin_sdk::error::XyToolError;
 use xylitol_protocol::codec;
 use xylitol_protocol::{
     Event, Message, Notification, Outcome, PROTOCOL_VERSION, RequestId, SessionEventPayload,
 };
 use xylitol_serve::Gateway;
-use xylitol_serve::occupancy::{EventJournal, ReverseRpcResult};
+use xylitol_serve::occupancy::{EventJournal, ReverseRpcResult, ask_gateway};
 
 const SESSION_C2841: &str = "s-c2841";
 const SESSION_RPC: &str = "s-rpc";
@@ -33,6 +38,8 @@ pub struct ServerTest {
     pub last_seq: Cell<u64>,
     pub approval_rx: RefCell<Option<tokio::sync::oneshot::Receiver<ReverseRpcResult>>>,
     pub last_rpc: RefCell<Option<ReverseRpcResult>>,
+    pub ask_task: RefCell<Option<tokio::task::JoinHandle<Result<String, XyToolError>>>>,
+    pub ask_call_id: RefCell<Option<String>>,
     pub mux_acc: Arc<std::sync::Mutex<Vec<Notification>>>,
     pub mux_rx: RefCell<Option<MuxStream>>,
     pub idem_first: Arc<std::sync::Mutex<Option<String>>>,
@@ -87,6 +94,8 @@ impl ServerTest {
             last_seq: Cell::new(0),
             approval_rx: RefCell::new(None),
             last_rpc: RefCell::new(None),
+            ask_task: RefCell::new(None),
+            ask_call_id: RefCell::new(None),
             mux_acc: Arc::new(std::sync::Mutex::new(Vec::new())),
             mux_rx: RefCell::new(None),
             idem_first: Arc::new(std::sync::Mutex::new(None)),
@@ -1618,8 +1627,37 @@ async fn g_rr3(approval_test: &ServerTest) {
     start_host(approval_test).await;
     let host = approval_test.host.borrow().as_ref().expect("host").clone();
     let slot = host.slot(&host.fallback_session).await;
-    let rx = slot.gateway.register("expired".into());
-    approval_test.approval_rx.replace(Some(rx));
+    let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+    slot.add_subscriber(tx).await;
+    let tool = AskTool::new(ask_gateway(slot.clone()));
+    let task = tokio::spawn(async move {
+        tool.execute_typed(
+            &XyToolCtx::new("ask-spec"),
+            AskArgs {
+                questions: vec![AskQuestionArg {
+                    id: "continue".into(),
+                    prompt: "是否继续？".into(),
+                    label: None,
+                    mode: AskModeArg::Single,
+                    options: vec![AskOptionArg {
+                        value: "yes".into(),
+                        label: "继续".into(),
+                        description: None,
+                        recommended: false,
+                    }],
+                    allow_other: false,
+                }],
+            },
+        )
+        .await
+    });
+    let note = rx.recv().await.expect("question notification");
+    let call_id = note.params["call_id"]
+        .as_str()
+        .expect("call id in params")
+        .to_string();
+    approval_test.ask_task.replace(Some(task));
+    approval_test.ask_call_id.replace(Some(call_id));
 }
 
 #[when("server 将 call_id 标记为 expired")]
@@ -1627,17 +1665,32 @@ async fn w_rr3_expire(approval_test: &ServerTest) {
     let host = approval_test.host.borrow().as_ref().expect("host").clone();
     let fallback = host.fallback_session.clone();
     let slot = host.slot(&fallback).await;
-    slot.gateway.expire("expired");
+    let call_id = approval_test
+        .ask_call_id
+        .borrow()
+        .clone()
+        .expect("ask call id");
+    assert!(slot.gateway.expire(&call_id), "过期须命中待审批条目");
 }
 
 #[then("agent 收到 ApprovalTimeout 错误")]
-fn t_rr3(approval_test: &ServerTest) {
-    let mut rx = approval_test.approval_rx.borrow_mut().take().expect("rx");
-    assert_eq!(
-        rx.try_recv(),
-        Ok(ReverseRpcResult::Expired),
-        "过期须投递 Expired，宿主收口为 ApprovalTimeout"
+async fn t_rr3(approval_test: &ServerTest) {
+    let task = approval_test
+        .ask_task
+        .borrow_mut()
+        .take()
+        .expect("ask task");
+    let err = task
+        .await
+        .expect("ask task")
+        .expect_err("过期须让 ask 工具失败");
+    assert!(
+        matches!(err, XyToolError::Timeout(_)),
+        "expected ApprovalTimeout, got {err:?}"
     );
+    let host = approval_test.host.borrow().as_ref().expect("host").clone();
+    let slot = host.slot(&host.fallback_session).await;
+    assert_eq!(slot.gateway.pending_count(), 0, "过期后条目须移除");
 }
 
 #[given("第二个客户端对已消费 call 再 POST /rpc 调用 approve_tool")]
