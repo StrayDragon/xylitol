@@ -925,6 +925,9 @@ impl AskUserGateway for SlotAskGateway {
             Ok(Ok(ReverseRpcResult::Answered(s))) => Ok(s),
             Ok(Ok(ReverseRpcResult::Approved)) => Ok("{}".into()),
             Ok(Ok(ReverseRpcResult::Denied)) => Err(XyToolError::Aborted),
+            Ok(Ok(ReverseRpcResult::Expired)) => Err(XyToolError::Timeout(
+                crate::occupancy::ws::REVERSE_RPC_TIMEOUT,
+            )),
             Ok(Err(_)) | Err(_) => {
                 self.slot.gateway.remove(&rpc_id);
                 Err(XyToolError::Timeout(
@@ -949,6 +952,7 @@ impl McpElicitationGateway for SlotAskGateway {
             Ok(Ok(ReverseRpcResult::Answered(s))) => s,
             Ok(Ok(ReverseRpcResult::Approved)) => "{}".into(),
             Ok(Ok(ReverseRpcResult::Denied)) => String::new(),
+            Ok(Ok(ReverseRpcResult::Expired)) => String::new(),
             Ok(Err(_)) | Err(_) => {
                 self.slot.gateway.remove(&rpc_id);
                 String::new()
@@ -3216,6 +3220,35 @@ mod tests {
             },
         );
         assert!(SessionSlot::observe_passes(&approval));
+    }
+
+    #[tokio::test]
+    async fn expired_approval_maps_to_timeout() {
+        let slot = SessionSlot::with_seq("s0", broadcast::channel(16).0, None, 1);
+        let (tx, mut rx) = mpsc::channel(8);
+        slot.add_subscriber(tx).await;
+        let gateway = SlotAskGateway { slot: slot.clone() };
+        let pending = tokio::spawn(async move {
+            gateway
+                .prompt(AskArgs {
+                    questions: Vec::new(),
+                })
+                .await
+        });
+        let note = rx.recv().await.expect("question notification");
+        let call_id = note.params["call_id"]
+            .as_str()
+            .expect("call id in params")
+            .to_string();
+        assert!(slot.gateway.expire(&call_id));
+        let err = pending
+            .await
+            .expect("prompt task")
+            .expect_err("expired approval must fail");
+        assert!(
+            matches!(err, XyToolError::Timeout(_)),
+            "expected ApprovalTimeout, got {err:?}"
+        );
     }
 
     #[tokio::test]

@@ -108,6 +108,7 @@ pub enum ReverseRpcResult {
     Approved,
     Denied,
     Answered(String),
+    Expired,
 }
 
 impl ReverseRpcGateway {
@@ -158,6 +159,16 @@ impl ReverseRpcGateway {
             return self.handle_answer(rpc_id, answer.to_string());
         }
         false
+    }
+
+    pub fn expire(&self, call_id: &str) -> bool {
+        let mut map = self.pending.lock().expect("reverse rpc lock");
+        if let Some(tx) = map.remove(call_id) {
+            let _ = tx.send(ReverseRpcResult::Expired);
+            true
+        } else {
+            false
+        }
     }
 
     pub fn remove(&self, call_id: &str) {
@@ -318,34 +329,34 @@ mod tests {
                     gw.handle_respond("call-spec", &serde_json::json!({ "approved": false }))
                 }
                 "answer" => gw.handle_respond("call-spec", &serde_json::json!({ "answer": "42" })),
-                "timeout_60s" => {
-                    gw.remove("call-spec");
-                    true
-                }
+                "timeout_60s" => gw.expire("call-spec"),
                 other => panic!("未映射 触发: {other}"),
             };
             assert!(settled, "行 {from}|{trigger}|{to} 须被消费");
-            let actual = if gw.pending_count() == 0 {
-                "consumed"
-            } else {
-                "pending"
+            assert_eq!(
+                gw.pending_count(),
+                0,
+                "行 {from}|{trigger}|{to} 消费后条目须移除"
+            );
+            let actual = match rx.try_recv() {
+                Ok(ReverseRpcResult::Expired) => "expired",
+                Ok(_) => "consumed",
+                Err(_) => "pending",
             };
-            let expected = match to {
-                "consumed" => {
-                    assert_eq!(gw.pending_count(), 0, "消费后条目须移除");
-                    assert!(rx.try_recv().is_ok(), "消费后须向等待方投递结果");
-                    "consumed"
-                }
-                "expired" => {
-                    assert_eq!(gw.pending_count(), 0, "超时后条目须移除");
-                    assert!(rx.try_recv().is_err(), "超时后等待方须收到错误而非结果");
-                    "consumed"
-                }
-                other => panic!("未映射 目标: {other}"),
-            };
-            assert_eq!(actual, expected, "行 {from}|{trigger}|{to}");
+            assert_eq!(actual, to, "行 {from}|{trigger}|{to}");
         }
     }
+    #[test]
+    fn gateway_expire_delivers_expired() {
+        let gw = ReverseRpcGateway::new();
+        let mut rx = gw.register("call-3".into());
+
+        assert!(gw.expire("call-3"));
+        assert_eq!(rx.try_recv(), Ok(ReverseRpcResult::Expired));
+        assert_eq!(gw.pending_count(), 0);
+        assert!(!gw.expire("call-3"));
+    }
+
     #[test]
     fn gateway_unknown_call_id() {
         let gw = ReverseRpcGateway::new();

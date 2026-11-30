@@ -576,7 +576,7 @@
 
   @req:r1773
   规则: call-id-lifecycle
-    每个审批/问卷 须有稳定 call id（出现在 notification 的 params 中）；超时（默认 60s）时收到 ApprovalTimeout；应答时收到结果；消费后 须移除条目。unary 的 JSON-RPC request id 是幂等键，不得与 call id 混用。
+    每个审批/问卷 须有稳定 call id（出现在 notification 的 params 中）；超时（默认 60s）时收到 ApprovalTimeout；过期（expired）时网关向等待方投递 Expired，宿主收口为 ApprovalTimeout；应答时收到结果；消费后 须移除条目。unary 的 JSON-RPC request id 是幂等键，不得与 call id 混用。
 
     场景: 超时错误
       假如 60s 内无客户端 POST /rpc 调用 approve_tool
@@ -593,7 +593,7 @@
         | pending | approve_true | consumed | verdict=首个应答胜出并恢复批准 |
         | pending | approve_false | consumed | verdict=首个应答胜出并恢复拒绝 |
         | pending | answer | consumed | verdict=首个问卷应答胜出 |
-        | pending | timeout_60s | expired | verdict=以 ApprovalTimeout 收口 |
+        | pending | timeout_60s | expired | verdict=条目移除并投递 Expired，宿主收口为 ApprovalTimeout |
 
   @req:r1774
   规则: no-conflict-arbitration

@@ -1627,15 +1627,16 @@ async fn w_rr3_expire(approval_test: &ServerTest) {
     let host = approval_test.host.borrow().as_ref().expect("host").clone();
     let fallback = host.fallback_session.clone();
     let slot = host.slot(&fallback).await;
-    slot.gateway.remove("expired");
+    slot.gateway.expire("expired");
 }
 
 #[then("agent 收到 ApprovalTimeout 错误")]
 fn t_rr3(approval_test: &ServerTest) {
     let mut rx = approval_test.approval_rx.borrow_mut().take().expect("rx");
-    assert!(
-        rx.try_recv().is_err(),
-        "sender dropped without result = timeout"
+    assert_eq!(
+        rx.try_recv(),
+        Ok(ReverseRpcResult::Expired),
+        "过期须投递 Expired，宿主收口为 ApprovalTimeout"
     );
 }
 
