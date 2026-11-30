@@ -488,6 +488,10 @@ impl Drop for RunInflightGuard {
     }
 }
 
+fn journal_wrapped_gap(journal: &EventJournal, last_seq: u64) -> bool {
+    journal.is_full() && last_seq < journal.min_seq() && journal.min_seq() > 1
+}
+
 impl SessionSlot {
     pub fn new(
         session_id: impl Into<String>,
@@ -1446,6 +1450,18 @@ pub async fn materialize_writer_at(
     slot.ensure_mcp_resources_watch();
     start_automation_if_needed(host, slot).await;
     Ok(())
+}
+
+async fn restore_default_model(host: &HostState, driver: &mut dyn OccupancyEngine) {
+    let Some(id) = host.factory.default_model_id() else {
+        return;
+    };
+    if let Err(e) = driver.restore_model(&id).await {
+        log::warn!(
+            target: "xylitol::host",
+            "writer default model restore failed id={id}: {e}"
+        );
+    }
 }
 
 async fn start_automation_if_needed(host: &Arc<HostState>, slot: &Arc<SessionSlot>) {
@@ -3215,10 +3231,11 @@ mod tests {
 
         let watermarks: std::sync::Mutex<HashMap<String, u64>> =
             std::sync::Mutex::new(HashMap::new());
+        let watermark_seq = slot.journal.lock().await.next_seq();
         watermarks
             .lock()
             .unwrap()
-            .insert("s0".to_string(), slot.journal.lock().await.next_seq());
+            .insert("s0".to_string(), watermark_seq);
 
         let rebuilt = SessionSlot::with_seq(
             "s0",
@@ -5014,21 +5031,5 @@ mod tests {
             tokio::time::advance(Duration::from_millis(20)).await;
             tokio::task::yield_now().await;
         }
-    }
-}
-
-fn journal_wrapped_gap(journal: &EventJournal, last_seq: u64) -> bool {
-    journal.is_full() && last_seq < journal.min_seq() && journal.min_seq() > 1
-}
-
-async fn restore_default_model(host: &HostState, driver: &mut dyn OccupancyEngine) {
-    let Some(id) = host.factory.default_model_id() else {
-        return;
-    };
-    if let Err(e) = driver.restore_model(&id).await {
-        log::warn!(
-            target: "xylitol::host",
-            "writer default model restore failed id={id}: {e}"
-        );
     }
 }

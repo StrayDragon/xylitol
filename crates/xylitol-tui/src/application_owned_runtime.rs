@@ -1092,14 +1092,10 @@ mod tests {
                     runtime.gutter_drag_grab.is_some()
                 }
                 "丢失 Up 后新按下" => {
-                    let hit = runtime.handle_mouse(
+                    let _ = runtime.handle_mouse(
                         &mouse(MouseEventKind::Down(MouseButton::Left), gutter_col, 12),
                         40,
                         20,
-                    );
-                    eprintln!(
-                        "DEBUG stale down hit={hit} grab={:?}",
-                        runtime.gutter_drag_grab
                     );
                     runtime.gutter_drag_grab.is_some()
                 }
