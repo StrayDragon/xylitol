@@ -342,7 +342,7 @@ async fn bash_output_frame_reaches_active_sink() {
 }
 
 #[tokio::test]
-async fn approval_frame_reaches_reverse_rpc_with_call_id_and_params() {
+async fn question_frame_reaches_reverse_rpc_with_call_id_and_params() {
     let mut driver = new_driver(ScriptedHost::describing(describe_ok()));
     let seen = Arc::new(Mutex::new(Vec::new()));
     let sink = seen.clone();
@@ -356,16 +356,16 @@ async fn approval_frame_reaches_reverse_rpc_with_call_id_and_params() {
         &ctx,
         &|_: XyEvent| {},
         frame(
-            method::APPROVAL_REQUESTED,
-            json!({"call_id": "c1", "tool": "bash"}),
+            method::QUESTION_REQUESTED,
+            json!({"call_id": "c1", "questions": []}),
         ),
     )
     .await;
     let seen = seen.lock().expect("seen");
     assert_eq!(seen.len(), 1);
     assert_eq!(seen[0].0, "c1");
-    assert_eq!(seen[0].1, method::APPROVAL_REQUESTED);
-    assert_eq!(seen[0].2["tool"], "bash");
+    assert_eq!(seen[0].1, method::QUESTION_REQUESTED);
+    assert_eq!(seen[0].2["questions"], json!([]));
 }
 
 #[tokio::test]
@@ -947,7 +947,7 @@ async fn mcp_oauth_started_frame_pushes_session_info_changed() {
 }
 
 #[tokio::test]
-async fn approval_frame_without_reverse_rpc_notify_is_dropped() {
+async fn question_frame_without_reverse_rpc_notify_is_dropped() {
     let driver = new_driver(ScriptedHost::describing(describe_ok()));
     let ctx = driver.downlink_ctx();
     let pushed = Mutex::new(Vec::new());
@@ -956,8 +956,8 @@ async fn approval_frame_without_reverse_rpc_notify_is_dropped() {
         &ctx,
         &push,
         frame(
-            method::APPROVAL_REQUESTED,
-            json!({"call_id": "c9", "tool": "bash"}),
+            method::QUESTION_REQUESTED,
+            json!({"call_id": "c9", "questions": []}),
         ),
     )
     .await;

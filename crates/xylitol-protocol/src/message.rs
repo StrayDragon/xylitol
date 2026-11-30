@@ -195,11 +195,6 @@ pub struct BashOutputPayload {
     pub data: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ApprovalRequestedPayload {
-    pub call_id: String,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QuestionRequestedPayload {
     pub call_id: String,

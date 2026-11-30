@@ -11,11 +11,10 @@ pub mod todo;
 pub use command::Command;
 pub use event::{AgentEndReason, Event, QueueItem};
 pub use message::{
-    ApprovalRequestedPayload, BashOutputPayload, ErrorObject, HostDescribeValue, JSONRPC_VERSION,
-    Message, Notification, Outcome, PROTOCOL_VERSION, QuestionRequestedPayload, Request, RequestId,
-    Response, RpcError, RpcResult, SessionEventPayload, SessionModelPayload,
-    SessionResourcesPayload, SessionResyncRequiredPayload, SessionSubscribedPayload,
-    WIRE_FORMAT_JSONRPC,
+    BashOutputPayload, ErrorObject, HostDescribeValue, JSONRPC_VERSION, Message, Notification,
+    Outcome, PROTOCOL_VERSION, QuestionRequestedPayload, Request, RequestId, Response, RpcError,
+    RpcResult, SessionEventPayload, SessionModelPayload, SessionResourcesPayload,
+    SessionResyncRequiredPayload, SessionSubscribedPayload, WIRE_FORMAT_JSONRPC,
 };
 pub use method::{DOWNLINK_METHODS, is_downlink_method, is_unary_method};
 pub use registry::{Auth, MethodEntry, REGISTRY, lookup, parse_command};

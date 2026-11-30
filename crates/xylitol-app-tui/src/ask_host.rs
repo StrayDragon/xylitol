@@ -6,7 +6,6 @@ use xylitol_tui::{ChoiceMode, ChoiceOption, ChoiceQuestion};
 
 use xylitol_plugin_sdk::ask::{AskArgs, AskModeArg, AskQuestionArg, AskUserGateway};
 use xylitol_plugin_sdk::error::XyToolError;
-use xylitol_protocol::method::APPROVAL_REQUESTED;
 
 pub struct PendingAsk {
     pub questions: Vec<AskQuestionArg>,
@@ -61,7 +60,6 @@ impl AskHostGateway {
         &self,
         host: Option<std::sync::Arc<dyn crate::host_client::HostClient>>,
         call_id: String,
-        kind_approval: bool,
         rx: oneshot::Receiver<Result<String, XyToolError>>,
     ) {
         tokio::spawn(async move {
@@ -70,57 +68,21 @@ impl AskHostGateway {
                 return;
             };
             let payload = match answered {
-                Ok(Ok(text)) if kind_approval => {
-                    let approved = text.contains("true") && !text.contains("false");
-                    serde_json::json!({ "approved": approved })
-                }
                 Ok(Ok(text)) => serde_json::json!({ "answer": text }),
-                Ok(Err(_)) | Err(_) => {
-                    if kind_approval {
-                        serde_json::json!({ "approved": false })
-                    } else {
-                        serde_json::json!({ "answer": "" })
-                    }
-                }
+                Ok(Err(_)) | Err(_) => serde_json::json!({ "answer": "" }),
             };
             let _ = host.respond(&call_id, payload).await;
         });
     }
 
     pub fn push_from_server(&self, call_id: String, method: &str, payload: serde_json::Value) {
-        use xylitol_plugin_sdk::ask::{AskModeArg, AskOptionArg, AskQuestionArg};
-        let questions = if method == APPROVAL_REQUESTED {
-            vec![AskQuestionArg {
-                id: "approved".into(),
-                prompt: "Host requests tool approval".into(),
-                label: Some("Approval".into()),
-                mode: AskModeArg::Single,
-                options: vec![
-                    AskOptionArg {
-                        value: "true".into(),
-                        label: "Approve".into(),
-                        description: None,
-                        recommended: true,
-                    },
-                    AskOptionArg {
-                        value: "false".into(),
-                        label: "Deny".into(),
-                        description: None,
-                        recommended: false,
-                    },
-                ],
-                allow_other: false,
-            }]
-        } else {
-            payload
-                .get("questions")
-                .cloned()
-                .and_then(|v| serde_json::from_value(v).ok())
-                .unwrap_or_default()
-        };
+        let questions = payload
+            .get("questions")
+            .cloned()
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default();
         let (tx, rx) = oneshot::channel();
         let host = self.host.lock().ok().and_then(|g| g.clone());
-        let kind_approval = method == APPROVAL_REQUESTED;
         {
             let Ok(mut slot) = self.pending.lock() else {
                 return;
@@ -131,7 +93,7 @@ impl AskHostGateway {
                     reply: tx,
                 });
                 drop(slot);
-                self.spawn_responder(host, call_id, kind_approval, rx);
+                self.spawn_responder(host, call_id, rx);
                 return;
             }
         }
@@ -145,7 +107,7 @@ impl AskHostGateway {
                     reply: tx,
                 });
                 drop(remote);
-                self.spawn_responder(host, call_id, kind_approval, rx);
+                self.spawn_responder(host, call_id, rx);
                 return;
             }
         }
@@ -155,11 +117,7 @@ impl AskHostGateway {
         );
         self.push_notice("ask slot busy — remote request rejected");
         if let Some(host) = host {
-            let payload = if kind_approval {
-                serde_json::json!({ "approved": false })
-            } else {
-                serde_json::json!({ "answer": "" })
-            };
+            let payload = serde_json::json!({ "answer": "" });
             tokio::spawn(async move {
                 let _ = host.respond(&call_id, payload).await;
             });

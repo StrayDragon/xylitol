@@ -5,7 +5,6 @@ pub const SESSION_SUBSCRIBED: &str = "session/subscribed";
 pub const SESSION_RESYNC_REQUIRED: &str = "session/resync_required";
 pub const SESSION_RESOURCES: &str = "session/resources";
 pub const SESSION_MODEL: &str = "session/model";
-pub const APPROVAL_REQUESTED: &str = "approval/requested";
 pub const QUESTION_REQUESTED: &str = "question/requested";
 pub const BASH_OUTPUT: &str = "bash/output";
 
@@ -20,7 +19,6 @@ pub const DOWNLINK_METHODS: &[&str] = &[
     SESSION_RESYNC_REQUIRED,
     SESSION_RESOURCES,
     SESSION_MODEL,
-    APPROVAL_REQUESTED,
     QUESTION_REQUESTED,
     BASH_OUTPUT,
 ];

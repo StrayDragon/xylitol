@@ -3,10 +3,10 @@ use serde_json::Value;
 use xylitol_protocol::codec;
 use xylitol_protocol::method;
 use xylitol_protocol::{
-    ApprovalRequestedPayload, BashOutputPayload, ErrorObject, HostDescribeValue, Message,
-    Notification, Outcome, PROTOCOL_VERSION, QuestionRequestedPayload, RequestId, RpcResult,
-    SessionEventPayload, SessionModelPayload, SessionResourcesPayload,
-    SessionResyncRequiredPayload, SessionSubscribedPayload, WIRE_FORMAT_JSONRPC,
+    BashOutputPayload, ErrorObject, HostDescribeValue, Message, Notification, Outcome,
+    PROTOCOL_VERSION, QuestionRequestedPayload, RequestId, RpcResult, SessionEventPayload,
+    SessionModelPayload, SessionResourcesPayload, SessionResyncRequiredPayload,
+    SessionSubscribedPayload, WIRE_FORMAT_JSONRPC,
 };
 
 use xylitol_plugin_sdk::mcp::McpOAuthEvent;
@@ -123,14 +123,6 @@ pub(crate) fn decode_downlink(note: Notification) -> Result<Option<Downlink>, Do
         method::BASH_OUTPUT => Downlink::BashOutput(parse(&name, params)?),
         "mcp/oauth_started" | "mcp/oauth_completed" | "mcp/oauth_failed" => {
             Downlink::McpOAuth(parse(&name, params)?)
-        }
-        method::APPROVAL_REQUESTED => {
-            let call_id = parse::<ApprovalRequestedPayload>(&name, params.clone())?.call_id;
-            Downlink::Interaction {
-                method: method::APPROVAL_REQUESTED,
-                call_id,
-                params,
-            }
         }
         method::QUESTION_REQUESTED => {
             let call_id = parse::<QuestionRequestedPayload>(&name, params.clone())?.call_id;
@@ -337,22 +329,7 @@ mod tests {
     }
 
     #[test]
-    fn approval_and_question_keep_call_id_and_raw_params() {
-        let Downlink::Interaction {
-            method: approval,
-            call_id,
-            params,
-        } = decode(
-            method::APPROVAL_REQUESTED,
-            json!({"call_id": "c1", "tool": "bash"}),
-        )
-        else {
-            panic!("approval/requested must decode to Interaction");
-        };
-        assert_eq!(approval, method::APPROVAL_REQUESTED);
-        assert_eq!(call_id, "c1");
-        assert_eq!(params["tool"], "bash");
-
+    fn question_keeps_call_id_and_raw_params() {
         let Downlink::Interaction {
             method: question,
             call_id,

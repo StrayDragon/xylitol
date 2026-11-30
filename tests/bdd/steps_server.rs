@@ -861,7 +861,6 @@ fn g_w1_frame(server_test: &ServerTest) {
         "session/subscribed",
         "session/resync_required",
         "session/resources",
-        "approval/requested",
         "question/requested",
     ]
     .into_iter()
