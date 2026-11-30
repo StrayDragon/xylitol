@@ -1111,6 +1111,148 @@ impl SessionPrepareHub for McpPrepareHub {
 
 #[cfg(test)]
 mod tests {
+    struct PhaseEntry {
+        refs: usize,
+        generation: u64,
+        idle: Duration,
+        phase: LeasePhase,
+    }
+
+    impl LeaseState for PhaseEntry {
+        fn ref_count(&self) -> usize {
+            self.refs
+        }
+
+        fn set_ref_count(&mut self, count: usize) {
+            self.refs = count;
+            self.phase = if count > 0 {
+                LeasePhase::Leased
+            } else {
+                self.phase
+            };
+        }
+
+        fn idle_generation(&self) -> u64 {
+            self.generation
+        }
+
+        fn set_idle_generation(&mut self, generation: u64) {
+            self.generation = generation;
+        }
+
+        fn idle_delay(&self) -> Duration {
+            self.idle
+        }
+
+        fn touch(&mut self) {}
+    }
+
+    fn lease_key() -> ConnectionKey {
+        ConnectionKey {
+            kind: xylitol_plugin_sdk::resource_lease::ResourceKind::Mcp,
+            fingerprint: "spec-lease".into(),
+            scope: xylitol_plugin_sdk::resource_lease::ResourceScope::Shared,
+            credential: None,
+            workspace: None,
+            session: None,
+        }
+    }
+
+    fn phase_name(phase: LeasePhase) -> &'static str {
+        match phase {
+            LeasePhase::Leased => "Leased",
+            LeasePhase::IdleGrace => "IdleGrace",
+            LeasePhase::Closed => "Closed",
+        }
+    }
+
+    #[test]
+    fn spec_lease_phase_matches_table() {
+        use xylitol_plugin_sdk::resource_lease::ResourcePool;
+        use xylitol_test_support::spec_table;
+        let table = spec_table::read_outline(&spec_table::spec_path("infra-mcp"), "租约相位推进");
+        assert!(
+            table.has_steps,
+            "租约相位推进 须是带步骤的领域大纲，不得退回 0 步图"
+        );
+        for row in &table.rows {
+            let from = table.cell(row, "当前");
+            let trigger = table.cell(row, "触发");
+            let cond = table.cell(row, "条件");
+            let to = table.cell(row, "目标");
+            let key = lease_key();
+            let mut pool: ResourcePool<ConnectionKey, PhaseEntry> = ResourcePool::new();
+            match from {
+                "Leased" => {
+                    let claims = if cond == "仍有其他 claim" { 2 } else { 1 };
+                    let _ = pool.insert(
+                        key.clone(),
+                        PhaseEntry {
+                            refs: claims,
+                            generation: 0,
+                            idle: Duration::from_millis(30),
+                            phase: LeasePhase::Leased,
+                        },
+                    );
+                }
+                "IdleGrace" => {
+                    let _ = pool.insert(
+                        key.clone(),
+                        PhaseEntry {
+                            refs: 0,
+                            generation: 0,
+                            idle: Duration::from_millis(30),
+                            phase: LeasePhase::IdleGrace,
+                        },
+                    );
+                }
+                "Closed" => {}
+                other => panic!("未知 当前: {other}"),
+            }
+            match trigger {
+                "释放 claim" => {
+                    if let Some(outcome) = pool.release(&key) {
+                        let entry = pool.get_mut(&key).expect("entry");
+                        entry.phase = if outcome.delay.is_zero() {
+                            LeasePhase::Closed
+                        } else {
+                            LeasePhase::IdleGrace
+                        };
+                    }
+                }
+                "获取 claim" => {
+                    if pool.get(&key).is_none() {
+                        let _ = pool.insert(
+                            key.clone(),
+                            PhaseEntry {
+                                refs: 0,
+                                generation: 0,
+                                idle: Duration::from_millis(30),
+                                phase: LeasePhase::Closed,
+                            },
+                        );
+                    }
+                    pool.acquire(&key);
+                }
+                "延迟到期" => {
+                    let expired = pool.get(&key).is_some_and(|entry| {
+                        entry.phase == LeasePhase::IdleGrace && entry.refs == 0
+                    });
+                    if expired {
+                        pool.remove(&key);
+                    }
+                }
+                "保持关闭" => {}
+                other => panic!("未映射 触发: {other}"),
+            }
+            let actual = pool
+                .get(&key)
+                .map(|entry| phase_name(entry.phase))
+                .unwrap_or("Closed");
+            assert_eq!(actual, to, "行 {from}|{trigger}|{to}|{cond}");
+        }
+    }
+
     use super::*;
     use crate::resource_cache::parse_resource_content;
 

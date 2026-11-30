@@ -1,6 +1,5 @@
 # language: zh-CN
 # purpose: 产品 live 输出写入引擎 scrollback，历史回看经会话树而非独立浏览面。
-@flow
 功能: app-tui-transcript
 
   @req:r1339
@@ -421,6 +420,7 @@
 
   @req:r3263
   规则: run-code-outer-presentation
+    外层呈现以 @req 场景「run-code-details-visible」「run-code-no-details-fallback」为可执行真源；本图只示折叠推进方向。
     `run_code` 外层工具块 须按结构化 `details` 显示脚本摘要、结果、错误类别、截断标记、耗时与嵌套调用摘要；`details` 缺失 须回退通用文本，不得解析脚本 JSON 或伪造嵌套摘要。不得新增 `/codemode` 命令、面板或常驻状态短标识。
 
     场景: run-code-details-visible
@@ -433,18 +433,16 @@
       当 TUI 应用工具结束事件
       那么 工具块只显示结果文本
 
+  @flow
   场景大纲: 可展开块折叠推进
-    假如 块处于 <from>，块类型为 <kind>
-    当 执行 <event>
-    那么 块进入 <to>
 
     例子:
-      | from   | kind     | event        | to     |
-      | 已展开 | thinking | 左键点击块头 | 已折叠 |
-      | 已折叠 | thinking | 左键点击块头 | 已展开 |
-      | 已展开 | tool     | 左键点击工具块头 | 已折叠 |
-      | 已折叠 | tool     | 左键点击工具块头 | 已展开 |
-      | 已折叠 | thinking | 流式新增增量 | 已折叠 |
-      | 已折叠 | thinking | 结算时长     | 已折叠 |
-      | 已展开 | diff     | 左键点击diff块头 | 已折叠 |
-      | 已折叠 | diff     | 左键点击diff块头 | 已展开 |
+      | 当前步骤 | 分支 | 下一步 | 元信息 |
+      | 已展开 | 左键点击块头 | 已折叠 | kind=thinking |
+      | 已折叠 | 左键点击块头 | 已展开 | kind=thinking |
+      | 已展开 | 左键点击工具块头 | 已折叠 | kind=tool |
+      | 已折叠 | 左键点击工具块头 | 已展开 | kind=tool |
+      | 已折叠 | 流式新增增量 | 已折叠 | kind=thinking |
+      | 已折叠 | 结算时长 | 已折叠 | kind=thinking |
+      | 已展开 | 左键点击diff块头 | 已折叠 | kind=diff |
+      | 已折叠 | 左键点击diff块头 | 已展开 | kind=diff |

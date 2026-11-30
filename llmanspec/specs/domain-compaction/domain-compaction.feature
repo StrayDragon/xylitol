@@ -308,6 +308,7 @@
 
   @req:r1408
   规则: overflow 识别、一次 recovery 与分流
+    压缩分流以 @req 场景「溢出重试成功」「溢出一次」等为可执行真源；本图只示分流方向。
     System 须经单一 is_context_overflow_assistant（或等价）判定上下文溢出：含 usage 输入超 context_window、length/max_tokens 且近零输出填窗、以及 stop_reason=error 时对 error_message 的集中 overflow 模式匹配；须应用 non-overflow 排除（如 rate limit）；不得以散落英文子串匹配作为唯一手段；该判定 须同时供 compaction Case1 与 retry 互斥使用。当 sameModel（assistant 的 provider+model 等于当前模型）且判定 overflow 时，System 须以 CompactionStart.reason 含 overflow 语义执行 auto-compact；默认每个 turn/用户回合仅允许一次 compact-and-retry；二次仍 overflow 须失败并给出固定说明文案，不得无限循环；willRetry 须仅在 stop_reason 不是成功 stop 时为 true。重试前错误 assistant 不得留在将送入模型的工作上下文（session 历史可保留）。overflow Case1 须先于 threshold Case2 评估；overflow 路径 须复用 stale 防抖；CompactionEnd 须能暴露 reason=overflow、will_retry 与失败时 error_message；不得将非 overflow 错误吞进 compaction。
 
     场景: 溢出重试成功
@@ -338,28 +339,25 @@
 
     @flow
     场景大纲: 回合收尾压缩分流推进
-      假如 收尾检查处于 <from> 且守卫为 <guard>
-      当 发生 <event>
-      那么 进入 <to>
 
       例子:
-        | from     | event              | to               | guard                    |
-        | 回合收尾 | 检查 compaction    | overflow 检查    | compaction enabled       |
-        | 回合收尾 | 检查 compaction    | 收尾结束         | compaction 未启用        |
-        | 回合收尾 | 检查 compaction    | 收尾结束         | 回合已 abort             |
-        | 回合收尾 | 检查 compaction    | 收尾结束         | assistant 相对压缩陈旧   |
-        | overflow 检查 | 判定溢出        | overflow 压缩    | sameModel 且判定 overflow |
-        | overflow 检查 | 判定溢出        | 一次失败         | 本回合已做过 recovery     |
-        | overflow 检查 | 判定溢出        | 收尾结束         | 非 sameModel              |
-        | overflow 检查 | 判定溢出        | 收尾结束         | 非 overflow               |
-        | overflow 压缩 | 压缩并重试      | 重试             | will_retry 为 true        |
-        | overflow 压缩 | 压缩并重试      | 收尾结束         | stop_reason 为成功 stop   |
-        | 一次失败  | 结束             | 收尾结束         | 固定失败说明文案          |
-        | 重试      | 重试后再检查     | 收尾结束         | 重试已完成                |
-        | 收尾结束  | 检查 compaction  | threshold 检查   | compaction enabled       |
-        | threshold 检查 | 判定阈值      | threshold 压缩   | 估计超 window 减 reserve  |
-        | threshold 检查 | 判定阈值      | 收尾结束         | 估计未超 reserve          |
-        | threshold 压缩 | 压缩完成       | 收尾结束         | CompactionEnd 已发出      |
+        | 当前步骤 | 分支 | 下一步 | 条件 |
+        | 回合收尾 | 检查 compaction | overflow 检查 | compaction enabled |
+        | 回合收尾 | 检查 compaction | 收尾结束 | compaction 未启用 |
+        | 回合收尾 | 检查 compaction | 收尾结束 | 回合已 abort |
+        | 回合收尾 | 检查 compaction | 收尾结束 | assistant 相对压缩陈旧 |
+        | overflow 检查 | 判定溢出 | overflow 压缩 | sameModel 且判定 overflow |
+        | overflow 检查 | 判定溢出 | 一次失败 | 本回合已做过 recovery |
+        | overflow 检查 | 判定溢出 | 收尾结束 | 非 sameModel |
+        | overflow 检查 | 判定溢出 | 收尾结束 | 非 overflow |
+        | overflow 压缩 | 压缩并重试 | 重试 | will_retry 为 true |
+        | overflow 压缩 | 压缩并重试 | 收尾结束 | stop_reason 为成功 stop |
+        | 一次失败 | 结束 | 收尾结束 | 固定失败说明文案 |
+        | 重试 | 重试后再检查 | 收尾结束 | 重试已完成 |
+        | 收尾结束 | 检查 compaction | threshold 检查 | compaction enabled |
+        | threshold 检查 | 判定阈值 | threshold 压缩 | 估计超 window 减 reserve |
+        | threshold 检查 | 判定阈值 | 收尾结束 | 估计未超 reserve |
+        | threshold 压缩 | 压缩完成 | 收尾结束 | CompactionEnd 已发出 |
 
   @req:r1411
   规则: force 可选 instructions

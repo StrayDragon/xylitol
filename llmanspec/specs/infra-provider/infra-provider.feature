@@ -2,7 +2,6 @@
 # purpose: Provider 装配：方言插件直接 impl XyModel；组合根按 api/kind 调度工厂。
 # c2833: bridge 侧适配器行为已随 provider-openai 迁子根；本 cap 收窄为根侧装配/结构 mandate（one-path-one-root）。
 
-@flow
 功能: infra-provider
 
   @req:r1497
@@ -131,6 +130,7 @@
 
   @req:r3308
   规则: chunk-stream-terminal-contract
+    终态契约以 @req 场景「终态校验器拒绝终态后产出」为可执行真源；本图只示终态方向。
     所有方言的 XyChunk 流 必须 满足终态约束：Done 恰一次且最后；每个 ToolCallStart 恰有一个 ToolCallEnd；EOF 未见 Done 必须 返回错误；Done 之后不得再产出 chunk；中断时已开 ToolCall 必须 补空参 ToolCallEnd 再报错。校验器 chunk_stream_check 必须 覆盖该状态机；三方言共享同一矩阵。由插件单测（SSE 回放）覆盖。
 
     场景: 终态校验器拒绝终态后产出
@@ -138,18 +138,16 @@
       当 校验 chunk 流终态
       那么 校验器报错
 
+    @flow
     场景大纲: chunk流终态推进
-      假如 流当前处于 <from>
-      当 收到 <event>
-      那么 流进入 <to>
 
       例子:
-        | from          | event          | to         |
-        | 起始          | 首个 chunk     | 产出中     |
-        | 产出中        | ToolCallStart  | 工具调用中 |
-        | 工具调用中    | ToolCallEnd    | 产出中     |
-        | 产出中        | Done           | 已终态     |
-        | 工具调用中    | Done           | 已终态     |
-        | 产出中        | EOF            | 报错       |
-        | 工具调用中    | EOF            | 补空参后报错 |
-        | 已终态        | 任意 chunk     | 报错       |
+        | 当前步骤 | 分支 | 下一步 |
+        | 起始 | 首个 chunk | 产出中 |
+        | 产出中 | ToolCallStart | 工具调用中 |
+        | 工具调用中 | ToolCallEnd | 产出中 |
+        | 产出中 | Done | 已终态 |
+        | 工具调用中 | Done | 已终态 |
+        | 产出中 | EOF | 报错 |
+        | 工具调用中 | EOF | 补空参后报错 |
+        | 已终态 | 任意 chunk | 报错 |

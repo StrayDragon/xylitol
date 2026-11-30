@@ -143,6 +143,7 @@
 
   @req:r1474
   规则: otel-generation-abort-finalize
+    生成收口以 @req 场景「OTLP生成中止刷出无头」为可执行真源；本图只示推进方向。
     当低频观测 span 激活且 llm.request 在未见成功 Done 的情况下提前结束（用户 abort 或等价 drop 流）时：若 observation_io ≠ none，generation 须仍按档 flush 已缓冲的 input/output；该 generation 须携带 langfuse.observation.level=ERROR 与 langfuse.observation.status_message=aborted；不得因此伪造 usage_details。
 
     场景: OTLP生成中止刷出无头
@@ -150,18 +151,15 @@
       当 流式生成收到首个文本增量后放弃该流
       那么 llm.request 以 ERROR/aborted 收口并按档 flush 输入输出且不伪造 usage
 
-    @transitions
+    @state
     场景大纲: 生成观测收口推进
-      假如 llm.request 观测处于 <from> 且守卫为 <guard>
-      当 发生 <event>
-      那么 进入 <to>
 
       例子:
-        | from   | event          | to         | guard                    |
-        | 观测中 | 收到 Done      | 已完成     | 携带 usage               |
-        | 观测中 | 用户 abort     | 已中止     | 未见成功 Done            |
-        | 观测中 | 流被丢弃       | 已中止     | 等价 drop 流             |
-        | 观测中 | 缓冲输入输出   | 观测中     | observation_io ≠ none    |
+        | 当前 | 触发 | 目标 | 条件 |
+        | 观测中 | 收到 Done | 已完成 | 携带 usage |
+        | 观测中 | 用户 abort | 已中止 | 未见成功 Done |
+        | 观测中 | 流被丢弃 | 已中止 | 等价 drop 流 |
+        | 观测中 | 缓冲输入输出 | 观测中 | observation_io ≠ none |
 
   @req:r1475
   规则: otel-parallel-tool-spans
@@ -180,6 +178,7 @@
       那么 导出 agent.compaction 且 type 为 span 并携带原因与 obs lane
   @req:r1478
   规则: otel-turn-terminal-status
+    回合终态以 @req 场景「回合正常完成不错误」为可执行真源；本图只示推进方向。
     当低频观测 span 激活时，agent.turn 结束 须暴露可过滤终态：若该轮因用户 abort（或等价 cancel 令牌）提前结束，须携带 langfuse.observation.level=ERROR 与 langfuse.observation.status_message=aborted（或等价）；若该轮正常完成，不得将 turn 标为 ERROR/aborted。本 req 不强制细分模型/工具 error 类（可 follow-up）。由单测覆盖，不得为静态存在性单独扩 BDD step。
 
     场景: 回合正常完成不错误
@@ -187,17 +186,14 @@
       当 以观测闸开启运行一次带工具调用的 agent 回合
       那么 agent.turn 不携带 ERROR 或 aborted 终态
 
-    @transitions
+    @state
     场景大纲: 回合终态推进
-      假如 agent.turn 处于 <from> 且守卫为 <guard>
-      当 发生 <event>
-      那么 进入 <to>
 
       例子:
-        | from   | event          | to       | guard                    |
-        | 回合中 | 正常完成       | 已完成   | 结束原因为 Ok            |
-        | 回合中 | 用户 abort     | 已中止   | cancel 令牌触发          |
-        | 回合中 | 等价取消       | 已中止   | StepEndReason::Aborted   |
+        | 当前 | 触发 | 目标 | 条件 |
+        | 回合中 | 正常完成 | 已完成 | 结束原因为 Ok |
+        | 回合中 | 用户 abort | 已中止 | cancel 令牌触发 |
+        | 回合中 | 等价取消 | 已中止 | StepEndReason::Aborted |
 
   @req:r1479
   规则: otel-token-estimate-settlement-once

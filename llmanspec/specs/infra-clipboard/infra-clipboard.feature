@@ -1,7 +1,6 @@
 # language: zh-CN
 # purpose: 剪贴板集成 — 原生剪贴板、OSC 52 与图片复制支持。
 
-@flow
 功能: infra-clipboard
 
   @req:r13
@@ -61,23 +60,22 @@
 
   @req:r20
   规则: clipboard-text-read
+    剪贴板回退无独立转移函数；本图只示回退方向，行为由单测覆盖。
     System 须提供 read_clipboard_text：在支持平台上读取系统剪贴板 UTF-8 文本；无文本时返回空/None；工具不可用或失败 须返回描述性错误。不得依赖 OSC 52 读取（OSC 52 仅用于写出回退）。
 
+    @flow
     场景大纲: 剪贴板写出回退链
-      假如 复制请求当前处于 <from>
-      当 发生 <event>
-      那么 写出路径为 <to>
 
       例子:
-        | from        | event              | to            |
-        | 待写出      | 原生 addon 可用    | 原生已写出    |
-        | 待写出      | pbcopy 或 clip 可用 | 命令行已写出  |
-        | 待写出      | wl-copy 可用       | 命令行已写出  |
-        | 待写出      | xclip 或 xsel 可用 | 命令行已写出  |
-        | 待写出      | termux 可用        | 命令行已写出  |
-        | 待写出      | 原生均不可用       | 尝试 OSC52    |
-        | 尝试 OSC52  | 编码后不超 100KB   | OSC52 已发出  |
-        | 尝试 OSC52  | 编码后超 100KB     | 返回描述性错误 |
+        | 当前步骤 | 分支 | 下一步 |
+        | 待写出 | 原生 addon 可用 | 原生已写出 |
+        | 待写出 | pbcopy 或 clip 可用 | 命令行已写出 |
+        | 待写出 | wl-copy 可用 | 命令行已写出 |
+        | 待写出 | xclip 或 xsel 可用 | 命令行已写出 |
+        | 待写出 | termux 可用 | 命令行已写出 |
+        | 待写出 | 原生均不可用 | 尝试 OSC52 |
+        | 尝试 OSC52 | 编码后不超 100KB | OSC52 已发出 |
+        | 尝试 OSC52 | 编码后超 100KB | 返回描述性错误 |
     场景: 文本读取经Host泵
       当 以主机泵完成一轮含已提交 assistant 的对话后提交 "/history-copy-last"
       那么 剪贴板收到 assistant 正文且未复制 thinking

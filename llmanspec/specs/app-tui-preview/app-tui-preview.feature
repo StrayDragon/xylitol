@@ -29,6 +29,7 @@
 
   @req:r2907
   规则: designing-scene-slot
+    可执行真源见 @req 场景「designing目录列出场景」「选择场景注入画布」；本图只示推进方向。
     designing 组合打开后 必须提供场景槽（固定区「槽」，不得做成常驻底栏 debug 条）：列出场景 id 与描述；选中后 必须关闭场景槽并将该场景注入同一 TUI 画布（designing preview）。切场景 必须走槽，不得依赖斜杠 /debug，也不得把场景 id 当斜杠参数注入。关槽后须经斜杠 /designing 再打开场景槽（只开槽）。/designing 仅 designing 组合解析与列出，须置顶于 SlashCommandSource，键入 / 后补全列表须可见该条；不得为此新增专用快捷键。产品 TUI（非 designing 组合）不得出现该槽，不得解析 /designing（未知斜杠）。
 
     场景: designing目录列出场景
@@ -51,20 +52,17 @@
       当 再打开场景槽
       那么 槽内列出场景 id 与描述
 
-    @transitions
+    @state
     场景大纲: 场景槽开合推进
-      假如 场景槽处于 <from> 且守卫为 <guard>
-      当 发生 <event>
-      那么 进入 <to>
 
       例子:
-        | from   | event          | to       | guard                    |
-        | 已关闭 | 输入 /designing | 已打开   | designing 组合内         |
-        | 已关闭 | 非 designing 组合输入 /designing | 已关闭 | 未知斜杠      |
-        | 已打开 | 选中场景       | 已关闭   | 注入同一画布             |
-        | 已打开 | 关闭场景槽     | 已关闭   | 关槽成功                 |
-        | 已打开 | 选中未知场景   | 已打开   | 短错误提示且不崩溃       |
-        | 已关闭 | 产品 TUI 打开  | 已关闭   | 不得出现该槽             |
+        | 当前 | 触发 | 目标 | 条件 |
+        | 已关闭 | 输入 /designing | 已打开 | designing 组合内 |
+        | 已关闭 | 非 designing 组合输入 /designing | 已关闭 | 未知斜杠 |
+        | 已打开 | 选中场景 | 已关闭 | 注入同一画布 |
+        | 已打开 | 关闭场景槽 | 已关闭 | 关槽成功 |
+        | 已打开 | 选中未知场景 | 已打开 | 短错误提示且不崩溃 |
+        | 已关闭 | 产品 TUI 打开 | 已关闭 | 不得出现该槽 |
 
   @req:r2908
   规则: designing-preview-isolation

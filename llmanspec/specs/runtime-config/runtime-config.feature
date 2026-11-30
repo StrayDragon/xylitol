@@ -1,7 +1,6 @@
 # language: zh-CN
 # purpose: 运行时配置 — 分层加载（global → project → --config）、深合并、secret.env、settings；配置节由插件声明（core 只做 loader + 注册表），引导段 xylitol，未知键两阶段校验，schema-first。仅 config.yaml + secret.env，不支持 config.local。
 
-@flow
 功能: runtime-config
 
   @req:r1723
@@ -324,6 +323,7 @@
 
   @req:r3311
   规则: context-inject-section
+    三层覆盖以 @req 场景「context_inject 重复 id 报错」为可执行真源；本图只示覆盖方向。
     配置 必须 支持 context_inject 节：injectors 数组，每项含 id / point / command / placement / dedup / timeout_secs / group；point 必须 限于七个注入点。三层（global → project → user）同 id 必须 后层覆盖；重复 id 与未知 point 必须 报错。project 层 必须 随 trust 门禁。由配置单测覆盖。
 
     场景: context_inject 重复 id 报错
@@ -331,21 +331,19 @@
       当 校验配置
       那么 校验报错
 
+    @flow
     场景大纲: 注入器三层覆盖推进
-      假如 注入器合并当前处于 <from>
-      当 发生 <event>
-      那么 合并结果进入 <to>
 
       例子:
-        | from     | event             | to           |
-        | 无注入器 | global 层有该 id  | 已收录全局   |
-        | 无注入器 | project 层有该 id | 已收录项目   |
-        | 无注入器 | user 层有该 id    | 已收录用户   |
+        | 当前步骤 | 分支 | 下一步 |
+        | 无注入器 | global 层有该 id | 已收录全局 |
+        | 无注入器 | project 层有该 id | 已收录项目 |
+        | 无注入器 | user 层有该 id | 已收录用户 |
         | 已收录全局 | project 层同 id | 已替换为项目 |
-        | 已收录项目 | user 层同 id      | 已替换为用户 |
-        | 已收录项目 | project 层重复 id | 校验报错     |
-        | 已收录用户 | 注册表再注册同 id | 注册报错     |
-        | 校验报错   | 重新加载配置      | 无注入器     |
+        | 已收录项目 | user 层同 id | 已替换为用户 |
+        | 已收录项目 | project 层重复 id | 校验报错 |
+        | 已收录用户 | 注册表再注册同 id | 注册报错 |
+        | 校验报错 | 重新加载配置 | 无注入器 |
 
   @req:r3346
   规则: settings-read-modify-write-locked

@@ -12,6 +12,7 @@
       那么 模型不 panic 且条目与相位不变
   @req:r1180
   规则: agent-loop-lifecycle
+    忙碌生命周期以 @req 场景「忙碌生命周期直到agent结束无头」为可执行真源；本图只示相位推进方向。
     用户可见忙碌态 须覆盖从提交或 steer 起至 AgentEnd 且 follow-up 队列为空；AgentEnd 粒度为一 turn 一对，队列非空时 不得因 AgentEnd 闪断为 idle（status 须为 Follow-up pending），下一条提交的 AgentStart 须无缝续接；中间 StepEnd 不得被当作整轮结束去清空 streaming 尾或复位 idle。
 
     场景: 忙碌生命周期直到agent结束无头
@@ -22,22 +23,19 @@
       当 注入空队列的 AgentEnd
       那么 相位回到 idle
 
-    @transitions
+    @state
     场景大纲: 忙碌相位推进
-      假如 桥相位处于 <from> 且守卫为 <guard>
-      当 发生 <event>
-      那么 进入 <to>
 
       例子:
-        | from   | event          | to     | guard                    |
-        | 空闲   | 提交 prompt    | 忙碌   | 收到 AgentStart          |
-        | 空闲   | steer          | 忙碌   | steer 入队               |
-        | 忙碌   | 中间 StepEnd   | 忙碌   | 不是整轮结束             |
-        | 忙碌   | AgentEnd       | 忙碌   | steer 队列非空           |
-        | 忙碌   | AgentEnd       | 忙碌   | follow-up 队列非空       |
-        | 忙碌   | AgentEnd       | 空闲   | 两队列皆空               |
-        | 忙碌   | 非中止 Error   | 空闲   | follow-up 为空           |
-        | 忙碌   | 下一条 AgentStart | 忙碌 | 无缝续接                 |
+        | 当前 | 触发 | 目标 | 条件 |
+        | 空闲 | 提交 prompt | 忙碌 | 收到 AgentStart |
+        | 空闲 | steer | 忙碌 | steer 入队 |
+        | 忙碌 | 中间 StepEnd | 忙碌 | 不是整轮结束 |
+        | 忙碌 | AgentEnd | 忙碌 | steer 队列非空 |
+        | 忙碌 | AgentEnd | 忙碌 | follow-up 队列非空 |
+        | 忙碌 | AgentEnd | 空闲 | 两队列皆空 |
+        | 忙碌 | 非中止 Error | 空闲 | follow-up 为空 |
+        | 忙碌 | 下一条 AgentStart | 忙碌 | 无缝续接 |
 
   @req:r3306
   规则: agent-end-reason-notice

@@ -14,6 +14,7 @@ resolver = "2"
 members = [
     "crates/xylitol-tui",
     "crates/xylitol-plugin-sdk",
+    "crates/xylitol-test-support",
     "crates/xylitol-protocol",
     "crates/xylitol-wire",
     "crates/xylitol-runtime",

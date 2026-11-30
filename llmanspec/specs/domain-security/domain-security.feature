@@ -140,6 +140,7 @@
       那么 返回 false（最近祖先胜出）
   @req:r73
   规则: 信任解析管线
+    信任解析以 @req 场景「覆盖胜出」「无输入自动信任」等为可执行真源；本图只示优先级方向。
     项目 trust 解析 须遵循固定优先级：(1) 显式 CLI 覆盖（--trust / --no-trust）；(2) 无 trust 所需输入时自动 trust；(3) 带父继承的持久 store 查找；(4) 配置默认策略（always / never / ask）；(5) 仅 has_ui 为 true 时 app UI 提示；(6) 回退 deny。解析 须同时返回决策与原因。
 
     场景: 覆盖胜出
@@ -159,18 +160,15 @@
 
     @flow
     场景大纲: 信任解析优先级推进
-      假如 解析入口为 <from> 且守卫为 <guard>
-      当 判定 <event>
-      那么 解析进入 <to>
 
       例子:
-        | from     | event              | to       | guard             |
-        | 解析入口 | 应用显式 CLI 覆盖  | 覆盖裁决 | 显式 CLI 覆盖     |
+        | 当前步骤 | 分支 | 下一步 | 条件 |
+        | 解析入口 | 应用显式 CLI 覆盖 | 覆盖裁决 | 显式 CLI 覆盖 |
         | 解析入口 | 检查 trust 所需输入 | 自动信任 | 无 trust 所需输入 |
-        | 解析入口 | 查找持久 store     | 存储裁决 | 持久 store 命中   |
-        | 解析入口 | 判定默认策略       | UI 提示  | has_ui 为 true    |
-        | UI 提示  | 用户确认           | 提示裁决 | 用户确认          |
-        | UI 提示  | 回退 deny          | 回退裁决 | 回退              |
+        | 解析入口 | 查找持久 store | 存储裁决 | 持久 store 命中 |
+        | 解析入口 | 判定默认策略 | UI 提示 | has_ui 为 true |
+        | UI 提示 | 用户确认 | 提示裁决 | 用户确认 |
+        | UI 提示 | 回退 deny | 回退裁决 | 回退 |
   @req:r74
   规则: 信任 UI 回调注入
     trust resolver 须接受 app 步骤的 on_prompt 回调，不得直接做终端 I/O。app/ 层负责提供提示回调；agent/ 与 infra/ 层对 trust 决策 须保持 UI 无关。

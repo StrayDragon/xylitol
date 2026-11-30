@@ -515,6 +515,46 @@ mod tests {
     }
 
     #[test]
+    fn spec_tool_freeze_matches_table() {
+        use xylitol_test_support::spec_table;
+        let table =
+            spec_table::read_outline(&spec_table::spec_path("infra-mcp"), "工具表冻结生命周期");
+        assert!(
+            table.has_steps,
+            "工具表冻结生命周期 须是带步骤的领域大纲，不得退回 0 步图"
+        );
+        for row in &table.rows {
+            let from = table.cell(row, "当前");
+            let trigger = table.cell(row, "触发");
+            let to = table.cell(row, "目标");
+            let mut session = make_session();
+            match from {
+                "Unfrozen" => {}
+                "Assembling" => session.begin_tool_gating(),
+                "Frozen" => session.freeze_tools(fixture_tools()),
+                other => panic!("未知 当前: {other}"),
+            }
+            match trigger {
+                "无配置装配"
+                | "准备事件 settle"
+                | "门闸超时"
+                | "能力覆盖重定稿"
+                | "下一次生成重定稿" => session.freeze_tools(fixture_tools()),
+                "idle 重载" | "切换会话" | "恢复会话" => {
+                    session.reopen_tools_for_regate()
+                }
+                "生成期间应用工具" => session.begin_tool_gating(),
+                other => panic!("未映射 触发: {other}"),
+            }
+            let actual = match session.tool_freeze_phase() {
+                ToolFreezePhase::Unfrozen => "Unfrozen",
+                ToolFreezePhase::Gating => "Assembling",
+                ToolFreezePhase::Frozen => "Frozen",
+            };
+            assert_eq!(actual, to, "行 {from}|{trigger}|{to}");
+        }
+    }
+    #[test]
     fn freeze_phase_transition_matrix() {
         let mut session = make_session();
         assert_eq!(session.tool_freeze_phase(), ToolFreezePhase::Unfrozen);

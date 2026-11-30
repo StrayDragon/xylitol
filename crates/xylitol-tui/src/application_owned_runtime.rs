@@ -1017,6 +1017,103 @@ mod tests {
     }
 
     #[test]
+    fn spec_gutter_drag_matches_table() {
+        use xylitol_test_support::spec_table;
+        let table = spec_table::read_outline(
+            &spec_table::spec_path("app-tui-mouse-actions"),
+            "gutter 拖拽推进",
+        );
+        assert!(
+            table.has_steps,
+            "gutter 拖拽推进 须是带步骤的领域大纲，不得退回 0 步图"
+        );
+        let mut runtime = ApplicationOwnedRuntime::new(2);
+        runtime.set_scroll_gutter(Some(crate::scroll_gutter::ScrollGutter));
+        let full: Vec<String> = (0..100).map(|i| format!("L{i:0>3}")).collect();
+        let _ = runtime.project_frame(&full, 20, 40);
+        let gutter_col = runtime.content_right(40) as u16;
+        assert!(gutter_col > 0, "gutter 列须在内容右缘");
+        for row in &table.rows {
+            let from = table.cell(row, "当前");
+            let trigger = table.cell(row, "触发");
+            let cond = table.cell(row, "条件");
+            let to = table.cell(row, "目标");
+            runtime.gutter_drag_grab = None;
+            if from == "已抓取" {
+                assert!(runtime.handle_mouse(
+                    &mouse(MouseEventKind::Down(MouseButton::Left), gutter_col, 9),
+                    40,
+                    20
+                ));
+                assert!(
+                    runtime.gutter_drag_grab.is_some(),
+                    "前置 已抓取 未建立: {row:?}"
+                );
+            }
+            let grabbed = match trigger {
+                "在轨道按下" => {
+                    let _ = runtime.handle_mouse(
+                        &mouse(MouseEventKind::Down(MouseButton::Left), gutter_col, 9),
+                        40,
+                        20,
+                    );
+                    runtime.gutter_drag_grab.is_some()
+                }
+                "轨道外按下" => {
+                    let _ = runtime.handle_mouse(
+                        &mouse(MouseEventKind::Down(MouseButton::Left), gutter_col - 1, 9),
+                        40,
+                        20,
+                    );
+                    runtime.gutter_drag_grab.is_some()
+                }
+                "拖动仍在轨道" => {
+                    let _ = runtime.handle_mouse(
+                        &mouse(MouseEventKind::Drag(MouseButton::Left), gutter_col, 3),
+                        40,
+                        20,
+                    );
+                    runtime.gutter_drag_grab.is_some()
+                }
+                "拖动移出轨道" => {
+                    let _ = runtime.handle_mouse(
+                        &mouse(MouseEventKind::Drag(MouseButton::Left), gutter_col - 1, 3),
+                        40,
+                        20,
+                    );
+                    runtime.gutter_drag_grab.is_some()
+                }
+                "抬起" => {
+                    let _ = runtime.handle_mouse(
+                        &mouse(MouseEventKind::Up(MouseButton::Left), gutter_col, 3),
+                        40,
+                        20,
+                    );
+                    runtime.gutter_drag_grab.is_some()
+                }
+                "丢失 Up 后新按下" => {
+                    let hit = runtime.handle_mouse(
+                        &mouse(MouseEventKind::Down(MouseButton::Left), gutter_col, 12),
+                        40,
+                        20,
+                    );
+                    eprintln!(
+                        "DEBUG stale down hit={hit} grab={:?}",
+                        runtime.gutter_drag_grab
+                    );
+                    runtime.gutter_drag_grab.is_some()
+                }
+                other => panic!("未映射 触发: {other}"),
+            };
+            let expected = match to {
+                "已抓取" => true,
+                "未抓取" => false,
+                other => panic!("未映射 目标: {other}"),
+            };
+            assert_eq!(grabbed, expected, "行 {}|{}|{}|{}", from, trigger, to, cond);
+        }
+    }
+    #[test]
     fn gutter_button_rows_not_hijacked_by_drag() {
         let mut runtime = ApplicationOwnedRuntime::new(2);
         runtime.set_scroll_gutter(Some(crate::scroll_gutter::ScrollGutter));

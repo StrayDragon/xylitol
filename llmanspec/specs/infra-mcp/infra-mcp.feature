@@ -76,21 +76,21 @@
       那么 无配置立即定稿且有配置时首回合后门闸定稿
 
     场景大纲: 工具表冻结生命周期
-      假如 工具表当前处于 <from>
-      当 发生 <event>
-      那么 工具表进入 <to>
+      假如 工具表冻结相位为 "<当前>"
+      当 触发 "<触发>"
+      那么 工具表冻结相位为 "<目标>"
 
       例子:
-        | from        | event              | to          |
-        | Assembling  | 无配置装配         | Frozen      |
-        | Assembling  | 准备事件 settle    | Frozen      |
-        | Assembling  | 门闸超时           | Frozen      |
-        | Frozen      | idle 重载          | Assembling  |
-        | Frozen      | 切换会话           | Assembling  |
-        | Frozen      | 恢复会话           | Assembling  |
-        | Assembling  | 生成期间应用工具   | Assembling  |
-        | Assembling  | 能力覆盖重定稿     | Frozen      |
-        | Assembling  | 下一次生成重定稿   | Frozen      |
+        | 当前 | 触发 | 目标 |
+        | Assembling | 无配置装配 | Frozen |
+        | Assembling | 准备事件 settle | Frozen |
+        | Assembling | 门闸超时 | Frozen |
+        | Frozen | idle 重载 | Assembling |
+        | Frozen | 切换会话 | Assembling |
+        | Frozen | 恢复会话 | Assembling |
+        | Assembling | 生成期间应用工具 | Assembling |
+        | Assembling | 能力覆盖重定稿 | Frozen |
+        | Assembling | 下一次生成重定稿 | Frozen |
 
   @req:r2934
   规则: mcp-result-truncate
@@ -138,20 +138,19 @@
   规则: mcp-host-resource-lease
     MCP 连接 须由 host 作为资源租约管理：session attach 获取 claim，clean detach / session eviction 释放 claim；同 key 复用；最后一个 claim 释放后，连接保留 keep_alive_ms + idle_ttl_ms 后关闭；延迟期内新 claim 须复用未关闭连接。Shared 跨 session，Workspace 同 workspace，Session 单 session 且结束即关（忽略 keep_alive_ms / idle_ttl_ms）；有状态 server 须用 Session。租约相位 须显式建模（Leased / IdleGrace / Closed）并以相位为权威、claims 降为观测；延迟关闭任务 须可取消（新 claim 到达时中止旧任务，插件卸载时不得残留触发）；空闲过期 须计入独立的 idle_closes 观测，不得计入重建/重连计数。LoadedResourcesSnapshot 只含当前 session claim，不得聚合 idle 或其他 session 的连接。由单测覆盖，不扩 BDD step。
 
-    @transitions
     场景大纲: 租约相位推进
-      假如 租约当前处于 <from> 且守卫为 <guard>
-      当 发生 <event>
-      那么 租约进入 <to>
+      假如 连接租约处于 "<当前>" 相位
+      当 触发 "<触发>" 且条件为 "<条件>"
+      那么 连接租约相位为 "<目标>"
 
       例子:
-        | from      | event        | to        | guard                      |
-        | Leased    | 释放 claim   | IdleGrace | 最后一个 claim 释放        |
-        | Leased    | 释放 claim   | Leased    | 仍有其他 claim             |
-        | IdleGrace | 获取 claim   | Leased    | 延迟期内到达               |
-        | IdleGrace | 延迟到期     | Closed    | 无 claim 且相位为 IdleGrace |
-        | Closed    | 获取 claim   | Leased    | 同 key 重新获取            |
-        | Closed    | 保持关闭     | Closed    |                            |
+        | 当前 | 触发 | 目标 | 条件 |
+        | Leased | 释放 claim | IdleGrace | 最后一个 claim 释放 |
+        | Leased | 释放 claim | Leased | 仍有其他 claim |
+        | IdleGrace | 获取 claim | Leased | 延迟期内到达 |
+        | IdleGrace | 延迟到期 | Closed | 无 claim 且相位为 IdleGrace |
+        | Closed | 获取 claim | Leased | 同 key 重新获取 |
+        | Closed | 保持关闭 | Closed |  |
 
   @req:r3235
   规则: mcp-canonical-transport

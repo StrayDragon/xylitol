@@ -21,27 +21,27 @@
 
   @req:r3318
   规则: goal-state-transitions
-    goal 状态写入 必须 经合法转移表：Open→{Running, Paused, Cancelled}；Running→{Done, Failed, Blocked, Paused, Cancelled}；Blocked→{Running, Done, Failed, Paused, Cancelled}；Paused→{Running, Cancelled}；Done / Failed / Cancelled 为终态 必须 锁定。非法转移 必须 拒绝并回 LLM 可见错误；存量事实流 必须 按同表容忍投影（保留最后合法态）。由单测覆盖。
+    goal 状态写入 必须 经合法转移表：Open→{Running, Paused, Cancelled}；Running→{Done, Failed, Blocked, Paused, Cancelled}；Blocked→{Running, Done, Failed, Paused, Cancelled}；Paused→{Running, Cancelled}；Done / Failed / Cancelled 为终态 必须 锁定。非法转移 必须 拒绝并回 LLM 可见错误；存量事实流 必须 按同表容忍投影（保留最后合法态）。转移闭集 须以本大纲固定，并由 cargo test 逐行驱动生产转移函数对拍；表外组合 须拒绝。
 
     场景大纲: 目标状态合法转移
-      假如 goal 当前状态为 <from>
-      当 发生 <event>
-      那么 转移被接受并进入 <to>
+      假如 目标处于 "<当前>" 状态
+      当 以 "<触发>" 事件写入目标状态
+      那么 目标状态为 "<目标>"
 
       例子:
-        | from    | event | to        |
-        | Open    | 启动  | Running   |
-        | Open    | 暂停  | Paused    |
-        | Open    | 取消  | Cancelled |
-        | Running | 达成  | Done      |
-        | Running | 失败  | Failed    |
-        | Running | 阻塞  | Blocked   |
-        | Running | 暂停  | Paused    |
-        | Running | 取消  | Cancelled |
-        | Blocked | 恢复  | Running   |
-        | Blocked | 达成  | Done      |
-        | Blocked | 失败  | Failed    |
-        | Blocked | 暂停  | Paused    |
-        | Blocked | 取消  | Cancelled |
-        | Paused  | 恢复  | Running   |
-        | Paused  | 取消  | Cancelled |
+        | 当前 | 触发 | 目标 |
+        | Open | 启动 | Running |
+        | Open | 暂停 | Paused |
+        | Open | 取消 | Cancelled |
+        | Running | 达成 | Done |
+        | Running | 失败 | Failed |
+        | Running | 阻塞 | Blocked |
+        | Running | 暂停 | Paused |
+        | Running | 取消 | Cancelled |
+        | Blocked | 恢复 | Running |
+        | Blocked | 达成 | Done |
+        | Blocked | 失败 | Failed |
+        | Blocked | 暂停 | Paused |
+        | Blocked | 取消 | Cancelled |
+        | Paused | 恢复 | Running |
+        | Paused | 取消 | Cancelled |

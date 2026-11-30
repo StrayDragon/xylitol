@@ -166,6 +166,7 @@
 
   @req:r1028
   规则: abort-queue-semantics
+    中止队列语义以 @req 场景「中止清除改向」与「中止取消bang」为可执行真源；本图只示推进方向。
     abort 须立即投递会话信箱且不得等待回执；须取消当前 turn、清空 steer 并保留 follow_up FIFO（后续提交照常弹出）；须取消当前 CancellationToken 与进行中工具/交互 bash；不得仅靠无人订阅的 EventBus 旁路传队列状态。
 
     场景: 中止清除改向
@@ -180,19 +181,16 @@
 
     @flow
     场景大纲: 中止处理推进
-      假如 中止流程处于 <from> 且守卫为 <guard>
-      当 发生 <event>
-      那么 进入 <to>
 
       例子:
-        | from     | event        | to           | guard                    |
-        | 收到中止 | 投递信箱     | 取消当前回合 | 立即投递不等待回执       |
-        | 取消当前回合 | 取消令牌  | 取消工具     | 当前 CancellationToken   |
-        | 取消工具 | 中止交互 bash | 清理队列     | 进行中工具              |
-        | 取消工具 | 中止交互 bash | 清理队列     | 交互 bash 在运行        |
-        | 清理队列 | 清空 steer    | 保留续跑     | steer 队列非空           |
-        | 清理队列 | 清空 steer    | 保留续跑     | steer 队列为空           |
-        | 保留续跑 | 结束         | 中止收口     | follow_up FIFO 保持      |
+        | 当前步骤 | 分支 | 下一步 | 条件 |
+        | 收到中止 | 投递信箱 | 取消当前回合 | 立即投递不等待回执 |
+        | 取消当前回合 | 取消令牌 | 取消工具 | 当前 CancellationToken |
+        | 取消工具 | 中止交互 bash | 清理队列 | 进行中工具 |
+        | 取消工具 | 中止交互 bash | 清理队列 | 交互 bash 在运行 |
+        | 清理队列 | 清空 steer | 保留续跑 | steer 队列非空 |
+        | 清理队列 | 清空 steer | 保留续跑 | steer 队列为空 |
+        | 保留续跑 | 结束 | 中止收口 | follow_up FIFO 保持 |
 
   @req:r1029
   规则: abort-resets-token
@@ -205,6 +203,7 @@
 
   @req:r1030
   规则: abort-cancels-provider-stream
+    模型流中止以 @req 场景「中止丢弃SSE」为可执行真源；本图只示推进方向。
     模型流进行中 abort 须停止 poll 并 drop provider stream，以 aborted 结束；应用面 须经 Driver::abort。该行为 须有可执行 BDD 场景（live `.feature`，`@req`），并复用既有 abort step 词表。
 
     场景: 中止丢弃SSE
@@ -214,16 +213,13 @@
 
     @flow
     场景大纲: 模型流中止推进
-      假如 模型流处于 <from> 且守卫为 <guard>
-      当 发生 <event>
-      那么 进入 <to>
 
       例子:
-        | from     | event            | to           | guard                |
-        | 流进行中 | 应用面经 Driver::abort | 取消令牌 | 收到 abort           |
-        | 取消令牌 | 检查取消         | 停止 poll    | cancel 已置位        |
-        | 停止 poll | 丢弃流          | 产出 aborted | provider stream 已 drop |
-        | 产出 aborted | 结束         | 中止收口     | 事件流含 aborted     |
+        | 当前步骤 | 分支 | 下一步 | 条件 |
+        | 流进行中 | 应用面经 Driver::abort | 取消令牌 | 收到 abort |
+        | 取消令牌 | 检查取消 | 停止 poll | cancel 已置位 |
+        | 停止 poll | 丢弃流 | 产出 aborted | provider stream 已 drop |
+        | 产出 aborted | 结束 | 中止收口 | 事件流含 aborted |
 
   @req:r3376
   规则: abort 轮次结束墙钟落盘
@@ -422,26 +418,26 @@
 
   @req:r2905
   规则: runtime-phase-transition-table
-    TurnCoordinator 的 RuntimePhase（Idle/Starting/Streaming/Cancelling）转移 须受守卫约束：仅 Idle 可 try_begin_immediate 入 Starting；mark_streaming 与 finish_turn 仅对活动 turn_id（或按 stale 语义相不变/降级）生效；cancel_active 自 Starting/Streaming 入 Cancelling；finish_turn 匹配 turn_id 后归 Idle。守卫失败相 须保持原相不变形。转移闭集 须以场景大纲固定并经状态流转校验（E1-E4）。
+    TurnCoordinator 的 RuntimePhase（Idle/Starting/Streaming/Cancelling）转移 须受守卫约束：仅 Idle 可 try_begin_immediate 入 Starting；mark_streaming 与 finish_turn 仅对活动 turn_id（或按 stale 语义相不变/降级）生效；cancel_active 自 Starting/Streaming 入 Cancelling；finish_turn 匹配 turn_id 后归 Idle。守卫失败相 须保持原相不变形。转移闭集 须以本大纲固定，并由 cargo test 逐行驱动生产转移函数对拍。
 
     场景大纲: 阶段转换矩阵
-      假如 运行协调器处于 "<from>" 阶段
-      当 协调器事件 "<event>" 且守卫 "<guard>"
-      那么 协调器阶段为 "<to>"
+      假如 运行协调器处于 "<当前>" 阶段
+      当 协调器收到 "<触发>" 且守卫为 "<条件>"
+      那么 协调器阶段为 "<目标>"
 
       例子:
-        | from      | event  | guard        | to        |
-        | idle      | begin  | phase_idle   | starting  |
-        | starting  | stream | turn_id_match | streaming |
-        | starting  | cancel | always       | cancelling |
-        | streaming | cancel | always       | cancelling |
-        | streaming | begin  | phase_busy   | streaming |
-        | starting  | finish | turn_id_match | idle      |
-        | streaming | finish | turn_id_match | idle      |
-        | cancelling | finish | turn_id_match | idle     |
-        | cancelling | stream | turn_id_match | cancelling |
-        | streaming  | finish | turn_id_stale | starting  |
-        | starting   | finish | turn_id_stale | starting  |
+        | 当前 | 触发 | 目标 | 条件 |
+        | idle | begin | starting | phase_idle |
+        | starting | stream | streaming | turn_id_match |
+        | starting | cancel | cancelling | always |
+        | streaming | cancel | cancelling | always |
+        | streaming | begin | streaming | phase_busy |
+        | starting | finish | idle | turn_id_match |
+        | streaming | finish | idle | turn_id_match |
+        | cancelling | finish | idle | turn_id_match |
+        | cancelling | stream | cancelling | turn_id_match |
+        | streaming | finish | streaming | turn_id_stale |
+        | starting | finish | starting | turn_id_stale |
 
   @req:r2920
   规则: loop-middleware-spi

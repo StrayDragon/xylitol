@@ -1,7 +1,6 @@
 # language: zh-CN
 # purpose: AgentMessage 作为会话真源，经 project_for_llm 投影为模型消息词表。
 # c2833 拆分承接：自 plugins/xylitol-official-plugin-provider-openai/llmanspec/specs/provider-openai 平移（bridge-rootside-rules），原文保 id。
-@flow
 功能: agent-llm-projection
 
   @req:r1543
@@ -25,6 +24,7 @@
 
   @req:r3312
   规则: context-reminder-history-row
+    投影顺序以 @req 场景「提醒行先于用户消息投影」为可执行真源；本图只示推进方向。
     HistoryRow 放置的注入提醒 必须 以 custom_message 条目持久化（custom_type = context_reminder），并 必须 在 LLM 投影中作为 system-reminder 行呈现；该条目 必须 先于该 turn 的用户消息条目落盘。Ephemeral 放置 不得 持久化。由投影单测覆盖。
 
     场景: 提醒行先于用户消息投影
@@ -32,18 +32,16 @@
       当 构建 LLM 投影
       那么 提醒以 system-reminder 行出现在用户消息之前
 
+  @flow
   场景大纲: 会话消息投影推进
-    假如 消息处于 <from>，消息来源为 <origin>
-    当 执行 <event>
-    那么 投影进入 <to>
 
     例子:
-      | from       | origin | event        | to          |
-      | 待投影     | 会话   | 执行投影     | 模型已就绪  |
-      | 待投影     | 环境   | 折叠环境消息 | 模型已就绪  |
-      | 模型已就绪 | 会话   | 追加消息     | 待投影      |
-      | 模型已就绪 | 环境   | 追加提醒行   | 待投影      |
-      | 待投影     | 工作流 | 注入控制块   | 已拒绝      |
-      | 已拒绝     | 工作流 | 改写投影     | 模型已就绪  |
-      | 模型已就绪 | 会话   | 清空投影     | 待投影      |
-      | 已拒绝     | 工作流 | 清空投影     | 待投影      |
+      | 当前步骤 | 分支 | 下一步 | 元信息 |
+      | 待投影 | 执行投影 | 模型已就绪 | origin=会话 |
+      | 待投影 | 折叠环境消息 | 模型已就绪 | origin=环境 |
+      | 模型已就绪 | 追加消息 | 待投影 | origin=会话 |
+      | 模型已就绪 | 追加提醒行 | 待投影 | origin=环境 |
+      | 待投影 | 注入控制块 | 已拒绝 | origin=工作流 |
+      | 已拒绝 | 改写投影 | 模型已就绪 | origin=工作流 |
+      | 模型已就绪 | 清空投影 | 待投影 | origin=会话 |
+      | 已拒绝 | 清空投影 | 待投影 | origin=工作流 |

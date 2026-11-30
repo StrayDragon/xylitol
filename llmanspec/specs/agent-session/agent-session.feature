@@ -1,7 +1,6 @@
 # language: zh-CN
 # purpose: Agent 会话管理 — 会话生命周期、能力状态、prompt 构造与回合编排。
 
-@flow
 功能: agent-session
   背景:
     假如 有一个临时工作目录
@@ -212,6 +211,7 @@
       那么 history 含折叠后的 bash/摘要上下文而非空跳过
   @req:r1073
   规则: bash-run-lifecycle-projection
+    bang 投影以 @req 场景「中断bang模型投影」「中断bang排除与完成对拍」为可执行真源；本图只示推进方向。
     交互 bang 的持久化 须由生命周期条目组成：开始执行时写入 message+role=bashExecution 的 running 条目（含 bash_id、command，output 空），完成或取消时写入同 bash_id 的 done 结果条目（output 截断视图、exit_code、cancelled、truncated、full_output_path）。LLM 历史投影 须只使用 done 条目且字节稳定（running 条目 不得产出任何投影）；resume 重建的 history 在 bang 部分 须与实时增量一致（前缀不变量）；同 bash_id 仅 running 无 done（会话级 done 集配对，done 存在于 leaf 路径外也 不得误报）时 须投影一条简短 interrupted 提示，形状钉死为 `[interrupted] $ <command>`（command 原文，不含前导 `!`；同会话重复构建上下文 须逐字节一致）；须尊重 exclude_from_context（`!!` 的孤儿 running 不得投影）。旧条目无 bash_id/status 字段 须视为 done。
 
     场景: 中断bang模型投影
@@ -229,21 +229,18 @@
 
     @flow
     场景大纲: bang 生命周期投影推进
-      假如 bang 条目处于 <from> 且守卫为 <guard>
-      当 发生 <event>
-      那么 进入 <to>
 
       例子:
-        | from     | event          | to           | guard                      |
-        | 开始执行 | 写入 running   | 运行中       | bash_id 与 command 已记录  |
-        | 运行中   | 执行完成       | 已落 done    | 执行完成                   |
-        | 运行中   | 执行取消       | 已落 done    | 取消                       |
-        | 运行中   | 会话中断       | 中断提示     | 同 bash_id 无 done         |
-        | 运行中   | 排除上下文     | 不投影       | exclude_from_context       |
-        | 已落 done | 构建 LLM 历史 | 投影 done    | 状态为 done                |
-        | 中断提示 | 构建 LLM 历史  | 投影中断行   | 未被排除                   |
-        | 不投影   | 构建 LLM 历史  | 无投影       | exclude_from_context       |
-        | 运行中   | 构建 LLM 历史  | 无投影       | running 条目               |
+        | 当前步骤 | 分支 | 下一步 | 条件 |
+        | 开始执行 | 写入 running | 运行中 | bash_id 与 command 已记录 |
+        | 运行中 | 执行完成 | 已落 done | 执行完成 |
+        | 运行中 | 执行取消 | 已落 done | 取消 |
+        | 运行中 | 会话中断 | 中断提示 | 同 bash_id 无 done |
+        | 运行中 | 排除上下文 | 不投影 | exclude_from_context |
+        | 已落 done | 构建 LLM 历史 | 投影 done | 状态为 done |
+        | 中断提示 | 构建 LLM 历史 | 投影中断行 | 未被排除 |
+        | 不投影 | 构建 LLM 历史 | 无投影 | exclude_from_context |
+        | 运行中 | 构建 LLM 历史 | 无投影 | running 条目 |
 
   @req:r1082
   规则: 持久化带 tag 的 agent 部件
@@ -299,22 +296,21 @@
 
   @req:r3214
   规则: 前缀 epoch 稳定
+    前缀不变量由单测覆盖；本图只示 bang 条目推进方向。
     上下文投影 须标记最新 epoch（compaction）；同一 epoch 内追加尾部节点后，既有投影消息 须逐字节保持前缀。投影前缀指纹 须覆盖规范化 JSON（键排序、时间戳归零）；新 epoch 须产生新指纹。
 
+    @flow
     场景大纲: bang生命周期条目推进
-      假如 bang 记录当前处于 <from>
-      当 发生 <event>
-      那么 记录状态为 <to>
 
       例子:
-        | from    | event           | to          |
-        | 未开始  | 开始执行        | running     |
-        | running | 正常完成        | done        |
-        | running | 取消或中止      | done        |
+        | 当前步骤 | 分支 | 下一步 |
+        | 未开始 | 开始执行 | running |
+        | running | 正常完成 | done |
+        | running | 取消或中止 | done |
         | running | 会话中断无 done | interrupted |
-        | done    | 再次投影        | done        |
-        | done    | 会话恢复重建    | done        |
-        | interrupted | 再次投影     | interrupted |
-        | done    | 新一次 bang      | 未开始      |
-        | interrupted | 新一次 bang  | 未开始      |
-        | 未开始  | 旧条目无 status | done        |
+        | done | 再次投影 | done |
+        | done | 会话恢复重建 | done |
+        | interrupted | 再次投影 | interrupted |
+        | done | 新一次 bang | 未开始 |
+        | interrupted | 新一次 bang | 未开始 |
+        | 未开始 | 旧条目无 status | done |

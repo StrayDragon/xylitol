@@ -8124,6 +8124,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "xylitol-plugin-sdk",
+ "xylitol-test-support",
 ]
 
 [[package]]
@@ -8170,6 +8171,7 @@ dependencies = [
  "tokio",
  "url",
  "xylitol-plugin-sdk",
+ "xylitol-test-support",
 ]
 
 [[package]]
@@ -8193,6 +8195,7 @@ dependencies = [
  "tokio",
  "url",
  "xylitol-plugin-sdk",
+ "xylitol-test-support",
 ]
 
 [[package]]
@@ -8384,6 +8387,7 @@ dependencies = [
  "tokio-util",
  "uuid",
  "xylitol-protocol",
+ "xylitol-test-support",
  "yaml_serde",
 ]
 
@@ -8424,6 +8428,7 @@ dependencies = [
  "tokio-util",
  "uuid",
  "xylitol-plugin-sdk",
+ "xylitol-test-support",
 ]
 
 [[package]]
@@ -8446,7 +8451,15 @@ dependencies = [
  "xylitol-plugin-sdk",
  "xylitol-protocol",
  "xylitol-runtime",
+ "xylitol-test-support",
  "xylitol-wire",
+]
+
+[[package]]
+name = "xylitol-test-support"
+version = "0.0.0-pre"
+dependencies = [
+ "gherkin",
 ]
 
 [[package]]
@@ -8467,6 +8480,7 @@ dependencies = [
  "unicode-segmentation",
  "unicode-width",
  "vte 0.15.0",
+ "xylitol-test-support",
 ]
 
 [[package]]

@@ -80,16 +80,16 @@
       那么 返回 503 且携带 failed 不可重试语义
 
     场景大纲: 就绪阶段转换表
-      假如 监听器处于 "<from>" 阶段
-      当 装配事件 "<event>" 发生
-      那么 就绪状态迁移为 "<to>"
+      假如 监听器就绪阶段为 "<当前>"
+      当 触发 "<触发>"
+      那么 监听器就绪阶段为 "<目标>"
 
       例子:
-        | from     | event             | to     |
-        | starting | assembly_complete | ready  |
-        | starting | assembly_fail     | failed |
-        | ready    | graceful_stop     | stopping |
-        | ready    | assembly_fail     | failed |
+        | 当前 | 触发 | 目标 |
+        | starting | assembly_complete | ready |
+        | starting | assembly_fail | failed |
+        | ready | graceful_stop | stopping |
+        | ready | assembly_fail | failed |
 
   @req:r1787
   规则: serve 注册文件发现契约
@@ -461,23 +461,22 @@
       当 同会话以更大 last_seq 重新订阅
       那么 重建槽的下一事件序号大于客户端 last_seq
 
-    @transitions
     场景大纲: 会话槽生命周期推进
-      假如 会话槽当前处于 <from> 且守卫为 <guard>
-      当 发生 <event>
-      那么 会话槽进入 <to>
+      假如 会话槽处于 "<当前>" 生命周期阶段
+      当 触发 "<触发>" 且条件为 "<条件>"
+      那么 会话槽生命周期阶段为 "<目标>"
 
       例子:
-        | from | event        | to     | guard                    |
-        | 占用 | 最后订阅消失 | 宽限   | 非干净断开且宽限非零     |
-        | 占用 | 最后订阅消失 | 驱逐   | 干净断开                 |
-        | 占用 | 最后订阅消失 | 驱逐   | 宽限为零                 |
-        | 占用 | 最后订阅消失 | 占用   | 仍有进行中回合           |
-        | 宽限 | 宽限到期     | 驱逐   | 无进行中回合且无订阅者   |
-        | 宽限 | 宽限到期     | 宽限   | 仍有订阅者               |
-        | 宽限 | 重连绑定     | 占用   | 驱逐提交前完成绑定       |
-        | 驱逐 | 重新订阅     | 占用   | 以更大 last_seq 续接     |
-        | 驱逐 | 保持移除     | 驱逐   |                          |
+        | 当前 | 触发 | 目标 | 条件 |
+        | 占用 | 最后订阅消失 | 宽限 | 非干净断开且宽限非零 |
+        | 占用 | 最后订阅消失 | 驱逐 | 干净断开 |
+        | 占用 | 最后订阅消失 | 驱逐 | 宽限为零 |
+        | 占用 | 最后订阅消失 | 占用 | 仍有进行中回合 |
+        | 宽限 | 宽限到期 | 驱逐 | 无进行中回合且无订阅者 |
+        | 宽限 | 宽限到期 | 宽限 | 仍有订阅者 |
+        | 宽限 | 重连绑定 | 占用 | 驱逐提交前完成绑定 |
+        | 驱逐 | 重新订阅 | 占用 | 以更大 last_seq 续接 |
+        | 驱逐 | 保持移除 | 驱逐 |  |
 
   @req:r3355
   规则: WS 连接活性心跳
@@ -490,6 +489,7 @@
 
   @req:r1808
   规则: resync 流程
+    再同步恢复以 @req 场景「再同步恢复」为可执行真源；本图只示恢复方向。
     收到 session/resync_required 后，客户端 须以更新的 last_seq（如 0 全量重放）再次订阅以恢复事件流。
 
     场景: 再同步恢复
@@ -499,16 +499,13 @@
 
     @flow
     场景大纲: 再同步恢复推进
-      假如 订阅流程处于 <from> 且守卫为 <guard>
-      当 发生 <event>
-      那么 进入 <to>
 
       例子:
-        | from       | event              | to         | guard                |
-        | 已订阅     | 收到再同步要求     | 重置水位   | session/resync_required |
-        | 重置水位   | 置 last_seq 为 0   | 重新订阅   | 水位已重置           |
-        | 重新订阅   | 经 POST /rpc 订阅  | 重放       | last_seq 为 0        |
-        | 重放       | journal 回放       | 已订阅     | 事件流恢复           |
+        | 当前步骤 | 分支 | 下一步 | 条件 |
+        | 已订阅 | 收到再同步要求 | 重置水位 | session/resync_required |
+        | 重置水位 | 置 last_seq 为 0 | 重新订阅 | 水位已重置 |
+        | 重新订阅 | 经 POST /rpc 订阅 | 重放 | last_seq 为 0 |
+        | 重放 | journal 回放 | 已订阅 | 事件流恢复 |
 
   @req:r1809
   规则: WS 事件推送
@@ -587,17 +584,16 @@
       那么 agent 收到 ApprovalTimeout 错误
 
     场景大纲: 审批条目状态转换表
-      假如 审批门中存在 call id 为 "<call_id>" 的条目且处于 "<from>" 状态
-      当 发生 "<event>"
-      那么 条目进入 "<to>" 状态
-      并且 门对该 call 的应答处置为 "<verdict>"
+      假如 审批条目处于 "<当前>" 状态
+      当 触发 "<触发>"
+      那么 审批条目状态为 "<目标>"
 
       例子:
-        | from     | event          | to       | verdict        |
-        | pending  | approve_true   | consumed | 首个应答胜出并恢复批准 |
-        | pending  | approve_false  | consumed | 首个应答胜出并恢复拒绝 |
-        | pending  | answer         | consumed | 首个问卷应答胜出 |
-        | pending  | timeout_60s    | expired  | 以 ApprovalTimeout 收口 |
+        | 当前 | 触发 | 目标 | 元信息 |
+        | pending | approve_true | consumed | verdict=首个应答胜出并恢复批准 |
+        | pending | approve_false | consumed | verdict=首个应答胜出并恢复拒绝 |
+        | pending | answer | consumed | verdict=首个问卷应答胜出 |
+        | pending | timeout_60s | expired | verdict=以 ApprovalTimeout 收口 |
 
   @req:r1774
   规则: no-conflict-arbitration

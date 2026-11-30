@@ -23,16 +23,16 @@
 
   @req:r3348
   规则: lsp-agent-phase-explicit
-    LSP 后端句柄 须 以显式相位（未启动 / 运行中 / 已死）表示；后端崩溃后请求 须 显式报不可用，不得 向死进程发请求；下一次调用 须 重建一次并记录重启观测。由单测覆盖。
+    LSP 后端句柄 须 以显式相位（未启动 / 运行中 / 已死）表示；后端崩溃后请求 须 显式报不可用，不得 向死进程发请求；下一次调用 须 重建一次并记录重启观测。转移闭集 须以本大纲固定，并由 cargo test 逐行驱动后端相位处理对拍。
 
     场景大纲: LSP后端相位转移
-      假如 后端句柄当前相位为 <from>
-      当 发生 <event>
-      那么 后端句柄相位为 <to>
+      假如 后端句柄处于 "<当前>" 相位
+      当 收到 "<触发>" 事件
+      那么 后端句柄相位为 "<目标>"
 
       例子:
-        | from       | event      | to        |
-        | NotStarted | 首次调用   | Running   |
-        | Running    | 传输错误   | Dead      |
-        | Dead       | 下一次调用 | Running   |
-        | Running    | 卸载       | NotStarted |
+        | 当前 | 触发 | 目标 |
+        | NotStarted | 首次调用 | Running |
+        | Running | 传输错误 | Dead |
+        | Dead | 下一次调用 | Running |
+        | Running | 卸载 | NotStarted |

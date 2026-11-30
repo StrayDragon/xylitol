@@ -1,7 +1,6 @@
 # language: zh-CN
 # purpose: 统一资源发现：skills、themes、AGENTS.md / SYSTEM；不含 slash prompt 模板；不含 CLI resources 诊断命令。
 
-@flow
 功能: runtime-resource-discovery
 
   @req:r1759
@@ -44,24 +43,23 @@
       那么 列出技能名与主题 stem
   @req:r1762
   规则: Skills 发现与重载报告
+    资源重载以 @req 场景「技能热重载信任门控」为可执行真源；本图只示生命周期方向。
     System 须能在 Trust 语义下发现并列出已加载 skills（名与 scope）；提供 reload_skills（或等价）清空后重扫并返回 report（names/count；诊断可观察）；未信任 不得列入项目 .xylitol/skills；reload 不得修改会话历史文件。
 
     场景: 技能热重载信任门控
       当 在项目目录写 skill 并分别以信任与未信任重载 skills
       那么 信任时项目 skill 注入且可查询已加载名而未信任时被跳过
 
+    @flow
     场景大纲: 资源重载生命周期推进
-      假如 资源加载器当前处于 <from>
-      当 发生 <event>
-      那么 加载器进入 <to>
 
       例子:
-        | from     | event              | to         |
-        | 未加载   | 首次发现           | 已加载     |
-        | 已加载   | 请求 reload        | 缓存已清空 |
+        | 当前步骤 | 分支 | 下一步 |
+        | 未加载 | 首次发现 | 已加载 |
+        | 已加载 | 请求 reload | 缓存已清空 |
         | 缓存已清空 | 重扫 context/skills/themes/SYSTEM/APPEND | 已加载 |
-        | 缓存已清空 | 重扫遇 IO 失败     | 诊断已记录 |
-        | 诊断已记录 | 再次请求 reload  | 缓存已清空 |
-        | 已加载   | 项目层未信任       | 已加载     |
-        | 已加载   | 加载器被丢弃       | 未加载     |
-        | 诊断已记录 | 加载器被丢弃     | 未加载     |
+        | 缓存已清空 | 重扫遇 IO 失败 | 诊断已记录 |
+        | 诊断已记录 | 再次请求 reload | 缓存已清空 |
+        | 已加载 | 项目层未信任 | 已加载 |
+        | 已加载 | 加载器被丢弃 | 未加载 |
+        | 诊断已记录 | 加载器被丢弃 | 未加载 |

@@ -584,6 +584,7 @@
 
   @req:r1151
   规则: dynamic-tool-mcp-hard-barrier
+    硬屏障以 @req 场景「MCP带前缀为硬屏障」为可执行真源；本图只示批窗口推进方向。
     公开名以 `mcp__` 为前缀（过渡期可识别遗留 `mcp-` / `mcp_` / `mcp:`）的工具（含 McpToolAdapter 与任何同前缀注册）在批调度分类中 须为 Barrier，无论其 trait 并发声明或配置如何；不得提供 glob、配置名名单或 MCP annotation 将其升为 ParallelSafe。非 mcp 自注册工具缺省 须为 Barrier，MAY 经 ToolConcurrency 显式标 ParallelSafe。由单测覆盖，不得为静态默认单独扩 BDD step。
     场景: MCP带前缀为硬屏障
       假如 工具批模式为 barrier_parallel 且 mock 同 turn 工具序为 ParallelSafe、mcp 假工具、ParallelSafe
@@ -592,18 +593,15 @@
 
     @flow
     场景大纲: 工具批窗口推进
-      假如 批调度处于 <from> 且守卫为 <guard>
-      当 发生 <event>
-      那么 进入 <to>
 
       例子:
-        | from   | event          | to       | guard                    |
+        | 当前步骤 | 分支 | 下一步 | 条件 |
         | 批未分窗 | 遇到 ParallelSafe 工具 | 并行窗 | 非 mcp 前缀且 trait 标并行 |
-        | 批未分窗 | 遇到 mcp 前缀工具 | 屏障窗   | 无论 trait 声明如何       |
-        | 批未分窗 | 遇到未知工具   | 屏障窗   | 缺省为 Barrier           |
-        | 并行窗 | 遇到屏障工具   | 屏障窗   | 先关闭并行窗             |
-        | 屏障窗 | 屏障执行完毕   | 批未分窗 | 继续下一项               |
-        | 并行窗 | 批内无更多工具 | 批未分窗 | 并行窗收尾               |
+        | 批未分窗 | 遇到 mcp 前缀工具 | 屏障窗 | 无论 trait 声明如何 |
+        | 批未分窗 | 遇到未知工具 | 屏障窗 | 缺省为 Barrier |
+        | 并行窗 | 遇到屏障工具 | 屏障窗 | 先关闭并行窗 |
+        | 屏障窗 | 屏障执行完毕 | 批未分窗 | 继续下一项 |
+        | 并行窗 | 批内无更多工具 | 批未分窗 | 并行窗收尾 |
 
   @req:r1152
   规则: ask-tui-only-builtin

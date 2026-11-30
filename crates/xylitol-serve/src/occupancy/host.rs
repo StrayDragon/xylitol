@@ -3970,6 +3970,95 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn spec_slot_lifecycle_matches_table() {
+        use xylitol_test_support::spec_table;
+        let table =
+            spec_table::read_outline(&spec_table::spec_path("server-core"), "会话槽生命周期推进");
+        assert!(
+            table.has_steps,
+            "会话槽生命周期推进 须是带步骤的领域大纲，不得退回 0 步图"
+        );
+        for row in &table.rows {
+            let from = table.cell(row, "当前");
+            let trigger = table.cell(row, "触发");
+            let cond = table.cell(row, "条件");
+            let to = table.cell(row, "目标");
+            let host = gate_host().arm_test_linger();
+            let slot = host.slot("s1").await;
+            let inflight = cond == "仍有进行中回合";
+            slot.turn_inflight.store(inflight, Ordering::SeqCst);
+            let (_id, rx) = subscribe(&slot).await;
+            match from {
+                "占用" => {}
+                "宽限" => {
+                    on_last_subscriber_gone(&host, &slot, false).await;
+                    for _ in 0..16 {
+                        tokio::task::yield_now().await;
+                    }
+                    assert!(
+                        host.existing_slot("s1").await.is_some(),
+                        "前置 宽限 未建立: {row:?}"
+                    );
+                }
+                "驱逐" => {
+                    release_and_evict(&host, &slot).await;
+                    assert!(
+                        host.existing_slot("s1").await.is_none(),
+                        "前置 驱逐 未建立: {row:?}"
+                    );
+                }
+                other => panic!("未知 当前: {other}"),
+            }
+            let mut rebound = false;
+            match trigger {
+                "最后订阅消失" => {
+                    drop(rx);
+                    let clean = cond == "干净断开";
+                    if cond == "宽限为零" {
+                        host.write_lock_linger
+                            .lock()
+                            .expect("linger")
+                            .clone_from(&Duration::ZERO);
+                    }
+                    on_last_subscriber_gone(&host, &slot, clean).await;
+                    for _ in 0..16 {
+                        tokio::task::yield_now().await;
+                    }
+                }
+                "宽限到期" => {
+                    slot.linger_task.lock().await.take();
+                    let keep = cond == "仍有订阅者";
+                    if !keep {
+                        drop(rx);
+                    }
+                    linger_evict_if_idle(host.clone(), slot.clone()).await;
+                    for _ in 0..16 {
+                        tokio::task::yield_now().await;
+                    }
+                }
+                "重连绑定" => {
+                    let _gate = slot.eviction_gate.lock().await;
+                    let _ = subscribe(&slot).await;
+                    rebound = true;
+                }
+                "重新订阅" => {
+                    let fresh = host.slot("s1").await;
+                    assert!(!Arc::ptr_eq(&fresh, &slot), "驱逐后须取得新槽");
+                    let _ = subscribe(&fresh).await;
+                    rebound = true;
+                }
+                "保持移除" => {}
+                other => panic!("未映射 触发: {other}"),
+            }
+            let actual = match host.existing_slot("s1").await {
+                None => "驱逐",
+                Some(current) if rebound || current.turn_inflight_active() => "占用",
+                Some(_) => "宽限",
+            };
+            assert_eq!(actual, to, "行 {from}|{trigger}|{to}|{cond}");
+        }
+    }
+    #[tokio::test(start_paused = true)]
     async fn linger_eviction_aborts_when_subscriber_binds_under_gate() {
         let host = gate_host();
         let slot = host.slot("s1").await;

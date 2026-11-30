@@ -1,6 +1,5 @@
 # language: zh-CN
 # purpose: 外部插件二进制的发现、清单、委派与 Host 交接。
-@flow
 功能: cli-plugin-command
 
   @req:r3358
@@ -41,27 +40,26 @@
 
   @req:r3362
   规则: plugins-subcommand
+    插件委派以 @req 场景「列出插件」为可执行真源；本图只示推进方向。
     CLI 须提供 `plugins list` 与 `plugins describe <name>`；描述须输出插件清单 JSON。
 
     场景: 列出插件
       当 xylitol plugins list
       那么 输出已发现插件
 
+  @flow
   场景大纲: 外部插件委派推进
-    假如 委派处于 <from>，参数为 <args>
-    当 执行 <event>
-    那么 委派进入 <to>
 
     例子:
-      | from         | args             | event          | to            |
-      | 未解析       | demo ui start    | 匹配外部名     | 已发现        |
-      | 已发现       | demo ui start    | 取插件清单     | 清单已就绪    |
-      | 清单已就绪   | demo ui start    | 清单需要宿主   | 宿主已确保    |
-      | 清单已就绪   | demo ui start    | 清单无需宿主   | 已委派        |
-      | 宿主已确保   | demo ui start    | 注入宿主环境   | 已委派        |
-      | 已委派       | demo ui start    | 子进程退出     | 已收尾        |
-      | 未解析       | unknown-sub      | 未命中外部名   | 内置拒绝      |
-      | 已发现       | demo ui start    | 取插件清单失败 | 清单告警      |
-      | 内置拒绝     | demo ui start    | 重新解析       | 未解析        |
-      | 清单告警     | demo ui start    | 重新解析       | 未解析        |
-      | 已收尾       | demo ui start    | 重新解析       | 未解析        |
+      | 当前步骤 | 分支 | 下一步 | 元信息 |
+      | 未解析 | 匹配外部名 | 已发现 | args=demo ui start |
+      | 已发现 | 取插件清单 | 清单已就绪 | args=demo ui start |
+      | 清单已就绪 | 清单需要宿主 | 宿主已确保 | args=demo ui start |
+      | 清单已就绪 | 清单无需宿主 | 已委派 | args=demo ui start |
+      | 宿主已确保 | 注入宿主环境 | 已委派 | args=demo ui start |
+      | 已委派 | 子进程退出 | 已收尾 | args=demo ui start |
+      | 未解析 | 未命中外部名 | 内置拒绝 | args=unknown-sub |
+      | 已发现 | 取插件清单失败 | 清单告警 | args=demo ui start |
+      | 内置拒绝 | 重新解析 | 未解析 | args=demo ui start |
+      | 清单告警 | 重新解析 | 未解析 | args=demo ui start |
+      | 已收尾 | 重新解析 | 未解析 | args=demo ui start |

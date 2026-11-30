@@ -101,7 +101,7 @@ impl<'a> Keywords<'a> {
     }
 
     pub fn excluded_scenario_outline(&'a self) -> Vec<&'a str> {
-        [
+        let mut r = [
             self.scenario,
             self.scenario_outline,
             self.given,
@@ -110,7 +110,9 @@ impl<'a> Keywords<'a> {
             self.and,
             self.but,
         ]
-        .concat()
+        .concat();
+        r.extend(self.examples.iter().copied());
+        r
     }
 
     pub fn excluded_examples(&'a self) -> Vec<&'a str> {

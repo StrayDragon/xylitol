@@ -295,6 +295,58 @@ mod tests {
     }
 
     #[test]
+    fn spec_approval_entries_match_table() {
+        use xylitol_test_support::spec_table;
+        let table =
+            spec_table::read_outline(&spec_table::spec_path("server-core"), "审批条目状态转换表");
+        assert!(
+            table.has_steps,
+            "审批条目状态转换表 须是带步骤的领域大纲，不得退回 0 步图"
+        );
+        for row in &table.rows {
+            let from = table.cell(row, "当前");
+            let trigger = table.cell(row, "触发");
+            let to = table.cell(row, "目标");
+            assert_eq!(from, "pending", "未知 当前: {from}");
+            let gw = ReverseRpcGateway::new();
+            let mut rx = gw.register("call-spec".into());
+            let settled = match trigger {
+                "approve_true" => {
+                    gw.handle_respond("call-spec", &serde_json::json!({ "approved": true }))
+                }
+                "approve_false" => {
+                    gw.handle_respond("call-spec", &serde_json::json!({ "approved": false }))
+                }
+                "answer" => gw.handle_respond("call-spec", &serde_json::json!({ "answer": "42" })),
+                "timeout_60s" => {
+                    gw.remove("call-spec");
+                    true
+                }
+                other => panic!("未映射 触发: {other}"),
+            };
+            assert!(settled, "行 {from}|{trigger}|{to} 须被消费");
+            let actual = if gw.pending_count() == 0 {
+                "consumed"
+            } else {
+                "pending"
+            };
+            let expected = match to {
+                "consumed" => {
+                    assert_eq!(gw.pending_count(), 0, "消费后条目须移除");
+                    assert!(rx.try_recv().is_ok(), "消费后须向等待方投递结果");
+                    "consumed"
+                }
+                "expired" => {
+                    assert_eq!(gw.pending_count(), 0, "超时后条目须移除");
+                    assert!(rx.try_recv().is_err(), "超时后等待方须收到错误而非结果");
+                    "consumed"
+                }
+                other => panic!("未映射 目标: {other}"),
+            };
+            assert_eq!(actual, expected, "行 {from}|{trigger}|{to}");
+        }
+    }
+    #[test]
     fn gateway_unknown_call_id() {
         let gw = ReverseRpcGateway::new();
         assert!(!gw.handle_approve("nonexistent", true));

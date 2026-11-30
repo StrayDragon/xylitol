@@ -86,6 +86,7 @@
       那么 Resume 面板槽打开且经驱动列举可恢复会话
   @req:r1190
   规则: slash-session-lifecycle
+    会话生命周期命令以 @req 场景「会话生命周期动词经缝」为可执行真源；本图只示推进方向。
     产品 TUI idle 时 须解析 /session-new、/session-clone 与 /session-name：/session-new 无参 须经 Command::NewSession（或等价）创建空会话并切换、清空 transcript，带参 须 usage 错误；/session-clone 无参 须对当前 leaf 以 ForkPosition::At 执行 Command::Fork 并 Command::SwitchSession（对齐 pi /clone；不得套用 /session-fork 的 Before/At 规则），无 leaf 须提示且 不得 fork，带参 须 usage 错误；/session-name 无参 须显示当前会话名或 usage，有参 须经 Command::SetSessionName（换行→空格 trim）写入并回报最终名，规范化与输入不同时 须提示；busy 时 /session-new 与 /session-clone 须拒绝且 不得入 steer；/session-name busy 须仍可执行（Allow）且 不得入 steer；SlashCommandSource 须列出三者；旧名 /new /clone /name 不得被识别；不得发明平行词表或 pi 式 user 选择器。
 
     场景: 会话生命周期动词经缝
@@ -96,21 +97,18 @@
 
     @flow
     场景大纲: 会话生命周期命令推进
-      假如 命令处理处于 <from> 且守卫为 <guard>
-      当 发生 <event>
-      那么 进入 <to>
 
       例子:
-        | from     | event            | to         | guard                    |
-        | 空闲输入 | 提交 /session-new 无参 | 新建会话   | 已解析为 SessionNew      |
+        | 当前步骤 | 分支 | 下一步 | 条件 |
+        | 空闲输入 | 提交 /session-new 无参 | 新建会话 | 已解析为 SessionNew |
         | 空闲输入 | 提交 /session-new 或 clone 且忙碌 | 拒绝 | busy 且不得入 steer |
-        | 空闲输入 | 提交 /session-new 带参 | usage 拒绝 | 参数非空                 |
-        | 空闲输入 | 提交 /session-clone 无参 | 克隆会话 | 当前存在 leaf            |
-        | 空闲输入 | 提交 /session-clone 无 leaf | 提示拒绝 | 无 leaf                  |
-        | 空闲输入 | 提交 /session-name 无参 | 显示名称   | 参数为空                 |
-        | 空闲输入 | 提交 /session-name 有参 | 写入名称   | 换行已 trim              |
+        | 空闲输入 | 提交 /session-new 带参 | usage 拒绝 | 参数非空 |
+        | 空闲输入 | 提交 /session-clone 无参 | 克隆会话 | 当前存在 leaf |
+        | 空闲输入 | 提交 /session-clone 无 leaf | 提示拒绝 | 无 leaf |
+        | 空闲输入 | 提交 /session-name 无参 | 显示名称 | 参数为空 |
+        | 空闲输入 | 提交 /session-name 有参 | 写入名称 | 换行已 trim |
         | 空闲输入 | 提交 /session-name 且忙碌 | 写入名称 | busy 仍 Allow 且不入 steer |
-        | 新建会话 | 切换并清空 transcript | 空闲输入 | 新建成功                 |
+        | 新建会话 | 切换并清空 transcript | 空闲输入 | 新建成功 |
 
   @req:r1191
   规则: slash-reload
@@ -165,6 +163,7 @@
       那么 MCP 面板槽打开且列出连接态且未因开面板 abort agent
   @req:r1197
   规则: command-execution-class
+    执行类分流以 @req 场景「bang行内效果运行期间bang」与 REGISTRY 守卫测试为可执行真源；本图只示分流方向。
     每条 protocol::Command 须经单一 SSOT 声明唯一执行类 Exec（Exclusive=独占会话循环直至完成，至少 bash/prompt/reload；Inline=任何交互循环内立即生效且 effect 不得 await 远程 unary/HTTP；Queued=保持排队至循环归还），声明 须与 wire REGISTRY 属性行同源并由守卫测试锁定逐变体穷举一致；客户端（泵循环/effects）须经 exec_class 推导消费，不得逐命令散落特判（延续 atm16 收口方向）；新增命令 须在 REGISTRY 行声明执行类且 不得为表达执行语义修改任何循环结构；Inline 的非阻塞承诺 须以缓存/本地直出实现（/model open 缓存先挂载为样板）。
 
     场景: bang行内效果运行期间bang
@@ -172,23 +171,20 @@
       当 提交声明为 Inline 的无参 /model
       那么 模型列表 effect 在 bang 结束前挂载生效
 
-    @transitions
+    @state
     场景大纲: 命令执行类分流
-      假如 命令执行处于 <from> 且守卫为 <guard>
-      当 发生 <event>
-      那么 进入 <to>
 
       例子:
-        | from   | event          | to     | guard                    |
-        | 空闲   | 提交命令       | 独占   | 执行类为 Exclusive        |
-        | 空闲   | 提交命令       | 行内   | 执行类为 Inline           |
-        | 空闲   | 提交命令       | 排队   | 执行类为 Queued           |
-        | 行内   | 效果挂载       | 空闲   | 不 await 远程 unary       |
-        | 独占   | 会话循环完成   | 空闲   | 命令执行完毕              |
-        | 排队   | 循环归还       | 空闲   | 循环可用                  |
-        | 独占   | 循环占用中     | 排队   | 新命令声明为 Queued       |
-        | 行内   | 保持挂载       | 行内   |                          |
-        | 排队   | 保持排队       | 排队   |                          |
+        | 当前 | 触发 | 目标 | 条件 |
+        | 空闲 | 提交命令 | 独占 | 执行类为 Exclusive |
+        | 空闲 | 提交命令 | 行内 | 执行类为 Inline |
+        | 空闲 | 提交命令 | 排队 | 执行类为 Queued |
+        | 行内 | 效果挂载 | 空闲 | 不 await 远程 unary |
+        | 独占 | 会话循环完成 | 空闲 | 命令执行完毕 |
+        | 排队 | 循环归还 | 空闲 | 循环可用 |
+        | 独占 | 循环占用中 | 排队 | 新命令声明为 Queued |
+        | 行内 | 保持挂载 | 行内 |  |
+        | 排队 | 保持排队 | 排队 |  |
 
   @req:r2984
   规则: slash-capabilities

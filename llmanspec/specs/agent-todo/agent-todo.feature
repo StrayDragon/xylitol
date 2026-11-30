@@ -12,6 +12,7 @@
       那么 条目为有序集合且 content 与状态受约束
   @req:r1123
   规则: custom-agent-todo-latest-wins
+    最新胜出以 @req 场景「待办快照最新胜出」为可执行真源；本图只示推进方向。
     Todo 真源 须以会话 Custom 条目持久化：custom_type 为 agent_todo，载荷为当前全量 items 快照。每次成功变更 须 append 一条完整快照；读取 须在当前 leaf 分支上 latest-wins（全叶扫描，不得仅依赖裁切后的 LLM context 窗）。不得另开旁路文件当真源；不得用会进模型前缀的 CustomMessage/session_env 冒充 Todo SSOT。
 
     场景: 待办快照最新胜出
@@ -19,24 +20,21 @@
       当 todo_rewrite 先写 A 表再覆盖为 B 表
       那么 读取当前清单为最新快照
 
-    @transitions
+    @state
     场景大纲: 待办快照推进
-      假如 待办真源处于 <from> 且守卫为 <guard>
-      当 发生 <event>
-      那么 进入 <to>
 
       例子:
-        | from     | event          | to         | guard                    |
-        | 无快照   | todo_rewrite   | 已建快照   | 整表替换成功             |
-        | 无快照   | todo_update    | 无快照     | 未知 id 整批拒绝         |
-        | 已建快照 | todo_update    | 快照已更新 | 至少一个改动字段         |
-        | 已建快照 | todo_update    | 已建快照   | 无改动字段整批拒绝       |
-        | 已建快照 | todo_rewrite   | 快照已更新 | 整表替换成功             |
-        | 快照已更新 | 读取清单     | 快照已更新 | 当前 leaf 反向取最后一条 |
-        | 已建快照 | 压缩后重载     | 已建快照   | 裁剪后仍有快照           |
-        | 已建快照 | 压缩后缺失     | 快照已更新 | 裁剪丢弃须补写           |
-        | 已建快照 | todo_rewrite 空表 | 无快照   | 空表清除                 |
-        | 快照已更新 | todo_rewrite 空表 | 无快照 | 空表清除                 |
+        | 当前 | 触发 | 目标 | 条件 |
+        | 无快照 | todo_rewrite | 已建快照 | 整表替换成功 |
+        | 无快照 | todo_update | 无快照 | 未知 id 整批拒绝 |
+        | 已建快照 | todo_update | 快照已更新 | 至少一个改动字段 |
+        | 已建快照 | todo_update | 已建快照 | 无改动字段整批拒绝 |
+        | 已建快照 | todo_rewrite | 快照已更新 | 整表替换成功 |
+        | 快照已更新 | 读取清单 | 快照已更新 | 当前 leaf 反向取最后一条 |
+        | 已建快照 | 压缩后重载 | 已建快照 | 裁剪后仍有快照 |
+        | 已建快照 | 压缩后缺失 | 快照已更新 | 裁剪丢弃须补写 |
+        | 已建快照 | todo_rewrite 空表 | 无快照 | 空表清除 |
+        | 快照已更新 | todo_rewrite 空表 | 无快照 | 空表清除 |
 
   @req:r1124
   规则: todo-request-time-prefix-inject

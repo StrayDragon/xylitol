@@ -330,13 +330,6 @@ async fn test_sr_rdy1_failed(server_test: ServerTest) {}
 
 #[scenario(
     path = "llmanspec/specs/server-core/server-core.feature",
-    name = "就绪阶段转换表"
-)]
-fn test_sr_rdy1_transition_table(server_test: ServerTest, from: String, event: String, to: String) {
-}
-
-#[scenario(
-    path = "llmanspec/specs/server-core/server-core.feature",
     name = "服务写入登记文件"
 )]
 async fn test_sr_reg1_writes_file(server_test: ServerTest) {}

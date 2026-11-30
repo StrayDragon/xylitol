@@ -372,6 +372,7 @@ impl Drop for TurnLease {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use xylitol_test_support::spec_table;
 
     #[test]
     fn reject_path_try_begin_only_when_idle() {
@@ -484,5 +485,61 @@ mod tests {
         assert!(!c.finish_turn(old));
         assert!(c.has_active_turn());
         assert_eq!(c.phase().active_turn_id(), Some(new));
+    }
+
+    #[test]
+    fn spec_matrix_phase_transitions_match_table() {
+        let table =
+            spec_table::read_outline(&spec_table::spec_path("agent-runtime"), "阶段转换矩阵");
+        assert!(
+            table.has_steps,
+            "阶段转换矩阵 须是带步骤的领域大纲，不得退回 0 步图"
+        );
+        let stale = TurnId::from_raw_for_test(99);
+        for row in &table.rows {
+            let from = table.cell(row, "当前");
+            let event = table.cell(row, "触发");
+            let to = table.cell(row, "目标");
+            let cond = table.cell(row, "条件");
+            let mut c = TurnCoordinator::new();
+            let active = match from {
+                "idle" => None,
+                "starting" => Some(c.try_begin_immediate().expect("begin").0),
+                "streaming" => {
+                    let (id, _) = c.try_begin_immediate().expect("begin");
+                    c.mark_streaming(id);
+                    Some(id)
+                }
+                "cancelling" => {
+                    let (id, _) = c.try_begin_immediate().expect("begin");
+                    assert!(c.cancel_active());
+                    Some(id)
+                }
+                other => panic!("未知 当前: {other}"),
+            };
+            let ev = match (event, cond) {
+                ("begin", _) => TurnEvent::Begin,
+                ("stream", "turn_id_match") => TurnEvent::StreamStarted(active.expect("match")),
+                ("stream", "turn_id_stale") => TurnEvent::StreamStarted(stale),
+                ("cancel", _) => TurnEvent::Cancel,
+                ("finish", "turn_id_match") => TurnEvent::Finish(active.expect("match")),
+                ("finish", "turn_id_stale") => TurnEvent::Finish(stale),
+                _ => panic!("未映射行 {from}|{event}|{to}|{cond}"),
+            };
+            let res = c.transition(ev);
+            let expect_id = match (active, res) {
+                (Some(id), _) => id,
+                (None, TurnTransition::Began { turn_id, .. }) => turn_id,
+                (None, _) => panic!("idle begin 未分配 turn_id"),
+            };
+            let expected = match to {
+                "idle" => RuntimePhase::Idle,
+                "starting" => RuntimePhase::Starting(expect_id),
+                "streaming" => RuntimePhase::Streaming(expect_id),
+                "cancelling" => RuntimePhase::Cancelling(expect_id),
+                other => panic!("未知 目标: {other}"),
+            };
+            assert_eq!(c.phase(), expected, "行 {from}|{event}|{to}|{cond}");
+        }
     }
 }
