@@ -31,8 +31,8 @@ use xylitol_plugin_sdk::mcp::{
 };
 use xylitol_plugin_sdk::session::{RunOutcome, SessionEntry};
 use xylitol_protocol::method::{
-    APPROVAL_REQUESTED, BASH_OUTPUT, QUESTION_REQUESTED, SESSION_EVENT, SESSION_MODEL,
-    SESSION_RESOURCES, SESSION_RESYNC_REQUIRED, SESSION_SUBSCRIBED, is_unary_method,
+    BASH_OUTPUT, QUESTION_REQUESTED, SESSION_EVENT, SESSION_MODEL, SESSION_RESOURCES,
+    SESSION_RESYNC_REQUIRED, SESSION_SUBSCRIBED, is_unary_method,
 };
 use xylitol_protocol::registry::parse_command;
 use xylitol_protocol::registry::{
@@ -43,9 +43,9 @@ use xylitol_protocol::registry::{
     METHOD_PROMPT, METHOD_RELOAD, METHOD_SESSION_DETACH, METHOD_SESSION_TREE, METHOD_SUBSCRIBE,
 };
 use xylitol_protocol::{
-    ApprovalRequestedPayload, BashOutputPayload, Notification, QuestionRequestedPayload, RpcResult,
-    SessionEventPayload, SessionModelPayload, SessionResourcesPayload,
-    SessionResyncRequiredPayload, SessionSubscribedPayload,
+    BashOutputPayload, Notification, QuestionRequestedPayload, RpcResult, SessionEventPayload,
+    SessionModelPayload, SessionResourcesPayload, SessionResyncRequiredPayload,
+    SessionSubscribedPayload,
 };
 use xylitol_runtime::XyDriverError;
 use xylitol_runtime::agent::RuntimeBaseline;
@@ -879,19 +879,6 @@ impl SessionSlot {
                 tokio::time::sleep(std::time::Duration::from_millis(50)).await;
             }
         });
-    }
-
-    pub async fn request_approval(
-        &self,
-        call_id: String,
-    ) -> tokio::sync::oneshot::Receiver<ReverseRpcResult> {
-        let rx = self.gateway.register(call_id.clone());
-        self.broadcast(downlink_notification(
-            APPROVAL_REQUESTED,
-            ApprovalRequestedPayload { call_id },
-        ))
-        .await;
-        rx
     }
 
     pub async fn request_question(
@@ -3042,7 +3029,6 @@ mod tests {
     async fn non_event_downlinks_do_not_consume_journal_seq() {
         let slot = slot();
         slot.append_and_push(&step_start(1)).await;
-        let _rx = slot.request_approval("c1".into()).await;
         assert_eq!(slot.journal.lock().await.current_seq(), 2);
         slot.push_bash_output(BashChunk {
             bash_id: "b1".into(),
@@ -3076,21 +3062,6 @@ mod tests {
             note.params,
             json!({"session_id": "s0", "bash_id": "b1", "seq": 4, "data": "out"})
         );
-    }
-
-    #[tokio::test]
-    async fn approval_request_registers_the_gateway_and_announces_call_id() {
-        let slot = slot();
-        let (_, mut rx) = subscribe(&slot).await;
-        let answer = slot.request_approval("c1".into()).await;
-        let note = rx.recv().await.expect("notification");
-        assert_eq!(note.method, APPROVAL_REQUESTED);
-        assert_eq!(note.params, json!({"call_id": "c1"}));
-        assert!(
-            slot.gateway
-                .handle_respond("c1", &json!({"approved": true}))
-        );
-        assert_eq!(answer.await, Ok(ReverseRpcResult::Approved));
     }
 
     #[tokio::test]
@@ -3221,13 +3192,14 @@ mod tests {
         assert!(!SessionSlot::observe_passes(&event(
             xylitol_protocol::Event::TextDelta { text: "x".into() }
         )));
-        let approval = downlink_notification(
-            APPROVAL_REQUESTED,
-            ApprovalRequestedPayload {
+        let question = downlink_notification(
+            QUESTION_REQUESTED,
+            QuestionRequestedPayload {
                 call_id: "c".into(),
+                questions: json!([]),
             },
         );
-        assert!(SessionSlot::observe_passes(&approval));
+        assert!(SessionSlot::observe_passes(&question));
     }
 
     #[tokio::test]

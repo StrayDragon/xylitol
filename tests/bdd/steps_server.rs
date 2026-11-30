@@ -40,6 +40,8 @@ pub struct ServerTest {
     pub last_rpc: RefCell<Option<ReverseRpcResult>>,
     pub ask_task: RefCell<Option<tokio::task::JoinHandle<Result<String, XyToolError>>>>,
     pub ask_call_id: RefCell<Option<String>>,
+    pub ask_answer: RefCell<Option<String>>,
+    pub ask_error_kind: RefCell<Option<String>>,
     pub mux_acc: Arc<std::sync::Mutex<Vec<Notification>>>,
     pub mux_rx: RefCell<Option<MuxStream>>,
     pub idem_first: Arc<std::sync::Mutex<Option<String>>>,
@@ -96,6 +98,8 @@ impl ServerTest {
             last_rpc: RefCell::new(None),
             ask_task: RefCell::new(None),
             ask_call_id: RefCell::new(None),
+            ask_answer: RefCell::new(None),
+            ask_error_kind: RefCell::new(None),
             mux_acc: Arc::new(std::sync::Mutex::new(Vec::new())),
             mux_rx: RefCell::new(None),
             idem_first: Arc::new(std::sync::Mutex::new(None)),
@@ -640,35 +644,112 @@ async fn t_replay(server_test: &ServerTest) {
     );
 }
 
-#[given("工具需审批")]
+fn boolean_ask_args() -> AskArgs {
+    AskArgs {
+        questions: vec![AskQuestionArg {
+            id: "approved".into(),
+            prompt: "是否继续？".into(),
+            label: None,
+            mode: AskModeArg::Single,
+            options: vec![
+                AskOptionArg {
+                    value: "true".into(),
+                    label: "继续".into(),
+                    description: None,
+                    recommended: true,
+                },
+                AskOptionArg {
+                    value: "false".into(),
+                    label: "中止".into(),
+                    description: None,
+                    recommended: false,
+                },
+            ],
+            allow_other: false,
+        }],
+    }
+}
+
+async fn spawn_boolean_ask(
+    host: &Arc<HostState>,
+) -> (String, tokio::task::JoinHandle<Result<String, XyToolError>>) {
+    let slot = host.slot(&host.fallback_session).await;
+    let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+    slot.add_subscriber(tx).await;
+    let tool = AskTool::new(ask_gateway(slot.clone()));
+    let task = tokio::spawn(async move {
+        tool.execute_typed(&XyToolCtx::new("ask-spec"), boolean_ask_args())
+            .await
+    });
+    let note = rx.recv().await.expect("question notification");
+    let call_id = note
+        .params
+        .get("call_id")
+        .and_then(|v| v.as_str())
+        .expect("call id in params")
+        .to_string();
+    (call_id, task)
+}
+
+async fn spawn_boolean_ask_observed(
+    host: &Arc<HostState>,
+    mux_acc: &Arc<std::sync::Mutex<Vec<Notification>>>,
+) -> (String, tokio::task::JoinHandle<Result<String, XyToolError>>) {
+    let slot = host.slot(&host.fallback_session).await;
+    let tool = AskTool::new(ask_gateway(slot.clone()));
+    let task = tokio::spawn(async move {
+        tool.execute_typed(&XyToolCtx::new("ask-spec"), boolean_ask_args())
+            .await
+    });
+    for _ in 0..80 {
+        {
+            let acc = mux_acc.lock().unwrap();
+            let found = acc.iter().find_map(|frame| match frame {
+                Notification { method, params } if method == "question/requested" => params
+                    .get("call_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string),
+                _ => None,
+            });
+            if let Some(call_id) = found {
+                return (call_id, task);
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("mux client never saw question/requested");
+}
+
+#[given("工具发起布尔问卷")]
 async fn g_tool_needs_approval(server_test: &ServerTest) {
     start_host(server_test).await;
 }
 
-#[when("推送审批请求")]
+#[when("推送问卷请求")]
 async fn w_push_approval(server_test: &ServerTest) {
     let host = server_test.host.borrow().as_ref().expect("host").clone();
-    let slot = host.slot(&host.fallback_session).await;
-    let rx = slot.request_approval("xyz".into()).await;
-    server_test.approval_rx.replace(Some(rx));
+    let (call_id, task) = spawn_boolean_ask(&host).await;
+    server_test.ask_call_id.replace(Some(call_id));
+    server_test.ask_task.replace(Some(task));
 }
 
-#[then("客户端经 POST /rpc 调用 approve_tool 且回合恢复")]
+#[then("客户端经 POST /rpc 调用 approve_tool 且问卷恢复")]
 async fn t_sr5_respond(server_test: &ServerTest) {
+    let call_id = server_test.ask_call_id.borrow().clone().expect("call id");
     let (st, body) = post_rpc(
         server_test.port.get(),
         "A1",
         "approve_tool",
-        serde_json::json!({"call_id": "xyz", "approved": true}),
+        serde_json::json!({"call_id": call_id, "approved": true}),
     )
     .await;
     assert_eq!(st, 200, "{body}");
-    let mut rx = server_test.approval_rx.borrow_mut().take().expect("rx");
-    let got = tokio::time::timeout(Duration::from_secs(1), &mut rx)
+    let task = server_test.ask_task.borrow_mut().take().expect("ask task");
+    let answer = task
         .await
-        .expect("timeout")
-        .expect("dropped");
-    assert_eq!(got, ReverseRpcResult::Approved);
+        .expect("ask task")
+        .expect("approved ask must succeed");
+    assert_eq!(answer, "{}", "accepted ask returns the acceptance body");
 }
 
 #[given("server 已启动")]
@@ -1441,90 +1522,97 @@ async fn g_rr_mux(approval_test: &ServerTest) {
         .await;
 }
 
-#[when("agent 执行需要审批的工具")]
+#[when("agent 发起布尔问卷")]
 async fn w_rr_tool(approval_test: &ServerTest) {
     let host = approval_test.host.borrow().as_ref().expect("host").clone();
-    let slot = host.slot(&host.fallback_session).await;
-    let rx = slot.request_approval("call-approve-1".into()).await;
-    approval_test.approval_rx.replace(Some(rx));
-    tokio::time::sleep(Duration::from_millis(80)).await;
+    let (call_id, task) = spawn_boolean_ask_observed(&host, &approval_test.mux_acc).await;
+    approval_test.ask_call_id.replace(Some(call_id));
+    approval_test.ask_task.replace(Some(task));
 }
 
-#[then("客户端收到 approval/requested notification")]
+#[then("客户端收到 question/requested notification")]
 fn t_rr_got_request(approval_test: &ServerTest) {
+    let call_id = approval_test.ask_call_id.borrow().clone().expect("call id");
     let acc = approval_test.mux_acc.lock().unwrap();
     let hit = acc.iter().any(|f| match f {
-        Notification { method, params } if method == "approval/requested" => {
-            params.get("call_id").and_then(|v| v.as_str()) == Some("call-approve-1")
+        Notification { method, params } if method == "question/requested" => {
+            params.get("call_id").and_then(|v| v.as_str()) == Some(call_id.as_str())
         }
         _ => false,
     });
-    assert!(hit, "expected approval/requested, got {acc:?}");
+    assert!(
+        hit,
+        "expected question/requested for {call_id}, got {acc:?}"
+    );
 }
 
 #[when("客户端 POST /rpc 调用 approve_tool 且 approved=true")]
 async fn w_rr_approve(approval_test: &ServerTest) {
+    let call_id = approval_test.ask_call_id.borrow().clone().expect("call id");
     let (st, body) = post_rpc(
         approval_test.port.get(),
         "A1",
         "approve_tool",
-        serde_json::json!({"call_id": "call-approve-1", "approved": true}),
+        serde_json::json!({"call_id": call_id, "approved": true}),
     )
     .await;
     assert_eq!(st, 200, "{body}");
-    let mut rx = approval_test.approval_rx.borrow_mut().take().expect("rx");
-    let got = tokio::time::timeout(Duration::from_secs(1), &mut rx)
+    let task = approval_test
+        .ask_task
+        .borrow_mut()
+        .take()
+        .expect("ask task");
+    let answer = task
         .await
-        .expect("timeout")
-        .expect("dropped");
-    approval_test.last_rpc.replace(Some(got));
+        .expect("ask task")
+        .expect("approved ask must succeed");
+    approval_test.ask_answer.replace(Some(answer));
 }
 
-#[then("工具执行继续")]
+#[then("问卷以接受收口")]
 fn t_tool_continues(approval_test: &ServerTest) {
     assert_eq!(
-        *approval_test.last_rpc.borrow(),
-        Some(ReverseRpcResult::Approved)
+        approval_test.ask_answer.borrow().as_deref(),
+        Some("{}"),
+        "accepted ask returns the acceptance body"
     );
-}
-
-#[then("turn 正常结束")]
-fn t_turn_ok(approval_test: &ServerTest) {
-    t_tool_continues(approval_test);
 }
 
 #[when("客户端 POST /rpc 调用 approve_tool 且 approved=false")]
 async fn w_rr_deny(approval_test: &ServerTest) {
+    let call_id = approval_test.ask_call_id.borrow().clone().expect("call id");
     let (st, body) = post_rpc(
         approval_test.port.get(),
         "A1",
         "approve_tool",
-        serde_json::json!({"call_id": "call-approve-1", "approved": false}),
+        serde_json::json!({"call_id": call_id, "approved": false}),
     )
     .await;
     assert_eq!(st, 200, "{body}");
-    let mut rx = approval_test.approval_rx.borrow_mut().take().expect("rx");
-    let got = tokio::time::timeout(Duration::from_secs(1), &mut rx)
+    let task = approval_test
+        .ask_task
+        .borrow_mut()
+        .take()
+        .expect("ask task");
+    let err = task
         .await
-        .expect("timeout")
-        .expect("dropped");
-    approval_test.last_rpc.replace(Some(got));
+        .expect("ask task")
+        .expect_err("denied ask must fail");
+    approval_test
+        .ask_error_kind
+        .replace(Some(err.kind().to_string()));
 }
 
-#[then("工具被拒绝")]
+#[then("问卷以中止收口")]
 fn t_tool_denied(approval_test: &ServerTest) {
     assert_eq!(
-        *approval_test.last_rpc.borrow(),
-        Some(ReverseRpcResult::Denied)
+        approval_test.ask_error_kind.borrow().as_deref(),
+        Some("Aborted"),
+        "denied ask aborts the tool"
     );
 }
 
-#[then("turn 继续但不包含工具结果")]
-fn t_turn_no_tool(approval_test: &ServerTest) {
-    t_tool_denied(approval_test);
-}
-
-#[given("agent 发出审批请求，call_id 为 xyz")]
+#[given("agent 发出问卷请求，call_id 为 xyz")]
 async fn g_rr1(approval_test: &ServerTest) {
     start_host(approval_test).await;
     let host = approval_test.host.borrow().as_ref().expect("host").clone();
@@ -1538,7 +1626,7 @@ async fn g_rr1(approval_test: &ServerTest) {
                 if matches!(
                     &frame,
                     Notification { method, params }
-                        if method == "approval/requested"
+                        if method == "question/requested"
                             && params.get("call_id").and_then(|v| v.as_str()) == Some("xyz")
                 ) {
                     hits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -1554,7 +1642,9 @@ async fn g_rr1(approval_test: &ServerTest) {
         )
         .await;
     let slot = host.slot(&host.fallback_session).await;
-    let _rx = slot.request_approval("xyz".into()).await;
+    let _rx = slot
+        .request_question("xyz".into(), serde_json::json!([]))
+        .await;
     for _ in 0..40 {
         if hits.load(std::sync::atomic::Ordering::SeqCst) >= 3 {
             break;
@@ -1569,12 +1659,12 @@ async fn g_rr1(approval_test: &ServerTest) {
 #[when("server 检查 session 的 mux 连接")]
 fn w_rr1_check(_approval_test: &ServerTest) {}
 
-#[then("3 个已连接客户端均收到 approval/requested")]
+#[then("3 个已连接客户端均收到 question/requested")]
 fn t_rr1(approval_test: &ServerTest) {
     assert_eq!(
         approval_test.last_seq.get(),
         3,
-        "each of 3 mux clients must see approval/requested"
+        "each of 3 mux clients must see question/requested"
     );
 }
 
@@ -1583,7 +1673,9 @@ async fn g_rr2(approval_test: &ServerTest) {
     start_host(approval_test).await;
     let host = approval_test.host.borrow().as_ref().expect("host").clone();
     let slot = host.slot(&host.fallback_session).await;
-    let rx = slot.request_approval("xyz".into()).await;
+    let rx = slot
+        .request_question("xyz".into(), serde_json::json!([]))
+        .await;
     approval_test.approval_rx.replace(Some(rx));
     let port = approval_test.port.get();
     let _ = post_rpc(
@@ -1697,7 +1789,9 @@ async fn g_rr4(approval_test: &ServerTest) {
     start_host(approval_test).await;
     let host = approval_test.host.borrow().as_ref().expect("host").clone();
     let slot = host.slot(&host.fallback_session).await;
-    let rx = slot.request_approval("xyz".into()).await;
+    let rx = slot
+        .request_question("xyz".into(), serde_json::json!([]))
+        .await;
     let (st, body) = post_rpc(
         approval_test.port.get(),
         "A1",

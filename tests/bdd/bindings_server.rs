@@ -66,7 +66,7 @@ async fn test_sr4_replay(server_test: ServerTest) {}
 
 #[scenario(
     path = "llmanspec/specs/server-core/server-core.feature",
-    name = "审批往返"
+    name = "布尔问卷往返"
 )]
 async fn test_sr5_approval(server_test: ServerTest) {}
 
@@ -210,13 +210,13 @@ async fn test_approval_roundtrip(approval_test: ServerTest) {}
 
 #[scenario(
     path = "llmanspec/specs/server-core/server-core.feature",
-    name = "工具拒绝"
+    name = "问卷拒绝"
 )]
 async fn test_approval_denied(approval_test: ServerTest) {}
 
 #[scenario(
     path = "llmanspec/specs/server-core/server-core.feature",
-    name = "审批广播"
+    name = "问卷广播"
 )]
 async fn test_rr1(approval_test: ServerTest) {}
 

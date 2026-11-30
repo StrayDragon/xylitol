@@ -292,12 +292,12 @@
 
   @req:r1706
   规则: 审批问卷首应答
-    host 向 client 发起的审批与问卷 须能经线协议往返（下行 notification + 客户端 unary）；同一 call 的第一 unary 应答 须生效，后续 须忽略。
+    host 向 client 发起的问卷 须能经线协议往返（下行 notification + 客户端 unary）；同一 call 的第一 unary 应答 须生效，后续 须忽略。
 
     场景: 反向RPC首次作答生效
-      假如 工具需审批
-      当 推送审批请求
-      那么 客户端经 POST /rpc 调用 approve_tool 且回合恢复
+      假如 工具发起布尔问卷
+      当 推送问卷请求
+      那么 客户端经 POST /rpc 调用 approve_tool 且问卷恢复
 
   @req:r3381
   规则: 反向应答配对与首答终局

@@ -132,13 +132,13 @@
       并且 客户端 以 partial 快照恢复当前回合的工具意图行
 
   @req:r1799
-  规则: 审批与问卷
-    Host 须支持审批与问卷：经 WS /rpc 下行 `approval/requested` 与 `question/requested` 通知告知，挂起回合，并在匹配 call 的第一笔审批/问卷 unary 时恢复。不得再以 POST /api/respond 为产品作答路径。
+  规则: 问卷与作答
+    Host 须支持问卷：经 WS /rpc 下行 `question/requested` 通知告知，挂起回合，并在匹配 call 的第一笔作答 unary（`approve_tool` 取 approved 布尔，`answer_question` 取 answer 字符串）时恢复。不得再以 POST /api/respond 为产品作答路径。
 
-    场景: 审批往返
-      假如 工具需审批
-      当 推送审批请求
-      那么 客户端经 POST /rpc 调用 approve_tool 且回合恢复
+    场景: 布尔问卷往返
+      假如 工具发起布尔问卷
+      当 推送问卷请求
+      那么 客户端经 POST /rpc 调用 approve_tool 且问卷恢复
 
   @req:r1800
   规则: 无整机锁文件
@@ -385,7 +385,7 @@
 
   @req:r1803
   规则: 下行信封
-    下行 必须为 JSON-RPC 2.0 notification（method 与 params，无 id、无客户端作答义务；params 内携带既有 seq 与 payload 语义）。产品下行 method 必须含 session/event、session/subscribed、session/resync_required、session/resources、session/model 与 bash/output；审批与问卷告知为 approval/requested 与 question/requested。客户端 不得对事件 notification 作答。
+    下行 必须为 JSON-RPC 2.0 notification（method 与 params，无 id、无客户端作答义务；params 内携带既有 seq 与 payload 语义）。产品下行 method 必须含 session/event、session/subscribed、session/resync_required、session/resources、session/model 与 bash/output；问卷告知为 question/requested。客户端 不得对事件 notification 作答。
 
     场景: 帧序列化
       假如 构造下行 session/event、session/subscribed、session/resync_required 与 session/resources notification
@@ -542,28 +542,26 @@
       并且 断线续传语义仍按 sr4 从 last_seq+1 重放
 
   @req:r1771
-  规则: reverse-rpc-approval
-    审批请求 时，Host 须向该 session 的订阅连接广播 approval/requested notification；首个匹配该 call 的审批 unary 胜出。
+  规则: reverse-rpc-boolean-answer
+    布尔问卷请求 时，Host 须向该 session 的订阅连接广播 question/requested notification；首个匹配该 call 的 approve_tool 胜出。
 
     场景: 批准往返
       假如 服务端和已连接的 mux 客户端
-      当 agent 执行需要审批的工具
-      那么 客户端收到 approval/requested notification
+      当 agent 发起布尔问卷
+      那么 客户端收到 question/requested notification
       当 客户端 POST /rpc 调用 approve_tool 且 approved=true
-      那么 工具执行继续
-      并且 turn 正常结束
+      那么 问卷以接受收口
 
-    场景: 工具拒绝
+    场景: 问卷拒绝
       假如 服务端和已连接的 mux 客户端
-      当 agent 执行需要审批的工具
+      当 agent 发起布尔问卷
       并且 客户端 POST /rpc 调用 approve_tool 且 approved=false
-      那么 工具被拒绝
-      并且 turn 继续但不包含工具结果
+      那么 问卷以中止收口
 
-    场景: 审批广播
-      假如 agent 发出审批请求，call_id 为 xyz
+    场景: 问卷广播
+      假如 agent 发出问卷请求，call_id 为 xyz
       当 server 检查 session 的 mux 连接
-      那么 3 个已连接客户端均收到 approval/requested
+      那么 3 个已连接客户端均收到 question/requested
 
   @req:r1772
   规则: reverse-rpc-question
