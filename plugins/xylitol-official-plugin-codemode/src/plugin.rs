@@ -8,45 +8,6 @@ use xylitol_plugin_sdk::rt::{Ctx, ErrorKind, Plugin, Result};
 use crate::middleware::CodemodeMiddleware;
 use crate::tool::RunCodeTool;
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use xylitol_plugin_sdk::rt::CtxHost;
-
-    fn ctx_with_registries() -> Ctx {
-        let ctx = Ctx::root().expect("root");
-        ctx.provide(HostRegistries::new()).expect("registries");
-        ctx
-    }
-
-    #[tokio::test]
-    async fn disabled_registers_nothing() {
-        let ctx = ctx_with_registries();
-        let fiber = ctx.plugin(CodemodePlugin::new(&CodemodeConfig::default()).expect("plugin"));
-        fiber.dispose().await.expect("dispose");
-        let registries = ctx.get::<HostRegistries>().expect("registries");
-        assert!(registries.tools.get("run_code").is_none());
-        let _ = ctx.shutdown().await;
-    }
-
-    #[tokio::test]
-    async fn enabled_registers_run_code() {
-        let ctx = ctx_with_registries();
-        let config = CodemodeConfig {
-            enabled: true,
-            ..Default::default()
-        };
-        let fiber = ctx.plugin(CodemodePlugin::new(&config).expect("plugin"));
-        for _ in 0..64 {
-            tokio::task::yield_now().await;
-        }
-        let registries = ctx.get::<HostRegistries>().expect("registries");
-        assert!(registries.tools.get("run_code").is_some());
-        fiber.dispose().await.expect("dispose");
-        let _ = ctx.shutdown().await;
-    }
-}
-
 pub struct CodemodePlugin {
     config: CodemodeConfig,
 }
@@ -91,5 +52,44 @@ impl Plugin for CodemodePlugin {
             })?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use xylitol_plugin_sdk::rt::CtxHost;
+
+    fn ctx_with_registries() -> Ctx {
+        let ctx = Ctx::root().expect("root");
+        ctx.provide(HostRegistries::new()).expect("registries");
+        ctx
+    }
+
+    #[tokio::test]
+    async fn disabled_registers_nothing() {
+        let ctx = ctx_with_registries();
+        let fiber = ctx.plugin(CodemodePlugin::new(&CodemodeConfig::default()).expect("plugin"));
+        fiber.dispose().await.expect("dispose");
+        let registries = ctx.get::<HostRegistries>().expect("registries");
+        assert!(registries.tools.get("run_code").is_none());
+        let _ = ctx.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn enabled_registers_run_code() {
+        let ctx = ctx_with_registries();
+        let config = CodemodeConfig {
+            enabled: true,
+            ..Default::default()
+        };
+        let fiber = ctx.plugin(CodemodePlugin::new(&config).expect("plugin"));
+        for _ in 0..64 {
+            tokio::task::yield_now().await;
+        }
+        let registries = ctx.get::<HostRegistries>().expect("registries");
+        assert!(registries.tools.get("run_code").is_some());
+        fiber.dispose().await.expect("dispose");
+        let _ = ctx.shutdown().await;
     }
 }

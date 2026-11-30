@@ -52,18 +52,20 @@ async fn lab_live_basic() {
 #[tokio::test]
 #[ignore = "live network probe; set XYLITOL_LAB_* env vars"]
 async fn lab_live_structured_output() {
-    let mut options = XyGenerateOptions::default();
-    options.structured_output = Some(XyStructuredOutput {
-        name: "answer".into(),
-        schema: json!({
-            "type": "object",
-            "properties": {"answer": {"type": "string"}},
-            "required": ["answer"],
-            "additionalProperties": false
+    let options = XyGenerateOptions {
+        structured_output: Some(XyStructuredOutput {
+            name: "answer".into(),
+            schema: json!({
+                "type": "object",
+                "properties": {"answer": {"type": "string"}},
+                "required": ["answer"],
+                "additionalProperties": false
+            }),
+            strict: Some(true),
+            description: None,
         }),
-        strict: Some(true),
-        description: None,
-    });
+        ..Default::default()
+    };
     let text = run("structured", options, WirePolicy::default()).await;
     match serde_json::from_str::<serde_json::Value>(&text) {
         Ok(parsed) if parsed.get("answer").is_some() => println!("[structured] schema honored"),
@@ -75,8 +77,10 @@ async fn lab_live_structured_output() {
 #[tokio::test]
 #[ignore = "live network probe; set XYLITOL_LAB_* env vars"]
 async fn lab_live_max_output_tokens() {
-    let mut options = XyGenerateOptions::default();
-    options.max_output_tokens = Some(32);
+    let options = XyGenerateOptions {
+        max_output_tokens: Some(32),
+        ..Default::default()
+    };
     run("max-tokens", options, WirePolicy::default()).await;
 }
 
@@ -98,8 +102,10 @@ async fn lab_live_prompt_cache_key() {
 #[tokio::test]
 #[ignore = "live network probe; set XYLITOL_LAB_* env vars"]
 async fn lab_live_thinking() {
-    let mut options = XyGenerateOptions::default();
-    options.thinking_level = "high".into();
+    let options = XyGenerateOptions {
+        thinking_level: "high".into(),
+        ..Default::default()
+    };
     let adapter = build_adapter_with_wire_policy(
         env("XYLITOL_LAB_API_KEY"),
         env("XYLITOL_LAB_MODEL"),
