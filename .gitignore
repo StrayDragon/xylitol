@@ -4,7 +4,6 @@
 /target/
 target/
 lcov.info
-**/llmanspec/.context/
 # llman-sdd 本地版本戳（不随仓库分发）
 **/llmanspec/.sdd-state.json
 

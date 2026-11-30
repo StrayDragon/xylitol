@@ -246,7 +246,7 @@ impl PtySession {
     pub fn wait_for_idle(
         &mut self,
         needle: &str,
-        avoid: &str,
+        avoid: &[&str],
         timeout: Duration,
         cols: usize,
         rows: usize,
@@ -256,7 +256,7 @@ impl PtySession {
             self.drain(Duration::from_millis(50));
             let screen = self.screen(cols, rows);
             let text = screen.text();
-            if text.contains(needle) && !text.contains(avoid) {
+            if text.contains(needle) && !avoid.iter().any(|needle| text.contains(needle)) {
                 return Ok(screen);
             }
             if Instant::now() >= deadline {
@@ -549,7 +549,7 @@ fn pty_agent_demo_submit_flow_survives_enter() {
     session
         .wait_for_idle(
             crate::DEMO_READY_NEEDLE,
-            "Drafting",
+            &["Drafting"],
             Duration::from_secs(60),
             172,
             40,
@@ -571,7 +571,7 @@ fn pty_agent_demo_command_palette_smoke() {
     session
         .wait_for_idle(
             crate::DEMO_READY_NEEDLE,
-            "Drafting",
+            &["Drafting"],
             Duration::from_secs(60),
             172,
             60,
@@ -598,7 +598,7 @@ fn pty_agent_demo_settings_overlay_smoke() {
     session
         .wait_for_idle(
             crate::DEMO_READY_NEEDLE,
-            "Drafting",
+            &["Drafting"],
             Duration::from_secs(60),
             172,
             60,
@@ -978,6 +978,32 @@ fn pty_product_fake_bang_second_hard_reject() {
     let _ = session.wait_exit(Duration::from_secs(30));
 }
 
+fn open_session_tree_with_double_esc(session: &mut PtySession, cols: usize, rows: usize) {
+    for _ in 0..4 {
+        session
+            .wait_for_idle(
+                "fake",
+                &["Working", "Drafting reply", "Thinking"],
+                Duration::from_secs(15),
+                cols,
+                rows,
+            )
+            .expect("idle before opening the session tree");
+        session.send_keys("\x15").expect("clear editor");
+        session.drain(Duration::from_millis(100));
+        session.send_keys("\x1b").expect("Esc 1");
+        session.drain(Duration::from_millis(150));
+        session.send_keys("\x1b").expect("Esc 2");
+        if session
+            .wait_for_raw("Type to search", Duration::from_secs(3))
+            .is_ok()
+        {
+            return;
+        }
+    }
+    panic!("session tree did not open after double Esc retries");
+}
+
 #[test]
 #[ignore = "E2E: product PTY + cargo build; run via `just test-tui-e2e-pty`"]
 fn pty_product_fake_session_tree_opens_search_help() {
@@ -988,16 +1014,17 @@ fn pty_product_fake_session_tree_opens_search_help() {
     session
         .wait_for_raw(crate::FAKE_HELLO, Duration::from_secs(30))
         .expect("Fake reply");
-
-    session.send_keys("\x15").expect("clear editor");
-    session.drain(Duration::from_millis(100));
-    session.send_keys("\x1b").expect("Esc 1");
-    session.drain(Duration::from_millis(80));
-    session.send_keys("\x1b").expect("Esc 2");
-
     session
-        .wait_for_raw("Type to search", Duration::from_secs(15))
-        .expect("tree Search row in PTY stream");
+        .wait_for_idle(
+            "fake",
+            &["Working", "Drafting reply", "Thinking"],
+            Duration::from_secs(15),
+            COLS,
+            ROWS,
+        )
+        .expect("idle before opening the session tree");
+
+    open_session_tree_with_double_esc(&mut session, COLS, ROWS);
     assert!(
         session.raw_contains(b"fold/unfold")
             || session.raw_contains(b"filters")
@@ -1040,14 +1067,7 @@ fn pty_product_fake_session_tree_label_path() {
         .wait_for_raw("labeled root", Duration::from_secs(15))
         .expect("fixture user in scrollback");
 
-    session.send_keys("\x15").expect("clear");
-    session.drain(Duration::from_millis(100));
-    session.send_keys("\x1b").expect("Esc 1");
-    session.drain(Duration::from_millis(80));
-    session.send_keys("\x1b").expect("Esc 2");
-    session
-        .wait_for_raw("Type to search", Duration::from_secs(15))
-        .expect("tree open");
+    open_session_tree_with_double_esc(&mut session, COLS, ROWS);
     assert!(
         session.raw_contains(b"[bookmark]"),
         "debug session-tree-labeled must show annotation in PTY stream"
@@ -1151,7 +1171,13 @@ fn pty_product_fake_session_tree_branched() {
         .wait_for_raw("forked → session", Duration::from_secs(20))
         .expect("fork notice");
     session
-        .wait_for_idle("fake", "Working", Duration::from_secs(15), COLS, ROWS)
+        .wait_for_idle(
+            "fake",
+            &["Working", "Drafting reply", "Thinking"],
+            Duration::from_secs(15),
+            COLS,
+            ROWS,
+        )
         .expect("idle after fork before alt prompt");
 
     session
@@ -1166,14 +1192,7 @@ fn pty_product_fake_session_tree_branched() {
         .expect("alt Fake reply after fork");
     session.drain(Duration::from_millis(200));
 
-    session.send_keys("\x15").expect("clear");
-    session.drain(Duration::from_millis(100));
-    session.send_keys("\x1b").expect("Esc 1");
-    session.drain(Duration::from_millis(80));
-    session.send_keys("\x1b").expect("Esc 2");
-    session
-        .wait_for_raw("Type to search", Duration::from_secs(15))
-        .expect("tree Search row in PTY stream");
+    open_session_tree_with_double_esc(&mut session, COLS, ROWS);
     session
         .wait_for("user: main branch", Duration::from_secs(15), COLS, ROWS)
         .expect("tree shows trunk user node");
