@@ -2384,7 +2384,7 @@ dependencies = [
 [[package]]
 name = "gherkin"
 version = "0.16.0"
-source = "git+https://github.com/StrayDragon/gherkin.git?branch=main#9694e5505c5392597ef8b77c2ea3260d8709aaf1"
+source = "git+https://github.com/StrayDragon/gherkin.git?branch=main#1bc18d843b583ae145abd5e805515fa70b2f6150"
 dependencies = [
  "heck",
  "peg",
