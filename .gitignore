@@ -52,8 +52,3 @@ __pycache__/
 # Node（examples/plugins/bun-demo）
 node_modules/
 dist/
-
-# vendor 例外：gherkin 补丁入库
-vendor/
-!vendor/
-!vendor/**

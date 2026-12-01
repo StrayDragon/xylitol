@@ -14,7 +14,6 @@ resolver = "2"
 members = [
     "crates/xylitol-tui",
     "crates/xylitol-plugin-sdk",
-    "crates/xylitol-test-support",
     "crates/xylitol-protocol",
     "crates/xylitol-wire",
     "crates/xylitol-runtime",
@@ -263,4 +262,4 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [patch.crates-io]
-gherkin = { path = "vendor/gherkin" }
+gherkin = { git = "https://github.com/StrayDragon/gherkin.git", branch = "main" }

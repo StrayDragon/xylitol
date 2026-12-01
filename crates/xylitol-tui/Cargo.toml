@@ -29,7 +29,6 @@ highlight = ["dep:syntect", "dep:two-face"]
 
 [dev-dependencies]
 vte = { workspace = true }
-xylitol-test-support = { path = "../xylitol-test-support" }
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "time", "test-util"] }
 insta = { workspace = true, features = ["filters"] }
 tempfile = { workspace = true }

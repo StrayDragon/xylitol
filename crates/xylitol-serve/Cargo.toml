@@ -10,7 +10,6 @@ publish = false
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt", "time", "test-util"] }
-xylitol-test-support = { path = "../xylitol-test-support" }
 
 [dependencies]
 xylitol-runtime = { workspace = true, optional = true }

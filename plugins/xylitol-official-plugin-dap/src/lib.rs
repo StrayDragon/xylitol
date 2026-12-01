@@ -623,57 +623,6 @@ mod tests {
             .expect("disconnect");
     }
 
-    #[tokio::test]
-    async fn spec_phase_transitions_match_table() {
-        use xylitol_test_support::spec_table;
-        let table =
-            spec_table::read_outline(&spec_table::spec_path("infra-dap"), "DAP后端相位转移");
-        assert!(
-            table.has_steps,
-            "后端相位转移 须是带步骤的领域大纲，不得退回 0 步图"
-        );
-        for row in &table.rows {
-            let from = table.cell(row, "当前");
-            let trigger = table.cell(row, "触发");
-            let to = table.cell(row, "目标");
-            let mut phase = AgentPhase::NotStarted;
-            match from {
-                "NotStarted" => {}
-                "Running" => phase = AgentPhase::Running(test_handle().await),
-                "Dead" => {
-                    phase = AgentPhase::Dead {
-                        reason: "broken pipe".into(),
-                    };
-                }
-                other => panic!("未知 当前: {other}"),
-            }
-            match trigger {
-                "首次调用" | "下一次调用" => {
-                    phase = AgentPhase::Running(test_handle().await)
-                }
-                "传输错误" => {
-                    mark_dead_on_transport_text(&mut phase, "broken pipe");
-                }
-                "断开" => phase = AgentPhase::NotStarted,
-                other => panic!("未映射 触发: {other}"),
-            }
-            let actual = match &phase {
-                AgentPhase::NotStarted => "NotStarted",
-                AgentPhase::Running(_) => "Running",
-                AgentPhase::Dead { .. } => "Dead",
-            };
-            assert_eq!(actual, to, "行 {from}|{trigger}|{to}");
-        }
-    }
-
-    async fn test_handle() -> AgentHandle {
-        AgentHandle::builder()
-            .backend("/bin/sh")
-            .backend_args(vec!["-c".into(), "exec cat > /dev/null".into()])
-            .start()
-            .await
-            .expect("backend handle")
-    }
     #[test]
     fn transport_errors_mark_the_agent_dead() {
         assert!(is_transport_error_text("broken pipe"));

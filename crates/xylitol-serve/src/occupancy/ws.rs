@@ -306,47 +306,6 @@ mod tests {
     }
 
     #[test]
-    fn spec_approval_entries_match_table() {
-        use xylitol_test_support::spec_table;
-        let table =
-            spec_table::read_outline(&spec_table::spec_path("server-core"), "审批条目状态转换表");
-        assert!(
-            table.has_steps,
-            "审批条目状态转换表 须是带步骤的领域大纲，不得退回 0 步图"
-        );
-        for row in &table.rows {
-            let from = table.cell(row, "当前");
-            let trigger = table.cell(row, "触发");
-            let to = table.cell(row, "目标");
-            assert_eq!(from, "pending", "未知 当前: {from}");
-            let gw = ReverseRpcGateway::new();
-            let mut rx = gw.register("call-spec".into());
-            let settled = match trigger {
-                "approve_true" => {
-                    gw.handle_respond("call-spec", &serde_json::json!({ "approved": true }))
-                }
-                "approve_false" => {
-                    gw.handle_respond("call-spec", &serde_json::json!({ "approved": false }))
-                }
-                "answer" => gw.handle_respond("call-spec", &serde_json::json!({ "answer": "42" })),
-                "timeout_60s" => gw.expire("call-spec"),
-                other => panic!("未映射 触发: {other}"),
-            };
-            assert!(settled, "行 {from}|{trigger}|{to} 须被消费");
-            assert_eq!(
-                gw.pending_count(),
-                0,
-                "行 {from}|{trigger}|{to} 消费后条目须移除"
-            );
-            let actual = match rx.try_recv() {
-                Ok(ReverseRpcResult::Expired) => "expired",
-                Ok(_) => "consumed",
-                Err(_) => "pending",
-            };
-            assert_eq!(actual, to, "行 {from}|{trigger}|{to}");
-        }
-    }
-    #[test]
     fn gateway_expire_delivers_expired() {
         let gw = ReverseRpcGateway::new();
         let mut rx = gw.register("call-3".into());

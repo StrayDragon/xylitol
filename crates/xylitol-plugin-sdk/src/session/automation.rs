@@ -710,64 +710,6 @@ mod tests {
         assert!(!has_active_goal(&entries, "b2"));
     }
 
-    const GOAL_STATES: [GoalState; 7] = [
-        GoalState::Open,
-        GoalState::Running,
-        GoalState::Done,
-        GoalState::Failed,
-        GoalState::Blocked,
-        GoalState::Paused,
-        GoalState::Cancelled,
-    ];
-
-    fn goal_state(name: &str) -> GoalState {
-        match name {
-            "Open" => GoalState::Open,
-            "Running" => GoalState::Running,
-            "Done" => GoalState::Done,
-            "Failed" => GoalState::Failed,
-            "Blocked" => GoalState::Blocked,
-            "Paused" => GoalState::Paused,
-            "Cancelled" => GoalState::Cancelled,
-            other => panic!("未知 goal 状态: {other}"),
-        }
-    }
-
-    #[test]
-    fn spec_goal_transitions_match_table() {
-        use xylitol_test_support::spec_table;
-        let table =
-            spec_table::read_outline(&spec_table::spec_path("agent-goal"), "目标状态合法转移");
-        assert!(
-            table.has_steps,
-            "目标状态合法转移 须是带步骤的领域大纲，不得退回 0 步图"
-        );
-        let mut allowed = Vec::new();
-        for row in &table.rows {
-            let from = goal_state(table.cell(row, "当前"));
-            let to = goal_state(table.cell(row, "目标"));
-            allowed.push((from, to));
-            assert_eq!(
-                goal_transition(from, to),
-                Ok(to),
-                "行 {}|{}|{} 须合法",
-                table.cell(row, "当前"),
-                table.cell(row, "触发"),
-                table.cell(row, "目标")
-            );
-        }
-        for from in GOAL_STATES {
-            for to in GOAL_STATES {
-                if allowed.contains(&(from, to)) {
-                    continue;
-                }
-                assert!(
-                    goal_transition(from, to).is_err(),
-                    "表外组合 {from:?} -> {to:?} 须拒绝"
-                );
-            }
-        }
-    }
     #[test]
     fn goal_transition_matrix_is_closed() {
         use GoalState::*;

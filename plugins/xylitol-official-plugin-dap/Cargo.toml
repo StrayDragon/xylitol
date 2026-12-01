@@ -21,5 +21,4 @@ tokio = { workspace = true, features = ["sync"] }
 
 [dev-dependencies]
 tempfile = { workspace = true }
-xylitol-test-support = { path = "../../crates/xylitol-test-support" }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }

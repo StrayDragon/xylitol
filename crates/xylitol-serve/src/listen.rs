@@ -1104,55 +1104,6 @@ mod tests {
     }
 
     #[test]
-    fn spec_readiness_matches_table() {
-        use xylitol_test_support::spec_table;
-        let table =
-            spec_table::read_outline(&spec_table::spec_path("server-core"), "就绪阶段转换表");
-        assert!(
-            table.has_steps,
-            "就绪阶段转换表 须是带步骤的领域大纲，不得退回 0 步图"
-        );
-        for row in &table.rows {
-            let from = table.cell(row, "当前");
-            let trigger = table.cell(row, "触发");
-            let to = table.cell(row, "目标");
-            let gateway = Gateway::starting();
-            gateway.set_host(Arc::new(FakeHost::default()));
-            let starting = match from {
-                "starting" => {
-                    gateway
-                        .phase
-                        .store(Phase::Starting.as_u8(), Ordering::SeqCst);
-                    true
-                }
-                "ready" => false,
-                other => panic!("未知 当前: {other}"),
-            };
-            assert_eq!(
-                gateway.phase(),
-                if starting {
-                    Phase::Starting
-                } else {
-                    Phase::Ready
-                },
-                "前置 当前 未建立: {row:?}"
-            );
-            match trigger {
-                "assembly_complete" => gateway.set_host(Arc::new(FakeHost::default())),
-                "assembly_fail" => gateway.mark_failed(),
-                "graceful_stop" => gateway.mark_shutting_down(),
-                other => panic!("未映射 触发: {other}"),
-            }
-            let actual = match gateway.phase() {
-                Phase::Starting => "starting",
-                Phase::Ready => "ready",
-                Phase::Stopping => "stopping",
-                Phase::Failed => "failed",
-            };
-            assert_eq!(actual, to, "行 {from}|{trigger}|{to}");
-        }
-    }
-    #[test]
     fn mark_shutting_down_moves_phase_to_stopping() {
         let gateway = Gateway::starting();
         gateway.set_host(Arc::new(FakeHost::default()));

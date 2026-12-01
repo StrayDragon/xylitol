@@ -32,5 +32,4 @@ tokio = { workspace = true, features = ["macros", "process", "rt", "sync", "time
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "test-util"] }
-xylitol-test-support = { path = "../../crates/xylitol-test-support" }
 url = { workspace = true }

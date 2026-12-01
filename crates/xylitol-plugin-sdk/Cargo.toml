@@ -34,4 +34,3 @@ xylitol-protocol = { workspace = true }
 [dev-dependencies]
 insta = { workspace = true }
 yaml_serde = { workspace = true }
-xylitol-test-support = { path = "../xylitol-test-support" }
