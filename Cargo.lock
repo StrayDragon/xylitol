@@ -5030,7 +5030,7 @@ dependencies = [
 [[package]]
 name = "rstest-bdd"
 version = "0.7.0"
-source = "git+https://github.com/StrayDragon/rstest-bdd.git?branch=main#e90207550d20f027d9ad1e9454a50cb108ca8846"
+source = "git+https://github.com/StrayDragon/rstest-bdd.git?branch=main#63974d142d7957140594ccf4d4dcad3037a27c43"
 dependencies = [
  "ctor",
  "derive_more",
@@ -5056,7 +5056,7 @@ dependencies = [
 [[package]]
 name = "rstest-bdd-harness"
 version = "0.7.0"
-source = "git+https://github.com/StrayDragon/rstest-bdd.git?branch=main#e90207550d20f027d9ad1e9454a50cb108ca8846"
+source = "git+https://github.com/StrayDragon/rstest-bdd.git?branch=main#63974d142d7957140594ccf4d4dcad3037a27c43"
 dependencies = [
  "cargo_metadata",
  "thiserror 2.0.21",
@@ -5066,7 +5066,7 @@ dependencies = [
 [[package]]
 name = "rstest-bdd-macros"
 version = "0.7.0"
-source = "git+https://github.com/StrayDragon/rstest-bdd.git?branch=main#e90207550d20f027d9ad1e9454a50cb108ca8846"
+source = "git+https://github.com/StrayDragon/rstest-bdd.git?branch=main#63974d142d7957140594ccf4d4dcad3037a27c43"
 dependencies = [
  "camino",
  "cap-std",
@@ -5091,7 +5091,7 @@ dependencies = [
 [[package]]
 name = "rstest-bdd-patterns"
 version = "0.7.0"
-source = "git+https://github.com/StrayDragon/rstest-bdd.git?branch=main#e90207550d20f027d9ad1e9454a50cb108ca8846"
+source = "git+https://github.com/StrayDragon/rstest-bdd.git?branch=main#63974d142d7957140594ccf4d4dcad3037a27c43"
 dependencies = [
  "gherkin",
  "regex",
@@ -5101,7 +5101,7 @@ dependencies = [
 [[package]]
 name = "rstest-bdd-policy"
 version = "0.7.0"
-source = "git+https://github.com/StrayDragon/rstest-bdd.git?branch=main#e90207550d20f027d9ad1e9454a50cb108ca8846"
+source = "git+https://github.com/StrayDragon/rstest-bdd.git?branch=main#63974d142d7957140594ccf4d4dcad3037a27c43"
 
 [[package]]
 name = "rstest_macros"
