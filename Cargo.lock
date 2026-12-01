@@ -2384,7 +2384,7 @@ dependencies = [
 [[package]]
 name = "gherkin"
 version = "0.16.0"
-source = "git+https://github.com/StrayDragon/gherkin.git?branch=main#281f3b7ba2fa4d81a5ffff3e1142665b1e6944ff"
+source = "git+https://github.com/StrayDragon/gherkin.git?branch=main#9694e5505c5392597ef8b77c2ea3260d8709aaf1"
 dependencies = [
  "heck",
  "peg",
@@ -5029,9 +5029,8 @@ dependencies = [
 
 [[package]]
 name = "rstest-bdd"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c87745ca9ec914452bb1aabc8f3bf259fbcef9a16e11c36fc331dadac06ad085"
+version = "0.7.0"
+source = "git+https://github.com/StrayDragon/rstest-bdd.git?branch=main#54eba3e7b9e46d611e99b0164a088caf004fcdc2"
 dependencies = [
  "ctor",
  "derive_more",
@@ -5042,6 +5041,7 @@ dependencies = [
  "inventory",
  "log",
  "regex",
+ "rstest-bdd-macros",
  "rstest-bdd-patterns",
  "rstest-bdd-policy",
  "rust-embed",
@@ -5055,9 +5055,8 @@ dependencies = [
 
 [[package]]
 name = "rstest-bdd-harness"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0ef06c10321ddaeef30b5eec9c1e1109fd5f742e22a16042881418843c42e8ef"
+version = "0.7.0"
+source = "git+https://github.com/StrayDragon/rstest-bdd.git?branch=main#54eba3e7b9e46d611e99b0164a088caf004fcdc2"
 dependencies = [
  "cargo_metadata",
  "thiserror 2.0.21",
@@ -5066,9 +5065,8 @@ dependencies = [
 
 [[package]]
 name = "rstest-bdd-macros"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5cef71ad9c16c4bd02588a0ceb4a430b06e5b4e88ba492a82929f5dd0e20de6f"
+version = "0.7.0"
+source = "git+https://github.com/StrayDragon/rstest-bdd.git?branch=main#54eba3e7b9e46d611e99b0164a088caf004fcdc2"
 dependencies = [
  "camino",
  "cap-std",
@@ -5092,9 +5090,8 @@ dependencies = [
 
 [[package]]
 name = "rstest-bdd-patterns"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6b48c602114cc336e5b6aab57f55be42fe83aeddf68f8d06649b04fa3a8e8aac"
+version = "0.7.0"
+source = "git+https://github.com/StrayDragon/rstest-bdd.git?branch=main#54eba3e7b9e46d611e99b0164a088caf004fcdc2"
 dependencies = [
  "gherkin",
  "regex",
@@ -5103,9 +5100,8 @@ dependencies = [
 
 [[package]]
 name = "rstest-bdd-policy"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5a763e4ca8dea3871aef38f58ef0a6fa9b8a47dd06e34f1503aa32467db87d70"
+version = "0.7.0"
+source = "git+https://github.com/StrayDragon/rstest-bdd.git?branch=main#54eba3e7b9e46d611e99b0164a088caf004fcdc2"
 
 [[package]]
 name = "rstest_macros"

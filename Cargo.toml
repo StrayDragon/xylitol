@@ -110,8 +110,8 @@ croner = "4.0.3"
 reqwest = "0.13.5"
 rmcp = "3.5.1"
 rstest = "0.28"
-rstest-bdd = "0.6.0"
-rstest-bdd-macros = "0.6.0"
+rstest-bdd = "0.7.0"
+rstest-bdd-macros = "0.7.0"
 salvo = { version = "1.0.1", default-features = false }
 schemars = "1"
 semver = "1"
@@ -263,3 +263,8 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [patch.crates-io]
 gherkin = { git = "https://github.com/StrayDragon/gherkin.git", branch = "main" }
+rstest-bdd = { git = "https://github.com/StrayDragon/rstest-bdd.git", branch = "main" }
+rstest-bdd-harness = { git = "https://github.com/StrayDragon/rstest-bdd.git", branch = "main" }
+rstest-bdd-macros = { git = "https://github.com/StrayDragon/rstest-bdd.git", branch = "main" }
+rstest-bdd-patterns = { git = "https://github.com/StrayDragon/rstest-bdd.git", branch = "main" }
+rstest-bdd-policy = { git = "https://github.com/StrayDragon/rstest-bdd.git", branch = "main" }
