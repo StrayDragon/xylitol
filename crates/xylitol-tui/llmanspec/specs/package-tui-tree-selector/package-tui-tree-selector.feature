@@ -1,5 +1,4 @@
 # language: zh-CN
-# capability: package-tui-tree-selector
 # purpose: 通用 TreeSelector：flatten/过滤/搜索/翻页/fold/annotation（供双 Esc 会话树）。
 
 功能: package-tui-tree-selector

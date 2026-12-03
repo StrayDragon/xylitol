@@ -1,5 +1,4 @@
 # language: zh-CN
-# capability: package-tui-scrollbar-gutter
 # purpose: ApplicationOwned transcript 最右 1 列滚动槽：跳转顶部/跳转底部按钮、宽度预留与拖选让位。
 
 功能: package-tui-scrollbar-gutter

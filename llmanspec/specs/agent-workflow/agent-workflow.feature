@@ -1,7 +1,5 @@
 # language: zh-CN
-# capability: agent-workflow
 # purpose: workflow 执行引擎：带依赖的任务图、局部重规划与审批。
-# scope: DAG 校验、重规划约束、中间件状态机。
 
 功能: agent-workflow
 

@@ -1,5 +1,4 @@
 # language: zh-CN
-# capability: package-tui-engine
 # purpose: crates/xylitol-tui 核心 TUI 引擎 API（Container、PanelRegion、OverlayHandle、可选 image surface）。
 
 功能: package-tui-engine

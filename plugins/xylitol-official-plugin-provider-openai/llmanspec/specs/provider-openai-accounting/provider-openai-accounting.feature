@@ -1,5 +1,4 @@
 # language: zh-CN
-# capability: provider-openai-accounting
 # purpose: "plugin-sdk 上下文 token 计量：Api 优先，否则 Heuristic。"
 
 功能: provider-openai-accounting

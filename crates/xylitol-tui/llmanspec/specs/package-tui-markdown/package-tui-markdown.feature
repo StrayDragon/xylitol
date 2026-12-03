@@ -1,5 +1,4 @@
 # language: zh-CN
-# capability: package-tui-markdown
 # purpose: token 友好的 Markdown 终端渲染：SGR 层级、明文链接、无围栏代码块、空格对齐表。
 
 功能: package-tui-markdown

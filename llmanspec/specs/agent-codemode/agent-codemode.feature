@@ -1,7 +1,5 @@
 # language: zh-CN
-# capability: agent-codemode
 # purpose: codemode（PTC）运行时：工具暴露、catalog、声明、嵌套 dispatch、Wasmtime 隔离与限额。
-# scope: 只覆盖 run_code 工具与工具暴露层；不做 provider 原生 PTC、mode only、多语言、嵌套事件树。
 
 功能: agent-codemode
 

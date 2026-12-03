@@ -19,6 +19,8 @@ preserve_patterns = [
   "NOTE:",
   "WORKAROUND",
   "@llmanspec",
+  "@llmanspec:",
+  "LLMANSPEC:",
 ]
 exclude = [
   ".uncomment.toml",
@@ -34,6 +36,9 @@ exclude = [
   "plugins/**/llmanspec/specs/**/*.feature",
   "docs/book/**",
   "tests/support/mcp_stateful_fixture.py",
+  "llmanspec/**",
+  ".llman-sdd/**",
+  ".agents/skills/llman-sdd-*/**",
 ]
 use_default_ignores = false
 respect_gitignore = true

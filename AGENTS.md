@@ -125,9 +125,9 @@ Host 侧 crate 边界按替换、开关、生命周期划，不按 `app / agent 
 | skill | 用途 | 位置 |
 |---|---|---|
 | `xylitol-dev` | 团队开发规范总入口（门禁 / 测试分层 / 文档落点 / 提交协作 / 依赖候选 / 工具链 bump / TUI 验证 / 观测排障） | `.agents/skills/`（正文在 `references/`） |
-| `llman-sdd-*` | SDD 流程（含 `llman-sdd-quick` 快速路径） | `.agents/skills/` |
+| `llman-sdd-*` | SDD 流程（5 个正交 hub：specs / studio / change / review / autopilot） | `.agents/skills/` |
 
-SDD 流水线：`/llman-sdd-explore` → `/llman-sdd-propose` → `/llman-sdd-apply` → `/llman-sdd-verify` → `/llman-sdd-archive`；命令行为配置见 `llmanspec/config.yaml`，change/spec 规则见 `llmanspec/AGENTS.md`。
+SDD 流程按 hub 分工：`llman-sdd-specs`（规格编写与校验）→ `llman-sdd-change`（立项 / 分支绑定 / 归档）→ `llman-sdd-review`（独立裁判）；Studio 协作走 `llman-sdd-studio`；`llman-sdd-autopilot` 仅手动触发。命令行为配置见 `llmanspec/config.yaml`，change/spec 规则见 `llmanspec/AGENTS.md`。
 | `l8ng-write-surface` / `l8ng-audit-dead-code` / `l8ng-write-tui` | 应用端 | `~/.config/llman/skills/`（不在本仓库，避免漂移） |
 | `l8ng-terminal-tui-differential-rendering` | TUI 参考 | 同上 |
 | `langfuse` | 外部锁定 | 经 `skills-lock.json` 管理 |

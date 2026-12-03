@@ -1,5 +1,4 @@
 # language: zh-CN
-# capability: package-tui-testing
 # purpose: crates/xylitol-tui 四层测试 harness。
 
 功能: package-tui-testing

@@ -150,7 +150,7 @@ impl ReverseRpcGateway {
         }
     }
 
-    // @llmanspec:machine:server-core/r1773/审批条目状态转换表
+    // @llmanspec:req:r1773#审批条目状态转换表
     pub fn handle_respond(&self, rpc_id: &str, payload: &Value) -> bool {
         if let Some(approved) = payload.get("approved").and_then(|v| v.as_bool()) {
             return self.handle_approve(rpc_id, approved);
