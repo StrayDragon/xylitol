@@ -142,7 +142,7 @@ impl TurnCoordinator {
         id
     }
 
-    // @llmanspec:machine:agent-runtime/r2905/阶段转换矩阵
+    // @llmanspec:req:r2905#阶段转换矩阵
     pub fn transition(&mut self, event: TurnEvent) -> TurnTransition {
         match event {
             TurnEvent::Begin => {

@@ -1,5 +1,4 @@
 # language: zh-CN
-# capability: provider-openai
 # purpose: "官方方言插件：OpenAI 兼容 / Anthropic Messages HTTP，词表在 xylitol-plugin-sdk。"
 
 功能: provider-openai
