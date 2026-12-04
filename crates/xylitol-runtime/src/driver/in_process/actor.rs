@@ -618,6 +618,9 @@ pub enum DriverCommand {
         commit: StageNameCommit,
         reply: tokio::sync::oneshot::Sender<Result<String, XyDriverError>>,
     },
+    Barrier {
+        reply: tokio::sync::oneshot::Sender<()>,
+    },
 }
 
 pub struct DriverHandle {
@@ -758,6 +761,10 @@ async fn run_actor(
     let shared = state.shared.clone();
     let mut active = Some(state);
     while let Some(command) = rx.recv().await {
+        if let DriverCommand::Barrier { reply: tx } = command {
+            reply(tx, ());
+            continue;
+        }
         let Some(mut state) = active
             .take()
             .or_else(|| ActorState::from_slot(&slot, shared.clone()))
@@ -999,6 +1006,7 @@ async fn dispatch(state: &mut ActorState, command: DriverCommand) {
                     .map_err(XyDriverError::from),
             );
         }
+        DriverCommand::Barrier { reply: tx } => reply(tx, ()),
     }
 }
 

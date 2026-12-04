@@ -566,6 +566,16 @@ impl XyInProcessDriver {
             .await;
     }
 
+    async fn barrier(&mut self) {
+        if self.actor.is_some() {
+            return;
+        }
+        let _ = self
+            .handle
+            .request(|reply| actor::DriverCommand::Barrier { reply })
+            .await;
+    }
+
     pub async fn reopen_tools_for_regate(&mut self) {
         self.ensure_actor_spawned();
         let _ = self
@@ -1090,6 +1100,7 @@ impl XyDriver for XyInProcessDriver {
         cancel: &CancellationToken,
     ) -> Result<super::types::RuntimeReloadReport, XyDriverError> {
         self.clear_tool_freeze().await;
+        self.barrier().await;
         self.fire_session_prepare(xylitol_plugin_sdk::SessionPrepareReason::Reload);
         if let Some(hook) = self.reload_hook.clone() {
             hook.reload(self, cancel).await
@@ -1504,6 +1515,18 @@ mod persist_trust_tests {
         assert_eq!(
             store_mgr.is_project_trusted(&canonical(&project)),
             Some(false)
+        );
+    }
+
+    #[tokio::test]
+    async fn barrier_returns_runtime_to_slot() {
+        let mut driver = trust_driver("/tmp", Arc::new(MemoryStore::new()));
+        driver.clear_tool_freeze().await;
+        driver.barrier().await;
+        let slot = driver.slot.as_ref().expect("actor slot");
+        assert!(
+            super::actor::ActorState::from_slot(slot, driver.handle.shared().clone()).is_some(),
+            "barrier must return only after the actor put the runtime back"
         );
     }
 }

@@ -2,6 +2,9 @@
 depends_on: []
 title: 重载模型注册表竞态修复
 needs_specs_change: false
+branch: sdd/c3367-fix-reload-model-registry-race
+base_branch: main
+base_sha: db8753b04b0a602d2e9592dd011caebb36764291
 ---
 
 ## Why
