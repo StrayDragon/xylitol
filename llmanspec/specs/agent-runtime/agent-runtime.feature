@@ -420,10 +420,8 @@
   规则: runtime-phase-transition-table
     TurnCoordinator 的 RuntimePhase（Idle/Starting/Streaming/Cancelling）转移 须受守卫约束：仅 Idle 可 try_begin_immediate 入 Starting；mark_streaming 与 finish_turn 仅对活动 turn_id（或按 stale 语义相不变/降级）生效；cancel_active 自 Starting/Streaming 入 Cancelling；finish_turn 匹配 turn_id 后归 Idle。守卫失败相 须保持原相不变形。转移闭集 须以本大纲固定，并由 cargo test 逐行驱动生产转移函数对拍。
 
+    @state
     场景大纲: 阶段转换矩阵
-      假如 运行协调器处于 "<当前>" 阶段
-      当 协调器收到 "<触发>" 且守卫为 "<条件>"
-      那么 协调器阶段为 "<目标>"
 
       例子:
         | 当前 | 触发 | 目标 | 条件 |

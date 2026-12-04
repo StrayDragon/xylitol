@@ -28,11 +28,4 @@
 - 行为合约 SSOT 在本目录 `specs/`。根 `llmanspec/changes/<id>` 绑定的是根实例；不要在本包再建 `changes/<id>/specs/`。
 - 根 change 可标 `needs_specs_change: false`（根 `llmanspec/specs/` 无落地），本包 live `.feature` 仍须在绑定分支改并提交。
 - `llman-sdd review --capability package-tui-*` / `validate --specs` 在包根跑（cwd 或 `--directory crates/xylitol-tui`）。根实例看不到这些 capability。
-- feature `# scope:` 写本包相对路径（如 `src/components/markdown.rs`），不要写仓根 `src/`——宽 scope 会让无关 crate 文件把 `--strict` staleness 打红。
-- 包实例 `validate --strict` 的 STALE 可能是假阳性，按下表处置：
-
-| 项 | 内容 |
-|---|---|
-| 现象 | feature 文件实际已改，`--strict` 仍报「spec was not updated」 |
-| 根因 | llman-sdd 的 `liftScope` 给代码路径加本包前缀，但 `specRel` 仍是实例相对路径，与 `git diff --name-only` 的仓根路径对不上 |
-| 处置 | 归档门禁走根实例 `validate <change-id> --strict` 与无旗标 `review`；包实例只用 `validate --check`（不用 `--strict`）；不靠反复改 feature 消这条 STALE，根因在工具 |
+- 本实例 `validate --strict` 与根实例同口径：feature 头只用 `# language:` 与 `# purpose:`；`# capability:` / `# scope:` / `# reviewed-through:` 自 0.10 起为惰性注释，不得再写。
