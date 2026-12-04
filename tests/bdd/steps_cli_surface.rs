@@ -545,11 +545,6 @@ pub fn attach_bdd() -> AttachBdd {
     AttachBdd::new()
 }
 
-#[given("本机 Host 未在听")]
-fn g_ce21_host_down(attach_bdd: &AttachBdd) {
-    assert!(attach_bdd.err.borrow().is_none());
-}
-
 #[given("本机 Host 未在听且关闭确保")]
 fn g_ce21_host_down_no_ensure(attach_bdd: &AttachBdd) {
     attach_bdd.no_ensure.set(true);

@@ -1950,52 +1950,6 @@ fn then_todo_bar_shows_current(transcript_bdd: &TranscriptBdd) {
     );
 }
 
-#[then("对话条目中 不出现 checklist 投影行")]
-fn then_no_transcript_checklist(transcript_bdd: &TranscriptBdd) {
-    let models = transcript_bdd.models.borrow();
-    let model = models.first().expect("model");
-    assert!(!model.todo.is_empty(), "待办栏 holds the list, not entries");
-    let dump = model
-        .entries
-        .iter()
-        .map(|e| format!("{e:?}"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert!(
-        !dump.contains("Todo ·"),
-        "no checklist row in entries: {dump}"
-    );
-    let plain = transcript_bdd
-        .plain_frame
-        .borrow()
-        .clone()
-        .unwrap_or_else(|| paint_model(model));
-    assert!(
-        !plain.contains("Todo ·"),
-        "no unlabeled N/M in frame: {plain}"
-    );
-}
-
-#[then("翼头 分别标注 completed 与 pending 且 不出现 done/todo 行或无标签 N/M")]
-fn then_todo_bar_wing_headers(transcript_bdd: &TranscriptBdd) {
-    let plain = transcript_bdd
-        .plain_frame
-        .borrow()
-        .clone()
-        .expect("painted frame");
-    assert!(plain.contains("doing"), "doing column: {plain}");
-    assert!(plain.contains("completed"), "past wing: {plain}");
-    assert!(plain.contains("pending"), "pending wing: {plain}");
-    assert!(!plain.contains("Todo ·"), "{plain}");
-    assert!(
-        !plain.lines().any(|l| {
-            let t = l.trim();
-            t == "done" || t.starts_with("done ") || t == "todo" || t.starts_with("todo ")
-        }),
-        "no done/todo counter lines: {plain}"
-    );
-}
-
 fn dock_todo_rows(frame: &str) -> Vec<String> {
     let lines: Vec<&str> = frame.lines().map(str::trim_end).collect();
     let start = lines

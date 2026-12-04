@@ -636,20 +636,6 @@ async fn when_append_assistant_msg(sess: &XySessionStore, msg: String) {
     append_typed_message(sess, "assistant", &msg).await;
 }
 
-#[then("会话 {id:string} 的磁盘 JSONL 尚不存在")]
-async fn then_disk_absent(sess: &XySessionStore, id: String) {
-    let p = active_session_file(sess, &id);
-    let session_dir = sess_dir(sess).join(&id);
-    let legacy = legacy_session_file(&sess_dir(sess), &id);
-    assert!(
-        !p.exists() && !session_dir.exists() && !legacy.exists(),
-        "s12: header/entries must stay deferred before first append, found active={}, dir={}, legacy={}",
-        p.display(),
-        session_dir.display(),
-        legacy.display()
-    );
-}
-
 #[then("会话 {id:string} 的磁盘 JSONL 已存在且包含 {text:string}")]
 async fn then_disk_contains(sess: &XySessionStore, id: String, text: String) {
     let p = active_session_file(sess, &id);

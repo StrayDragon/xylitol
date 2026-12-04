@@ -351,18 +351,6 @@ fn _t_hook_blocked_failure_kind(agent: &AgentState, kind: String) {
     }
 }
 
-#[then("操作未被阻止")]
-fn _t_hook_not_blocked(agent: &AgentState) {
-    assert!(
-        !matches!(
-            agent.hook_result.borrow().as_ref(),
-            Some(DispatchResult::Blocked { .. })
-        ),
-        "expected allowed (fail-open), got {:?}",
-        agent.hook_result.borrow()
-    );
-}
-
 #[then("操作被阻止")]
 fn _t_hook_blocked(agent: &AgentState) {
     assert!(matches!(

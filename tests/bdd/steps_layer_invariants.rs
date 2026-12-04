@@ -27,16 +27,6 @@ fn assert_layer_invariants() {
     }
 }
 
-#[when("读取分层保障的真值文档")]
-pub(crate) fn w_la_agents_doc() {
-    assert_layer_invariants();
-}
-
-#[then("保障方式为 AGENTS 与缝行为测")]
-pub(crate) fn t_la_guarantee_way() {
-    assert_layer_invariants();
-}
-
 #[when("读取 Cargo 特性表")]
 pub(crate) fn w_la_cargo_features() {
     assert_layer_invariants();
@@ -52,16 +42,6 @@ pub(crate) fn t_la_default_features() {
     assert_layer_invariants();
 }
 
-#[when("扫描源文件的 pi 文档引用")]
-pub(crate) fn w_la_pi_refs() {
-    assert_layer_invariants();
-}
-
-#[then("pi 引用已清零且职责描述就位")]
-pub(crate) fn t_la_pi_refs_zero() {
-    assert_layer_invariants();
-}
-
 #[when("读取库公开入口的重导出清单")]
 pub(crate) fn w_la_lib_reexports() {
     assert_layer_invariants();
@@ -69,26 +49,6 @@ pub(crate) fn w_la_lib_reexports() {
 
 #[then("清单覆盖 Xy 核心契约类型")]
 pub(crate) fn t_la_reexport_list() {
-    assert_layer_invariants();
-}
-
-#[when("读取配置边界的 schemars 派生")]
-pub(crate) fn w_la_schemars_boundary() {
-    assert_layer_invariants();
-}
-
-#[then("派生集中在 infra 配置边界且会话层不派生")]
-pub(crate) fn t_la_schemars_boundary_shape() {
-    assert_layer_invariants();
-}
-
-#[when("读取领域实体的规范类型声明")]
-pub(crate) fn w_la_canonical_types() {
-    assert_layer_invariants();
-}
-
-#[then("每个领域概念只有一处规范声明")]
-pub(crate) fn t_la_canonical_single() {
     assert_layer_invariants();
 }
 
@@ -606,16 +566,6 @@ pub(crate) fn t_cwd_check_before_restore() {
     assert_layer_invariants();
 }
 
-#[when("读取会话存储端口实现")]
-pub(crate) fn w_session_store_port_impl() {
-    assert_layer_invariants();
-}
-
-#[then("infra 会话存储实现协议端口")]
-pub(crate) fn t_session_store_port_impl() {
-    assert_layer_invariants();
-}
-
 #[when("读取会话日志访问接口")]
 pub(crate) fn w_journal_read_recent() {
     assert_layer_invariants();
@@ -633,46 +583,6 @@ pub(crate) fn w_export_io_assembly() {
 
 #[then("StdExportIo 经端口注入组合根")]
 pub(crate) fn t_export_io_assembly() {
-    assert_layer_invariants();
-}
-
-#[when("读取会话持久化分层")]
-pub(crate) fn w_session_persistence_layers() {
-    assert_layer_invariants();
-}
-
-#[then("protocol 定义端口且 infra 提供实现")]
-pub(crate) fn t_session_persistence_layers() {
-    assert_layer_invariants();
-}
-
-#[when("扫描 agent 层信任依赖")]
-pub(crate) fn w_agent_layer_trust_deps() {
-    assert_layer_invariants();
-}
-
-#[then("trust 决策经 infra 与应用面且 agent 无自有存储")]
-pub(crate) fn t_agent_layer_trust_deps() {
-    assert_layer_invariants();
-}
-
-#[when("读取会话上下文压缩回溯")]
-pub(crate) fn w_compaction_aware_context() {
-    assert_layer_invariants();
-}
-
-#[then("构建对 leaf 分支回退压缩")]
-pub(crate) fn t_compaction_aware_context() {
-    assert_layer_invariants();
-}
-
-#[when("读取会话恢复原路径")]
-pub(crate) fn w_resume_single_path() {
-    assert_layer_invariants();
-}
-
-#[then("恢复与续跑经同一投影路径")]
-pub(crate) fn t_resume_single_path() {
     assert_layer_invariants();
 }
 
@@ -857,16 +767,6 @@ pub(crate) fn w_provider_registration_config() {
 
 #[then("支持密钥与地址与请求头")]
 pub(crate) fn t_provider_registration_config() {
-    assert_layer_invariants();
-}
-
-#[when("读取 provider 分层")]
-pub(crate) fn w_provider_layering() {
-    assert_layer_invariants();
-}
-
-#[then("实现位于 infra 且遵循端口")]
-pub(crate) fn t_provider_layering() {
     assert_layer_invariants();
 }
 

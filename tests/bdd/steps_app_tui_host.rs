@@ -2930,8 +2930,6 @@ fn t_c2917_recall_is_newest(host_pump_bdd: &HostPumpBdd) {
     assert_eq!(text.trim(), "c2917-new", "召回须最新优先: {text:?}");
 }
 
-use xylitol_app_tui::harness::key_event as c2875_key_event;
-
 fn g2875_mount(host_pump_bdd: &HostPumpBdd) {
     if host_pump_bdd.pump.borrow().is_none() {
         put_pump(host_pump_bdd, fresh_pump());
@@ -2941,22 +2939,6 @@ fn g2875_mount(host_pump_bdd: &HostPumpBdd) {
 #[given("产品 TUI 主循环就绪")]
 fn g_c2875_ready(host_pump_bdd: &HostPumpBdd) {
     g2875_mount(host_pump_bdd);
-}
-
-async fn c2875_press(
-    host_pump_bdd: &HostPumpBdd,
-    code: crossterm::event::KeyCode,
-    modifiers: crossterm::event::KeyModifiers,
-) {
-    let mut pump = take_pump(host_pump_bdd);
-    pump.session
-        .step(HostEvent::Input(c2875_key_event(code, modifiers)))
-        .expect("key step");
-    let mut stream = None;
-    pump_host_driver(&mut pump.session, &mut pump.driver, &mut stream)
-        .await
-        .expect("pump");
-    put_pump(host_pump_bdd, pump);
 }
 
 thread_local! {
@@ -3041,101 +3023,6 @@ async fn run_session_details_action(
     put_pump(host_pump_bdd, pump);
 }
 
-fn c2875_frame(host_pump_bdd: &HostPumpBdd) -> String {
-    let mut pump = take_pump(host_pump_bdd);
-    let frame = pump.session.render_now().is_ok();
-    let _ = frame;
-    let rendered = pump
-        .session
-        .ui_root()
-        .expect("ui")
-        .borrow_mut()
-        .render_with_viewport_overlay(120)
-        .join("\n");
-    put_pump(host_pump_bdd, pump);
-    rendered
-}
-
-#[then("覆盖弹出框渲染会话详情")]
-fn t_c2875_visible(host_pump_bdd: &HostPumpBdd) {
-    let frame = c2875_frame(host_pump_bdd);
-    assert!(
-        frame.contains("会话详情"),
-        "覆盖弹出框须上屏: {}",
-        {
-            let f = &frame;
-            f.get(0..600)
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| f.clone())
-        }
-    );
-}
-
-#[then("覆盖弹出框不再渲染")]
-fn t_c2875_hidden(host_pump_bdd: &HostPumpBdd) {
-    let frame = c2875_frame(host_pump_bdd);
-    assert!(!frame.contains("会话详情"), "覆盖弹出框须收起");
-}
-
-#[when("按 Esc 收起覆盖弹出框")]
-async fn w_c2875_esc_close(host_pump_bdd: &HostPumpBdd) {
-    c2875_press(
-        host_pump_bdd,
-        crossterm::event::KeyCode::Esc,
-        crossterm::event::KeyModifiers::NONE,
-    )
-    .await;
-}
-
-#[when("再按 Esc")]
-async fn w_c2875_esc_again(host_pump_bdd: &HostPumpBdd) {
-    c2875_press(
-        host_pump_bdd,
-        crossterm::event::KeyCode::Esc,
-        crossterm::event::KeyModifiers::NONE,
-    )
-    .await;
-}
-
-#[then("覆盖弹出框不再渲染且会话树未打开")]
-fn t_c2875_esc_no_tree_chain(host_pump_bdd: &HostPumpBdd) {
-    let frame = c2875_frame(host_pump_bdd);
-    assert!(!frame.contains("会话详情"), "闲置 Esc 须收起覆盖弹出框");
-    let s = stats(host_pump_bdd);
-    assert!(!s.tree_open, "收框的 Esc 不得记入双击链开树");
-    assert_eq!(s.tree_calls, 0, "收框不得触发会话树");
-}
-
-#[when("忙碌中按 Esc")]
-async fn w_c2875_busy_esc(host_pump_bdd: &HostPumpBdd) {
-    let mut pump = take_pump(host_pump_bdd);
-    pump.session.on_turn_started("c2875-busy");
-    put_pump(host_pump_bdd, pump);
-    pump_once(host_pump_bdd).await;
-    c2875_press(
-        host_pump_bdd,
-        crossterm::event::KeyCode::Esc,
-        crossterm::event::KeyModifiers::NONE,
-    )
-    .await;
-}
-
-#[then("中止计一次且覆盖弹出框仍渲染")]
-fn t_c2875_busy_esc_abort(host_pump_bdd: &HostPumpBdd) {
-    let s = stats(host_pump_bdd);
-    assert_eq!(s.aborts, 1, "忙碌 Esc 须透传中止链: {:?}", s.notices);
-    let frame = c2875_frame(host_pump_bdd);
-    assert!(frame.contains("会话详情"), "忙碌 Esc 不得收起覆盖弹出框");
-}
-
-#[when("切换侧栏")]
-async fn w_c2905_sidebar_toggle(host_pump_bdd: &HostPumpBdd) {
-    assert!(
-        click_input_marker(host_pump_bdd).await,
-        "◨ marker 须绘制且可点"
-    );
-}
-
 fn c2905_assert_on(host_pump_bdd: &HostPumpBdd) {
     let pump = take_pump(host_pump_bdd);
     assert!(
@@ -3184,30 +3071,6 @@ fn t_c2905_off(host_pump_bdd: &HostPumpBdd) {
         .join("\n");
     put_pump(host_pump_bdd, pump);
     assert!(!frame.contains("会话侧栏"), "侧栏须消失");
-}
-
-#[given("产品 TUI 会话就绪于窄终端")]
-fn g_c2918_narrow_mount(host_pump_bdd: &HostPumpBdd) {
-    if host_pump_bdd.pump.borrow().is_none() {
-        *host_pump_bdd.pump.borrow_mut() = Some(HostPump {
-            session: HostSession::new_product_ui(TestTerminal::new(78, 40)),
-            driver: ScriptedDriver::new(),
-        });
-    }
-}
-
-#[then("覆盖弹出框上屏且侧栏不出")]
-fn t_c2918_popup_fallback(host_pump_bdd: &HostPumpBdd) {
-    let pump = take_pump(host_pump_bdd);
-    let root = pump.session.ui_root().expect("ui").clone();
-    assert!(!root.borrow().session_sidebar_on(), "窄档不得开侧栏");
-    let frame = root
-        .borrow_mut()
-        .render_with_viewport_overlay(78)
-        .join("\n");
-    put_pump(host_pump_bdd, pump);
-    assert!(frame.contains("┌ 会话详情"), "窄档须降级弹出框:\n{frame}");
-    assert!(!frame.contains("会话侧栏"), "窄档不得渲染侧栏:\n{frame}");
 }
 
 #[given("产品 ApplicationOwned 会话已向下滚动")]
@@ -3260,10 +3123,17 @@ thread_local! {
     static SIDEBAR_WHEEL_SCROLL: std::cell::RefCell<Option<usize>> = const { std::cell::RefCell::new(None) };
 }
 
+async fn c2905_sidebar_toggle(host_pump_bdd: &HostPumpBdd) {
+    assert!(
+        click_input_marker(host_pump_bdd).await,
+        "◨ marker 须绘制且可点"
+    );
+}
+
 #[given("产品 TUI 主循环就绪且侧栏已开启")]
 async fn g_c2911_sidebar_ready(host_pump_bdd: &HostPumpBdd) {
     g2875_mount(host_pump_bdd);
-    w_c2905_sidebar_toggle(host_pump_bdd).await;
+    c2905_sidebar_toggle(host_pump_bdd).await;
 }
 
 #[given("侧栏已开启")]
@@ -3347,7 +3217,7 @@ fn t_c2911_click_sidebar(host_pump_bdd: &HostPumpBdd) {
 #[given("侧栏已开启且内容区已滚动")]
 async fn g_c2911_sidebar_scrolled(host_pump_bdd: &HostPumpBdd) {
     g_tall_scrolled_viewport(host_pump_bdd);
-    w_c2905_sidebar_toggle(host_pump_bdd).await;
+    c2905_sidebar_toggle(host_pump_bdd).await;
 }
 
 #[when("在侧栏带内滚轮")]

@@ -3703,50 +3703,6 @@ fn t_busy_rejected(server_test: &ServerTest) {
     assert_eq!(code, "session_busy", "根提交忙碌须稳定拒绝");
 }
 
-fn rdy_fresh_gateway(phase: &str) -> Arc<Gateway> {
-    let g = Gateway::starting();
-    match phase {
-        "ready" => g.set_host(xylitol_kernel::occupancy::host_state_for_test().expect("HostState")),
-        "failed" => g.mark_failed(),
-        "starting" => {}
-        other => panic!("unknown readiness phase: {other}"),
-    }
-    g
-}
-
-#[given("监听器处于 {from:string} 阶段")]
-async fn g_rdy_phase(server_test: &ServerTest, from: String) {
-    *server_test.gateway.borrow_mut() = Some(rdy_fresh_gateway(&from));
-}
-
-#[when("装配事件 {event:string} 发生")]
-async fn w_rdy_transition(server_test: &ServerTest, event: String) {
-    let gateway = server_test
-        .gateway
-        .borrow()
-        .clone()
-        .expect("gateway held by given");
-    match event.as_str() {
-        "assembly_complete" => {
-            gateway.set_host(xylitol_kernel::occupancy::host_state_for_test().expect("HostState"))
-        }
-        "assembly_fail" => gateway.mark_failed(),
-        "graceful_stop" => gateway.mark_shutting_down(),
-        other => panic!("unknown assembly event: {other}"),
-    }
-}
-
-#[then("就绪状态迁移为 {to:string}")]
-async fn t_rdy_phase(server_test: &ServerTest, to: String) {
-    let gateway = server_test
-        .gateway
-        .borrow()
-        .clone()
-        .expect("gateway held by given");
-    let phase = format!("{:?}", gateway.phase()).to_lowercase();
-    assert_eq!(phase, to, "readiness phase transition");
-}
-
 const DEEP_CHAIN_LEN: usize = 200;
 
 fn tool_start_args() -> serde_json::Value {
