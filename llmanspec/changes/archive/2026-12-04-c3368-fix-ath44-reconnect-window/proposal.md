@@ -2,6 +2,9 @@
 depends_on: []
 title: ath44 重连窗口对齐真实进程延迟
 needs_specs_change: false
+branch: sdd/c3368-fix-ath44-reconnect-window
+base_branch: main
+base_sha: 12e4146218b26da31602bcc6d49f399b7773236f
 ---
 
 ## Why

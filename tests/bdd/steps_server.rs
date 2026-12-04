@@ -24,6 +24,7 @@ use xylitol_serve::occupancy::{EventJournal, ReverseRpcResult, ask_gateway};
 
 const SESSION_C2841: &str = "s-c2841";
 const SESSION_RPC: &str = "s-rpc";
+const RECONNECT_WINDOW: Duration = Duration::from_secs(10);
 
 pub struct ServerTest {
     pub running: RefCell<Option<RunningServer>>,
@@ -2736,14 +2737,15 @@ async fn t_real_no_error_rows(server_test: &ServerTest) {
         saw_down,
         "link_health MUST report Down during the outage (ath42 signal)"
     );
-    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    let deadline = std::time::Instant::now() + RECONNECT_WINDOW;
     while std::time::Instant::now() < deadline && link_health(server_test) != LinkHealth::Up {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     assert_eq!(
         link_health(server_test),
         LinkHealth::Up,
-        "client MUST auto-reconnect without manual action"
+        "client MUST auto-reconnect without manual action (health: {:?})",
+        link_health(server_test)
     );
 }
 
