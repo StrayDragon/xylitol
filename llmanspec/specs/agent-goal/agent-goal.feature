@@ -23,10 +23,8 @@
   规则: goal-state-transitions
     goal 状态写入 必须 经合法转移表：Open→{Running, Paused, Cancelled}；Running→{Done, Failed, Blocked, Paused, Cancelled}；Blocked→{Running, Done, Failed, Paused, Cancelled}；Paused→{Running, Cancelled}；Done / Failed / Cancelled 为终态 必须 锁定。非法转移 必须 拒绝并回 LLM 可见错误；存量事实流 必须 按同表容忍投影（保留最后合法态）。转移闭集 须以本大纲固定，并由 cargo test 逐行驱动生产转移函数对拍；表外组合 须拒绝。
 
+    @state
     场景大纲: 目标状态合法转移
-      假如 目标处于 "<当前>" 状态
-      当 以 "<触发>" 事件写入目标状态
-      那么 目标状态为 "<目标>"
 
       例子:
         | 当前 | 触发 | 目标 |

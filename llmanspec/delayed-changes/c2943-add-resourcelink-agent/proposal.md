@@ -10,7 +10,7 @@ needs_specs_change: true
 
 - 远程 attach 贴图与历史 replay 带媒体若继续内联 base64，会把 **4 MiB / batch 100** 的线协议信封撑爆；主流 agent（ACP / Codex / MCP）用 **ResourceLink**（路径 / URI 引用）而不是放大单帧。
 - provider 侧媒体投影已完善：OpenAI 族图片投影 c2993、三族协议保真 c3012–c3019 已落地，剩余缺口只在「远程媒体如何引用」这一条线。
-- 本 change 为 **purpose-draft**：只保留 ResourceLink 候选，落实时走 `llman-sdd-propose`。
+- 本 change 为 **purpose-draft**：只保留 ResourceLink 候选，落实时走 `llman-sdd-change`。
 
 ## What Changes（候选项，promote 时逐条重估）
 
