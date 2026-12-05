@@ -72,23 +72,23 @@ jobs:
       - name: Install cargo-crap
         if: github.event_name != 'pull_request' || steps.changes.outputs.rust == 'true'
         run: |
-          if [[ -x .tools/bin/cargo-crap ]]; then
+          if [[ -x "$RUNNER_TEMP/crap-tools/bin/cargo-crap" ]]; then
             echo "cargo-crap already cached"
             exit 0
           fi
-          cargo install cargo-crap --version 0.9.0 --locked --root .tools
+          cargo install cargo-crap --version 0.9.0 --locked --root "$RUNNER_TEMP/crap-tools"
 
       - name: Cache .tools (cargo-crap)
         if: github.event_name != 'pull_request' || steps.changes.outputs.rust == 'true'
         uses: actions/cache@v6
         with:
-          path: .tools
+          path: ${{ runner.temp }}/crap-tools
           key: tools-cargo-crap-0.9.0
 
       - uses: minikin/cargo-crap@v1
         if: github.event_name != 'pull_request' || steps.changes.outputs.rust == 'true'
         with:
-          binary: .tools/bin/cargo-crap
+          binary: ${{ runner.temp }}/crap-tools/bin/cargo-crap
           args: --workspace
           coverage-args: >-
             nextest --workspace --all-features --profile ci
