@@ -13,6 +13,23 @@ brief: "门禁 just qa / just qa-e2e（scripts/check_*.py 接线 / 版本命名�
 3. **push 一致性由 CI 兜底**（GitHub Actions），不用本地 hook 卡推送。LFS pre-push 由 git-lfs 原生 hook 负责（`just setup` 经 `git lfs install --local` 确保安装）。
 4. `just qa` 是开发过程中的**手动门禁**，push 前跑不跑靠自觉；`qa` 输出默认 quiet，`just qa normal` / `verbose` 或 `JUST_VERBOSITY=` 调整。
 
+## 分层（T0–T3）
+
+门禁按「何时跑」分层，**不删除任何检查**：每个检查至少在一层全量执行，且合并前必跑该层。
+
+| 层 | 入口 | 内容 | 时机 |
+|---|---|---|---|
+| T0 静态 | `just check-static` | fmt-check、tui-tokens、complexity、scripts、spec-validate、prek；dangling 仅在 `.feature` / `tests/bdd` 变更时 | 每次保存 / commit 前 |
+| T1 内环 | `just check-quick` | T0 + 变更包（含反向依赖）的 clippy / nextest / doc-test | 每个改动批次后 |
+| T2 全量 | `just qa` | 全量 clippy + nextest + test-tui + doc + 全部静态闸 | push 前 / 开 PR / `change archive` |
+| T3 深度 | `just qa-e2e` + CI-only | T2 + TUI PTY/tmux E2E；CRAP；eval；wasm | 合并 main 后 / nightly / 发版 |
+
+选择器 `scripts/dev_plan.py` 读当前 diff 得出包集合与层级。根文件、`.feature`、`tests/bdd`、`scripts/`、`tests/`、`.github/`、`configs/`、`.cargo/` 变更与「选中包 > 8」一律升级 T2，并打印原因。它是内环工具，不是门禁。
+
+`XYLITOL_SKIP_CHECKS`（空格分隔脚本名）只供 T0 跳过与本次变更无关的脚本；`XYLITOL_FORCE_DANGLING=1` 强制不跳过（CI 的 push 事件用）。
+
+CI 按层拆并行 job（static / lint / test / doc），共享同一 `rust-cache` 键；四个 job 的并集等于 `just qa` 的依赖集合。
+
 ## 环境
 
 新机器先 `just setup`（hooks、LFS、可选 cccc 进 `.tools/`）。缺 `cccc-rs` 时 `qa-check-complexity` 会 `cargo install cccc-rs-cli`（pin 见 justfile）。其它缺工具在第一次触发对应 recipe 时失败，按报错补。配置 schema 产物 `configs/config.schema.json` 由 `just gen-config-schema` 从插件 section 注册表生成（**勿**直接手改产物）。
@@ -42,6 +59,9 @@ brief: "门禁 just qa / just qa-e2e（scripts/check_*.py 接线 / 版本命名�
 
 - `just qa` 的 `qa-spec-validate` 用 `llman-sdd validate --all`（非 strict）：硬错误失败；未勾 task / specs-not-landed 等 warning 只显示，不红 in-flight change。
 - `just sdd` 与 `llman-sdd change archive` 仍 `--strict`：tasks-done / specs-landed 是收口完成信号。
+
+`llman-sdd validate --check` / `change archive` 还会执行 `llmanspec/config.yaml` 的 harness 命令：`check_command` 是全量 BDD（≈64s，T2 语义），`check_dangling_bdd_command` 是静态可达性（≈17s，T0 语义）。
+archive 是低频收口动作，重复一次 BDD 可接受；**待解**：让 archive 复用已记录的 T2 证据，避免与 `just qa` 重复整轮 BDD。当前只能靠约定——收口前跑 `just qa`，把命令与结果写进 change 的 `tasks.md`。
 
 ## 元门禁（为什么「检查必被接线」）
 

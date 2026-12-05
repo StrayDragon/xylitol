@@ -483,7 +483,13 @@ qa-check-scripts verbosity=verbosity_default:
     if [[ "{{verbosity}}" == "verbose" ]]; then
       extra+=(--verbose)
     fi
+    skip_list="${XYLITOL_SKIP_CHECKS:-}"
     for f in "${files[@]}"; do
+        base="$(basename "$f")"
+        if [[ -n "$skip_list" && " $skip_list " == *" $base "* ]]; then
+            echo "qa-check-scripts: skipped $base (XYLITOL_SKIP_CHECKS)" >&2
+            continue
+        fi
         # ${arr[@]+…} 形态：bash 3.2（macOS 自带）在 `set -u` 下不将空数组当 unbound。
         if "$XYLITOL_PY" "$f" --help 2>/dev/null | grep -q -- '--check'; then
             "$XYLITOL_PY" "$f" --check ${extra[@]+"${extra[@]}"}
@@ -514,6 +520,70 @@ test-tui verbosity=verbosity_default:
       normal)  cargo test -p xylitol-tui ;;
       verbose) cargo test -v -p xylitol-tui ;;
     esac
+
+# Dangling BDD reachability runs only when .feature / tests/bdd changed.
+# Dangling BDD reachability (needs the compiled bdd target; CI runs it in the test job).
+[arg('verbosity', pattern='quiet|normal|verbose')]
+qa-check-dangling verbosity=verbosity_default:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    args=(--check)
+    if [[ "{{verbosity}}" == "verbose" ]]; then
+      args+=(--verbose)
+    fi
+    "$XYLITOL_PY" scripts/check_dangling_bdd.py "${args[@]}"
+
+# T0 static gate: text hygiene + static checks only, no cargo build.
+[arg('verbosity', pattern='quiet|normal|verbose')]
+check-static verbosity=verbosity_default:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    eval "$("$XYLITOL_PY" scripts/dev_plan.py --emit-env)"
+    start=$(python3 -c 'import time;print(time.time())')
+    skip="${XYLITOL_SKIP_CHECKS-$PLAN_SKIP_CHECKS}"
+    just qa-fmt-check {{verbosity}}
+    just qa-check-tui-tokens {{verbosity}}
+    just qa-check-complexity {{verbosity}}
+    just qa-check-scripts-wired {{verbosity}}
+    XYLITOL_SKIP_CHECKS="$skip" just qa-check-scripts {{verbosity}}
+    just qa-spec-validate {{verbosity}}
+    case "{{verbosity}}" in
+      quiet) prek -q run --all-files ;;
+      *)     prek run --all-files ;;
+    esac
+    end=$(python3 -c 'import time;print(time.time())')
+    python3 -c "print('check-static: %.1fs tier=%s dangling=%s' % ($end-$start, '$PLAN_TIER', '$PLAN_DANGLING'))"
+
+# Escalates to `just qa` on root-level or BDD-surface diffs.
+# T1 inner loop: static gate + clippy/nextest/doc-test for changed packages.
+[arg('verbosity', pattern='quiet|normal|verbose')]
+check-quick verbosity=verbosity_default:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    eval "$("$XYLITOL_PY" scripts/dev_plan.py --emit-env)"
+    echo "check-quick: tier=$PLAN_TIER packages='$PLAN_PACKAGES' reasons=$PLAN_REASONS" >&2
+    if [[ "$PLAN_TIER" == "full" ]]; then
+      exec just qa {{verbosity}}
+    fi
+    just check-static {{verbosity}}
+    if [[ "$PLAN_TIER" == "static" ]]; then
+      exit 0
+    fi
+    start=$(python3 -c 'import time;print(time.time())')
+    read -r -a pkgs <<< "$PLAN_PACKAGES"
+    pkg_flags=()
+    for p in ${pkgs[@]+"${pkgs[@]}"}; do
+      pkg_flags+=(-p "$p")
+    done
+    export CARGO_BUILD_WARNINGS=deny
+    cargo clippy -q --all-features --all-targets ${pkg_flags[@]+"${pkg_flags[@]}"} --message-format=short -- -D warnings
+    cargo nextest run --all-features --profile agent ${pkg_flags[@]+"${pkg_flags[@]}"} \
+      --show-progress none --cargo-quiet --success-output never
+    for p in ${pkgs[@]+"${pkgs[@]}"}; do
+      cargo test -q --doc --all-features -p "$p"
+    done
+    end=$(python3 -c 'import time;print(time.time())')
+    python3 -c "print('check-quick: cargo phase %.1fs' % ($end-$start))"
 
 # Unified daily / PR gate (no TUI layer-5 E2E — needs PTY/tmux).
 # Order: fmt → clippy → workspace tests → package TUI harness →

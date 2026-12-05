@@ -14,36 +14,13 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  qa:
+  static:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Install just + cargo-nextest
-        uses: taiki-e/install-action@v2
-        with:
-          tool: just,cargo-nextest
-
-      - name: Install rg + fd + mold (test deps / Linux linker)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ripgrep fd-find clang mold
-          sudo ln -sf /usr/bin/fdfind /usr/local/bin/fd
-
-      - name: Install uv + Python for stateful MCP fixture
-        uses: astral-sh/setup-uv@v10.3.3
-        with:
-          python-version: "3.11"
-
-      - name: Smoke-test stateful MCP fixture
-        run: uv run tests/support/mcp_stateful_fixture.py --self-check
 
       - name: Install prek
         run: pipx install prek
@@ -74,6 +51,31 @@ jobs:
           path: .tools
           key: tools-cccc-rs-0.4.0
 
+      - name: just check-static
+        env:
+          XYLITOL_SKIP_CHECKS: check_dangling_bdd.py
+        run: just check-static
+
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: xylitol-workspace
+
+      - name: Install rg + fd + mold (test deps / Linux linker)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ripgrep fd-find clang mold
+          sudo ln -sf /usr/bin/fdfind /usr/local/bin/fd
+
       - name: Install WASI SDK 24
         run: |
           curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors -o "$RUNNER_TEMP/wasi-sdk.tar.gz" https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-24/wasi-sdk-24.0-x86_64-linux.tar.gz
@@ -85,5 +87,93 @@ jobs:
       - name: Add wasm32-wasip1 target
         run: rustup target add wasm32-wasip1
 
-      - name: just qa
-        run: just qa quiet
+      - name: just lint
+        run: just lint
+
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: xylitol-workspace
+
+      - name: Install just + cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: just,cargo-nextest
+
+      - name: Install rg + fd + mold (test deps / Linux linker)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ripgrep fd-find clang mold
+          sudo ln -sf /usr/bin/fdfind /usr/local/bin/fd
+
+      - name: Install uv + Python for stateful MCP fixture
+        uses: astral-sh/setup-uv@v10.3.3
+        with:
+          python-version: "3.11"
+
+      - name: Smoke-test stateful MCP fixture
+        run: uv run tests/support/mcp_stateful_fixture.py --self-check
+
+      - name: Install WASI SDK 24
+        run: |
+          curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors -o "$RUNNER_TEMP/wasi-sdk.tar.gz" https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-24/wasi-sdk-24.0-x86_64-linux.tar.gz
+          mkdir -p "$RUNNER_TEMP/wasi-sdk"
+          tar -xzf "$RUNNER_TEMP/wasi-sdk.tar.gz" -C "$RUNNER_TEMP/wasi-sdk" --strip-components=1
+          echo "WASI_SDK_PATH=$RUNNER_TEMP/wasi-sdk" >> "$GITHUB_ENV"
+          echo "WASI_SDK=$RUNNER_TEMP/wasi-sdk" >> "$GITHUB_ENV"
+
+      - name: Add wasm32-wasip1 target
+        run: rustup target add wasm32-wasip1
+
+      - name: just test
+        run: just test
+
+      - name: just test-tui
+        run: just test-tui
+
+      - name: just qa-check-dangling
+        run: just qa-check-dangling
+
+  doc:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: xylitol-workspace
+
+      - name: Install mold (Linux linker)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang mold
+
+      - name: Install WASI SDK 24
+        run: |
+          curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors -o "$RUNNER_TEMP/wasi-sdk.tar.gz" https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-24/wasi-sdk-24.0-x86_64-linux.tar.gz
+          mkdir -p "$RUNNER_TEMP/wasi-sdk"
+          tar -xzf "$RUNNER_TEMP/wasi-sdk.tar.gz" -C "$RUNNER_TEMP/wasi-sdk" --strip-components=1
+          echo "WASI_SDK_PATH=$RUNNER_TEMP/wasi-sdk" >> "$GITHUB_ENV"
+          echo "WASI_SDK=$RUNNER_TEMP/wasi-sdk" >> "$GITHUB_ENV"
+
+      - name: Add wasm32-wasip1 target
+        run: rustup target add wasm32-wasip1
+
+      - name: just qa-doc-check + qa-doc-test
+        run: |
+          just qa-doc-check
+          just qa-doc-test

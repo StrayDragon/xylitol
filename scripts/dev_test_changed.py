@@ -99,6 +99,10 @@ def select_packages(metadata: dict, files: list[str]) -> tuple[list[str], bool]:
     if not rust_files:
         return [], False
 
+    return packages_for_files(metadata, rust_files)
+
+
+def packages_for_files(metadata: dict, rust_files: list[str]) -> tuple[list[str], bool]:
     packages = metadata["packages"]
     by_id = {pkg["id"]: pkg["name"] for pkg in packages}
     package_dirs = [

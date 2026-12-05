@@ -94,6 +94,7 @@ Host 侧 crate 边界按替换、开关、生命周期划，不按 `app / agent 
 ## 命令与验证
 
 - 日常：`just setup` / `fmt` / `lint` / `test` / `test-tui`；全量门禁 `just qa`（或 `ci`）；需要真终端（PTY / tmux）再加 `just qa-e2e`。新机器先 `just setup`；缺工具在第一次触发 recipe 时安装或失败。
+- 分层：内环 `just check-static`（静态，秒级）/ `just check-quick`（按变更只跑受影响包）；全量 `just qa` 仍是权威矩阵。分层纪律见 `xylitol-dev` skill `references/qa-gates.md`。
 - 非变更门禁脚本 `scripts/check_*.py` 必须经 wiring 进 `qa`；维护脚本不进门禁。
 - prek 与 `just qa` 正交：prek hook 只承担文本 / 元数据卫生与 commit-msg 规约；cargo 级门禁（fmt / clippy / test / doc-test）不得拆成独立 hook 进 prek；push 一致性由 CI 兜底。
 - 探查：`cargo run -- --help`；文档构建与检查：`just doc` / `just qa-doc-check`。
