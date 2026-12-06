@@ -28,9 +28,9 @@ brief: "门禁 just qa / just qa-e2e（scripts/check_*.py 接线 / 版本命名�
 
 `Cargo.toml` 变更（含各 crate 的清单）一律升级 T2：改依赖或 feature 会改变整张依赖图的编译条件，映射到单个包不安全。
 
-预算：T0 实测 ≈4s；T1 warm ≈10–35s（叶子 crate 改一行 ≈34s），**触发重编译时会超出**——`≤60s` 是 warm 预算，不是硬上限。clippy 在 T1 也跑 workspace 全量：按包收窄会因 target/feature 选择不同而与全量给出相反结论（实测 `-p` 子集能报出根包 lint 报不出的违规）。
+预算：T0 实测 ≈4s；T1 实测 ≈57s（叶子 crate 改一行，其中 workspace clippy ≈27s），**触发更多重编译时会超出**——`≤60s` 是 warm 预算，不是硬上限。clippy 在 T1 也跑 workspace 全量：按包收窄会因 target/feature 选择不同而与全量给出相反结论（实测 `-p` 子集能报出根包 lint 报不出的违规）。
 
-`XYLITOL_SKIP_CHECKS`（空格分隔脚本名）只供 T0 跳过与本次变更无关的脚本；`XYLITOL_FORCE_DANGLING=1` 强制不跳过（CI 的 push 事件用）。
+`XYLITOL_SKIP_CHECKS`（空格分隔脚本名）供 T0 跳过与本次变更无关的脚本；外部显式设置时覆盖选择器的判断。CI 的 static job 固定用它跳过 dangling，dangling 改在 test job 跑（那里已有编译好的 bdd 目标）。
 
 CI 按层拆并行 job（static / lint / test / doc），共享同一 `rust-cache` 键；四个 job 的并集等于 `just qa` 的依赖集合。
 
