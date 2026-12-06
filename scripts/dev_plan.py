@@ -48,6 +48,9 @@ def build_plan(files: list[str]) -> dict:
     if bdd:
         reasons.append("bdd surface changed (.feature / tests/bdd)")
         full = True
+    elif any(path.endswith("Cargo.toml") for path in files):
+        reasons.append("cargo manifest change")
+        full = True
     elif any(path in FULL_FILES for path in files) or any(
         path.startswith(FULL_PREFIXES) for path in files
     ):

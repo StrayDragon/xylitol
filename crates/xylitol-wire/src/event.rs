@@ -359,6 +359,80 @@ fn prompt_cache_from_wire(status: &str, tokens: Option<u64>) -> PromptCacheRead 
     }
 }
 
+fn message_start_to_wire(
+    role: &str,
+    message: &Option<AgentMessage>,
+) -> Result<Event, WireEventError> {
+    Ok(Event::MessageStart {
+        role: role.to_string(),
+        message: to_value_opt(message)?,
+    })
+}
+
+fn message_update_to_wire(message: &Option<AgentMessage>) -> Result<Event, WireEventError> {
+    Ok(Event::MessageUpdate {
+        message: to_value_opt(message)?,
+    })
+}
+
+fn message_end_to_wire(
+    role: &str,
+    message: &Option<AgentMessage>,
+) -> Result<Event, WireEventError> {
+    Ok(Event::MessageEnd {
+        role: role.to_string(),
+        message: to_value_opt(message)?,
+    })
+}
+
+fn todo_updated_to_wire(list: &DomainTodoList) -> Result<Event, WireEventError> {
+    Ok(Event::TodoUpdated {
+        list: todo_to_wire(list)?,
+    })
+}
+
+fn workflow_updated_to_wire(
+    workflow: &xylitol_plugin_sdk::session::Workflow,
+) -> Result<Event, WireEventError> {
+    Ok(Event::WorkflowUpdated {
+        workflow: serde_json::to_value(workflow)?,
+    })
+}
+
+fn message_start_from_wire(role: &str, message: &Option<Value>) -> Result<XyEvent, WireEventError> {
+    Ok(XyEvent::MessageStart {
+        role: role.to_string(),
+        message: from_value_opt(message)?,
+    })
+}
+
+fn message_update_from_wire(message: &Option<Value>) -> Result<XyEvent, WireEventError> {
+    Ok(XyEvent::MessageUpdate {
+        message: from_value_opt(message)?,
+    })
+}
+
+fn message_end_from_wire(role: &str, message: &Option<Value>) -> Result<XyEvent, WireEventError> {
+    Ok(XyEvent::MessageEnd {
+        role: role.to_string(),
+        message: from_value_opt(message)?,
+    })
+}
+
+fn todo_updated_from_wire(list: &WireTodoList) -> Result<XyEvent, WireEventError> {
+    Ok(XyEvent::TodoUpdated {
+        list: todo_from_wire(list)?,
+    })
+}
+
+fn workflow_updated_from_wire(workflow: &Value) -> Result<XyEvent, WireEventError> {
+    Ok(XyEvent::WorkflowUpdated {
+        workflow: serde_json::from_value::<xylitol_plugin_sdk::session::Workflow>(
+            workflow.clone(),
+        )?,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -712,78 +786,4 @@ mod tests {
             "round trip must keep the workflow payload field by field"
         );
     }
-}
-
-fn message_start_to_wire(
-    role: &str,
-    message: &Option<AgentMessage>,
-) -> Result<Event, WireEventError> {
-    Ok(Event::MessageStart {
-        role: role.to_string(),
-        message: to_value_opt(message)?,
-    })
-}
-
-fn message_update_to_wire(message: &Option<AgentMessage>) -> Result<Event, WireEventError> {
-    Ok(Event::MessageUpdate {
-        message: to_value_opt(message)?,
-    })
-}
-
-fn message_end_to_wire(
-    role: &str,
-    message: &Option<AgentMessage>,
-) -> Result<Event, WireEventError> {
-    Ok(Event::MessageEnd {
-        role: role.to_string(),
-        message: to_value_opt(message)?,
-    })
-}
-
-fn todo_updated_to_wire(list: &DomainTodoList) -> Result<Event, WireEventError> {
-    Ok(Event::TodoUpdated {
-        list: todo_to_wire(list)?,
-    })
-}
-
-fn workflow_updated_to_wire(
-    workflow: &xylitol_plugin_sdk::session::Workflow,
-) -> Result<Event, WireEventError> {
-    Ok(Event::WorkflowUpdated {
-        workflow: serde_json::to_value(workflow)?,
-    })
-}
-
-fn message_start_from_wire(role: &str, message: &Option<Value>) -> Result<XyEvent, WireEventError> {
-    Ok(XyEvent::MessageStart {
-        role: role.to_string(),
-        message: from_value_opt(message)?,
-    })
-}
-
-fn message_update_from_wire(message: &Option<Value>) -> Result<XyEvent, WireEventError> {
-    Ok(XyEvent::MessageUpdate {
-        message: from_value_opt(message)?,
-    })
-}
-
-fn message_end_from_wire(role: &str, message: &Option<Value>) -> Result<XyEvent, WireEventError> {
-    Ok(XyEvent::MessageEnd {
-        role: role.to_string(),
-        message: from_value_opt(message)?,
-    })
-}
-
-fn todo_updated_from_wire(list: &WireTodoList) -> Result<XyEvent, WireEventError> {
-    Ok(XyEvent::TodoUpdated {
-        list: todo_from_wire(list)?,
-    })
-}
-
-fn workflow_updated_from_wire(workflow: &Value) -> Result<XyEvent, WireEventError> {
-    Ok(XyEvent::WorkflowUpdated {
-        workflow: serde_json::from_value::<xylitol_plugin_sdk::session::Workflow>(
-            workflow.clone(),
-        )?,
-    })
 }

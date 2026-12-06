@@ -945,7 +945,7 @@ mod tests {
     #[test]
     fn self_heal_default_attempt_cap_is_below_core_limit() {
         assert_eq!(DEFAULT_SELF_HEAL_ATTEMPTS, 3);
-        assert!(DEFAULT_SELF_HEAL_ATTEMPTS < 32);
+        const _: () = assert!(DEFAULT_SELF_HEAL_ATTEMPTS < 32);
     }
 
     fn model_ctx(todo: Option<TodoList>, last: Option<AgentMessage>) -> BeforeLlmRequestCtx {
@@ -1143,6 +1143,6 @@ mod tests {
     #[test]
     fn critic_default_rounds_are_bounded() {
         assert_eq!(DEFAULT_CRITIC_ROUNDS, 1);
-        assert!(DEFAULT_CRITIC_ROUNDS < 32);
+        const _: () = assert!(DEFAULT_CRITIC_ROUNDS < 32);
     }
 }

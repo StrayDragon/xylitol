@@ -41,7 +41,7 @@ setup:
 fmt:
     cargo fmt
 
-# Clippy with warnings denied (lib + bins + tests, all features).
+# Clippy with warnings denied (workspace lib + bins + tests, all features).
 # CARGO_BUILD_WARNINGS=deny matches CI: rustc warnings in test targets fail
 # the build there, so they must fail locally too.
 [arg('verbosity', pattern='quiet|normal|verbose')]
@@ -50,9 +50,9 @@ lint verbosity=verbosity_default:
     set -euo pipefail
     export CARGO_BUILD_WARNINGS=deny
     case "{{verbosity}}" in
-      quiet)   cargo clippy -q --all-features --all-targets --message-format=short -- -D warnings ;;
-      normal)  cargo clippy --all-features --all-targets -- -D warnings ;;
-      verbose) cargo clippy -v --all-features --all-targets -- -D warnings ;;
+      quiet)   cargo clippy -q --workspace --all-features --all-targets --message-format=short -- -D warnings ;;
+      normal)  cargo clippy --workspace --all-features --all-targets -- -D warnings ;;
+      verbose) cargo clippy -v --workspace --all-features --all-targets -- -D warnings ;;
     esac
 
 # Clippy on all targets — local / pre-PR.
@@ -66,19 +66,19 @@ lint-all verbosity=verbosity_default:
     export CARGO_BUILD_WARNINGS=deny
     case "{{verbosity}}" in
       quiet)
-        cargo clippy -q --all-features --all-targets --message-format=short -- -D warnings
+        cargo clippy -q --workspace --all-features --all-targets --message-format=short -- -D warnings
         cargo clippy -q -p xylitol-tui --all-targets --message-format=short -- -D warnings
         cargo check -q -p xylitol-tui --no-default-features --message-format=short
         cargo clippy -q -p xylitol --no-default-features --features cli,tui,server,mcp --message-format=short -- -D warnings
         ;;
       normal)
-        cargo clippy --all-features --all-targets -- -D warnings
+        cargo clippy --workspace --all-features --all-targets -- -D warnings
         cargo clippy -p xylitol-tui --all-targets -- -D warnings
         cargo check -p xylitol-tui --no-default-features
         cargo clippy -p xylitol --no-default-features --features cli,tui,server,mcp -- -D warnings
         ;;
       verbose)
-        cargo clippy -v --all-features --all-targets -- -D warnings
+        cargo clippy -v --workspace --all-features --all-targets -- -D warnings
         cargo clippy -v -p xylitol-tui --all-targets -- -D warnings
         cargo check -v -p xylitol-tui --no-default-features
         cargo clippy -v -p xylitol --no-default-features --features cli,tui,server,mcp -- -D warnings
@@ -555,7 +555,7 @@ check-static verbosity=verbosity_default:
     python3 -c "print('check-static: %.1fs tier=%s dangling=%s' % ($end-$start, '$PLAN_TIER', '$PLAN_DANGLING'))"
 
 # Escalates to `just qa` on root-level or BDD-surface diffs.
-# T1 inner loop: static gate + clippy/nextest/doc-test for changed packages.
+# T1 inner loop: static gate + workspace clippy + nextest/doc-test for changed packages.
 [arg('verbosity', pattern='quiet|normal|verbose')]
 check-quick verbosity=verbosity_default:
     #!/usr/bin/env bash
@@ -576,7 +576,7 @@ check-quick verbosity=verbosity_default:
       pkg_flags+=(-p "$p")
     done
     export CARGO_BUILD_WARNINGS=deny
-    cargo clippy -q --all-features --all-targets ${pkg_flags[@]+"${pkg_flags[@]}"} --message-format=short -- -D warnings
+    cargo clippy -q --workspace --all-features --all-targets --message-format=short -- -D warnings
     cargo nextest run --all-features --profile agent ${pkg_flags[@]+"${pkg_flags[@]}"} \
       --show-progress none --cargo-quiet --success-output never
     for p in ${pkgs[@]+"${pkgs[@]}"}; do

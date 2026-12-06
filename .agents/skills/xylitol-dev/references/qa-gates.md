@@ -20,11 +20,15 @@ brief: "门禁 just qa / just qa-e2e（scripts/check_*.py 接线 / 版本命名�
 | 层 | 入口 | 内容 | 时机 |
 |---|---|---|---|
 | T0 静态 | `just check-static` | fmt-check、tui-tokens、complexity、scripts、spec-validate、prek；dangling 仅在 `.feature` / `tests/bdd` 变更时 | 每次保存 / commit 前 |
-| T1 内环 | `just check-quick` | T0 + 变更包（含反向依赖）的 clippy / nextest / doc-test | 每个改动批次后 |
+| T1 内环 | `just check-quick` | T0 + **workspace 全量 clippy** + 变更包（含反向依赖）的 nextest / doc-test | 每个改动批次后 |
 | T2 全量 | `just qa` | 全量 clippy + nextest + test-tui + doc + 全部静态闸 | push 前 / 开 PR / `change archive` |
 | T3 深度 | `just qa-e2e` + CI-only | T2 + TUI PTY/tmux E2E；CRAP；eval；wasm | 合并 main 后 / nightly / 发版 |
 
 选择器 `scripts/dev_plan.py` 读当前 diff 得出包集合与层级。根文件、`.feature`、`tests/bdd`、`scripts/`、`tests/`、`.github/`、`configs/`、`.cargo/` 变更与「选中包 > 8」一律升级 T2，并打印原因。它是内环工具，不是门禁。
+
+`Cargo.toml` 变更（含各 crate 的清单）一律升级 T2：改依赖或 feature 会改变整张依赖图的编译条件，映射到单个包不安全。
+
+预算：T0 实测 ≈4s；T1 warm ≈10–35s（叶子 crate 改一行 ≈34s），**触发重编译时会超出**——`≤60s` 是 warm 预算，不是硬上限。clippy 在 T1 也跑 workspace 全量：按包收窄会因 target/feature 选择不同而与全量给出相反结论（实测 `-p` 子集能报出根包 lint 报不出的违规）。
 
 `XYLITOL_SKIP_CHECKS`（空格分隔脚本名）只供 T0 跳过与本次变更无关的脚本；`XYLITOL_FORCE_DANGLING=1` 强制不跳过（CI 的 push 事件用）。
 
