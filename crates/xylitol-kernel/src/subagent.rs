@@ -203,6 +203,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial(env_global)]
     fn read_only_tools_keep_only_allowed_names() {
         let tools = ToolSet::from_iter(vec![
             Arc::new(Named("read")) as Arc<dyn XyTool>,
@@ -218,7 +219,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    #[serial_test::serial(fake_provider)]
+    #[serial_test::serial(fake_provider, env_global)]
     async fn subagent_readonly_runs_fake_model() {
         let dir = tempfile::tempdir().expect("tempdir");
         unsafe {

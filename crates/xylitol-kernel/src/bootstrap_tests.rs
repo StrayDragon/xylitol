@@ -37,6 +37,7 @@ fn assembly_input(trust_override: Option<bool>) -> BootstrapInput {
 }
 
 #[tokio::test]
+#[serial_test::serial(env_global)]
 async fn reload_prompt_context_trusted_injects_agents() {
     let project = tempfile::tempdir().unwrap();
     let agent_dir = tempfile::tempdir().unwrap();
@@ -54,6 +55,7 @@ async fn reload_prompt_context_trusted_injects_agents() {
 }
 
 #[tokio::test]
+#[serial_test::serial(env_global)]
 async fn reload_prompt_context_untrusted_skips_project_agents() {
     let project = tempfile::tempdir().unwrap();
     let agent_dir = tempfile::tempdir().unwrap();
@@ -79,6 +81,7 @@ fn write_skill(dir: &std::path::Path, name: &str) {
 }
 
 #[tokio::test]
+#[serial_test::serial(env_global)]
 async fn reload_skills_trusted_injects_into_system_prompt() {
     let project = tempfile::tempdir().unwrap();
     let agent_dir = tempfile::tempdir().unwrap();
@@ -100,6 +103,7 @@ async fn reload_skills_trusted_injects_into_system_prompt() {
 }
 
 #[tokio::test]
+#[serial_test::serial(env_global)]
 async fn reload_skills_untrusted_skips_project_skill() {
     let project = tempfile::tempdir().unwrap();
     let agent_dir = tempfile::tempdir().unwrap();
@@ -118,6 +122,7 @@ async fn reload_skills_untrusted_skips_project_skill() {
 }
 
 #[test]
+#[serial_test::serial(env_global)]
 fn config_template_error_is_hard_fail() {
     let home = tempfile::tempdir().unwrap();
     let project = home.path().join("proj");
@@ -152,6 +157,7 @@ fn config_template_error_is_hard_fail() {
 }
 
 #[test]
+#[serial_test::serial(env_global)]
 fn yaml_zero_models_hard_fail_no_env_gpt4o() {
     let home = tempfile::tempdir().unwrap();
     let project = home.path().join("proj");
@@ -186,6 +192,7 @@ fn yaml_zero_models_hard_fail_no_env_gpt4o() {
 }
 
 #[test]
+#[serial_test::serial(env_global)]
 fn env_only_does_not_invent_models() {
     let home = tempfile::tempdir().unwrap();
     let project = home.path().join("proj");
@@ -216,6 +223,7 @@ fn env_only_does_not_invent_models() {
 }
 
 #[test]
+#[serial_test::serial(env_global)]
 fn yaml_entry_registers_without_kind_env_key() {
     let home = tempfile::tempdir().unwrap();
     let project = home.path().join("proj");
@@ -270,6 +278,7 @@ fn yaml_entry_registers_without_kind_env_key() {
 }
 
 #[test]
+#[serial_test::serial(env_global)]
 fn yaml_model_api_is_honored_in_registry_config() {
     let home = tempfile::tempdir().unwrap();
     let project = home.path().join("proj");
@@ -344,6 +353,7 @@ fn yaml_model_api_is_honored_in_registry_config() {
 }
 
 #[test]
+#[serial_test::serial(env_global)]
 fn build_agent_with_skills_injects_available_skills_section() {
     use xylitol_plugin_sdk::resource::SkillInfo;
     use xylitol_plugin_sdk::source_info::{SourceInfo, SourceOrigin, SourceScope};
@@ -372,6 +382,7 @@ fn build_agent_with_skills_injects_available_skills_section() {
 }
 
 #[tokio::test]
+#[serial_test::serial(env_global)]
 async fn untrusted_reload_still_loads_user_global_skills() {
     let project = tempfile::tempdir().unwrap();
     let agent_dir = tempfile::tempdir().unwrap();
@@ -398,6 +409,7 @@ async fn untrusted_reload_still_loads_user_global_skills() {
 }
 
 #[test]
+#[serial_test::serial(env_global)]
 fn trust_override_loads_or_skips_project_xylitol_skills() {
     let home = tempfile::tempdir().unwrap();
     let project = home.path().join("proj");
@@ -463,6 +475,7 @@ fn trust_override_loads_or_skips_project_xylitol_skills() {
 }
 
 #[test]
+#[serial_test::serial(env_global)]
 fn resolve_assembly_reads_session_max_steps_per_turn() {
     let home = tempfile::tempdir().unwrap();
     let project = home.path().join("proj");
@@ -500,6 +513,7 @@ session:
 }
 
 #[test]
+#[serial_test::serial(env_global)]
 fn resolve_assembly_reads_session_stage_name() {
     let home = tempfile::tempdir().unwrap();
     let project = home.path().join("proj");
@@ -542,6 +556,7 @@ session:
 }
 
 #[test]
+#[serial_test::serial(env_global)]
 fn bootstrap_block_on_runs_from_current_thread_runtime() {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -553,6 +568,7 @@ fn bootstrap_block_on_runs_from_current_thread_runtime() {
 }
 
 #[test]
+#[serial_test::serial(env_global)]
 fn missing_session_still_applies_settings_thinking_default() {
     let home = tempfile::tempdir().unwrap();
     let project = home.path().join("proj");
@@ -615,6 +631,7 @@ fn missing_session_still_applies_settings_thinking_default() {
 }
 
 #[test]
+#[serial_test::serial(env_global)]
 fn bootstrap_error_display_covers_all_variants() {
     let cases = [
         (
@@ -652,6 +669,7 @@ fn bootstrap_error_display_covers_all_variants() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial(env_global)]
 async fn restore_session_existing_session_returns_true_and_warns() {
     let home = tempfile::tempdir().unwrap();
     let project = tempfile::tempdir().unwrap();
@@ -685,6 +703,7 @@ async fn restore_session_existing_session_returns_true_and_warns() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial(env_global)]
 async fn restore_session_stored_cwd_missing_fails_validation() {
     let home = tempfile::tempdir().unwrap();
     let agent_home = home.path().join(".xylitol");
@@ -720,6 +739,7 @@ async fn restore_session_stored_cwd_missing_fails_validation() {
 }
 
 #[test]
+#[serial_test::serial(env_global)]
 fn resolve_assembly_trusted_includes_project_agents_context_file() {
     log::set_max_level(log::LevelFilter::Debug);
     let home = tempfile::tempdir().unwrap();
@@ -767,6 +787,7 @@ fn resolve_assembly_trusted_includes_project_agents_context_file() {
 }
 
 #[test]
+#[serial_test::serial(env_global)]
 fn resolve_assembly_enabled_permission_section_builds_engine() {
     let home = tempfile::tempdir().unwrap();
     let project = home.path().join("proj");

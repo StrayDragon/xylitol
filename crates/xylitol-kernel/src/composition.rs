@@ -182,6 +182,7 @@ mod tests {
     use xylitol_runtime::agent::capabilities::ToolsWriteOutcome;
 
     #[tokio::test]
+    #[serial_test::serial(env_global)]
     async fn reload_empty_is_zero_cost_no_manager() {
         let agent = build_agent(BuildAgentOptions::default()).expect("build");
         let store: Arc<dyn XySessionStore> =
@@ -211,6 +212,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::serial(env_global)]
     async fn reload_pre_cancelled_preserves_manager_and_tools() {
         let agent = build_agent(BuildAgentOptions::default()).expect("build");
         let store: Arc<dyn XySessionStore> =
@@ -244,6 +246,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::serial(env_global)]
     async fn reload_preserves_tui_ask_tool() {
         use async_trait::async_trait;
         use xylitol_plugin_sdk::ask::{AskArgs, AskUserGateway};
@@ -288,6 +291,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::serial(env_global)]
     async fn lab_reload_add_remove_updates_provider_tool_names() {
         use async_trait::async_trait;
         use xylitol_plugin_sdk::error::XyToolError;
@@ -413,6 +417,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::serial(env_global)]
     async fn lab_reload_cancel_keeps_provider_tools_despite_desired_add() {
         use async_trait::async_trait;
         use xylitol_plugin_sdk::error::XyToolError;
@@ -498,6 +503,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::serial(env_global)]
     async fn real_mcp_reload_add_then_remove_updates_provider_tools() {
         let agent = build_agent(BuildAgentOptions::default()).expect("build");
         let store: Arc<dyn XySessionStore> =
@@ -553,6 +559,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::serial(env_global)]
     async fn real_mcp_reload_can_expand_tools_on_same_server() {
         let agent = build_agent(BuildAgentOptions::default()).expect("build");
         let store: Arc<dyn XySessionStore> =

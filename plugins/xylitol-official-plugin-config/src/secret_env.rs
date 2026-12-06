@@ -90,6 +90,7 @@ mod tests {
     use std::fs;
 
     #[test]
+    #[serial(env_global)]
     fn parse_skips_comments_and_blanks() {
         let pairs = parse_dotenv(
             "# comment\n\nOPENAI_API_KEY=sk-abc\nANTHROPIC_API_KEY=\"sk-xyz\"\nBAD LINE\n",

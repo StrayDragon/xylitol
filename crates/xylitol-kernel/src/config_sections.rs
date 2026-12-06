@@ -59,6 +59,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial(env_global)]
     fn codemode_section_defaults_and_rejects_unknown_runtime() {
         let cfg = load_with_sections("codemode:\n  enabled: true\n  fuel: 42\n");
         let codemode: xylitol_plugin_sdk::CodemodeConfig =
@@ -99,6 +100,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial(env_global)]
     fn otel_config_otlp_http_parses() {
         let cfg = load_with_sections(
             "otel:\n  exporter: otlp-http\n  endpoint: \"http://127.0.0.1:3000/api/public/otel\"\n  protocol: http-binary\n  environment: dev\n  service_name: XYlitol\n",
@@ -120,6 +122,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial(env_global)]
     fn otel_section_rejects_unknown_exporter() {
         let home = tempfile::tempdir().unwrap();
         let global = home.path().join(".config").join("xylitol");

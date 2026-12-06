@@ -742,6 +742,7 @@ for line in sys.stdin:
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial(env_global)]
     async fn boot_ctx_registers_codemode_when_enabled() {
         let dir = tempfile::tempdir().expect("tempdir");
         let config_path = dir.path().join("config.yaml");
@@ -1047,6 +1048,7 @@ for line in sys.stdin:
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial(env_global)]
     async fn boot_with_self_check_print_profile() {
         let dir = tempfile::tempdir().unwrap();
         unsafe {

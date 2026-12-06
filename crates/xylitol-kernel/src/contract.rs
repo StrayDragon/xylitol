@@ -11,6 +11,7 @@ mod tests {
     use crate::boot::{BootOptions, Profile, boot_ctx};
 
     #[test]
+    #[serial_test::serial(env_global)]
     fn core_names_are_reserved() {
         for name in CORE_PLUGIN_NAMES {
             assert!(is_core_plugin_name(name));
@@ -20,6 +21,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::serial(env_global)]
     async fn admit_rejects_core_name_with_non_not_found() {
         let builtins = Builtins::new();
         let admit = Admit { inner: builtins };
@@ -31,6 +33,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::serial(env_global)]
     async fn boot_ctx_self_check_print_profile() {
         let dir = tempfile::tempdir().expect("tempdir");
         unsafe {
@@ -75,6 +78,7 @@ mod tests {
     struct MutexLog(std::sync::Mutex<Vec<u32>>);
 
     #[tokio::test]
+    #[serial_test::serial(env_global)]
     async fn waterfall_runs_in_registration_order() {
         let ctx = Ctx::root().expect("root");
         let log = Arc::new(MutexLog(std::sync::Mutex::new(Vec::new())));
@@ -123,6 +127,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::serial(env_global)]
     async fn unload_leaves_no_binding() {
         let ctx = Ctx::root().expect("root");
         let view = ctx.plugin(ProvideOnce);
@@ -139,6 +144,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::serial(env_global)]
     async fn in_flight_call_fails_once_after_unload() {
         let ctx = Ctx::root().expect("root");
         let hits = Arc::new(AtomicUsize::new(0));
@@ -188,7 +194,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[serial_test::serial]
+    #[serial_test::serial(env_global)]
     async fn boot_ctx_provides_loop_middleware_registry() {
         let _iso = IsolatedConfig::new();
         let opts = BootOptions {
@@ -214,7 +220,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[serial_test::serial]
+    #[serial_test::serial(env_global)]
     async fn loop_policies_plugin_absent_by_default_and_clean_on_unload() {
         let _iso = IsolatedConfig::new();
         let opts = BootOptions {
@@ -269,6 +275,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::serial(env_global)]
     async fn boot_ctx_does_not_mkdir_crate_xylitol() {
         let dir = tempfile::tempdir().expect("tempdir");
         unsafe {
