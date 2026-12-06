@@ -262,9 +262,11 @@ pub(crate) fn t_sess_legacy_rejected(sess: &XySessionStore) {
 }
 
 #[given("agent 处理含工具调用的回合")]
-pub(crate) fn g_turn_events_setup(_agent: &AgentState, _ws: &Workspace) {
-    set_fake_tool_call("read", r#"{"path":"src/main.rs"}"#);
-    set_fake_tool_result("hello world");
+pub(crate) fn g_turn_events_setup(agent: &AgentState, _ws: &Workspace) {
+    agent
+        .fake_script
+        .set_tool_call("read", r#"{"path":"src/main.rs"}"#);
+    agent.fake_script.set_tool_result("hello world");
 }
 
 #[when("回合开始")]
@@ -297,9 +299,11 @@ pub(crate) fn t_turn_events_ordered(agent: &AgentState) {
 }
 
 #[given("bash 工具流式输出")]
-pub(crate) fn g_tool_stream_setup(_agent: &AgentState, _ws: &Workspace) {
-    set_fake_tool_call("bash", r#"{"command":"echo streaming"}"#);
-    set_fake_tool_result("line1\nline2\nline3");
+pub(crate) fn g_tool_stream_setup(agent: &AgentState, _ws: &Workspace) {
+    agent
+        .fake_script
+        .set_tool_call("bash", r#"{"command":"echo streaming"}"#);
+    agent.fake_script.set_tool_result("line1\nline2\nline3");
 }
 
 #[when("tool_execution_start 触发")]
@@ -330,7 +334,7 @@ pub(crate) fn t_tool_stream_updates_before_end(agent: &AgentState) {
 
 #[given("agent 运行中")]
 pub(crate) fn g_switch_model_setup(agent: &AgentState) {
-    reset_fake_state();
+    agent.fake_script.reset();
     let mut reg = agent.registry.borrow_mut();
     reg.register(XyModelMeta {
         id: "agent-a-model".into(),
@@ -401,7 +405,7 @@ pub(crate) fn w_switch_model_cycle(agent: &AgentState) {
         Vec::new(),
         ".".into(),
         None,
-        std::sync::Arc::new(xylitol_kernel::provider::factory::build_provider),
+        crate::bdd::helpers::scripted_model_builder(&agent.fake_script),
         xylitol_runtime::permission::allow_all_permission(),
         xylitol_runtime::agent::capabilities::QueueMode::default(),
         xylitol_runtime::agent::capabilities::QueueMode::default(),
@@ -439,8 +443,8 @@ pub(crate) fn t_switch_model_activated(agent: &AgentState) {
 
 #[given("agent 流式响应中")]
 pub(crate) fn g_abort_streaming(agent: &AgentState, _ws: &Workspace) {
-    reset_fake_state();
-    set_fake_slow_stream(20, 10);
+    agent.fake_script.reset();
+    agent.fake_script.set_slow_stream(20, 10);
     ar_register_fake(agent, "abort-stream");
 }
 
@@ -645,8 +649,8 @@ pub(crate) async fn g_sess_persist_turn(agent: &AgentState, sess: &XySessionStor
     let sid = "persist-user-assistant";
     let mgr = sess.mgr.borrow().as_ref().unwrap().clone();
     let _ = mgr.create(sid, Some("."), None).await;
-    reset_fake_state();
-    set_fake_text("assistant reply");
+    agent.fake_script.reset();
+    agent.fake_script.set_text("assistant reply");
     let store: Arc<dyn xylitol_plugin_sdk::XySessionStore> = mgr;
     let mut caps = make_test_capabilities(agent, store.clone());
     let first_model_id = agent.registry.borrow().list().first().map(|m| m.id.clone());
@@ -691,9 +695,11 @@ pub(crate) fn t_sess_has_user_assistant(sess: &XySessionStore) {
 
 #[given("一轮含工具调用")]
 pub(crate) async fn g_sess_persist_tool(agent: &AgentState, sess: &XySessionStore) {
-    reset_fake_state();
-    set_fake_tool_call("read", r#"{"path":"src/main.rs"}"#);
-    set_fake_tool_result("file content");
+    agent.fake_script.reset();
+    agent
+        .fake_script
+        .set_tool_call("read", r#"{"path":"src/main.rs"}"#);
+    agent.fake_script.set_tool_result("file content");
     sess.ensure_mgr();
     let sid = "persist-tool-result";
     let mgr = sess.mgr.borrow().as_ref().unwrap().clone();
@@ -738,8 +744,8 @@ pub(crate) fn g_sess_prompt_build(ws: &Workspace, agent: &AgentState) {
 
 #[when("agent 开始回合")]
 pub(crate) async fn w_sess_start_turn(agent: &AgentState, ws: &Workspace) {
-    reset_fake_state();
-    set_fake_text("ok");
+    agent.fake_script.reset();
+    agent.fake_script.set_text("ok");
     _g_agent_mock_model(agent, ws, "test-model".into());
     let mut runner = make_agent(agent);
     let mut stream = agent_submit_root(&mut runner, "do work").await;

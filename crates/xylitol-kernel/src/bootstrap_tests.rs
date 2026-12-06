@@ -24,6 +24,7 @@ fn env_map<'a>(entries: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<Str
 
 fn assembly_input(trust_override: Option<bool>) -> BootstrapInput {
     BootstrapInput {
+        fake_script: None,
         cwd: None,
         env: None,
         config_path: None,
@@ -351,6 +352,7 @@ fn build_agent_with_skills_injects_available_skills_section() {
     use xylitol_plugin_sdk::source_info::{SourceInfo, SourceOrigin, SourceScope};
 
     let opts = BuildAgentOptions {
+        fake_script: None,
         skills: vec![SkillInfo {
             name: "boot-skill".into(),
             description: Some("from build options".into()),
@@ -598,6 +600,7 @@ fn missing_session_still_applies_settings_thinking_default() {
     let get_env = env_map(&entries);
 
     let input = || BootstrapInput {
+        fake_script: None,
         cwd: None,
         env: None,
         config_path: None,
@@ -669,6 +672,7 @@ async fn restore_session_existing_session_returns_true_and_warns() {
         .expect("seed session");
 
     let input = BootstrapInput {
+        fake_script: None,
         cwd: None,
         env: None,
         session: Some("existing-session".into()),
@@ -705,6 +709,7 @@ async fn restore_session_stored_cwd_missing_fails_validation() {
         .expect("seed session");
 
     let input = BootstrapInput {
+        fake_script: None,
         cwd: None,
         env: None,
         session: Some("dangling-cwd-session".into()),

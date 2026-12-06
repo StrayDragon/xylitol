@@ -16,6 +16,7 @@ pub(crate) fn assemble_blocking(
         .unwrap_or_else(|| Arc::new(EventBus::new()));
 
     let hook_dispatcher = Arc::new(HookDispatcher::new(&options.hooks_config));
+    let script = options.fake_script.clone().unwrap_or_default();
     let hooks_for_provider = if hook_dispatcher.is_empty() {
         None
     } else {
@@ -24,7 +25,7 @@ pub(crate) fn assemble_blocking(
     let model_builder: XyModelBuilder = {
         let hooks = hooks_for_provider;
         Arc::new(move |config| {
-            crate::provider::factory::build_provider_with_hooks(config, hooks.clone())
+            crate::provider::factory::build_provider_with_script(config, hooks.clone(), &script)
         })
     };
 

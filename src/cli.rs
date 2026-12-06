@@ -164,6 +164,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let bootstrap_input = BootstrapInput {
+        fake_script: None,
         cwd: None,
         env: None,
         config_path: surface.config.as_ref().map(std::path::PathBuf::from),
@@ -208,6 +209,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let kernel = match boot(BootOptions {
+        fake_script: None,
         cwd: None,
         env: None,
         profile: Profile::Print,

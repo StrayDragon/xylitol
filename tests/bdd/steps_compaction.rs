@@ -25,13 +25,14 @@ pub(crate) async fn comp_run_compact(
 ) {
     use xylitol_official_plugin_compaction::{CompactionSettings, compact_session};
 
-    reset_fake_state();
-    set_fake_text(
+    agent.fake_script.reset();
+    agent.fake_script.set_text(
         "## Goal\nRetain recent context\n\n## Progress\n### Done\n- [x] summarized\n\n## Next Steps\n1. Continue\n",
     );
     sess.ensure_mgr();
     let mgr = sess.mgr.borrow().as_ref().unwrap().clone();
-    let model = xylitol_kernel::provider::factory::build_provider(
+    let model = crate::bdd::helpers::scripted_provider(
+        &agent.fake_script,
         &xylitol_plugin_sdk::model::XyModelConfig {
             kind: xylitol_plugin_sdk::model::XyModelKind::Fake,
             model: "fake".into(),

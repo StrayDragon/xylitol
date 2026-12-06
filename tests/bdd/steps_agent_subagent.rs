@@ -60,6 +60,7 @@ async fn w_boot(agent_subagent_bdd: &AgentSubagentBdd) {
         }
     }
     let opts = BootOptions {
+        fake_script: None,
         cwd: None,
         env: None,
         profile: Profile::Print,

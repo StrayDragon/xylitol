@@ -35,6 +35,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let env = crate::test_support::isolated_env(dir.path());
         let opts = BootOptions {
+            fake_script: None,
             cwd: None,
             env: Some(env),
             profile: Profile::Print,
@@ -166,6 +167,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp config dir");
         let env = crate::test_support::isolated_env(dir.path());
         let opts = BootOptions {
+            fake_script: None,
             cwd: None,
             env: Some(env),
             profile: Profile::Print,
@@ -195,6 +197,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp config dir");
         let env = crate::test_support::isolated_env(dir.path());
         let opts = BootOptions {
+            fake_script: None,
             cwd: None,
             env: Some(env),
             profile: Profile::Print,
@@ -254,6 +257,7 @@ mod tests {
         let crate_xy = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".xylitol");
         let existed = crate_xy.exists();
         let opts = BootOptions {
+            fake_script: None,
             cwd: None,
             env: Some(env),
             profile: Profile::Embed,

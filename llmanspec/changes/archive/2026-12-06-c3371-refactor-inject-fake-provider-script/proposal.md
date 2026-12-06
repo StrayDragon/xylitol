@@ -4,7 +4,7 @@ title: fake provider 脚本显式注入
 needs_specs_change: false
 branch: sdd/c3371-refactor-inject-fake-provider-script
 base_branch: main
-base_sha: 590beba48ec45e2fe8a3f373042e981501b0704c
+base_sha: 0ca6d5e833da295d9ffc9aea3d2f052e1c924ba6
 ---
 
 ## Why

@@ -57,6 +57,7 @@ fn load_profile(ws: &Workspace, agent_profile_bdd: &AgentProfileBdd, name: &str)
         _ => None,
     };
     let input = BootstrapInput {
+        fake_script: None,
         cwd: None,
         env: None,
         config_path: Some(path.into()),

@@ -53,6 +53,7 @@ fn block_on<T>(fut: impl std::future::Future<Output = T>) -> T {
 pub struct BootstrapInput {
     pub config_path: Option<std::path::PathBuf>,
     pub env: Option<EnvLookup>,
+    pub fake_script: Option<crate::provider::factory::FakeScriptHandle>,
     pub session: Option<String>,
     pub cwd: Option<std::path::PathBuf>,
     pub model: Option<String>,
@@ -244,6 +245,7 @@ impl BootstrappedAgent {
 pub struct ResolvedAssembly {
     pub model_registry: ModelRegistry,
     pub env: Option<EnvLookup>,
+    pub fake_script: Option<crate::provider::factory::FakeScriptHandle>,
     pub system_prompt: Option<String>,
     pub context_files: Vec<(String, String)>,
     pub append_system_prompt: Vec<String>,
@@ -276,6 +278,7 @@ impl ResolvedAssembly {
         BuildAgentOptions {
             model_registry: self.model_registry,
             env: self.env.clone(),
+            fake_script: self.fake_script.clone(),
             system_prompt: self.system_prompt,
             context_files: self.context_files,
             append_system_prompt: self.append_system_prompt,
@@ -870,6 +873,7 @@ pub fn resolve_assembly_with(
     Ok(ResolvedAssembly {
         model_registry,
         env: input.env.clone(),
+        fake_script: input.fake_script.clone(),
         system_prompt,
         context_files,
         append_system_prompt,

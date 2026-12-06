@@ -190,6 +190,7 @@ async fn w_boot(infra_plugin_bdd: &InfraPluginBdd) {
         }
     }
     let opts = BootOptions {
+        fake_script: None,
         cwd: None,
         env: None,
         profile: Profile::Print,

@@ -6,7 +6,7 @@ use xylitol_plugin_sdk::XySessionStore as _;
 
 #[given("配置了 mock 模型 {name:string}")]
 pub(crate) fn _g_agent_mock_model(agent: &AgentState, ws: &Workspace, name: String) {
-    reset_fake_state();
+    agent.fake_script.reset();
     ws.init();
     agent.registry.borrow_mut().register(XyModelMeta {
         id: name,
@@ -185,7 +185,7 @@ pub(crate) async fn _w_agent_switch_thinking(agent: &AgentState, verb: String, l
         Vec::new(),
         ".".into(),
         None,
-        std::sync::Arc::new(xylitol_kernel::provider::factory::build_provider),
+        crate::bdd::helpers::scripted_model_builder(&agent.fake_script),
         xylitol_runtime::permission::allow_all_permission(),
         xylitol_runtime::agent::capabilities::QueueMode::default(),
         xylitol_runtime::agent::capabilities::QueueMode::default(),
@@ -364,16 +364,16 @@ pub(crate) fn _t_agent_messages_saved(sess: &XySessionStore) {
 }
 
 #[given("mock 模型返回文本 {text:string}")]
-pub(crate) fn _g_agent_mock_text(_agent: &AgentState, text: String) {
-    set_fake_text(&text);
+pub(crate) fn _g_agent_mock_text(agent: &AgentState, text: String) {
+    agent.fake_script.set_text(&text);
 }
 #[given("mock 模型返回工具调用 {tool:string} 参数 {args}")]
-pub(crate) fn _g_agent_mock_tool_call(_agent: &AgentState, tool: String, args: String) {
-    set_fake_tool_call(&tool, &args);
+pub(crate) fn _g_agent_mock_tool_call(agent: &AgentState, tool: String, args: String) {
+    agent.fake_script.set_tool_call(&tool, &args);
 }
 #[given("read 工具返回 {result}")]
-pub(crate) fn _g_read_tool_result(_agent: &AgentState, result: String) {
-    set_fake_tool_result(&result);
+pub(crate) fn _g_read_tool_result(agent: &AgentState, result: String) {
+    agent.fake_script.set_tool_result(&result);
 }
 #[when("经 Driver 启动会话并在首个 TextDelta 后 abort")]
 pub(crate) async fn _w_driver_abort_after_first_delta(agent: &AgentState) {
@@ -441,7 +441,7 @@ pub(crate) fn _w_agent_try_thinking_level(agent: &AgentState, level: String) {
         Vec::new(),
         ".".into(),
         None,
-        std::sync::Arc::new(xylitol_kernel::provider::factory::build_provider),
+        crate::bdd::helpers::scripted_model_builder(&agent.fake_script),
         xylitol_runtime::permission::allow_all_permission(),
         xylitol_runtime::agent::capabilities::QueueMode::default(),
         xylitol_runtime::agent::capabilities::QueueMode::default(),

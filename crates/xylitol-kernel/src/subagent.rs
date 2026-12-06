@@ -218,7 +218,6 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    #[serial_test::serial(fake_provider)]
     async fn subagent_readonly_runs_fake_model() {
         let dir = tempfile::tempdir().expect("tempdir");
         let env = crate::test_support::isolated_env(dir.path());
@@ -228,9 +227,10 @@ mod tests {
             "models:\n  default_model: fake\n  entries:\n    fake:\n      provider: fake\n      model: fake-1\nsubagent:\n  tools: [read]\n",
         )
         .expect("config");
-        crate::provider::factory::reset_fake_state();
-        crate::provider::factory::set_fake_text("subagent says hi");
+        let fake_script = crate::provider::factory::FakeScriptHandle::new();
+        fake_script.set_text("subagent says hi");
         let opts = BootOptions {
+            fake_script: Some(fake_script),
             cwd: None,
             env: Some(env),
             profile: crate::boot::Profile::Print,
@@ -268,7 +268,6 @@ mod tests {
         .expect("subagent timeout")
         .expect("subagent output");
         assert_eq!(output, "subagent says hi");
-        crate::provider::factory::reset_fake_state();
         let _ = ctx.shutdown().await;
     }
 
@@ -276,6 +275,7 @@ mod tests {
     fn tool_requires_prompt() {
         let tool = SubagentTool::new(
             BootOptions {
+                fake_script: None,
                 cwd: None,
                 env: None,
                 profile: crate::boot::Profile::Print,

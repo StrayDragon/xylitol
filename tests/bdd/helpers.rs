@@ -10,6 +10,22 @@ use xylitol_runtime::agent::tools::ToolSet;
 
 use crate::bdd::fixtures::AgentState;
 
+pub(crate) fn scripted_provider(
+    script: &xylitol_kernel::provider::factory::FakeScriptHandle,
+    config: &xylitol_plugin_sdk::model::XyModelConfig,
+) -> Arc<dyn xylitol_plugin_sdk::XyModel> {
+    xylitol_kernel::provider::factory::build_provider_with_script(config, None, script)
+}
+
+pub(crate) fn scripted_model_builder(
+    script: &xylitol_kernel::provider::factory::FakeScriptHandle,
+) -> xylitol_plugin_sdk::XyModelBuilder {
+    let script = script.clone();
+    Arc::new(move |config: &xylitol_plugin_sdk::model::XyModelConfig| {
+        xylitol_kernel::provider::factory::build_provider_with_script(config, None, &script)
+    })
+}
+
 pub(crate) fn result_ok_str(r: &RefCell<Option<Result<String, XyDriverError>>>) -> String {
     let guard = r.borrow();
     guard.as_ref().unwrap().as_ref().unwrap().clone()
@@ -71,7 +87,7 @@ pub(crate) fn make_agent_with_store(
         Vec::new(),
         ".".into(),
         None,
-        std::sync::Arc::new(xylitol_kernel::provider::factory::build_provider),
+        scripted_model_builder(&agent.fake_script),
         xylitol_runtime::permission::allow_all_permission(),
         xylitol_runtime::agent::capabilities::QueueMode::default(),
         xylitol_runtime::agent::capabilities::QueueMode::default(),

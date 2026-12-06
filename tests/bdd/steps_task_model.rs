@@ -30,8 +30,6 @@ pub(crate) fn g_m18_task_entry_fail(agent: &AgentState) {
 
 #[when("经任务级解析入口取模型")]
 pub(crate) fn w_m18_resolve(agent: &AgentState) {
-    use std::sync::Arc;
-
     let mut reg = ModelRegistry::new();
     let meta = xylitol_plugin_sdk::model::XyModelMeta {
         id: "main".into(),
@@ -60,7 +58,7 @@ pub(crate) fn w_m18_resolve(agent: &AgentState) {
     reg.register(meta);
     let mut mm = xylitol_runtime::agent::model::ModelManager::new(
         reg,
-        Arc::new(xylitol_kernel::provider::factory::build_provider),
+        crate::bdd::helpers::scripted_model_builder(&agent.fake_script),
     );
     mm.select_model("main").expect("select main");
 

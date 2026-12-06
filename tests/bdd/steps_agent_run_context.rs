@@ -57,14 +57,14 @@ fn reset_context() {
     ENTRIES.with(|e| e.borrow_mut().clear());
     EVENTS.with(|e| e.borrow_mut().clear());
     CAPTURED_SYSTEM.with(|c| *c.borrow_mut() = None);
-    xylitol_kernel::provider::factory::reset_fake_state();
 }
 
 fn prepare(agent: &AgentState, ws: &Workspace) {
     reset_context();
+    agent.fake_script.reset();
     ws.init();
     ar_register_fake(agent, "ar-run-context");
-    xylitol_kernel::provider::factory::set_fake_text("answer");
+    agent.fake_script.set_text("answer");
 }
 
 fn capture_runner(

@@ -1665,13 +1665,13 @@ async fn model_tool_runs_in_client_workspace() {
     use std::path::PathBuf;
     use std::sync::Arc;
     use xylitol_kernel::composition::build_baseline_with_store;
-    use xylitol_kernel::provider::factory::{reset_fake_state, set_fake_tool_call};
+    use xylitol_kernel::provider::factory::FakeScriptHandle;
     use xylitol_plugin_sdk::lifecycle::XyEvent;
     use xylitol_plugin_sdk::model::{XyModelConfig, XyModelKind};
     use xylitol_serve::occupancy::{ReloadBaseline, materialize_writer_at};
 
-    reset_fake_state();
-    set_fake_tool_call("bash", r#"{"command":"pwd"}"#);
+    let fake_script = FakeScriptHandle::new();
+    fake_script.set_tool_call("bash", r#"{"command":"pwd"}"#);
 
     let dir = tempfile::tempdir().expect("tmp");
     let store: Arc<dyn XySessionStore> =
@@ -1707,6 +1707,7 @@ async fn model_tool_runs_in_client_workspace() {
     });
     let options = xylitol_kernel::composition::BuildAgentOptions {
         model_registry: registry,
+        fake_script: Some(fake_script),
         ..Default::default()
     };
     let ports = build_baseline_with_store(options, store).expect("ports");

@@ -2,7 +2,6 @@ use crate::bdd::fixtures::AgentState;
 use crate::bdd::prelude::*;
 use rstest::fixture;
 use rstest_bdd_macros::{given, then, when};
-use xylitol_kernel::provider::factory::{set_fake_text, set_fake_tool_call, set_fake_tool_result};
 use xylitol_official_plugin_provider_openai::provider::trace::{
     ObservationIoTier, SpanCollectScope, set_observation_io_tier, set_provider_trace_active,
     set_tool_observation_io_tier,
@@ -86,9 +85,11 @@ impl OtelBdd {
 }
 
 pub(crate) async fn run_turn_with_tool(agent: &AgentState, session_name: Option<&str>) {
-    set_fake_text("我来读文件");
-    set_fake_tool_call("read", r#"{"path":"src/main.rs"}"#);
-    set_fake_tool_result("hello world");
+    agent.fake_script.set_text("我来读文件");
+    agent
+        .fake_script
+        .set_tool_call("read", r#"{"path":"src/main.rs"}"#);
+    agent.fake_script.set_tool_result("hello world");
     let mut runner = crate::bdd::helpers::make_agent(agent);
     crate::bdd::helpers::bind_session_or_panic(&mut runner, SESSION_UUID);
     if let Some(name) = session_name {
@@ -346,9 +347,11 @@ async fn w_c2826_no_gate_run(agent: &AgentState, _otel_bdd: &OtelBdd) {
         let _g = OBS_GATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         !xylitol_official_plugin_provider_openai::provider::trace::provider_trace_active()
     };
-    set_fake_text("我来读文件");
-    set_fake_tool_call("read", r#"{"path":"src/main.rs"}"#);
-    set_fake_tool_result("hello world");
+    agent.fake_script.set_text("我来读文件");
+    agent
+        .fake_script
+        .set_tool_call("read", r#"{"path":"src/main.rs"}"#);
+    agent.fake_script.set_tool_result("hello world");
     let mut runner = crate::bdd::helpers::make_agent(agent);
     crate::bdd::helpers::bind_session_or_panic(&mut runner, SESSION_UUID);
     let mut stream = crate::bdd::helpers::agent_submit_root(&mut runner, "读取文件").await;
@@ -444,9 +447,11 @@ fn t_c2826_reporter_none_diag(otel_bdd: &OtelBdd) {
 
 #[when("以 io=none 且 tool_io=truncated 的观测闸运行一次带工具调用的 agent 回合")]
 async fn w_c2826_tool_tier_only(agent: &AgentState, otel_bdd: &OtelBdd) {
-    set_fake_text("我来读文件");
-    set_fake_tool_call("read", r#"{"path":"src/main.rs"}"#);
-    set_fake_tool_result("hello world");
+    agent.fake_script.set_text("我来读文件");
+    agent
+        .fake_script
+        .set_tool_call("read", r#"{"path":"src/main.rs"}"#);
+    agent.fake_script.set_tool_result("hello world");
     {
         let _g = OBS_GATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         set_provider_trace_active(true);

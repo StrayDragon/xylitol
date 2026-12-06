@@ -27,6 +27,7 @@ pub struct BootOptions {
     pub env: Option<crate::bootstrap::EnvLookup>,
     pub session: Option<String>,
     pub cwd: Option<std::path::PathBuf>,
+    pub fake_script: Option<crate::provider::factory::FakeScriptHandle>,
     pub model: Option<String>,
     pub trust_override: Option<bool>,
     pub interactive: bool,
@@ -41,6 +42,7 @@ impl From<&BootOptions> for BootstrapInput {
             env: opts.env.clone(),
             session: opts.session.clone(),
             cwd: opts.cwd.clone(),
+            fake_script: opts.fake_script.clone(),
             model: opts.model.clone(),
             trust_override: opts.trust_override,
             interactive: opts.interactive,
@@ -59,7 +61,21 @@ pub struct Kernel {
     pub profile: Profile,
 }
 
+fn resolve_fake_script(opts: &BootOptions) -> crate::provider::factory::FakeScriptHandle {
+    opts.fake_script.clone().unwrap_or_else(|| {
+        let env = opts
+            .env
+            .clone()
+            .unwrap_or_else(crate::bootstrap::default_env);
+        crate::provider::factory::FakeScriptHandle::from_script(
+            crate::provider::factory::FakeScript::from_env(&move |k| env(k)),
+        )
+    })
+}
+
 pub async fn boot(opts: BootOptions) -> Result<Kernel, BootstrapError> {
+    let mut opts = opts;
+    opts.fake_script = Some(resolve_fake_script(&opts));
     let cwd = opts
         .cwd
         .clone()
@@ -699,6 +715,7 @@ for line in sys.stdin:
     fn boot_opts(config_path: std::path::PathBuf) -> BootOptions {
         let env = config_path.parent().map(crate::test_support::isolated_env);
         BootOptions {
+            fake_script: None,
             cwd: None,
             env,
             profile: Profile::Print,
@@ -821,6 +838,7 @@ for line in sys.stdin:
         .expect("config");
         let env = crate::test_support::isolated_env(dir.path());
         let opts = BootOptions {
+            fake_script: None,
             cwd: None,
             env: Some(env),
             profile: Profile::Print,
@@ -905,6 +923,7 @@ for line in sys.stdin:
         .expect("config");
         let env = crate::test_support::isolated_env(dir.path());
         let opts = BootOptions {
+            fake_script: None,
             cwd: None,
             env: Some(env),
             profile: Profile::Print,
@@ -976,6 +995,7 @@ for line in sys.stdin:
         .expect("config");
         let env = crate::test_support::isolated_env(dir.path());
         let opts = BootOptions {
+            fake_script: None,
             cwd: None,
             env: Some(env),
             profile: Profile::Print,
@@ -1057,6 +1077,7 @@ for line in sys.stdin:
         )
         .unwrap();
         let opts = BootOptions {
+            fake_script: None,
             cwd: None,
             env: Some(env),
             profile: Profile::Print,

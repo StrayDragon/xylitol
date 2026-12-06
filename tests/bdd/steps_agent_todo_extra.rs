@@ -218,18 +218,17 @@ pub(crate) fn t_t2_todo_export(t2_todo_bdd: &T2TodoBdd) {
 pub(crate) async fn w_t6_todo_event_round(agent: &AgentState) {
     use crate::bdd::helpers::make_agent;
     use futures::StreamExt;
-    use xylitol_kernel::provider::factory::{
-        reset_fake_state, set_fake_text, set_fake_tool_call, set_fake_tool_result,
-    };
 
-    reset_fake_state();
+    agent.fake_script.reset();
     crate::bdd::steps_agent_runtime::ar_register_fake(agent, "c2829-todo");
-    set_fake_tool_call(
+    agent.fake_script.set_tool_call(
         "todo_rewrite",
         r#"{"items":[{"id":"a","content":"one","status":"in_progress"}]}"#,
     );
-    set_fake_tool_result(r#"{"items":[{"id":"a","content":"one","status":"completed"}]}"#);
-    set_fake_text("done");
+    agent
+        .fake_script
+        .set_tool_result(r#"{"items":[{"id":"a","content":"one","status":"completed"}]}"#);
+    agent.fake_script.set_text("done");
     let mut runner = make_agent(agent);
     futures::executor::block_on(runner.select_model("c2829-todo")).expect("select fake");
     crate::bdd::helpers::bind_session_or_panic(&mut runner, "sess-todo-ev");
@@ -242,7 +241,7 @@ pub(crate) async fn w_t6_todo_event_round(agent: &AgentState) {
             list_len = Some(list.items.len());
         }
     }
-    reset_fake_state();
+    agent.fake_script.reset();
     T6_TODO_EVENT2.with(|c| *c.borrow_mut() = (saw_todo_updated, list_len));
 }
 

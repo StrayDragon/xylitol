@@ -322,7 +322,8 @@ pub(crate) async fn g_comp_tokens_before_done(agent: &AgentState, sess: &XySessi
             )
             .await;
     }
-    let model = xylitol_kernel::provider::factory::build_provider(
+    let model = crate::bdd::helpers::scripted_provider(
+        &agent.fake_script,
         &xylitol_plugin_sdk::model::XyModelConfig {
             kind: xylitol_plugin_sdk::model::XyModelKind::Fake,
             model: "fake".into(),
@@ -904,7 +905,8 @@ pub(crate) async fn w_compact_summarize(agent: &AgentState, sess: &XySessionStor
     let sid = "summarize-c3";
     sess.ensure_mgr();
     let mgr = sess.mgr.borrow().as_ref().unwrap().clone();
-    let model = xylitol_kernel::provider::factory::build_provider(
+    let model = crate::bdd::helpers::scripted_provider(
+        &agent.fake_script,
         &xylitol_plugin_sdk::model::XyModelConfig {
             kind: xylitol_plugin_sdk::model::XyModelKind::Fake,
             model: "fake".into(),
@@ -1017,8 +1019,9 @@ Edit src/file5.rs and update Cargo.toml
 ## Next Steps
 1. Review src/file5.rs changes
 "#;
-    set_fake_text(fake_summary);
-    let model = xylitol_kernel::provider::factory::build_provider(
+    agent.fake_script.set_text(fake_summary);
+    let model = crate::bdd::helpers::scripted_provider(
+        &agent.fake_script,
         &xylitol_plugin_sdk::model::XyModelConfig {
             kind: xylitol_plugin_sdk::model::XyModelKind::Fake,
             model: "fake".into(),
@@ -1089,7 +1092,8 @@ pub(crate) async fn w_comp_agent_compact(agent: &AgentState, sess: &XySessionSto
         });
         let _ = mgr.append(sid, &e).await;
     }
-    let model = xylitol_kernel::provider::factory::build_provider(
+    let model = crate::bdd::helpers::scripted_provider(
+        &agent.fake_script,
         &xylitol_plugin_sdk::model::XyModelConfig {
             kind: xylitol_plugin_sdk::model::XyModelKind::Fake,
             model: "fake".into(),
@@ -1161,7 +1165,7 @@ pub(crate) fn make_test_capabilities(
         Vec::new(),
         ".".into(),
         None,
-        Arc::new(xylitol_kernel::provider::factory::build_provider),
+        crate::bdd::helpers::scripted_model_builder(&agent.fake_script),
         xylitol_runtime::permission::allow_all_permission(),
         xylitol_runtime::agent::capabilities::QueueMode::default(),
         xylitol_runtime::agent::capabilities::QueueMode::default(),
@@ -1242,10 +1246,11 @@ pub(crate) async fn w_comp_iterative_summary(agent: &AgentState, sess: &XySessio
         .iter()
         .filter_map(|e| e.as_agent_message())
         .collect();
-    set_fake_text(
+    agent.fake_script.set_text(
         "## Goal\nContinue\n\n## Progress\n### Done\n- [x] prior item\n\n## Next Steps\n1. New work\n",
     );
-    let model = xylitol_kernel::provider::factory::build_provider(
+    let model = crate::bdd::helpers::scripted_provider(
+        &agent.fake_script,
         &xylitol_plugin_sdk::model::XyModelConfig {
             kind: xylitol_plugin_sdk::model::XyModelKind::Fake,
             model: "fake".into(),
@@ -1491,14 +1496,15 @@ fn c2811_session_meta(id: &str, levels: &[&str]) -> XyModelMeta {
     }
 }
 
-fn c2811_model_manager(levels: &[&str]) -> xylitol_runtime::agent::model::ModelManager {
-    use std::sync::Arc;
-
+fn c2811_model_manager(
+    levels: &[&str],
+    script: &xylitol_kernel::provider::factory::FakeScriptHandle,
+) -> xylitol_runtime::agent::model::ModelManager {
     let mut reg = ModelRegistry::new();
     reg.register(c2811_session_meta("main-wire", levels));
     let mut mm = xylitol_runtime::agent::model::ModelManager::new(
         reg,
-        Arc::new(xylitol_kernel::provider::factory::build_provider),
+        crate::bdd::helpers::scripted_model_builder(script),
     );
     mm.select_model("main-wire").expect("select session model");
     mm
@@ -1508,11 +1514,11 @@ async fn c2811_run_compact_summary(agent: &AgentState, sess: &XySessionStore, le
     use xylitol_official_plugin_compaction::{CompactionSettings, compact_session};
     use xylitol_runtime::agent::model::task_model::resolve_compaction_summary;
 
-    reset_fake_state();
-    set_fake_text(
+    agent.fake_script.reset();
+    agent.fake_script.set_text(
         "## Goal\nSummary task\n\n## Progress\n### Done\n- [x] ok\n\n## Next Steps\n1. Continue\n",
     );
-    let mm = c2811_model_manager(levels);
+    let mm = c2811_model_manager(levels, &agent.fake_script);
     let session_model = mm.build_current_model().expect("session model");
     let settings = CompactionSettings {
         model: agent.compaction_task_model.borrow().clone(),

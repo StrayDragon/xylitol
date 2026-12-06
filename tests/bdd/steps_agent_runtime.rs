@@ -9,7 +9,7 @@ use xylitol_app_tui::UiEntry;
 pub(crate) fn _g_ar_react_setup(agent: &AgentState, ws: &Workspace) {
     AR_RUNNER.with(|r| *r.borrow_mut() = None);
     AR_RUNNER_EVENTS.with(|e| e.borrow_mut().clear());
-    reset_fake_state();
+    agent.fake_script.reset();
     ws.init();
     agent.registry.borrow_mut().register(XyModelMeta {
         id: "ar-react".into(),
@@ -35,8 +35,10 @@ pub(crate) fn _g_ar_react_setup(agent: &AgentState, ws: &Workspace) {
         thinking_levels: Vec::new(),
         thinking_level_map: Default::default(),
     });
-    set_fake_tool_call("read", r#"{"path":"src/main.rs"}"#);
-    set_fake_tool_result("hello world");
+    agent
+        .fake_script
+        .set_tool_call("read", r#"{"path":"src/main.rs"}"#);
+    agent.fake_script.set_tool_result("hello world");
 }
 #[when("运行 AgentRuntime")]
 pub(crate) async fn _w_ar_react_run(agent: &AgentState) {
@@ -123,7 +125,7 @@ pub(crate) fn _t_ar_react_terminates(agent: &AgentState) {
 
 #[given("消费事件流")]
 pub(crate) fn _g_ar_stream_setup(agent: &AgentState, ws: &Workspace) {
-    reset_fake_state();
+    agent.fake_script.reset();
     ws.init();
     agent.registry.borrow_mut().register(XyModelMeta {
         id: "ar-stream".into(),
@@ -149,7 +151,7 @@ pub(crate) fn _g_ar_stream_setup(agent: &AgentState, ws: &Workspace) {
         thinking_levels: Vec::new(),
         thinking_level_map: Default::default(),
     });
-    set_fake_text("stream content");
+    agent.fake_script.set_text("stream content");
 }
 #[when("轮询")]
 pub(crate) async fn _w_ar_stream_poll(agent: &AgentState) {
@@ -176,7 +178,7 @@ pub(crate) fn _t_ar_stream_is_xyevent(agent: &AgentState) {
 
 #[given("配置了 mock 模型 test-model 且慢速流式 40 段间隔 20 毫秒")]
 pub(crate) fn _g_ar_abort_slow_stream(agent: &AgentState, ws: &Workspace) {
-    reset_fake_state();
+    agent.fake_script.reset();
     ws.init();
     agent.registry.borrow_mut().register(XyModelMeta {
         id: "test-model".into(),
@@ -202,7 +204,7 @@ pub(crate) fn _g_ar_abort_slow_stream(agent: &AgentState, ws: &Workspace) {
         thinking_levels: Vec::new(),
         thinking_level_map: Default::default(),
     });
-    set_fake_slow_stream(40, 20);
+    agent.fake_script.set_slow_stream(40, 20);
 }
 
 thread_local! {
@@ -253,7 +255,7 @@ pub(crate) fn ar_register_fake(agent: &AgentState, id: &str) {
 }
 
 pub(crate) fn ar_make_runner(agent: &AgentState, ws: &Workspace) -> AgentRuntime {
-    reset_fake_state();
+    agent.fake_script.reset();
     ws.init();
     ar_register_fake(agent, "ar-queue");
     let mut runtime = make_agent(agent);
@@ -304,7 +306,7 @@ pub(crate) async fn ar_take_run_store(prompt: &str) {
 
 #[given("装配 agent 并入队两条 follow_up")]
 pub(crate) async fn _g_ar_revoke_two_followups(agent: &AgentState, ws: &Workspace) {
-    set_fake_text("revoke ack");
+    agent.fake_script.set_text("revoke ack");
     let runner = ar_make_runner(agent, ws);
     let first = runner.follow_up("追问一");
     runner.follow_up("追问二");
@@ -344,7 +346,7 @@ pub(crate) async fn _t_ar_revoke_leaves_second() {
 
 #[given("装配 agent 并入队一条 follow_up 且该队列项已出队成为新 turn")]
 pub(crate) async fn _g_ar_revoke_dequeued(agent: &AgentState, ws: &Workspace) {
-    set_fake_text("dequeued ack");
+    agent.fake_script.set_text("dequeued ack");
     let runner = ar_make_runner(agent, ws);
     let id = runner.follow_up("追问一");
     AR_REVOKE_ID.with(|cell| *cell.borrow_mut() = Some(id));
@@ -370,7 +372,7 @@ pub(crate) fn _t_ar_revoke_not_found() {
 
 #[given("两个客户端并发撤销同一队列项")]
 pub(crate) async fn _g_ar_concurrent_revoke(agent: &AgentState, ws: &Workspace) {
-    set_fake_text("concurrent revoke ack");
+    agent.fake_script.set_text("concurrent revoke ack");
     let runner = ar_make_runner(agent, ws);
     let id = runner.follow_up("并发撤的追问");
     AR_REVOKE_ID.with(|cell| *cell.borrow_mut() = Some(id));
@@ -417,7 +419,7 @@ pub(crate) fn _t_ar_concurrent_revoke_exactly_once() {
 #[given("分别经嵌入 driver 直调与线协议 revoke_queue_item 撤销同一队列项")]
 pub(crate) async fn _g_ar_embed_and_wire_revoke(agent: &AgentState, ws: &Workspace) {
     use xylitol::embed::{XyDriver, assemble_driver};
-    set_fake_text("embed revoke ack");
+    agent.fake_script.set_text("embed revoke ack");
     ws.init();
     let (runtime_a, store_a) = crate::bdd::helpers::make_agent_with_store(agent);
     let mut embed_driver = assemble_driver(runtime_a, store_a);
@@ -465,7 +467,7 @@ pub(crate) fn _t_ar_embed_and_wire_same() {
 
 #[given("两个客户端附着同一会话且队列中有一项")]
 pub(crate) async fn _g_ar_two_clients_queue(agent: &AgentState, ws: &Workspace) {
-    set_fake_text("two clients ack");
+    agent.fake_script.set_text("two clients ack");
     let mut runner = ar_make_runner(agent, ws);
     let mut stream = agent_submit_root(&mut runner, "共享会话主提示").await;
     let mut local = Vec::new();
@@ -544,7 +546,7 @@ pub(crate) fn _t_ar_other_client_sees_update() {
 
 #[given("print 端运行一轮对话且队列撤销并发发生")]
 pub(crate) async fn _g_ar_print_with_concurrent_revoke(agent: &AgentState, ws: &Workspace) {
-    set_fake_text("print ack");
+    agent.fake_script.set_text("print ack");
     let mut runner = ar_make_runner(agent, ws);
     let extra = runner.follow_up("并发撤销的追问");
     let _ = extra;
@@ -588,7 +590,7 @@ pub(crate) fn _t_ar_print_unaffected() {
 
 #[given("会话空闲时连续提交两条对话")]
 pub(crate) async fn _g_ar_two_submissions(agent: &AgentState, ws: &Workspace) {
-    set_fake_text("one submission ack");
+    agent.fake_script.set_text("one submission ack");
     let mut runner = ar_make_runner(agent, ws);
     let first = agent_submit_root(&mut runner, "第一条对话").await;
     ar_store_runner(runner);
@@ -670,7 +672,7 @@ pub(crate) fn _t_ar_second_submission_waits() {
 
 #[given("队列已有两个队列项且客户端中段订阅")]
 pub(crate) async fn _g_ar_midstream_queue(agent: &AgentState, ws: &Workspace) {
-    set_fake_text("midstream ack");
+    agent.fake_script.set_text("midstream ack");
     let mut runner = ar_make_runner(agent, ws);
     let mut stream = agent_submit_root(&mut runner, "中段订阅主提示").await;
     let mut saw_start = false;
@@ -754,7 +756,7 @@ pub(crate) fn _t_ar_resync_queue_complete() {
 
 #[given("装配并运行入队 steer 的 agent")]
 pub(crate) async fn _g_ar8_steer_before_llm_request(agent: &AgentState, ws: &Workspace) {
-    set_fake_text("steer ack");
+    agent.fake_script.set_text("steer ack");
     let mut runner = ar_make_runner(agent, ws);
     let mut stream = agent_submit_root(&mut runner, "初始提示").await;
     let mut local = Vec::new();
@@ -787,7 +789,7 @@ pub(crate) fn _t_ar8_steer_drained() {
 
 #[given("装配无工具 agent 并入队 follow_up")]
 pub(crate) async fn _g_ar8_followup_extends(agent: &AgentState, ws: &Workspace) {
-    set_fake_text("followup ack");
+    agent.fake_script.set_text("followup ack");
     let runner = ar_make_runner(agent, ws);
     runner.follow_up("追问一");
     runner.follow_up("追问二");
@@ -852,7 +854,7 @@ pub(crate) fn _t_ar8_followups_one_turn_each() {
 
 #[given("装配 agent 并入队 steer")]
 pub(crate) async fn _g_ar9_queue_update(agent: &AgentState, ws: &Workspace) {
-    set_fake_text("queue ack");
+    agent.fake_script.set_text("queue ack");
     let runner = ar_make_runner(agent, ws);
     runner.steer("入队观察");
     ar_store_runner(runner);
@@ -896,7 +898,7 @@ pub(crate) fn _t_ar9_queue_update_emitted() {
 
 #[given("装配 agent 并入队 steer 与 follow_up")]
 pub(crate) async fn _g_ar10_abort_clears(agent: &AgentState, ws: &Workspace) {
-    set_fake_text("abort queue ack");
+    agent.fake_script.set_text("abort queue ack");
     let mut runner = ar_make_runner(agent, ws);
     runner.follow_up("保留 follow_up");
     let mut stream = agent_submit_root(&mut runner, "主提示").await;
@@ -976,10 +978,10 @@ pub(crate) async fn _t_ar10_queue_semantics() {
 
 #[given("装配慢速 agent 并在首轮 abort 后")]
 pub(crate) async fn _g_ar11_second_run_after_abort(agent: &AgentState, ws: &Workspace) {
-    reset_fake_state();
+    agent.fake_script.reset();
     ws.init();
     ar_register_fake(agent, "ar-abort-second");
-    set_fake_slow_stream(20, 10);
+    agent.fake_script.set_slow_stream(20, 10);
     let mut runner = make_agent(agent);
     runner
         .select_model("ar-abort-second")
@@ -993,8 +995,8 @@ pub(crate) async fn _g_ar11_second_run_after_abort(agent: &AgentState, ws: &Work
             runner.abort();
         }
     }
-    reset_fake_state();
-    set_fake_text("第二轮完成");
+    agent.fake_script.reset();
+    agent.fake_script.set_text("第二轮完成");
     ar_store_runner(runner);
 }
 
@@ -1018,7 +1020,7 @@ pub(crate) fn _t_ar11_second_run_ok() {
 
 #[given("注册 should_stop_after_step 在首次 StepEnd 后返回 true")]
 pub(crate) async fn _g_ar24_should_stop(agent: &AgentState, ws: &Workspace) {
-    set_fake_text("stop-after-turn ack");
+    agent.fake_script.set_text("stop-after-turn ack");
     let mut runner = ar_make_runner(agent, ws);
     runner.set_should_stop_after_step(Some(std::sync::Arc::new(|_| true)));
     ar_store_runner(runner);
@@ -1026,7 +1028,7 @@ pub(crate) async fn _g_ar24_should_stop(agent: &AgentState, ws: &Workspace) {
 
 #[given("入队 follow_up 且 should_stop_after_step 在首次 StepEnd 后返回 true")]
 pub(crate) async fn _g_ar24_should_stop_with_followup(agent: &AgentState, ws: &Workspace) {
-    set_fake_text("stop-skip-followup ack");
+    agent.fake_script.set_text("stop-skip-followup ack");
     let mut runner = ar_make_runner(agent, ws);
     runner.follow_up("停闸后不应注入的追问");
     runner.set_should_stop_after_step(Some(std::sync::Arc::new(|_| true)));
@@ -1035,7 +1037,7 @@ pub(crate) async fn _g_ar24_should_stop_with_followup(agent: &AgentState, ws: &W
 
 #[given("未注册 should_stop_after_step 的无工具 agent")]
 pub(crate) async fn _g_ar24_no_hook_open(agent: &AgentState, ws: &Workspace) {
-    set_fake_text("open-end ack");
+    agent.fake_script.set_text("open-end ack");
     let runner = ar_make_runner(agent, ws);
     ar_store_runner(runner);
 }
@@ -1044,7 +1046,7 @@ pub(crate) async fn _g_ar24_no_hook_open(agent: &AgentState, ws: &Workspace) {
     "按 session.max_steps_per_turn=2 安装 should_stop_after_step 且入队 follow_up 以迫使第二轮"
 )]
 pub(crate) async fn _g_ar30_max_steps_per_turn(agent: &AgentState, ws: &Workspace) {
-    set_fake_text("max-turns ack");
+    agent.fake_script.set_text("max-turns ack");
     let mut runner = ar_make_runner(agent, ws);
     runner.follow_up("第二轮追问");
     runner.set_should_stop_after_step(Some(xylitol_runtime::agent::max_steps_stop_hook(2)));
@@ -1107,10 +1109,10 @@ fn assert_scroll_notice(bridge_bdd: &BridgeBdd, text: &str) {
 
 #[given("启动慢速流式 mock 并在首个 TextDelta 后 abort")]
 pub(crate) async fn _g_ar_user_cancel_reason(agent: &AgentState, ws: &Workspace) {
-    reset_fake_state();
+    agent.fake_script.reset();
     ws.init();
     ar_register_fake(agent, "ar-cancel-reason");
-    set_fake_slow_stream(20, 10);
+    agent.fake_script.set_slow_stream(20, 10);
     let mut runner = make_agent(agent);
     runner
         .select_model("ar-cancel-reason")
@@ -1134,8 +1136,8 @@ pub(crate) async fn _g_ar_user_cancel_reason(agent: &AgentState, ws: &Workspace)
 
 #[given("mock 模型 generate 返回不可重试错误")]
 pub(crate) fn _g_ar_model_error_reason(agent: &AgentState, ws: &Workspace) {
-    reset_fake_state();
-    set_fake_error("invalid request", false);
+    agent.fake_script.reset();
+    agent.fake_script.set_error("invalid request", false);
     ws.init();
     ar_register_fake(agent, "ar-model-error");
     let mut runner = make_agent(agent);
@@ -1200,9 +1202,9 @@ pub(crate) fn _t_ar_step_limit_reason(agent: &AgentState, bridge_bdd: &BridgeBdd
 
 #[given("mock 模型在首个 step 先报可重试错误后成功、次 step 直接成功")]
 pub(crate) fn _g_ar_retry_once(agent: &AgentState, ws: &Workspace) {
-    reset_fake_state();
-    set_fake_retry_once("rate limit exceeded");
-    set_fake_text("retry ok");
+    agent.fake_script.reset();
+    agent.fake_script.set_retry_once("rate limit exceeded");
+    agent.fake_script.set_text("retry ok");
     ws.init();
     ar_register_fake(agent, "ar-retry");
     let mut runtime = make_agent(agent);
@@ -1408,7 +1410,7 @@ pub(crate) fn bdd_batch_make_runner(
     use xylitol_plugin_sdk::{XyEventSink, XyModel, XySessionStore};
     BATCH_TIMING.with(|t| t.borrow_mut().clear());
     BATCH_EPOCH.with(|e| e.set(Some(std::time::Instant::now())));
-    reset_fake_state();
+    agent.fake_script.reset();
     ar_register_fake(agent, "ar-batch");
     let rounds = bdd_batch_rounds(calls);
     let dir = tempfile::tempdir().unwrap();
@@ -1735,8 +1737,10 @@ pub(crate) async fn _g_ar7_before_denies(agent: &AgentState, ws: &Workspace) {
             }
         },
     ));
-    set_fake_tool_call("bash", r#"{"command":"echo hi"}"#);
-    set_fake_text("ack");
+    agent
+        .fake_script
+        .set_tool_call("bash", r#"{"command":"echo hi"}"#);
+    agent.fake_script.set_text("ack");
     ar_store_runner(runner);
 }
 
@@ -1760,7 +1764,7 @@ pub(crate) fn _t_ar7_tool_error_written() {
 
 #[when("运行一轮对话后检查持久化条目")]
 pub(crate) async fn w_c2826_first_turn_history(agent: &AgentState) {
-    xylitol_kernel::provider::factory::set_fake_text("回复正文");
+    agent.fake_script.set_text("回复正文");
     let (mut runner, store) = make_agent_with_store(agent);
     crate::bdd::helpers::bind_session_or_panic(&mut runner, "c2826-first-turn");
     let mut stream = agent_submit_root(&mut runner, "用户第一句").await;
@@ -1973,7 +1977,7 @@ pub(crate) fn t_c2826_skills_reload_trust(agent: &AgentState) {
 #[when("经 Driver 启动会话并在首个 TextDelta 后 abort 并检查持久化条目")]
 pub(crate) async fn w_c2826_abort_persist(agent: &AgentState) {
     use xylitol::embed::{XyDriver, XySessionOps, assemble_driver};
-    xylitol_kernel::provider::factory::set_fake_slow_stream(40, 5);
+    agent.fake_script.set_slow_stream(40, 5);
     let (runtime, store) = make_agent_with_store(agent);
     let mut driver = assemble_driver(runtime, store.clone());
     let sid = driver
@@ -2102,10 +2106,10 @@ struct AbortMarkBdd {
 #[given("装配 agent 并提交一条消息")]
 pub(crate) async fn g_ar_abort_mark_submit(agent: &AgentState, ws: &Workspace) {
     use xylitol::embed::{XyDriver, XySessionOps, assemble_driver};
-    reset_fake_state();
+    agent.fake_script.reset();
     ws.init();
     ar_register_fake(agent, "ar-abort-mark");
-    set_fake_slow_stream(40, 20);
+    agent.fake_script.set_slow_stream(40, 20);
     let (runtime, store) = make_agent_with_store(agent);
     let mut driver = assemble_driver(runtime, store.clone());
     let sid = driver.new_session().await.expect("abort mark session");

@@ -317,7 +317,7 @@ pub(crate) fn t_snapshot_ordered_and_clean() {
 pub(crate) fn g_no_middleware(agent: &AgentState, ws: &Workspace) {
     let mut runner = ar_make_runner(agent, ws);
     runner.set_loop_middleware(Some(fresh_registry()));
-    set_fake_text("baseline");
+    agent.fake_script.set_text("baseline");
     ar_store_runner(runner);
 }
 
@@ -334,7 +334,7 @@ pub(crate) fn g_decide_stop(agent: &AgentState, ws: &Workspace) {
         .expect("register stop");
     let mut runner = ar_make_runner(agent, ws);
     runner.set_loop_middleware(Some(registry));
-    set_fake_text("stop after settle");
+    agent.fake_script.set_text("stop after settle");
     ar_store_runner(runner);
 }
 
@@ -351,7 +351,7 @@ pub(crate) fn g_decide_handoff(agent: &AgentState, ws: &Workspace) {
         .expect("register handoff");
     let mut runner = ar_make_runner(agent, ws);
     runner.set_loop_middleware(Some(registry));
-    set_fake_text("handoff after settle");
+    agent.fake_script.set_text("handoff after settle");
     ar_store_runner(runner);
 }
 
@@ -365,7 +365,7 @@ pub(crate) fn g_after_step_stop_with_followup(agent: &AgentState, ws: &Workspace
     let mut runner = ar_make_runner(agent, ws);
     runner.set_loop_middleware(Some(registry));
     runner.follow_up("after_step 不得吞掉的追问");
-    set_fake_text("after turn ignored");
+    agent.fake_script.set_text("after turn ignored");
     ar_store_runner(runner);
 }
 
@@ -405,8 +405,10 @@ pub(crate) fn g_before_tool_deny(agent: &AgentState, ws: &Workspace) {
         .expect("register deny-bash");
     let mut runner = ar_make_runner(agent, ws);
     runner.set_loop_middleware(Some(registry));
-    set_fake_text("ack");
-    xylitol_kernel::provider::factory::set_fake_tool_call("bash", r#"{"command":"echo hi"}"#);
+    agent.fake_script.set_text("ack");
+    agent
+        .fake_script
+        .set_tool_call("bash", r#"{"command":"echo hi"}"#);
     ar_store_runner(runner);
 }
 
@@ -443,8 +445,10 @@ pub(crate) fn g_before_tool_rewrite(agent: &AgentState, ws: &Workspace) {
     let permission = xylitol_kernel::bootstrap::build_permission_from_config(&permission_config);
     runner.set_permission(permission);
     runner.set_loop_middleware(Some(registry));
-    set_fake_text("ack");
-    xylitol_kernel::provider::factory::set_fake_tool_call("bash", r#"{"command":"echo safe"}"#);
+    agent.fake_script.set_text("ack");
+    agent
+        .fake_script
+        .set_tool_call("bash", r#"{"command":"echo safe"}"#);
     ar_store_runner(runner);
 }
 
@@ -461,7 +465,7 @@ pub(crate) fn g_decide_always_continue(agent: &AgentState, ws: &Workspace) {
         .expect("register always-continue");
     let mut runner = ar_make_runner(agent, ws);
     runner.set_loop_middleware(Some(registry));
-    set_fake_text("no progress");
+    agent.fake_script.set_text("no progress");
     ar_store_runner(runner);
 }
 
@@ -475,7 +479,7 @@ pub(crate) async fn g_trace_before_llm_request(agent: &AgentState, ws: &Workspac
         .expect("register touch-messages");
     let mut runner = ar_make_runner(agent, ws);
     runner.set_loop_middleware(Some(registry));
-    set_fake_text("traced");
+    agent.fake_script.set_text("traced");
     set_provider_trace_active(true);
     LOOP_COLLECT.with(|slot| slot.borrow_mut().replace(SpanCollectScope::enter()));
     let local = {
@@ -916,7 +920,7 @@ pub(crate) async fn w_example_query(agent: &AgentState, ws: &Workspace) {
     assert!(registry.is_empty(), "default config must register nothing");
     let mut runner = ar_make_runner(agent, ws);
     runner.set_loop_middleware(Some(registry));
-    set_fake_text("baseline");
+    agent.fake_script.set_text("baseline");
     let mut stream = agent_submit_root(&mut runner, "baseline run").await;
     while let Some(e) = stream.next().await {
         if let XyEvent::Error(err) = &e
@@ -1053,8 +1057,10 @@ pub(crate) fn g_rewrite_visible(agent: &AgentState, ws: &Workspace) {
         .expect("register rewrite-visible");
     let mut runner = ar_make_runner(agent, ws);
     runner.set_loop_middleware(Some(registry));
-    set_fake_text("ack");
-    xylitol_kernel::provider::factory::set_fake_tool_call("bash", r#"{"command":"echo risky"}"#);
+    agent.fake_script.set_text("ack");
+    agent
+        .fake_script
+        .set_tool_call("bash", r#"{"command":"echo risky"}"#);
     ar_store_runner(runner);
 }
 
@@ -1088,7 +1094,7 @@ pub(crate) fn g_rewrite_assistant(agent: &AgentState, ws: &Workspace) {
         .expect("register rewrite-assistant");
     let mut runner = ar_make_runner(agent, ws);
     runner.set_loop_middleware(Some(registry));
-    set_fake_text("original");
+    agent.fake_script.set_text("original");
     ar_store_runner(runner);
 }
 
@@ -1123,7 +1129,7 @@ pub(crate) async fn g_inject_fragment(agent: &AgentState, ws: &Workspace) {
         .expect("register inject-fragment");
     let mut runner = ar_make_runner(agent, ws);
     runner.set_loop_middleware(Some(registry));
-    set_fake_text("settle");
+    agent.fake_script.set_text("settle");
     let with_fragment = {
         let mut stream = agent_submit_root(&mut runner, "fragment run").await;
         let mut local = Vec::new();
@@ -1145,7 +1151,7 @@ pub(crate) async fn w_compare_settlement(agent: &AgentState, ws: &Workspace) {
     let with_tokens = settlement_tokens(&with_fragment);
 
     let mut plain = ar_make_runner(agent, ws);
-    set_fake_text("settle");
+    agent.fake_script.set_text("settle");
     let mut baseline = Vec::new();
     let mut stream = agent_submit_root(&mut plain, "fragment run").await;
     while let Some(e) = stream.next().await {
@@ -1478,8 +1484,10 @@ pub(crate) fn g_route_to_write_denied(agent: &AgentState, ws: &Workspace) {
     let mut runner = ar_make_runner(agent, ws);
     runner.set_permission(permission_denying_write("/denied/**"));
     runner.set_loop_middleware(Some(registry));
-    set_fake_text("ack");
-    xylitol_kernel::provider::factory::set_fake_tool_call("read", r#"{"path":"src/main.rs"}"#);
+    agent.fake_script.set_text("ack");
+    agent
+        .fake_script
+        .set_tool_call("read", r#"{"path":"src/main.rs"}"#);
     ar_store_runner(runner);
 }
 
@@ -1533,8 +1541,10 @@ pub(crate) fn g_route_to_missing(agent: &AgentState, ws: &Workspace) {
         .expect("register route-to-missing");
     let mut runner = ar_make_runner(agent, ws);
     runner.set_loop_middleware(Some(registry));
-    set_fake_text("ack");
-    xylitol_kernel::provider::factory::set_fake_tool_call("read", r#"{"path":"src/main.rs"}"#);
+    agent.fake_script.set_text("ack");
+    agent
+        .fake_script
+        .set_tool_call("read", r#"{"path":"src/main.rs"}"#);
     ar_store_runner(runner);
 }
 
@@ -1648,8 +1658,8 @@ pub(crate) fn g_image_parts(agent: &AgentState, ws: &Workspace) {
         ToolsWriteOutcome::Applied
     );
     runner.set_loop_middleware(Some(registry));
-    set_fake_text("ack");
-    xylitol_kernel::provider::factory::set_fake_tool_call("img_tool", r#"{}"#);
+    agent.fake_script.set_text("ack");
+    agent.fake_script.set_tool_call("img_tool", r#"{}"#);
     ar_store_runner(runner);
 }
 
@@ -1695,8 +1705,8 @@ pub(crate) fn g_rewrite_details(agent: &AgentState, ws: &Workspace) {
         .expect("register add-details");
     let mut runner = ar_make_runner(agent, ws);
     runner.set_loop_middleware(Some(registry));
-    set_fake_text("ack");
-    xylitol_kernel::provider::factory::set_fake_tool_call("ls", r#"{"path":"."}"#);
+    agent.fake_script.set_text("ack");
+    agent.fake_script.set_tool_call("ls", r#"{"path":"."}"#);
     ar_store_runner(runner);
 }
 
@@ -1739,7 +1749,7 @@ pub(crate) fn g_compact_with_reason(agent: &AgentState, ws: &Workspace) {
         .expect("register compact-once");
     let mut runner = compact_runner(agent, ws);
     runner.set_loop_middleware(Some(registry));
-    set_fake_text("compacted ack");
+    agent.fake_script.set_text("compacted ack");
     ar_store_runner(runner);
 }
 
@@ -1799,13 +1809,13 @@ fn compact_runner(
     use xylitol_plugin_sdk::{XyEventSink, XyModelBuilder, XySessionStore};
 
     ws.init();
-    reset_fake_state();
+    agent.fake_script.reset();
     crate::bdd::steps_agent_runtime::ar_register_fake(agent, "ar-compact");
     let dir = tempfile::tempdir().unwrap();
     let mgr = LogSessionStore::new(dir.keep());
     let store: Arc<dyn XySessionStore> = Arc::new(mgr);
     let sink: Arc<dyn XyEventSink> = Arc::new(xylitol_kernel::event::EventBus::new());
-    let builder: XyModelBuilder = Arc::new(xylitol_kernel::provider::factory::build_provider);
+    let builder: XyModelBuilder = crate::bdd::helpers::scripted_model_builder(&agent.fake_script);
     let settings = xylitol_plugin_sdk::CompactionSettings {
         enabled: true,
         reserve_tokens: 1024,
@@ -2007,7 +2017,7 @@ pub(crate) fn g_capture_before_llm_request(agent: &AgentState, ws: &Workspace) {
         .register(Arc::new(CaptureBeforeLlmRequest))
         .expect("register capture-before-model");
     runner.set_loop_middleware(Some(registry));
-    set_fake_text("ack");
+    agent.fake_script.set_text("ack");
     ar_store_runner(runner);
 }
 
