@@ -79,6 +79,8 @@ async fn w_boot(lsp_dap_bdd: &LspDapBdd) {
         }
     }
     let opts = BootOptions {
+        cwd: None,
+        env: None,
         profile: Profile::Print,
         config_path: Some(config_path),
         session: None,

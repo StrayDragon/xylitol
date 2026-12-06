@@ -61,6 +61,8 @@ impl AgentTodoGateway for NoopTodo {
     }
 }
 
+pub use xylitol_plugin_sdk::EnvLookup;
+
 pub struct XyInProcessDriver {
     actor: Option<actor::ActorState>,
     slot: Option<Arc<actor::RuntimeSlot>>,
@@ -81,6 +83,7 @@ pub struct XyInProcessDriver {
     reload_cwd: Option<std::path::PathBuf>,
     reload_agent_dir: Option<std::path::PathBuf>,
     reload_config_path: Option<std::path::PathBuf>,
+    reload_env: Option<EnvLookup>,
     trust_audit: crate::trust::TrustAuditConfig,
     reload_registry: Arc<ReloadRegistry>,
     last_ui_mcp_label: Option<Option<String>>,
@@ -312,6 +315,7 @@ impl XyInProcessDriver {
             reload_cwd: None,
             reload_agent_dir: None,
             reload_config_path: None,
+            reload_env: None,
             trust_audit: crate::trust::TrustAuditConfig::default(),
             last_ui_mcp_label: None,
             mcp_gate_notice: None,

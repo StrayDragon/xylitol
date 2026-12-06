@@ -83,6 +83,14 @@ impl XyInProcessDriver {
         self.reload_config_path.as_ref()
     }
 
+    pub fn set_reload_env(&mut self, env: Option<crate::driver::in_process::EnvLookup>) {
+        self.reload_env = env;
+    }
+
+    pub fn reload_env(&self) -> Option<&crate::driver::in_process::EnvLookup> {
+        self.reload_env.as_ref()
+    }
+
     pub fn set_reload_registry(&mut self, registry: Arc<ReloadRegistry>) {
         self.reload_registry = registry;
     }

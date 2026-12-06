@@ -24,6 +24,9 @@ pub mod occupancy;
 #[cfg(test)]
 mod contract;
 
+#[cfg(test)]
+pub(crate) mod test_support;
+
 pub use xylitol_app_print as app_print;
 pub use xylitol_official_plugin_config as config;
 pub use xylitol_official_plugin_config::settings;

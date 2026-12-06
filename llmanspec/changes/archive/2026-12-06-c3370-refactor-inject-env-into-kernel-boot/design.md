@@ -38,3 +38,15 @@ pub type EnvLookup = std::sync::Arc<dyn Fn(&str) -> Option<String> + Send + Sync
 - 公共结构体新增字段会波及构造点：`BootOptions` / `BuildAgentOptions` 的 `Default` 与各调用点需同步。
 - 若某个 env 读取点没有走注入，测试仍会漏读进程 env；验收用「裸二进制高并发零失败」兜底。
 - `XYLITOL_FAKE_*` 属于 fake provider 的运行期旋钮，测试并不设置它们，本次不改。
+
+## 实现中补出的三处缝
+
+侦察阶段只看到 `bootstrap.rs` 的 `process_get_env`，实施时又发现三处仍在读进程 env：
+
+1. **`ConfigPlugin::apply`** 自己调用 `load_app_config_detailed` 与 `dirs::home_dir()`，
+   所以 `boot_ctx` 路径（不经过 `bootstrap`）仍读环境变量。
+2. **reload 的 `load_config`** 用 `load_app_config`，即 ambient env；重载会读到与启动不同的配置。
+3. **`cwd` 同样是隐式全局**：`resolve_project_dir_with` 从 cwd 逐级向上找 `.xylitol`，
+   测试的 cwd 是仓库目录时会命中真实 `~/.xylitol`，把用户配置当项目配置加载。
+
+因此本次把 `cwd` 也做成启动输入，并让测试用 `XYLITOL_PROJECT_DIR` 指向空目录来切断项目层。

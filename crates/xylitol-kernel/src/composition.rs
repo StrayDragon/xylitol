@@ -23,6 +23,7 @@ pub fn official_compaction_factory() -> xylitol_plugin_sdk::XyCompactionFactory 
 pub struct BuildAgentOptions {
     pub model_registry: ModelRegistry,
     pub system_prompt: Option<String>,
+    pub env: Option<crate::bootstrap::EnvLookup>,
     pub context_files: Vec<(String, String)>,
     pub append_system_prompt: Vec<String>,
     pub skills: Vec<xylitol_plugin_sdk::resource::SkillInfo>,
@@ -41,6 +42,7 @@ impl Default for BuildAgentOptions {
         Self {
             model_registry: ModelRegistry::new(),
             system_prompt: None,
+            env: None,
             context_files: Vec::new(),
             append_system_prompt: Vec::new(),
             skills: Vec::new(),
@@ -59,7 +61,11 @@ impl Default for BuildAgentOptions {
 pub fn build_baseline(
     options: BuildAgentOptions,
 ) -> Result<xylitol_runtime::agent::RuntimeBaseline, XyDriverError> {
-    let sessions_dir = LogSessionStore::default_dir();
+    let env = options
+        .env
+        .clone()
+        .unwrap_or_else(crate::bootstrap::default_env);
+    let sessions_dir = LogSessionStore::default_dir_with(move |k| env(k));
     std::fs::create_dir_all(&sessions_dir).map_err(|e| format!("create sessions dir: {e}"))?;
     let session_mgr = LogSessionStore::new(sessions_dir);
     build_baseline_with_store(options, Arc::new(session_mgr))
@@ -182,7 +188,6 @@ mod tests {
     use xylitol_runtime::agent::capabilities::ToolsWriteOutcome;
 
     #[tokio::test]
-    #[serial_test::serial(env_global)]
     async fn reload_empty_is_zero_cost_no_manager() {
         let agent = build_agent(BuildAgentOptions::default()).expect("build");
         let store: Arc<dyn XySessionStore> =
@@ -212,7 +217,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[serial_test::serial(env_global)]
     async fn reload_pre_cancelled_preserves_manager_and_tools() {
         let agent = build_agent(BuildAgentOptions::default()).expect("build");
         let store: Arc<dyn XySessionStore> =
@@ -246,7 +250,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[serial_test::serial(env_global)]
     async fn reload_preserves_tui_ask_tool() {
         use async_trait::async_trait;
         use xylitol_plugin_sdk::ask::{AskArgs, AskUserGateway};
@@ -291,7 +294,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[serial_test::serial(env_global)]
     async fn lab_reload_add_remove_updates_provider_tool_names() {
         use async_trait::async_trait;
         use xylitol_plugin_sdk::error::XyToolError;
@@ -417,7 +419,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[serial_test::serial(env_global)]
     async fn lab_reload_cancel_keeps_provider_tools_despite_desired_add() {
         use async_trait::async_trait;
         use xylitol_plugin_sdk::error::XyToolError;
@@ -503,7 +504,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[serial_test::serial(env_global)]
     async fn real_mcp_reload_add_then_remove_updates_provider_tools() {
         let agent = build_agent(BuildAgentOptions::default()).expect("build");
         let store: Arc<dyn XySessionStore> =
@@ -559,7 +559,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[serial_test::serial(env_global)]
     async fn real_mcp_reload_can_expand_tools_on_same_server() {
         let agent = build_agent(BuildAgentOptions::default()).expect("build");
         let store: Arc<dyn XySessionStore> =

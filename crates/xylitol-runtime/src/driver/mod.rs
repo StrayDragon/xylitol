@@ -8,8 +8,8 @@ mod types;
 pub use bang_exec::BangExecHandler;
 pub use error::XyDriverError;
 pub use in_process::{
-    InProcessReloadHook, ReloadContext, ReloadParticipant, ReloadRegistry, XyInProcessDriver,
-    XySessionOps, relay_bash_chunks, utf8_emit_len,
+    EnvLookup, InProcessReloadHook, ReloadContext, ReloadParticipant, ReloadRegistry,
+    XyInProcessDriver, XySessionOps, relay_bash_chunks, utf8_emit_len,
 };
 pub use proto::{BashRun, XyDriver};
 pub use session_export::SessionExporter;

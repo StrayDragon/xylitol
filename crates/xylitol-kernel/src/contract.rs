@@ -11,7 +11,6 @@ mod tests {
     use crate::boot::{BootOptions, Profile, boot_ctx};
 
     #[test]
-    #[serial_test::serial(env_global)]
     fn core_names_are_reserved() {
         for name in CORE_PLUGIN_NAMES {
             assert!(is_core_plugin_name(name));
@@ -21,7 +20,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[serial_test::serial(env_global)]
     async fn admit_rejects_core_name_with_non_not_found() {
         let builtins = Builtins::new();
         let admit = Admit { inner: builtins };
@@ -33,14 +31,12 @@ mod tests {
     }
 
     #[tokio::test]
-    #[serial_test::serial(env_global)]
     async fn boot_ctx_self_check_print_profile() {
         let dir = tempfile::tempdir().expect("tempdir");
-        unsafe {
-            std::env::set_var("XYLITOL_CONFIG_DIR", dir.path());
-            std::env::set_var("HOME", dir.path());
-        }
+        let env = crate::test_support::isolated_env(dir.path());
         let opts = BootOptions {
+            cwd: None,
+            env: Some(env),
             profile: Profile::Print,
             config_path: None,
             session: None,
@@ -78,7 +74,6 @@ mod tests {
     struct MutexLog(std::sync::Mutex<Vec<u32>>);
 
     #[tokio::test]
-    #[serial_test::serial(env_global)]
     async fn waterfall_runs_in_registration_order() {
         let ctx = Ctx::root().expect("root");
         let log = Arc::new(MutexLog(std::sync::Mutex::new(Vec::new())));
@@ -127,7 +122,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[serial_test::serial(env_global)]
     async fn unload_leaves_no_binding() {
         let ctx = Ctx::root().expect("root");
         let view = ctx.plugin(ProvideOnce);
@@ -144,7 +138,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[serial_test::serial(env_global)]
     async fn in_flight_call_fails_once_after_unload() {
         let ctx = Ctx::root().expect("root");
         let hits = Arc::new(AtomicUsize::new(0));
@@ -167,37 +160,14 @@ mod tests {
         let _ = ctx.shutdown().await;
     }
 
-    struct IsolatedConfig {
-        dir: tempfile::TempDir,
-        prev: Option<String>,
-    }
-
-    impl IsolatedConfig {
-        fn new() -> Self {
-            let dir = tempfile::tempdir().expect("temp config dir");
-            let prev = std::env::var("XDG_CONFIG_HOME").ok();
-            unsafe { std::env::set_var("XDG_CONFIG_HOME", dir.path()) };
-            Self { dir, prev }
-        }
-    }
-
-    impl Drop for IsolatedConfig {
-        fn drop(&mut self) {
-            unsafe {
-                match &self.prev {
-                    Some(v) => std::env::set_var("XDG_CONFIG_HOME", v),
-                    None => std::env::remove_var("XDG_CONFIG_HOME"),
-                }
-            }
-            let _ = &self.dir;
-        }
-    }
-
     #[tokio::test]
-    #[serial_test::serial(env_global)]
+    #[serial_test::serial]
     async fn boot_ctx_provides_loop_middleware_registry() {
-        let _iso = IsolatedConfig::new();
+        let dir = tempfile::tempdir().expect("temp config dir");
+        let env = crate::test_support::isolated_env(dir.path());
         let opts = BootOptions {
+            cwd: None,
+            env: Some(env),
             profile: Profile::Print,
             config_path: None,
             session: None,
@@ -220,10 +190,13 @@ mod tests {
     }
 
     #[tokio::test]
-    #[serial_test::serial(env_global)]
+    #[serial_test::serial]
     async fn loop_policies_plugin_absent_by_default_and_clean_on_unload() {
-        let _iso = IsolatedConfig::new();
+        let dir = tempfile::tempdir().expect("temp config dir");
+        let env = crate::test_support::isolated_env(dir.path());
         let opts = BootOptions {
+            cwd: None,
+            env: Some(env),
             profile: Profile::Print,
             config_path: None,
             session: None,
@@ -275,16 +248,14 @@ mod tests {
     }
 
     #[tokio::test]
-    #[serial_test::serial(env_global)]
     async fn boot_ctx_does_not_mkdir_crate_xylitol() {
         let dir = tempfile::tempdir().expect("tempdir");
-        unsafe {
-            std::env::set_var("XYLITOL_CONFIG_DIR", dir.path());
-            std::env::set_var("HOME", dir.path());
-        }
+        let env = crate::test_support::isolated_env(dir.path());
         let crate_xy = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".xylitol");
         let existed = crate_xy.exists();
         let opts = BootOptions {
+            cwd: None,
+            env: Some(env),
             profile: Profile::Embed,
             config_path: None,
             session: None,

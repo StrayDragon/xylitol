@@ -190,6 +190,8 @@ async fn w_boot(infra_plugin_bdd: &InfraPluginBdd) {
         }
     }
     let opts = BootOptions {
+        cwd: None,
+        env: None,
         profile: Profile::Print,
         config_path: Some(config_path),
         session: None,

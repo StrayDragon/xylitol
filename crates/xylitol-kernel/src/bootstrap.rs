@@ -24,7 +24,13 @@ pub(crate) fn process_get_env(k: &str) -> Option<String> {
     None
 }
 
-fn xylitol_home_dir(get_env: &impl Fn(&str) -> Option<String>) -> PathBuf {
+pub use xylitol_runtime::driver::EnvLookup;
+
+pub(crate) fn default_env() -> EnvLookup {
+    std::sync::Arc::new(process_get_env)
+}
+
+pub(crate) fn xylitol_home_dir(get_env: &impl Fn(&str) -> Option<String>) -> PathBuf {
     get_env("HOME")
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)
@@ -46,7 +52,9 @@ fn block_on<T>(fut: impl std::future::Future<Output = T>) -> T {
 
 pub struct BootstrapInput {
     pub config_path: Option<std::path::PathBuf>,
+    pub env: Option<EnvLookup>,
     pub session: Option<String>,
+    pub cwd: Option<std::path::PathBuf>,
     pub model: Option<String>,
     pub trust_override: Option<bool>,
     pub interactive: bool,
@@ -235,6 +243,7 @@ impl BootstrappedAgent {
 
 pub struct ResolvedAssembly {
     pub model_registry: ModelRegistry,
+    pub env: Option<EnvLookup>,
     pub system_prompt: Option<String>,
     pub context_files: Vec<(String, String)>,
     pub append_system_prompt: Vec<String>,
@@ -266,6 +275,7 @@ impl ResolvedAssembly {
     pub fn into_build_options(self) -> BuildAgentOptions {
         BuildAgentOptions {
             model_registry: self.model_registry,
+            env: self.env.clone(),
             system_prompt: self.system_prompt,
             context_files: self.context_files,
             append_system_prompt: self.append_system_prompt,
@@ -686,10 +696,12 @@ pub fn build_permission_from_config(
 }
 
 pub fn resolve_assembly(input: &BootstrapInput) -> Result<ResolvedAssembly, BootstrapError> {
+    let env = input.env.clone().unwrap_or_else(default_env);
+    let cwd = input.cwd.clone();
     resolve_assembly_with(
         input,
-        process_get_env,
-        std::env::current_dir().ok().as_deref(),
+        move |k| env(k),
+        cwd.or_else(|| std::env::current_dir().ok()).as_deref(),
     )
 }
 
@@ -857,6 +869,7 @@ pub fn resolve_assembly_with(
 
     Ok(ResolvedAssembly {
         model_registry,
+        env: input.env.clone(),
         system_prompt,
         context_files,
         append_system_prompt,
@@ -886,10 +899,12 @@ pub fn resolve_assembly_with(
 }
 
 pub fn bootstrap(input: BootstrapInput) -> Result<BootstrappedAgent, BootstrapError> {
+    let env = input.env.clone().unwrap_or_else(default_env);
+    let cwd = input.cwd.clone();
     bootstrap_with(
         input,
-        process_get_env,
-        std::env::current_dir().ok().as_deref(),
+        move |k| env(k),
+        cwd.or_else(|| std::env::current_dir().ok()).as_deref(),
     )
 }
 

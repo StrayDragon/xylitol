@@ -24,7 +24,9 @@ pub enum Profile {
 pub struct BootOptions {
     pub profile: Profile,
     pub config_path: Option<std::path::PathBuf>,
+    pub env: Option<crate::bootstrap::EnvLookup>,
     pub session: Option<String>,
+    pub cwd: Option<std::path::PathBuf>,
     pub model: Option<String>,
     pub trust_override: Option<bool>,
     pub interactive: bool,
@@ -36,7 +38,9 @@ impl From<&BootOptions> for BootstrapInput {
     fn from(opts: &BootOptions) -> Self {
         BootstrapInput {
             config_path: opts.config_path.clone(),
+            env: opts.env.clone(),
             session: opts.session.clone(),
+            cwd: opts.cwd.clone(),
             model: opts.model.clone(),
             trust_override: opts.trust_override,
             interactive: opts.interactive,
@@ -56,10 +60,16 @@ pub struct Kernel {
 }
 
 pub async fn boot(opts: BootOptions) -> Result<Kernel, BootstrapError> {
-    let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-    let agent_dir = dirs::home_dir()
-        .unwrap_or_else(std::env::temp_dir)
-        .join(".xylitol");
+    let cwd = opts
+        .cwd
+        .clone()
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    let env = opts
+        .env
+        .clone()
+        .unwrap_or_else(crate::bootstrap::default_env);
+    let agent_dir = crate::bootstrap::xylitol_home_dir(&move |k| env(k));
     boot_with(opts, cwd, agent_dir).await
 }
 
@@ -88,6 +98,7 @@ async fn boot_with(
     runtime
         .driver
         .set_reload_config_path(opts.config_path.clone());
+    runtime.driver.set_reload_env(opts.env.clone());
     Ok(Kernel {
         ctx,
         loader,
@@ -115,9 +126,14 @@ pub async fn boot_ctx(opts: &BootOptions) -> Result<(Ctx, Loader), BootstrapErro
     mount_core(&ctx, opts).await?;
     crate::subagent::register_subagent_tool(&ctx, opts);
 
+    let env = opts
+        .env
+        .clone()
+        .unwrap_or_else(crate::bootstrap::default_env);
+    let bin_dir = plugin_bin_dir_with(&move |k| env(k));
     let mut builtins = official_builtins();
-    let external_specs = external_plugin_specs(&ctx);
-    register_external_builtins(&mut builtins, &external_specs);
+    let external_specs = external_plugin_specs(&ctx, bin_dir.as_deref());
+    register_external_builtins(&mut builtins, &external_specs, bin_dir.as_deref());
     let plugin = LoaderPlugin::new(
         Chain::new().with(Admit { inner: builtins }),
         LoaderOptions::default(),
@@ -135,7 +151,7 @@ pub async fn boot_ctx(opts: &BootOptions) -> Result<(Ctx, Loader), BootstrapErro
     wait_active(&ctx, &loader).await?;
     if let (Some(registry), Some(store)) = (
         ctx.get::<crate::external_plugin::ExternalMcpRegistry>(),
-        crate::external_plugin::approval_store_path(),
+        crate::external_plugin::approval_store_path_with(bin_dir.as_deref()),
     ) {
         for name in crate::external_plugin::load_approved_plugins(&store) {
             registry.approve(&name);
@@ -217,6 +233,8 @@ async fn mount_core(ctx: &Ctx, opts: &BootOptions) -> Result<(), BootstrapError>
     let config = ctx.plugin(xylitol_official_plugin_config::plugin::ConfigPlugin {
         config_path: opts.config_path.clone(),
         sections: crate::config_sections::all(),
+        env: opts.env.clone(),
+        cwd: opts.cwd.clone(),
     });
     config.await.map_err(cordis_to_bootstrap)?;
 
@@ -293,8 +311,12 @@ impl rutis::host::PluginFactory<serde_json::Value> for ExternalPluginFactory {
     }
 }
 
-fn register_external_builtins(builtins: &mut Builtins, specs: &[ExternalPluginConfig]) {
-    let Some(bin_dir) = plugin_bin_dir() else {
+fn register_external_builtins(
+    builtins: &mut Builtins,
+    specs: &[ExternalPluginConfig],
+    bin_dir: Option<&std::path::Path>,
+) {
+    let Some(bin_dir) = bin_dir else {
         return;
     };
     for spec in specs {
@@ -302,7 +324,7 @@ fn register_external_builtins(builtins: &mut Builtins, specs: &[ExternalPluginCo
             spec.name.clone(),
             ExternalPluginFactory {
                 name: spec.name.clone(),
-                bin_dir: bin_dir.clone(),
+                bin_dir: bin_dir.to_path_buf(),
             },
             None,
         );
@@ -337,12 +359,13 @@ fn plugins_setting(ctx: &Ctx) -> xylitol_official_plugin_config::types::PluginsC
 
 fn discovered_plugin_specs(
     settings: &xylitol_official_plugin_config::types::PluginsConfig,
+    bin_dir: Option<&std::path::Path>,
 ) -> Vec<ExternalPluginConfig> {
-    let Some(plugins_dir) = plugin_bin_dir() else {
+    let Some(plugins_dir) = bin_dir else {
         return Vec::new();
     };
     let mut specs = Vec::new();
-    let Ok(entries) = std::fs::read_dir(&plugins_dir) else {
+    let Ok(entries) = std::fs::read_dir(plugins_dir) else {
         return Vec::new();
     };
     let mut paths: Vec<std::path::PathBuf> = entries
@@ -371,11 +394,11 @@ fn discovered_plugin_specs(
     specs
 }
 
-fn plugin_bin_dir() -> Option<std::path::PathBuf> {
-    std::env::var_os("XYLITOL_PLUGINS_DIR")
+fn plugin_bin_dir_with(get_env: &impl Fn(&str) -> Option<String>) -> Option<std::path::PathBuf> {
+    get_env("XYLITOL_PLUGINS_DIR")
         .map(std::path::PathBuf::from)
         .or_else(|| {
-            std::env::var_os("HOME").map(|home| {
+            get_env("HOME").map(|home| {
                 std::path::PathBuf::from(home)
                     .join(".xylitol")
                     .join("plugins")
@@ -384,9 +407,12 @@ fn plugin_bin_dir() -> Option<std::path::PathBuf> {
         })
 }
 
-fn external_plugin_specs(ctx: &Ctx) -> Vec<ExternalPluginConfig> {
+fn external_plugin_specs(
+    ctx: &Ctx,
+    bin_dir: Option<&std::path::Path>,
+) -> Vec<ExternalPluginConfig> {
     let settings = plugins_setting(ctx);
-    discovered_plugin_specs(&settings)
+    discovered_plugin_specs(&settings, bin_dir)
 }
 
 fn base_rows(
@@ -671,14 +697,10 @@ for line in sys.stdin:
     }
 
     fn boot_opts(config_path: std::path::PathBuf) -> BootOptions {
-        if let Some(parent) = config_path.parent() {
-            unsafe {
-                std::env::set_var("XYLITOL_CONFIG_DIR", parent.join(".config").join("xylitol"));
-                std::env::set_var("HOME", parent);
-                std::env::set_var("XYLITOL_PLUGINS_DIR", parent.join("plugins").join("bin"));
-            }
-        }
+        let env = config_path.parent().map(crate::test_support::isolated_env);
         BootOptions {
+            cwd: None,
+            env,
             profile: Profile::Print,
             config_path: Some(config_path),
             session: None,
@@ -722,7 +744,6 @@ for line in sys.stdin:
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    #[serial_test::serial(env_global)]
     async fn boot_ctx_registers_enabled_external_plugin_commands() {
         let dir = tempfile::tempdir().expect("tempdir");
         let (config_path, _installed) = write_external_config(&dir, true, "fixture");
@@ -742,7 +763,6 @@ for line in sys.stdin:
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    #[serial_test::serial(env_global)]
     async fn boot_ctx_registers_codemode_when_enabled() {
         let dir = tempfile::tempdir().expect("tempdir");
         let config_path = dir.path().join("config.yaml");
@@ -763,7 +783,6 @@ for line in sys.stdin:
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    #[serial_test::serial(env_global)]
     async fn boot_ctx_registers_external_plugin_commands() {
         let dir = tempfile::tempdir().expect("tempdir");
         let (config_path, _installed) = write_external_config(&dir, true, "fixture");
@@ -790,7 +809,6 @@ for line in sys.stdin:
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    #[serial_test::serial(env_global)]
     async fn reload_rebuilds_model_registry_from_config() {
         use xylitol_runtime::driver::XyDriver;
 
@@ -801,11 +819,10 @@ for line in sys.stdin:
             "models:\n  default_model: q\n  entries:\n    q:\n      provider: openai\n      model: m\n",
         )
         .expect("config");
-        unsafe {
-            std::env::set_var("XYLITOL_CONFIG_DIR", dir.path());
-            std::env::set_var("HOME", dir.path());
-        }
+        let env = crate::test_support::isolated_env(dir.path());
         let opts = BootOptions {
+            cwd: None,
+            env: Some(env),
             profile: Profile::Print,
             config_path: Some(config_path.clone()),
             session: None,
@@ -839,14 +856,9 @@ for line in sys.stdin:
         assert!(models.ok, "models step failed: {}", models.message);
         assert_eq!(kernel.runtime.driver.available_models().len(), 2);
         let _ = kernel.ctx.shutdown().await;
-        unsafe {
-            std::env::remove_var("XYLITOL_CONFIG_DIR");
-            std::env::remove_var("HOME");
-        }
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    #[serial_test::serial(env_global)]
     async fn reload_reports_failed_participant_and_continues() {
         use xylitol_runtime::driver::{ReloadContext, ReloadParticipant, ReloadRegistry, XyDriver};
 
@@ -891,11 +903,10 @@ for line in sys.stdin:
             "models:\n  default_model: q\n  entries:\n    q:\n      provider: openai\n      model: m\n",
         )
         .expect("config");
-        unsafe {
-            std::env::set_var("XYLITOL_CONFIG_DIR", dir.path());
-            std::env::set_var("HOME", dir.path());
-        }
+        let env = crate::test_support::isolated_env(dir.path());
         let opts = BootOptions {
+            cwd: None,
+            env: Some(env),
             profile: Profile::Print,
             config_path: Some(config_path),
             session: None,
@@ -934,14 +945,9 @@ for line in sys.stdin:
         assert!(succeeding.ok);
         assert_eq!(succeeding.message, "done");
         let _ = kernel.ctx.shutdown().await;
-        unsafe {
-            std::env::remove_var("XYLITOL_CONFIG_DIR");
-            std::env::remove_var("HOME");
-        }
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    #[serial_test::serial(env_global)]
     async fn reload_runs_plugin_hub_participants() {
         use xylitol_runtime::driver::XyDriver;
 
@@ -968,11 +974,10 @@ for line in sys.stdin:
             "models:\n  default_model: q\n  entries:\n    q:\n      provider: openai\n      model: m\n",
         )
         .expect("config");
-        unsafe {
-            std::env::set_var("XYLITOL_CONFIG_DIR", dir.path());
-            std::env::set_var("HOME", dir.path());
-        }
+        let env = crate::test_support::isolated_env(dir.path());
         let opts = BootOptions {
+            cwd: None,
+            env: Some(env),
             profile: Profile::Print,
             config_path: Some(config_path),
             session: None,
@@ -1006,14 +1011,9 @@ for line in sys.stdin:
         assert_eq!(plugin.message, "plugin done");
         assert_eq!(report.steps.last().map(|step| step.step), Some("plugin"));
         let _ = kernel.ctx.shutdown().await;
-        unsafe {
-            std::env::remove_var("XYLITOL_CONFIG_DIR");
-            std::env::remove_var("HOME");
-        }
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    #[serial_test::serial(env_global)]
     async fn boot_ctx_skips_plugins_outside_the_enabled_set() {
         let dir = tempfile::tempdir().expect("tempdir");
         let (config_path, _installed) = write_external_config(&dir, false, "fixture");
@@ -1029,7 +1029,6 @@ for line in sys.stdin:
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    #[serial_test::serial(env_global)]
     async fn boot_ctx_skips_external_plugin_with_reserved_name() {
         let dir = tempfile::tempdir().expect("tempdir");
         let (config_path, _installed) = write_external_config(&dir, true, "tools-builtin");
@@ -1048,16 +1047,9 @@ for line in sys.stdin:
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    #[serial_test::serial(env_global)]
     async fn boot_with_self_check_print_profile() {
         let dir = tempfile::tempdir().unwrap();
-        unsafe {
-            std::env::set_var(
-                "XYLITOL_CONFIG_DIR",
-                dir.path().join(".config").join("xylitol"),
-            );
-            std::env::set_var("HOME", dir.path());
-        }
+        let env = crate::test_support::isolated_env(dir.path());
         let config_path = dir.path().join("config.yaml");
         std::fs::write(
             &config_path,
@@ -1065,6 +1057,8 @@ for line in sys.stdin:
         )
         .unwrap();
         let opts = BootOptions {
+            cwd: None,
+            env: Some(env),
             profile: Profile::Print,
             config_path: Some(config_path),
             session: None,

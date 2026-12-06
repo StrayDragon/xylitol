@@ -203,7 +203,6 @@ mod tests {
     }
 
     #[test]
-    #[serial_test::serial(env_global)]
     fn read_only_tools_keep_only_allowed_names() {
         let tools = ToolSet::from_iter(vec![
             Arc::new(Named("read")) as Arc<dyn XyTool>,
@@ -219,16 +218,10 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    #[serial_test::serial(fake_provider, env_global)]
+    #[serial_test::serial(fake_provider)]
     async fn subagent_readonly_runs_fake_model() {
         let dir = tempfile::tempdir().expect("tempdir");
-        unsafe {
-            std::env::set_var(
-                "XYLITOL_CONFIG_DIR",
-                dir.path().join(".config").join("xylitol"),
-            );
-            std::env::set_var("HOME", dir.path());
-        }
+        let env = crate::test_support::isolated_env(dir.path());
         let config_path = dir.path().join("config.yaml");
         std::fs::write(
             &config_path,
@@ -238,6 +231,8 @@ mod tests {
         crate::provider::factory::reset_fake_state();
         crate::provider::factory::set_fake_text("subagent says hi");
         let opts = BootOptions {
+            cwd: None,
+            env: Some(env),
             profile: crate::boot::Profile::Print,
             config_path: Some(config_path),
             session: None,
@@ -281,6 +276,8 @@ mod tests {
     fn tool_requires_prompt() {
         let tool = SubagentTool::new(
             BootOptions {
+                cwd: None,
+                env: None,
                 profile: crate::boot::Profile::Print,
                 config_path: None,
                 session: None,

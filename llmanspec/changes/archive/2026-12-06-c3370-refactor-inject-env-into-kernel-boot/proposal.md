@@ -2,6 +2,9 @@
 depends_on: []
 title: 内核启动环境变量显式注入
 needs_specs_change: false
+branch: sdd/c3370-refactor-inject-env-into-kernel-boot
+base_branch: main
+base_sha: a77e7fd35c330873c76df4e06eec8fc13c53a67a
 ---
 
 ## Why

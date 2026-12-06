@@ -544,7 +544,11 @@ pub fn plugin_bin_dir() -> Option<std::path::PathBuf> {
 }
 
 pub fn approval_store_path() -> Option<std::path::PathBuf> {
-    plugin_bin_dir().and_then(|bin| bin.parent().map(|root| root.join("approved.json")))
+    approval_store_path_with(plugin_bin_dir().as_deref())
+}
+
+pub fn approval_store_path_with(bin_dir: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
+    bin_dir.and_then(|bin| bin.parent().map(|root| root.join("approved.json")))
 }
 
 pub fn load_approved_plugins(path: &std::path::Path) -> Vec<String> {

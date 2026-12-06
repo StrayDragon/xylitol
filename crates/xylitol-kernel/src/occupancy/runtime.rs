@@ -152,6 +152,8 @@ fn map_bootstrap_error(err: BootstrapError) -> Box<dyn std::error::Error> {
 
 async fn assemble(config: &ServerConfig) -> Result<Arc<HostState>, Box<dyn std::error::Error>> {
     let boot_opts = BootOptions {
+        cwd: None,
+        env: None,
         profile: Profile::Host,
         config_path: None,
         session: None,

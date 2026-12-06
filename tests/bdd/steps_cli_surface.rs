@@ -847,6 +847,8 @@ fn w_c2826_load_config(ws: &Workspace, cli_entry_bdd: &CliEntryBdd) {
     let path = cli_entry_bdd.detail.borrow().clone();
     assert!(!path.is_empty(), "config path not prepared");
     let input = xylitol_kernel::bootstrap::BootstrapInput {
+        env: None,
+        cwd: None,
         config_path: Some(path.into()),
         session: None,
         model: None,

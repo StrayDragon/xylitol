@@ -42,6 +42,8 @@ pub mod tool_name;
 pub mod tool_timeout;
 pub mod tool_wire;
 
+pub type EnvLookup = std::sync::Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
 pub use accounting::{
     EstimateContextOpts, HEURISTIC_BYTES_PER_TOKEN, estimate_context, heuristic_token_count,
     total_context_tokens,

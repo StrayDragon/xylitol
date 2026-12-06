@@ -77,7 +77,14 @@ impl LogSessionStore {
     }
 
     pub fn default_dir() -> PathBuf {
-        dirs::home_dir()
+        Self::default_dir_with(|k| std::env::var(k).ok())
+    }
+
+    pub fn default_dir_with(get_env: impl Fn(&str) -> Option<String>) -> PathBuf {
+        get_env("HOME")
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .or_else(dirs::home_dir)
             .unwrap_or_else(std::env::temp_dir)
             .join(".xylitol")
             .join("sessions")

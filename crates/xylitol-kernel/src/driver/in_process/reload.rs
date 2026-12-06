@@ -194,11 +194,19 @@ impl ReloadParticipant for ModelsParticipant {
 fn load_config(
     driver: &XyInProcessDriver,
 ) -> Option<xylitol_official_plugin_config::types::AppConfig> {
-    xylitol_official_plugin_config::loader::load_app_config(
+    let env = driver
+        .reload_env()
+        .cloned()
+        .unwrap_or_else(crate::bootstrap::default_env);
+    let cwd = driver.reload_cwd().cloned();
+    xylitol_official_plugin_config::loader::load_app_config_detailed_with(
         driver.reload_config_path().map(|path| path.as_path()),
+        move |k| env(k),
+        cwd.as_deref(),
         &crate::config_sections::all(),
     )
     .ok()
+    .map(|loaded| loaded.config)
 }
 
 fn config_system_prompt(driver: &XyInProcessDriver) -> Option<String> {

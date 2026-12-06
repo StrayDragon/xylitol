@@ -164,6 +164,8 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let bootstrap_input = BootstrapInput {
+        cwd: None,
+        env: None,
         config_path: surface.config.as_ref().map(std::path::PathBuf::from),
         session: surface.session.clone(),
         model: surface.model.clone(),
@@ -206,6 +208,8 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let kernel = match boot(BootOptions {
+        cwd: None,
+        env: None,
         profile: Profile::Print,
         config_path: bootstrap_input.config_path,
         session: bootstrap_input.session,
