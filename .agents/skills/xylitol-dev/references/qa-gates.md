@@ -60,8 +60,11 @@ CI 按层拆并行 job（static / lint / test / doc），共享同一 `rust-cach
 - `just qa` 的 `qa-spec-validate` 用 `llman-sdd validate --all`（非 strict）：硬错误失败；未勾 task / specs-not-landed 等 warning 只显示，不红 in-flight change。
 - `just sdd` 与 `llman-sdd change archive` 仍 `--strict`：tasks-done / specs-landed 是收口完成信号。
 
-`llman-sdd validate --check` / `change archive` 还会执行 `llmanspec/config.yaml` 的 harness 命令：`check_command` 是全量 BDD（≈64s，T2 语义），`check_dangling_bdd_command` 是静态可达性（≈17s，T0 语义）。
-archive 是低频收口动作，重复一次 BDD 可接受；**待解**：让 archive 复用已记录的 T2 证据，避免与 `just qa` 重复整轮 BDD。当前只能靠约定——收口前跑 `just qa`，把命令与结果写进 change 的 `tasks.md`。
+`llman-sdd validate --check`（显式 opt-in）与 `change archive` 会执行 `llmanspec/config.yaml` 的 harness 命令：`check_command` 是全量 BDD（≈64s，T2 语义），`check_dangling_bdd_command` 是静态可达性（≈17s，T0 语义）。
+
+archive 只在 `needs_specs_change: true` 时跑 harness（`decideCloseOutHarness` 对 false 直接跳过）；`--no-check` 可整体跳过，但不留证据。因此 **spec 变更的收口**会与刚跑过的 `just qa` 重复一次全量 BDD。
+
+已提上游 [llman-sdd#16](https://github.com/StrayDragon/llman-sdd/issues/16)，请求跨调用证据复用（按 command + tree fingerprint 复用，命中输出 INFO，不静默跳过）。在那之前：收口前跑 `just qa`，把命令与结果写进 change 的 `tasks.md`；`needs_specs_change: false` 的 change 不受这笔重复影响。
 
 ## 元门禁（为什么「检查必被接线」）
 
