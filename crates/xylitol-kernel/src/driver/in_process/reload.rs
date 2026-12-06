@@ -176,12 +176,17 @@ impl ReloadParticipant for ModelsParticipant {
             return Err("config has no models; kept previous registry".into());
         }
         let previous = driver.model_registry().len();
+        let expected = registry.len();
         driver.replace_model_registry(registry);
         let current = driver.current_model_id().unwrap_or_else(|| "none".into());
+        let visible = driver.model_registry().len();
+        if visible != expected {
+            return Err(format!(
+                "{expected} model(s) built but {visible} visible after replace (was {previous})"
+            ));
+        }
         Ok(format!(
-            "{} model(s) (was {}), current {current}",
-            driver.model_registry().len(),
-            previous
+            "{visible} model(s) (was {previous}), current {current}",
         ))
     }
 }

@@ -255,7 +255,11 @@ impl XyInProcessDriver {
             self.actor = Some(state);
         }
         match self.actor.as_mut() {
-            Some(state) => state.runtime_mut().replace_model_registry(registry),
+            Some(state) => {
+                state.runtime_mut().replace_model_registry(registry);
+                state.refresh_snapshot();
+                self.handle.publish_snapshot(state.snapshot());
+            }
             None => self.handle.shared().set_pending_model_registry(registry),
         }
     }

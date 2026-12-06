@@ -697,6 +697,11 @@ impl DriverHandle {
             .clone()
     }
 
+    pub fn publish_snapshot(&self, snapshot: DriverSnapshot) {
+        let mut guard = self.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = snapshot;
+    }
+
     pub fn shared(&self) -> &SharedSubsystems {
         &self.shared
     }
