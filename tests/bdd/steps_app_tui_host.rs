@@ -4261,7 +4261,7 @@ struct OverwideRootStub;
 
 impl Component for OverwideRootStub {
     fn render(&mut self, _width: usize) -> Vec<String> {
-        vec!["x".repeat(200)]
+        vec!["x".repeat(90)]
     }
 
     fn handle_input(&mut self, _event: InputEvent) {}

@@ -256,7 +256,7 @@ struct OverwideFrameStub;
 
 impl Component for OverwideFrameStub {
     fn render(&mut self, _width: usize) -> Vec<String> {
-        vec!["x".repeat(200)]
+        vec!["x".repeat(90)]
     }
 
     fn handle_input(&mut self, _event: InputEvent) {}
@@ -8025,7 +8025,7 @@ fn render_error_degrades_to_toosmall_hint_and_recovers() {
     let mut session = HostSession::new(TestTerminal::new(80, 24), rebuild);
     assert_eq!(session.mode(), LayoutMode::Ready);
 
-    // The Ready frame is 200 columns wide, wider than the 80-column terminal, so the engine ~keep
+    // The Ready frame is 90 columns wide, wider than the 80-column terminal, so the engine ~keep
     // width check must return RenderError. step_paint_only catches it through ~keep
     // recover_from_render_error; if that recovery were removed the error would ~keep
     // propagate and this expect would fail (reverse verification). ~keep
