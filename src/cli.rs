@@ -51,9 +51,10 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     })
     .unwrap_or_default();
 
-    logging::init_logging(
+    logging::init_logging_into(
         &xylitol_runtime::resource::DefaultResourceLoader::default_agent_dir(),
         &early_otel,
+        &xylitol_plugin_sdk::ObsGate::process(),
     );
     struct FlushOnDrop;
     impl Drop for FlushOnDrop {
@@ -165,6 +166,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let bootstrap_input = BootstrapInput {
         fake_script: None,
+        obs_gate: None,
         cwd: None,
         env: None,
         config_path: surface.config.as_ref().map(std::path::PathBuf::from),
@@ -210,6 +212,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let kernel = match boot(BootOptions {
         fake_script: None,
+        obs_gate: None,
         cwd: None,
         env: None,
         profile: Profile::Print,

@@ -36,6 +36,7 @@ pub struct XyGenerateOptions {
     pub structured_output: Option<XyStructuredOutput>,
     pub obs_parent: Option<SpanContext>,
     pub obs_session: ObsSessionContext,
+    pub obs_gate: crate::obs_gate::ObsGate,
 }
 
 impl Default for XyGenerateOptions {
@@ -49,6 +50,7 @@ impl Default for XyGenerateOptions {
             structured_output: None,
             obs_parent: None,
             obs_session: ObsSessionContext::default(),
+            obs_gate: crate::obs_gate::ObsGate::default(),
         }
     }
 }

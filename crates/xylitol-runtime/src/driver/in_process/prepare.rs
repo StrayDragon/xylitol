@@ -530,6 +530,7 @@ mod tool_gate_poll_tests {
             append_system_prompt: Vec::new(),
             skills: Vec::new(),
             batch_mode: xylitol_plugin_sdk::XyBatchMode::Sequential,
+            obs_gate: xylitol_plugin_sdk::ObsGate::new(),
         };
         let mut driver = XyInProcessDriver::new(baseline.materialize_runtime(), store);
         driver.set_prepare_hub(hub);

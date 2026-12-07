@@ -58,6 +58,7 @@ pub struct EstimateOpts {
     pub emit_obs: bool,
     pub obs_parent: Option<fastrace::prelude::SpanContext>,
     pub obs_session: crate::ObsSessionContext,
+    pub obs_gate: crate::obs_gate::ObsGate,
 }
 
 pub fn estimate_from_session_entries(
@@ -151,7 +152,7 @@ pub fn estimate_context_tokens_with(
 
 pub fn emit_token_estimate_obs(est: &ContextTokenEstimate, opts: &EstimateOpts) {
     let backend = est.provenance.as_str();
-    if !crate::provider_trace_active() {
+    if !opts.obs_gate.provider_trace_active() {
         return;
     }
     use fastrace::prelude::*;

@@ -1,8 +1,6 @@
 use fastrace::prelude::*;
 use xylitol_plugin_sdk::langfuse_observation_properties_from;
-use xylitol_plugin_sdk::{
-    observation_io_tier, provider_trace_active, tool_observation_io_tier, truncate_observation_text,
-};
+use xylitol_plugin_sdk::{ObsGate, truncate_observation_text};
 
 use xylitol_plugin_sdk::error::{XyError, XyToolError};
 
@@ -20,11 +18,16 @@ pub(crate) struct AgentTurnSpan {
 
 impl AgentTurnSpan {
     #[cfg(test)]
-    pub(crate) fn start(user_preview: Option<&str>, model_api: Option<&str>) -> Option<Self> {
+    pub(crate) fn start(
+        user_preview: Option<&str>,
+        model_api: Option<&str>,
+        gate: &ObsGate,
+    ) -> Option<Self> {
         Self::start_with_session(
             user_preview,
             model_api,
             &xylitol_plugin_sdk::obs_session_context(),
+            gate,
         )
     }
 
@@ -32,8 +35,9 @@ impl AgentTurnSpan {
         user_preview: Option<&str>,
         model_api: Option<&str>,
         obs: &xylitol_plugin_sdk::ObsSessionContext,
+        gate: &ObsGate,
     ) -> Option<Self> {
-        if !provider_trace_active() {
+        if !gate.provider_trace_active() {
             return None;
         }
         let turn_id = uuid::Uuid::new_v4().to_string();
@@ -46,7 +50,7 @@ impl AgentTurnSpan {
             if let Some(api) = model_api.filter(|s| !s.is_empty()) {
                 props.push(("xylitol.model.api".to_string(), api.to_string()));
             }
-            if let Some(max) = observation_io_tier().max_chars()
+            if let Some(max) = gate.observation_io_tier().max_chars()
                 && let Some(preview) = user_preview
                 && !preview.is_empty()
             {
@@ -111,8 +115,12 @@ pub(crate) struct AgentIterationSpan {
 }
 
 impl AgentIterationSpan {
-    pub(crate) fn start(turn: Option<&AgentTurnSpan>, step_index: usize) -> Option<Self> {
-        if !provider_trace_active() {
+    pub(crate) fn start(
+        turn: Option<&AgentTurnSpan>,
+        gate: &ObsGate,
+        step_index: usize,
+    ) -> Option<Self> {
+        if !gate.provider_trace_active() {
             return None;
         }
         let turn_id = turn
@@ -152,12 +160,18 @@ impl AgentIterationSpan {
 
 pub(crate) struct ToolExecuteSpan {
     span: Span,
+    gate: ObsGate,
 }
 
 impl ToolExecuteSpan {
     #[cfg(test)]
-    pub(crate) fn start(name: &str, id: &str, parent: Option<&Span>) -> Option<Self> {
-        Self::start_with_batch(name, id, parent, None, None)
+    pub(crate) fn start(
+        name: &str,
+        id: &str,
+        parent: Option<&Span>,
+        gate: &ObsGate,
+    ) -> Option<Self> {
+        Self::start_with_batch(name, id, parent, None, None, gate)
     }
 
     #[cfg(test)]
@@ -167,6 +181,7 @@ impl ToolExecuteSpan {
         parent: Option<&Span>,
         batch_mode: Option<&str>,
         barrier_index: Option<u32>,
+        gate: &ObsGate,
     ) -> Option<Self> {
         Self::start_with_ctx(
             name,
@@ -175,6 +190,7 @@ impl ToolExecuteSpan {
             batch_mode,
             barrier_index,
             &xylitol_plugin_sdk::ObsSessionContext::default(),
+            gate,
         )
     }
 
@@ -185,6 +201,7 @@ impl ToolExecuteSpan {
         batch_mode: &str,
         barrier_index: u32,
         obs: &xylitol_plugin_sdk::ObsSessionContext,
+        gate: &ObsGate,
     ) -> Option<Self> {
         Self::start_with_ctx(
             name,
@@ -193,6 +210,7 @@ impl ToolExecuteSpan {
             Some(batch_mode),
             Some(barrier_index),
             obs,
+            gate,
         )
     }
 
@@ -203,22 +221,20 @@ impl ToolExecuteSpan {
         batch_mode: Option<&str>,
         barrier_index: Option<u32>,
         obs: &xylitol_plugin_sdk::ObsSessionContext,
+        gate: &ObsGate,
     ) -> Option<Self> {
-        if !provider_trace_active() {
+        if !gate.provider_trace_active() {
             return None;
         }
         let span = match parent_ctx {
             Some(ctx) => Span::root("tool.execute", ctx),
             None => Span::root("tool.execute", SpanContext::random()),
         };
-        Some(Self::finish_start(
+        let span = Self::finish_start(span, name, id, batch_mode, barrier_index, obs);
+        Some(Self {
             span,
-            name,
-            id,
-            batch_mode,
-            barrier_index,
-            obs,
-        ))
+            gate: gate.clone(),
+        })
     }
 
     fn finish_start(
@@ -228,7 +244,7 @@ impl ToolExecuteSpan {
         batch_mode: Option<&str>,
         barrier_index: Option<u32>,
         obs: &xylitol_plugin_sdk::ObsSessionContext,
-    ) -> Self {
+    ) -> Span {
         let obs = obs.clone();
         let span = span.with_properties(move || {
             let mut props = vec![
@@ -251,11 +267,11 @@ impl ToolExecuteSpan {
                 ("name", "tool.execute".to_string()),
             ]
         }));
-        Self { span }
+        span
     }
 
     pub(crate) fn attach_io(&self, input: &str, output: &str) {
-        let Some(max) = tool_observation_io_tier().max_chars() else {
+        let Some(max) = self.gate.tool_observation_io_tier().max_chars() else {
             return;
         };
         let (inn, _) = truncate_observation_text(input, max);
@@ -273,6 +289,7 @@ pub(crate) fn record_xy_error(
     turn_id: Option<&str>,
     parent: Option<SpanContext>,
     obs: &xylitol_plugin_sdk::ObsSessionContext,
+    gate: &ObsGate,
 ) {
     let kind = err.kind();
     let tid = turn_id.unwrap_or("");
@@ -280,7 +297,7 @@ pub(crate) fn record_xy_error(
         target: "xylitol::react",
         "{where_} failed error.kind={kind} turn_id={tid} error={err}"
     );
-    if !provider_trace_active() {
+    if !gate.provider_trace_active() {
         return;
     }
     let parent = parent.unwrap_or_else(SpanContext::random);
@@ -309,6 +326,7 @@ pub(crate) fn record_tool_error(
     turn_id: Option<&str>,
     parent: Option<SpanContext>,
     obs: &xylitol_plugin_sdk::ObsSessionContext,
+    gate: &ObsGate,
 ) {
     let kind = err.kind();
     let tid = turn_id.unwrap_or("");
@@ -316,7 +334,7 @@ pub(crate) fn record_tool_error(
         target: "xylitol::react",
         "tool.execute failed tool={tool} error.kind={kind} turn_id={tid} error={err}"
     );
-    if !provider_trace_active() {
+    if !gate.provider_trace_active() {
         return;
     }
     let parent = parent.unwrap_or_else(SpanContext::random);
@@ -343,26 +361,24 @@ pub(crate) fn record_tool_error(
 mod tests {
     use super::*;
 
-    use xylitol_plugin_sdk::{
-        ObsGateScope, ObsGateState, ObservationIoTier, SpanCollectScope, set_observation_io_tier,
-        set_tool_observation_io_tier,
-    };
+    use xylitol_plugin_sdk::{ObservationIoTier, SpanCollectScope};
 
     #[test]
     fn inactive_helpers_are_none() {
-        let _g = ObsGateScope::enter(ObsGateState::OFF);
-        assert!(AgentTurnSpan::start(None, None).is_none());
-        assert!(AgentIterationSpan::start(None, 0).is_none());
-        assert!(ToolExecuteSpan::start("bash", "1", None).is_none());
+        let gate = ObsGate::new();
+        assert!(AgentTurnSpan::start(None, None, &gate).is_none());
+        assert!(AgentIterationSpan::start(None, &gate, 0).is_none());
+        assert!(ToolExecuteSpan::start("bash", "1", None, &gate).is_none());
     }
 
     #[test]
     fn turn_finish_ok_has_no_error_level() {
-        let _g = ObsGateScope::enter(ObsGateState::active_none_io());
+        let gate = ObsGate::new();
+        gate.set_provider_trace_active(true);
         let collect = SpanCollectScope::enter();
 
         {
-            let turn = AgentTurnSpan::start(Some("hello"), None).expect("turn");
+            let turn = AgentTurnSpan::start(Some("hello"), None, &gate).expect("turn");
             turn.finish(StepEndReason::Ok);
         }
         fastrace::flush();
@@ -389,11 +405,12 @@ mod tests {
 
     #[test]
     fn turn_finish_aborted_marks_error() {
-        let _g = ObsGateScope::enter(ObsGateState::active_none_io());
+        let gate = ObsGate::new();
+        gate.set_provider_trace_active(true);
         let collect = SpanCollectScope::enter();
 
         {
-            let turn = AgentTurnSpan::start(Some("hello"), None).expect("turn");
+            let turn = AgentTurnSpan::start(Some("hello"), None, &gate).expect("turn");
             turn.finish(StepEndReason::Aborted);
         }
         fastrace::flush();
@@ -417,13 +434,15 @@ mod tests {
 
     #[test]
     fn turn_iteration_llm_share_trace_id() {
-        let _g = ObsGateScope::enter(ObsGateState::active_none_io());
+        let gate = ObsGate::new();
+        gate.set_provider_trace_active(true);
         let collect = SpanCollectScope::enter();
 
         {
-            let turn = AgentTurnSpan::start(Some("hello turn"), None).expect("turn");
-            let iter = AgentIterationSpan::start(Some(&turn), 0).expect("iter");
-            let tool = ToolExecuteSpan::start("bash", "t1", Some(iter.span())).expect("tool");
+            let turn = AgentTurnSpan::start(Some("hello turn"), None, &gate).expect("turn");
+            let iter = AgentIterationSpan::start(Some(&turn), &gate, 0).expect("iter");
+            let tool =
+                ToolExecuteSpan::start("bash", "t1", Some(iter.span()), &gate).expect("tool");
             tool.attach_io(r#"{"cmd":"echo"}"#, "ok");
             let llm = Span::enter_with_parent("llm.request", iter.span());
             llm.add_property(|| ("langfuse.observation.model.name", "m".to_string()));
@@ -484,11 +503,12 @@ mod tests {
 
     #[test]
     fn turn_root_input_only_when_observation_io_set() {
-        let _g = ObsGateScope::enter(ObsGateState::active_none_io());
+        let gate = ObsGate::new();
+        gate.set_provider_trace_active(true);
         {
             let collect = SpanCollectScope::enter();
             {
-                let turn = AgentTurnSpan::start(Some("secret prompt"), None).expect("turn");
+                let turn = AgentTurnSpan::start(Some("secret prompt"), None, &gate).expect("turn");
                 turn.finish(StepEndReason::Ok);
             }
             fastrace::flush();
@@ -502,11 +522,11 @@ mod tests {
                 "none tier must not write turn input"
             );
         }
-        set_observation_io_tier(ObservationIoTier::Truncated);
+        gate.set_observation_io_tier(ObservationIoTier::Truncated);
         {
             let collect = SpanCollectScope::enter();
             {
-                let turn = AgentTurnSpan::start(Some("secret prompt"), None).expect("turn");
+                let turn = AgentTurnSpan::start(Some("secret prompt"), None, &gate).expect("turn");
                 turn.finish(StepEndReason::Ok);
             }
             fastrace::flush();
@@ -519,16 +539,17 @@ mod tests {
                 .map(|(_, v)| v.as_ref());
             assert_eq!(input, Some("secret prompt"));
         }
-        set_observation_io_tier(ObservationIoTier::None);
+        gate.set_observation_io_tier(ObservationIoTier::None);
     }
 
     #[test]
     fn tool_io_only_when_tool_observation_io_set() {
-        let _g = ObsGateScope::enter(ObsGateState::active_none_io());
+        let gate = ObsGate::new();
+        gate.set_provider_trace_active(true);
         {
             let collect = SpanCollectScope::enter();
             {
-                let tool = ToolExecuteSpan::start("bash", "t1", None).expect("tool");
+                let tool = ToolExecuteSpan::start("bash", "t1", None, &gate).expect("tool");
                 tool.attach_io(r#"{"x":1}"#, "out");
                 drop(tool);
             }
@@ -548,11 +569,11 @@ mod tests {
                 "none tier must not write tool I/O"
             );
         }
-        set_tool_observation_io_tier(ObservationIoTier::Truncated);
+        gate.set_tool_observation_io_tier(ObservationIoTier::Truncated);
         {
             let collect = SpanCollectScope::enter();
             {
-                let tool = ToolExecuteSpan::start("bash", "t2", None).expect("tool");
+                let tool = ToolExecuteSpan::start("bash", "t2", None, &gate).expect("tool");
                 tool.attach_io(r#"{"x":1}"#, "out");
                 drop(tool);
             }
@@ -566,17 +587,18 @@ mod tests {
             assert!(keys.contains(&"langfuse.observation.input"), "{keys:?}");
             assert!(keys.contains(&"langfuse.observation.output"), "{keys:?}");
         }
-        set_tool_observation_io_tier(ObservationIoTier::None);
+        gate.set_tool_observation_io_tier(ObservationIoTier::None);
     }
 
     #[test]
     fn parallel_tool_spans_share_iteration_parent_via_captured_ctx() {
-        let _g = ObsGateScope::enter(ObsGateState::active_none_io());
+        let gate = ObsGate::new();
+        gate.set_provider_trace_active(true);
         let collect = SpanCollectScope::enter();
 
         {
-            let turn = AgentTurnSpan::start(None, Some("openai-responses")).expect("turn");
-            let iter = AgentIterationSpan::start(Some(&turn), 1).expect("iter");
+            let turn = AgentTurnSpan::start(None, Some("openai-responses"), &gate).expect("turn");
+            let iter = AgentIterationSpan::start(Some(&turn), &gate, 1).expect("iter");
             let parent_ctx = SpanContext::from_span(iter.span());
             let t1 = ToolExecuteSpan::start_with_parent_ctx(
                 "slow_safe",
@@ -585,6 +607,7 @@ mod tests {
                 "barrier_parallel",
                 0,
                 turn.obs(),
+                &gate,
             )
             .expect("t1");
             let t2 = ToolExecuteSpan::start_with_parent_ctx(
@@ -594,6 +617,7 @@ mod tests {
                 "barrier_parallel",
                 0,
                 turn.obs(),
+                &gate,
             )
             .expect("t2");
             drop(t1);
@@ -638,7 +662,8 @@ mod tests {
         use xylitol_plugin_sdk::ObsSessionContext;
         use xylitol_plugin_sdk::{ObsSessionScope, set_obs_session};
 
-        let _g = ObsGateScope::enter(ObsGateState::active_none_io());
+        let gate = ObsGate::new();
+        gate.set_provider_trace_active(true);
         let _sess = ObsSessionScope::enter(ObsSessionContext {
             session_id: Some("process-wrong".into()),
             session_name: None,
@@ -657,9 +682,9 @@ mod tests {
             ..Default::default()
         };
         {
-            let ta = AgentTurnSpan::start_with_session(None, None, &a).expect("turn a");
+            let ta = AgentTurnSpan::start_with_session(None, None, &a, &gate).expect("turn a");
             set_obs_session("hijacked", None);
-            let tb = AgentTurnSpan::start_with_session(None, None, &b).expect("turn b");
+            let tb = AgentTurnSpan::start_with_session(None, None, &b, &gate).expect("turn b");
             ta.finish(StepEndReason::Ok);
             tb.finish(StepEndReason::Ok);
         }
@@ -690,7 +715,8 @@ mod tests {
         use xylitol_plugin_sdk::ObsSessionContext;
         use xylitol_plugin_sdk::{ObsSessionScope, set_obs_session};
 
-        let _g = ObsGateScope::enter(ObsGateState::active_none_io());
+        let gate = ObsGate::new();
+        gate.set_provider_trace_active(true);
         let _sess = ObsSessionScope::enter(ObsSessionContext {
             session_id: Some("bookmark-b".into()),
             session_name: None,
@@ -704,10 +730,11 @@ mod tests {
             ..Default::default()
         };
         {
-            let turn = AgentTurnSpan::start_with_session(Some("hi"), None, &b).expect("turn");
+            let turn =
+                AgentTurnSpan::start_with_session(Some("hi"), None, &b, &gate).expect("turn");
             set_obs_session("old-session-a", None);
 
-            let iter = AgentIterationSpan::start(Some(&turn), 0).expect("iter");
+            let iter = AgentIterationSpan::start(Some(&turn), &gate, 0).expect("iter");
             let parent_ctx = SpanContext::from_span(iter.span());
             let tool = ToolExecuteSpan::start_with_parent_ctx(
                 "bash",
@@ -716,6 +743,7 @@ mod tests {
                 "barrier_parallel",
                 0,
                 turn.obs(),
+                &gate,
             )
             .expect("tool");
             drop(tool);
@@ -744,7 +772,8 @@ mod tests {
 
     #[test]
     fn turn_root_writes_xylitol_session_id_and_fork_edge_not_gateway_placeholder() {
-        let _g = ObsGateScope::enter(ObsGateState::active_none_io());
+        let gate = ObsGate::new();
+        gate.set_provider_trace_active(true);
         let collect = SpanCollectScope::enter();
         let snap = xylitol_plugin_sdk::ObsSessionContext {
             session_id: Some("child".into()),
@@ -754,7 +783,7 @@ mod tests {
             ..Default::default()
         };
         {
-            let turn = AgentTurnSpan::start_with_session(None, None, &snap).expect("turn");
+            let turn = AgentTurnSpan::start_with_session(None, None, &snap, &gate).expect("turn");
             turn.finish(StepEndReason::Ok);
         }
         fastrace::flush();

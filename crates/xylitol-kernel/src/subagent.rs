@@ -231,6 +231,7 @@ mod tests {
         fake_script.set_text("subagent says hi");
         let opts = BootOptions {
             fake_script: Some(fake_script),
+            obs_gate: None,
             cwd: None,
             env: Some(env),
             profile: crate::boot::Profile::Print,
@@ -276,6 +277,7 @@ mod tests {
         let tool = SubagentTool::new(
             BootOptions {
                 fake_script: None,
+                obs_gate: None,
                 cwd: None,
                 env: None,
                 profile: crate::boot::Profile::Print,

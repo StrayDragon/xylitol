@@ -32,7 +32,7 @@ pub use obs_session::{
 pub use tool_wire::{
     canonical_tool_names, from_wire_tool_name, is_provider_safe_tool_name, to_wire_tool_name,
 };
-pub use trace::{ObsGateScope, ObsGateState, SpanCollectScope};
+pub use trace::{ObsGate, SpanCollectScope};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AdapterKind {

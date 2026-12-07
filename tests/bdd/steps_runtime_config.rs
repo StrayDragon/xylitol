@@ -821,6 +821,7 @@ async fn w_rc_boot_assembly(rc_boot_bdd: &RcBootBdd) {
     rc_warn_log::install();
     let opts = BootOptions {
         fake_script: None,
+        obs_gate: None,
         cwd: None,
         env: None,
         profile: Profile::Print,

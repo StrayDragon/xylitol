@@ -28,6 +28,7 @@ pub struct AgentBuilder {
     follow_up_mode: QueueMode,
     hook_bus: Option<Arc<dyn XyHookBus>>,
     batch_mode: XyBatchMode,
+    obs_gate: xylitol_plugin_sdk::ObsGate,
 }
 
 impl AgentBuilder {
@@ -56,6 +57,7 @@ impl AgentBuilder {
             follow_up_mode: QueueMode::default(),
             hook_bus: None,
             batch_mode: XyBatchMode::Sequential,
+            obs_gate: xylitol_plugin_sdk::ObsGate::process(),
         }
     }
 
@@ -124,6 +126,11 @@ impl AgentBuilder {
         self
     }
 
+    pub fn obs_gate(mut self, gate: xylitol_plugin_sdk::ObsGate) -> Self {
+        self.obs_gate = gate;
+        self
+    }
+
     pub fn build_baseline(self) -> RuntimeBaseline {
         RuntimeBaseline {
             store: self.store,
@@ -143,6 +150,7 @@ impl AgentBuilder {
             append_system_prompt: self.append_system_prompt,
             skills: self.skills,
             batch_mode: self.batch_mode,
+            obs_gate: self.obs_gate,
         }
     }
 }

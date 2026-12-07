@@ -1527,8 +1527,8 @@ async fn c2811_run_compact_summary(agent: &AgentState, sess: &XySessionStore, le
         reserve_tokens: 1024,
         keep_recent_tokens: 4_000,
     };
-    let binding =
-        resolve_compaction_summary(&settings, &mm, &Default::default()).expect("resolve binding");
+    let binding = resolve_compaction_summary(&settings, &mm, &Default::default(), &agent.obs_gate)
+        .expect("resolve binding");
     if let Some(notice) = binding.attribution.notice_message() {
         agent
             .compaction_notice_count

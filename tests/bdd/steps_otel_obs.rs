@@ -2,32 +2,17 @@ use crate::bdd::fixtures::AgentState;
 use crate::bdd::prelude::*;
 use rstest::fixture;
 use rstest_bdd_macros::{given, then, when};
-use xylitol_official_plugin_provider_openai::provider::trace::{
-    ObservationIoTier, SpanCollectScope, set_observation_io_tier, set_provider_trace_active,
-    set_tool_observation_io_tier,
-};
+use xylitol_official_plugin_provider_openai::provider::trace::SpanCollectScope;
 use xylitol_official_plugin_provider_openai::provider::{clear_obs_session, set_obs_session};
+use xylitol_plugin_sdk::{ObsGate, ObsGateState, ObservationIoTier};
 
 pub(crate) const SESSION_UUID: &str = "aaagggg-hhhh-iiii-jjjj-kkkkllllmmmm";
-
-fn arm_anthropic_obs_gates(active: bool, tier: ObservationIoTier) {
-    use xylitol_official_plugin_provider_anthropic::provider::trace as ath;
-    let mapped = match tier {
-        ObservationIoTier::None => ath::ObservationIoTier::None,
-        ObservationIoTier::Truncated => ath::ObservationIoTier::Truncated,
-        ObservationIoTier::Full => ath::ObservationIoTier::Full,
-    };
-    ath::set_provider_trace_active(active);
-    ath::set_observation_io_tier(mapped);
-    ath::set_tool_observation_io_tier(mapped);
-}
-
-pub(crate) static OBS_GATE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 pub struct OtelBdd {
     collect: RefCell<Option<SpanCollectScope>>,
     io_tier: RefCell<ObservationIoTier>,
     mounted: Cell<bool>,
+    gate: RefCell<Option<ObsGate>>,
 }
 
 #[fixture]
@@ -36,6 +21,7 @@ pub fn otel_bdd() -> OtelBdd {
         collect: RefCell::new(None),
         io_tier: RefCell::new(ObservationIoTier::None),
         mounted: Cell::new(false),
+        gate: RefCell::new(None),
     }
 }
 
@@ -43,35 +29,30 @@ impl Drop for OtelBdd {
     fn drop(&mut self) {
         if self.mounted.get() {
             drop(self.collect.borrow_mut().take());
-            let _g = OBS_GATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-            set_provider_trace_active(false);
-            set_observation_io_tier(ObservationIoTier::None);
-            set_tool_observation_io_tier(ObservationIoTier::None);
-            arm_anthropic_obs_gates(false, ObservationIoTier::None);
+            if let Some(gate) = self.gate.borrow_mut().take() {
+                gate.apply(ObsGateState::OFF);
+            }
             clear_obs_session();
         }
     }
 }
 
 impl OtelBdd {
-    fn mount_scopes(&self, session_name: Option<&str>) {
+    fn mount_scopes(&self, gate: &ObsGate, session_name: Option<&str>) {
         let tier = *self.io_tier.borrow();
-        {
-            let _g = OBS_GATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-            set_provider_trace_active(true);
-            set_observation_io_tier(tier);
-            set_tool_observation_io_tier(tier);
-            arm_anthropic_obs_gates(true, tier);
-            set_obs_session(SESSION_UUID, session_name.map(str::to_string));
-        }
+        gate.set_provider_trace_active(true);
+        gate.set_observation_io_tier(tier);
+        gate.set_tool_observation_io_tier(tier);
+        set_obs_session(SESSION_UUID, session_name.map(str::to_string));
+        *self.gate.borrow_mut() = Some(gate.clone());
         drop(self.collect.borrow_mut().take());
         *self.collect.borrow_mut() = Some(SpanCollectScope::enter());
         self.mounted.set(true);
     }
 
-    pub(crate) fn mount_io(&self, tier: ObservationIoTier) {
+    pub(crate) fn mount_io(&self, gate: &ObsGate, tier: ObservationIoTier) {
         *self.io_tier.borrow_mut() = tier;
-        self.mount_scopes(None);
+        self.mount_scopes(gate, None);
     }
 
     pub(crate) fn records(&self) -> Vec<fastrace::collector::SpanRecord> {
@@ -81,6 +62,17 @@ impl OtelBdd {
             .as_ref()
             .expect("collect scope mounted")
             .records_for(SESSION_UUID)
+    }
+
+    pub(crate) fn mount_collector_only(&self) {
+        set_obs_session(SESSION_UUID, None);
+        drop(self.collect.borrow_mut().take());
+        *self.collect.borrow_mut() = Some(SpanCollectScope::enter());
+        self.mounted.set(true);
+    }
+
+    pub(crate) fn gate(&self) -> ObsGate {
+        self.gate.borrow().as_ref().expect("gate mounted").clone()
     }
 }
 
@@ -117,7 +109,7 @@ fn prop<'a>(record: &'a fastrace::collector::SpanRecord, key: &str) -> Option<&'
 #[when("以观测闸开启、会话 UUID 与收集槽运行一次带工具调用的 agent 回合")]
 pub(crate) async fn w_otel_run_traced(otel_bdd: &OtelBdd, agent: &AgentState) {
     *otel_bdd.io_tier.borrow_mut() = ObservationIoTier::None;
-    otel_bdd.mount_scopes(None);
+    otel_bdd.mount_scopes(&agent.obs_gate, None);
     run_turn_with_tool(agent, None).await;
 }
 
@@ -129,27 +121,27 @@ pub(crate) async fn w_otel_run_gate_only(otel_bdd: &OtelBdd, agent: &AgentState)
 #[when("以带 display name 的会话身份运行一次 agent 回合")]
 pub(crate) async fn w_otel_run_named(otel_bdd: &OtelBdd, agent: &AgentState) {
     *otel_bdd.io_tier.borrow_mut() = ObservationIoTier::None;
-    otel_bdd.mount_scopes(Some("my session"));
+    otel_bdd.mount_scopes(&agent.obs_gate, Some("my session"));
     run_turn_with_tool(agent, Some("my session")).await;
 }
 
 #[when("以无 name 的会话身份运行一次 agent 回合")]
 pub(crate) async fn w_otel_run_unnamed(otel_bdd: &OtelBdd, agent: &AgentState) {
-    otel_bdd.mount_scopes(None);
+    otel_bdd.mount_scopes(&agent.obs_gate, None);
     run_turn_with_tool(agent, None).await;
 }
 
 #[when("以 io=none 的观测闸运行一次带工具调用的 agent 回合")]
 pub(crate) async fn w_otel_run_io_none(otel_bdd: &OtelBdd, agent: &AgentState) {
     *otel_bdd.io_tier.borrow_mut() = ObservationIoTier::None;
-    otel_bdd.mount_scopes(None);
+    otel_bdd.mount_scopes(&agent.obs_gate, None);
     run_turn_with_tool(agent, None).await;
 }
 
 #[when("以 io=truncated 的观测闸运行一次带工具调用的 agent 回合")]
 pub(crate) async fn w_otel_run_io_truncated(otel_bdd: &OtelBdd, agent: &AgentState) {
     *otel_bdd.io_tier.borrow_mut() = ObservationIoTier::Truncated;
-    otel_bdd.mount_scopes(None);
+    otel_bdd.mount_scopes(&agent.obs_gate, None);
     run_turn_with_tool(agent, None).await;
 }
 
@@ -335,18 +327,10 @@ fn find_named<'a>(
 }
 
 #[when("以未开启观测闸运行一次带工具调用的 agent 回合")]
-async fn w_c2826_no_gate_run(agent: &AgentState, _otel_bdd: &OtelBdd) {
-    {
-        let _g = OBS_GATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        set_provider_trace_active(false);
-        set_observation_io_tier(ObservationIoTier::None);
-        set_tool_observation_io_tier(ObservationIoTier::None);
-        arm_anthropic_obs_gates(false, ObservationIoTier::None);
-    }
-    let gate_off_at_rest = {
-        let _g = OBS_GATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        !xylitol_official_plugin_provider_openai::provider::trace::provider_trace_active()
-    };
+async fn w_c2826_no_gate_run(agent: &AgentState, otel_bdd: &OtelBdd) {
+    otel_bdd.mount_collector_only();
+    agent.obs_gate.apply(ObsGateState::OFF);
+    let gate_off_at_rest = !agent.obs_gate.provider_trace_active();
     agent.fake_script.set_text("我来读文件");
     agent
         .fake_script
@@ -363,10 +347,7 @@ async fn w_c2826_no_gate_run(agent: &AgentState, _otel_bdd: &OtelBdd) {
             );
         }
     }
-    let gate_off_after = {
-        let _g = OBS_GATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        !xylitol_official_plugin_provider_openai::provider::trace::provider_trace_active()
-    };
+    let gate_off_after = !agent.obs_gate.provider_trace_active();
     assert!(
         gate_off_at_rest && gate_off_after,
         "c2826: 默认（未配置 [otel]）观测闸必须为关：起点 {} / 终点 {}",
@@ -376,7 +357,20 @@ async fn w_c2826_no_gate_run(agent: &AgentState, _otel_bdd: &OtelBdd) {
 }
 
 #[then("默认观测闸为关且回合正常完成不出口任何 span")]
-fn t_c2826_no_gate_no_export() {}
+fn t_c2826_no_gate_no_export(agent: &AgentState, otel_bdd: &OtelBdd) {
+    assert!(
+        !agent.obs_gate.provider_trace_active(),
+        "c2826: 回合结束后闸门必须仍为关"
+    );
+    let records = otel_bdd.records();
+    let names: Vec<&str> = records.iter().map(|r| r.name.as_ref()).collect();
+    assert!(
+        records.is_empty(),
+        "c2826: 闸门关闭时本会话不得出口任何 span，实得 {} 条: {:?}",
+        records.len(),
+        names
+    );
+}
 
 #[cfg(feature = "otel")]
 #[when("以合法 otlp-http 配置尝试构建 OTLP reporter")]
@@ -452,13 +446,15 @@ async fn w_c2826_tool_tier_only(agent: &AgentState, otel_bdd: &OtelBdd) {
         .fake_script
         .set_tool_call("read", r#"{"path":"src/main.rs"}"#);
     agent.fake_script.set_tool_result("hello world");
-    {
-        let _g = OBS_GATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        set_provider_trace_active(true);
-        set_observation_io_tier(ObservationIoTier::None);
-        set_tool_observation_io_tier(ObservationIoTier::Truncated);
-        set_obs_session(SESSION_UUID, None);
-    }
+    agent.obs_gate.set_provider_trace_active(true);
+    agent
+        .obs_gate
+        .set_observation_io_tier(ObservationIoTier::None);
+    agent
+        .obs_gate
+        .set_tool_observation_io_tier(ObservationIoTier::Truncated);
+    set_obs_session(SESSION_UUID, None);
+    *otel_bdd.gate.borrow_mut() = Some(agent.obs_gate.clone());
     drop(otel_bdd.collect.borrow_mut().take());
     *otel_bdd.collect.borrow_mut() = Some(SpanCollectScope::enter());
     otel_bdd.mounted.set(true);
@@ -504,13 +500,11 @@ async fn w_c2826_compaction_span(sess: &crate::bdd::fixtures::XySessionStore, ot
     sess.ensure_mgr();
     crate::bdd::steps_compaction::comp_seed_turns(sess, COMP_RETAIN_SID, 50).await;
     sess.current_id.replace(Some(COMP_RETAIN_SID.to_string()));
-    {
-        let _g = OBS_GATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        set_provider_trace_active(true);
-        set_observation_io_tier(ObservationIoTier::None);
-        set_tool_observation_io_tier(ObservationIoTier::None);
-        set_obs_session(SESSION_UUID, None);
-    }
+    let gate = ObsGate::new();
+    gate.set_provider_trace_active(true);
+    gate.set_observation_io_tier(ObservationIoTier::None);
+    gate.set_tool_observation_io_tier(ObservationIoTier::None);
+    set_obs_session(SESSION_UUID, None);
     drop(otel_bdd.collect.borrow_mut().take());
     *otel_bdd.collect.borrow_mut() = Some(SpanCollectScope::enter());
     otel_bdd.mounted.set(true);
@@ -534,6 +528,7 @@ async fn w_c2826_compaction_span(sess: &crate::bdd::fixtures::XySessionStore, ot
             session_id: Some(SESSION_UUID.into()),
             ..Default::default()
         };
+    binding.generate_options.obs_gate = gate.clone();
     let sink = std::sync::Arc::new(xylitol_kernel::event::EventBus::new());
     let mut notice = false;
     xylitol_official_plugin_compaction::CompactionOrchestrator::new(
@@ -614,11 +609,11 @@ fn t_c2826_single_estimate(otel_bdd: &OtelBdd) {
 
 #[given("观测闸开启且绑定会话身份")]
 fn g_c2827_otel_idle_gate(otel_bdd: &OtelBdd) {
-    otel_bdd.mount_scopes(None);
+    otel_bdd.mount_scopes(&ObsGate::new(), None);
 }
 
 #[when("以闲置路径结算一次 token 估计")]
-fn w_c2827_idle_settle(_otel_bdd: &OtelBdd) {
+fn w_c2827_idle_settle(otel_bdd: &OtelBdd) {
     let entries: Vec<SessionEntry> = Vec::new();
     let obs_session = xylitol_official_plugin_provider_openai::thinking::ObsSessionContext {
         session_id: Some(SESSION_UUID.into()),
@@ -626,6 +621,7 @@ fn w_c2827_idle_settle(_otel_bdd: &OtelBdd) {
     };
     let opts = xylitol_plugin_sdk::token_estimator::EstimateOpts {
         obs_session,
+        obs_gate: otel_bdd.gate(),
         ..Default::default()
     };
     let _ = xylitol_plugin_sdk::settlement::settle_from_session_entries(

@@ -1706,6 +1706,7 @@ async fn model_tool_runs_in_client_workspace() {
         thinking_level_map: Default::default(),
     });
     let options = xylitol_kernel::composition::BuildAgentOptions {
+        obs_gate: None,
         model_registry: registry,
         fake_script: Some(fake_script),
         ..Default::default()

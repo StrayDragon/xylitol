@@ -21,6 +21,7 @@ pub(crate) fn prepare_turn_binding(
     turn_id: TurnId,
     system_prompt: &Option<String>,
     run_model: &mut Option<(String, Arc<dyn XyModel>)>,
+    gate: &xylitol_plugin_sdk::ObsGate,
 ) -> Result<(Arc<dyn XyModel>, xylitol_plugin_sdk::XyGenerateOptions), XyError> {
     let mm = crate::utils::lock_mutex(model_manager);
     let thinking = mm.thinking_level();
@@ -39,6 +40,7 @@ pub(crate) fn prepare_turn_binding(
         obs_parent: None,
         obs_session: xylitol_plugin_sdk::ObsSessionContext::default(),
         structured_output: None,
+        obs_gate: gate.clone(),
     };
     let model = match run_model.as_ref() {
         Some((id, model)) if id == &model_id => Arc::clone(model),

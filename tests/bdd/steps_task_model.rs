@@ -70,6 +70,7 @@ pub(crate) fn w_m18_resolve(agent: &AgentState) {
         &settings,
         &mm,
         &Default::default(),
+        &agent.obs_gate,
     )
     .expect("resolve");
     agent.last_result.replace(Some(Ok(format!(

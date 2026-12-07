@@ -28,6 +28,7 @@ pub struct BootOptions {
     pub session: Option<String>,
     pub cwd: Option<std::path::PathBuf>,
     pub fake_script: Option<crate::provider::factory::FakeScriptHandle>,
+    pub obs_gate: Option<xylitol_plugin_sdk::ObsGate>,
     pub model: Option<String>,
     pub trust_override: Option<bool>,
     pub interactive: bool,
@@ -43,6 +44,7 @@ impl From<&BootOptions> for BootstrapInput {
             session: opts.session.clone(),
             cwd: opts.cwd.clone(),
             fake_script: opts.fake_script.clone(),
+            obs_gate: opts.obs_gate.clone(),
             model: opts.model.clone(),
             trust_override: opts.trust_override,
             interactive: opts.interactive,
@@ -76,6 +78,11 @@ fn resolve_fake_script(opts: &BootOptions) -> crate::provider::factory::FakeScri
 pub async fn boot(opts: BootOptions) -> Result<Kernel, BootstrapError> {
     let mut opts = opts;
     opts.fake_script = Some(resolve_fake_script(&opts));
+    opts.obs_gate = Some(
+        opts.obs_gate
+            .clone()
+            .unwrap_or_else(xylitol_plugin_sdk::ObsGate::process),
+    );
     let cwd = opts
         .cwd
         .clone()
@@ -716,6 +723,7 @@ for line in sys.stdin:
         let env = config_path.parent().map(crate::test_support::isolated_env);
         BootOptions {
             fake_script: None,
+            obs_gate: None,
             cwd: None,
             env,
             profile: Profile::Print,
@@ -780,6 +788,22 @@ for line in sys.stdin:
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn boot_ctx_arms_the_process_obs_gate() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let config_path = dir.path().join("config.yaml");
+        std::fs::write(
+            &config_path,
+            "models:\n  default_model: q\n  entries:\n    q:\n      provider: openai\n      model: m\n",
+        )
+        .expect("config");
+        let (ctx, _loader) = boot_ctx(&boot_opts(config_path)).await.expect("boot_ctx");
+        assert!(
+            xylitol_plugin_sdk::ObsGate::process().provider_trace_active(),
+            "boot must arm the process observability gate from the resolved otel config"
+        );
+        let _ = ctx.shutdown().await;
+    }
+    #[tokio::test(flavor = "multi_thread")]
     async fn boot_ctx_registers_codemode_when_enabled() {
         let dir = tempfile::tempdir().expect("tempdir");
         let config_path = dir.path().join("config.yaml");
@@ -839,6 +863,7 @@ for line in sys.stdin:
         let env = crate::test_support::isolated_env(dir.path());
         let opts = BootOptions {
             fake_script: None,
+            obs_gate: None,
             cwd: None,
             env: Some(env),
             profile: Profile::Print,
@@ -924,6 +949,7 @@ for line in sys.stdin:
         let env = crate::test_support::isolated_env(dir.path());
         let opts = BootOptions {
             fake_script: None,
+            obs_gate: None,
             cwd: None,
             env: Some(env),
             profile: Profile::Print,
@@ -996,6 +1022,7 @@ for line in sys.stdin:
         let env = crate::test_support::isolated_env(dir.path());
         let opts = BootOptions {
             fake_script: None,
+            obs_gate: None,
             cwd: None,
             env: Some(env),
             profile: Profile::Print,
@@ -1078,6 +1105,7 @@ for line in sys.stdin:
         .unwrap();
         let opts = BootOptions {
             fake_script: None,
+            obs_gate: None,
             cwd: None,
             env: Some(env),
             profile: Profile::Print,

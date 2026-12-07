@@ -35,6 +35,7 @@ pub(crate) struct DispatchHandle {
     workspace: String,
     workspaces: Vec<String>,
     obs_session: ObsSessionContext,
+    obs_gate: xylitol_plugin_sdk::ObsGate,
     loop_chain: LoopChain,
     step_index: u32,
     parent_call_id: String,
@@ -65,6 +66,7 @@ impl DispatchHandle {
             workspace: env.workspace.to_string(),
             workspaces: env.workspaces.to_vec(),
             obs_session: env.obs_session.clone(),
+            obs_gate: env.obs_gate.clone(),
             loop_chain: env.loop_chain.clone(),
             step_index: env.step_index,
             parent_call_id: parent_call_id.to_string(),
@@ -89,6 +91,7 @@ impl DispatchHandle {
             workspace: &self.workspace,
             workspaces: &self.workspaces,
             obs_session: &self.obs_session,
+            obs_gate: &self.obs_gate,
             loop_chain: &self.loop_chain,
             step_index: self.step_index,
         }
@@ -266,6 +269,7 @@ mod tests {
         static HOOKS: std::sync::OnceLock<AgentHooks> = std::sync::OnceLock::new();
         static CHAIN: std::sync::OnceLock<LoopChain> = std::sync::OnceLock::new();
         static OBS: std::sync::OnceLock<ObsSessionContext> = std::sync::OnceLock::new();
+        static GATE: std::sync::OnceLock<xylitol_plugin_sdk::ObsGate> = std::sync::OnceLock::new();
         static CANCEL: std::sync::OnceLock<CancellationToken> = std::sync::OnceLock::new();
         ToolExecEnv {
             tools,
@@ -278,6 +282,7 @@ mod tests {
             workspace: "/tmp",
             workspaces: &[],
             obs_session: OBS.get_or_init(ObsSessionContext::default),
+            obs_gate: GATE.get_or_init(xylitol_plugin_sdk::ObsGate::process),
             loop_chain: CHAIN.get_or_init(LoopChain::default),
             step_index: 0,
         }
@@ -307,6 +312,7 @@ mod tests {
         }));
         let chain = LoopChain::default();
         let obs = ObsSessionContext::default();
+        let gate = xylitol_plugin_sdk::ObsGate::new();
         let cancel = CancellationToken::new();
         let env = ToolExecEnv {
             tools: &set,
@@ -319,6 +325,7 @@ mod tests {
             workspace: "/tmp",
             workspaces: &[],
             obs_session: &obs,
+            obs_gate: &gate,
             loop_chain: &chain,
             step_index: 0,
         };

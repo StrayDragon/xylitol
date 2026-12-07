@@ -1,6 +1,6 @@
 use fastrace::prelude::*;
+use xylitol_plugin_sdk::ObsGate;
 use xylitol_plugin_sdk::langfuse_observation_properties_from;
-use xylitol_plugin_sdk::provider_trace_active;
 
 pub(crate) fn compaction_reason_kind(reason: &str) -> &'static str {
     const KINDS: &[(&str, &str)] = &[
@@ -19,8 +19,9 @@ pub(crate) fn export_skipped(
     reason_detail: &str,
     parent: Option<SpanContext>,
     obs: &xylitol_plugin_sdk::ObsSessionContext,
+    gate: &ObsGate,
 ) {
-    if !provider_trace_active() {
+    if !gate.provider_trace_active() {
         return;
     }
     let obs = obs.clone();
@@ -53,8 +54,9 @@ impl AgentCompactionSpan {
         reason: &str,
         parent: Option<SpanContext>,
         obs: &xylitol_plugin_sdk::ObsSessionContext,
+        gate: &ObsGate,
     ) -> Option<Self> {
-        if !provider_trace_active() {
+        if !gate.provider_trace_active() {
             return None;
         }
         let kind = compaction_reason_kind(reason);

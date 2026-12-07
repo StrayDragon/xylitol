@@ -15,25 +15,20 @@ pub use file_reporter::FileTraceReporter;
 pub use timing::{print_timings, reset_timings, time};
 
 use config::{OtelConfig, OtelObservationIo};
-use xylitol_plugin_sdk::{
-    ObservationIoTier, set_observation_io_tier, set_provider_trace_active,
-    set_tool_observation_io_tier,
-};
+use xylitol_plugin_sdk::{ObsGate, ObsGateState, ObservationIoTier};
 
 const DEFAULT_FILTER: &str = "xylitol=debug,warn";
 
-pub fn init_logging(agent_dir: &Path, otel: &OtelConfig) -> Option<()> {
+pub fn init_logging(agent_dir: &Path, otel: &OtelConfig) -> Option<ObsGateState> {
     let want_log = logging_requested();
     let want_provider = provider_trace_requested(want_log);
     let otel_reporter = otel::install::try_build_otlp_reporter(otel);
 
     if !want_log && !want_provider && otel_reporter.is_none() {
-        if !xylitol_plugin_sdk::obs_gate::span_collect_active() {
-            set_provider_trace_active(false);
-            set_observation_io_tier(ObservationIoTier::None);
-            set_tool_observation_io_tier(ObservationIoTier::None);
+        if xylitol_plugin_sdk::obs_gate::span_collect_active() {
+            return None;
         }
-        return None;
+        return Some(ObsGateState::OFF);
     }
 
     let log_dir = agent_dir.join("logs");
@@ -112,24 +107,35 @@ pub fn init_logging(agent_dir: &Path, otel: &OtelConfig) -> Option<()> {
         );
     }
 
-    if !xylitol_plugin_sdk::obs_gate::span_collect_active() {
-        set_provider_trace_active(emit_spans);
-        set_observation_io_tier(match otel.observation_io {
-            OtelObservationIo::None => ObservationIoTier::None,
-            OtelObservationIo::Truncated => ObservationIoTier::Truncated,
-            OtelObservationIo::Full => ObservationIoTier::Full,
-        });
-        set_tool_observation_io_tier(match otel.tool_observation_io {
-            OtelObservationIo::None => ObservationIoTier::None,
-            OtelObservationIo::Truncated => ObservationIoTier::Truncated,
-            OtelObservationIo::Full => ObservationIoTier::Full,
-        });
-        if !fanout.is_empty() {
-            fastrace::set_reporter(fanout, fastrace::collector::Config::default());
-        }
+    if xylitol_plugin_sdk::obs_gate::span_collect_active() {
+        return None;
     }
+    if !fanout.is_empty() {
+        fastrace::set_reporter(fanout, fastrace::collector::Config::default());
+    }
+    Some(ObsGateState {
+        active: emit_spans,
+        observation_io: tier_of(&otel.observation_io),
+        tool_observation_io: tier_of(&otel.tool_observation_io),
+    })
+}
 
-    Some(())
+pub fn init_logging_into(
+    agent_dir: &Path,
+    otel: &OtelConfig,
+    gate: &ObsGate,
+) -> Option<ObsGateState> {
+    let state = init_logging(agent_dir, otel)?;
+    gate.apply(state);
+    Some(state)
+}
+
+fn tier_of(io: &OtelObservationIo) -> ObservationIoTier {
+    match io {
+        OtelObservationIo::None => ObservationIoTier::None,
+        OtelObservationIo::Truncated => ObservationIoTier::Truncated,
+        OtelObservationIo::Full => ObservationIoTier::Full,
+    }
 }
 
 pub fn flush_observability() {
@@ -240,5 +246,14 @@ mod tests {
         assert!(is_truthy("true".into()));
         assert!(!is_truthy("0".into()));
         assert!(is_falsey("0".into()));
+    }
+
+    #[test]
+    fn init_logging_into_applies_the_computed_state() {
+        let tmp = tempfile::tempdir().unwrap();
+        let gate = ObsGate::new();
+        let state = init_logging_into(tmp.path(), &crate::config::OtelConfig::default(), &gate)
+            .expect("gate state computed");
+        assert_eq!(gate.snapshot(), state);
     }
 }

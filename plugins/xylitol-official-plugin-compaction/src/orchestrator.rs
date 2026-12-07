@@ -53,7 +53,12 @@ impl CompactionOrchestrator {
             prepare_compaction(&entries, &self.settings, context_window, overhead).err()
         {
             let error_message = err.to_string();
-            export_skipped(&error_message, None, obs_session);
+            export_skipped(
+                &error_message,
+                None,
+                obs_session,
+                &summary.generate_options.obs_gate,
+            );
             event_sink
                 .emit(&XyEvent::CompactionEnd {
                     reason: reason.to_string(),
@@ -70,7 +75,12 @@ impl CompactionOrchestrator {
             return Err(err);
         }
 
-        let obs = AgentCompactionSpan::start(reason, None, obs_session);
+        let obs = AgentCompactionSpan::start(
+            reason,
+            None,
+            obs_session,
+            &summary.generate_options.obs_gate,
+        );
 
         let mut force_settings = self.settings.clone();
         force_settings.enabled = true;
@@ -96,9 +106,15 @@ impl CompactionOrchestrator {
             );
         }
         if result.is_ok() {
-            let settled =
-                compute_after_compaction_settlement(store, sid, fixed_context, None, obs_session)
-                    .await;
+            let settled = compute_after_compaction_settlement(
+                store,
+                sid,
+                fixed_context,
+                None,
+                obs_session,
+                &summary.generate_options.obs_gate,
+            )
+            .await;
             let pending = take_fallback_notice(summary, fallback_notice_emitted, None);
             event_sink
                 .emit(&XyEvent::CompactionEnd {
@@ -346,7 +362,12 @@ impl CompactionOrchestrator {
         let obs_session = &summary_binding.generate_options.obs_session;
         let overhead = fixed_context.map_or(0, FixedRequestContext::overhead_tokens);
         if let Err(err) = prepare_compaction(entries, &self.settings, context_window, overhead) {
-            export_skipped(&err.to_string(), turn_obs_parent, obs_session);
+            export_skipped(
+                &err.to_string(),
+                turn_obs_parent,
+                obs_session,
+                &summary_binding.generate_options.obs_gate,
+            );
             return Ok(false);
         }
 
@@ -355,7 +376,12 @@ impl CompactionOrchestrator {
                 reason: reason.to_string(),
             })
             .await;
-        let obs = AgentCompactionSpan::start(reason, turn_obs_parent, obs_session);
+        let obs = AgentCompactionSpan::start(
+            reason,
+            turn_obs_parent,
+            obs_session,
+            &summary_binding.generate_options.obs_gate,
+        );
 
         let llm_parent = obs.as_ref().and_then(|s| s.span_context());
         let result = compact_session(
@@ -411,6 +437,7 @@ impl CompactionOrchestrator {
                 fixed_context,
                 turn_obs_parent,
                 obs_session,
+                &summary_binding.generate_options.obs_gate,
             )
             .await
         {
@@ -501,6 +528,7 @@ async fn compute_after_compaction_settlement(
     fixed_context: Option<&FixedRequestContext>,
     turn_obs_parent: Option<fastrace::prelude::SpanContext>,
     obs_session: &xylitol_plugin_sdk::ObsSessionContext,
+    gate: &xylitol_plugin_sdk::ObsGate,
 ) -> Option<xylitol_plugin_sdk::settlement::ContextTokenSettlement> {
     use xylitol_plugin_sdk::settlement::{
         ContextTokenSettlementReason, settle_from_session_entries,
@@ -514,6 +542,7 @@ async fn compute_after_compaction_settlement(
             fixed_context: fixed_context.cloned(),
             obs_parent: turn_obs_parent,
             obs_session: obs_session.clone(),
+            obs_gate: gate.clone(),
             ..Default::default()
         },
         ContextTokenSettlementReason::AfterCompaction,

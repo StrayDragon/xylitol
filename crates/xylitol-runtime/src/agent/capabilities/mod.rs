@@ -91,6 +91,7 @@ pub struct AgentCapabilities {
     stage_name_config: StageNameConfig,
     loop_registry: Option<Arc<xylitol_plugin_sdk::LoopMiddlewareRegistry>>,
     loop_scope: xylitol_plugin_sdk::LoopScope,
+    obs_gate: xylitol_plugin_sdk::ObsGate,
 }
 
 impl AgentCapabilities {
@@ -156,6 +157,7 @@ impl AgentCapabilities {
             stage_name_config: StageNameConfig::default(),
             loop_registry: None,
             loop_scope: xylitol_plugin_sdk::LoopScope::Root,
+            obs_gate: xylitol_plugin_sdk::ObsGate::process(),
         };
         session.sync_runtime_policy_from_batch_mode();
         session
@@ -206,6 +208,14 @@ impl AgentCapabilities {
             .unwrap_or_default();
         chain.scope = self.loop_scope;
         chain
+    }
+
+    pub(crate) fn obs_gate(&self) -> xylitol_plugin_sdk::ObsGate {
+        self.obs_gate.clone()
+    }
+
+    pub fn set_obs_gate(&mut self, gate: xylitol_plugin_sdk::ObsGate) {
+        self.obs_gate = gate;
     }
 
     pub(crate) fn tool_mode(&self) -> XyBatchMode {

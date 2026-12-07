@@ -17,6 +17,7 @@ pub(crate) fn assemble_blocking(
 
     let hook_dispatcher = Arc::new(HookDispatcher::new(&options.hooks_config));
     let script = options.fake_script.clone().unwrap_or_default();
+    let obs_gate = options.obs_gate.clone().unwrap_or_default();
     let hooks_for_provider = if hook_dispatcher.is_empty() {
         None
     } else {
@@ -58,7 +59,8 @@ pub(crate) fn assemble_blocking(
     .steering_mode(options.steering_mode)
     .follow_up_mode(options.follow_up_mode)
     .hook_bus(hook_bus)
-    .batch_mode(options.batch_mode);
+    .batch_mode(options.batch_mode)
+    .obs_gate(obs_gate);
 
     if let Some(sp) = options.system_prompt {
         builder = builder.system_prompt(sp);

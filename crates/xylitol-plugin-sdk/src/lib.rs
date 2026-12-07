@@ -104,10 +104,9 @@ pub use model::{
 };
 pub use obs_gate::truncate_observation_text;
 pub use obs_gate::{
-    OBSERVATION_IO_FULL_MAX, ObsGateScope, ObsGateState, ObservationIoTier,
-    PROVIDER_TRACE_TEXT_MAX, SpanCollectScope, observation_io_tier, provider_trace_active,
-    set_observation_io_tier, set_provider_trace_active, set_tool_observation_io_tier,
-    tool_observation_io_tier,
+    OBSERVATION_IO_FULL_MAX, ObsGate, ObsGateState, ObservationIoTier, PROVIDER_TRACE_TEXT_MAX,
+    SpanCollectScope, observation_io_tier, provider_trace_active, set_observation_io_tier,
+    set_provider_trace_active, set_tool_observation_io_tier, tool_observation_io_tier,
 };
 pub use obs_session::{
     ObsSessionScope, clear_obs_session, langfuse_generation_properties,

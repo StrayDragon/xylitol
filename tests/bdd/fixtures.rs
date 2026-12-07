@@ -117,6 +117,7 @@ impl xylitol::XyHookBus for WiringHookLog {
 pub struct AgentState {
     pub registry: RefCell<ModelRegistry>,
     pub fake_script: xylitol_kernel::provider::factory::FakeScriptHandle,
+    pub obs_gate: xylitol_plugin_sdk::ObsGate,
     pub events: RefCell<Vec<XyEvent>>,
     pub last_result: RefCell<Option<Result<String, XyDriverError>>>,
     pub context_usage: RefCell<Option<ContextUsage>>,
@@ -143,6 +144,7 @@ impl AgentState {
         Self {
             registry: RefCell::new(ModelRegistry::new()),
             fake_script: xylitol_kernel::provider::factory::FakeScriptHandle::new(),
+            obs_gate: xylitol_plugin_sdk::ObsGate::new(),
             events: RefCell::new(Vec::new()),
             last_result: RefCell::new(None),
             context_usage: RefCell::new(None),

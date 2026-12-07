@@ -30,6 +30,7 @@ pub(crate) struct ToolExecEnv<'a> {
     pub workspace: &'a str,
     pub workspaces: &'a [String],
     pub obs_session: &'a xylitol_plugin_sdk::ObsSessionContext,
+    pub obs_gate: &'a xylitol_plugin_sdk::ObsGate,
     pub loop_chain: &'a LoopChain,
     pub step_index: u32,
 }
@@ -149,7 +150,16 @@ pub(crate) async fn prepare_call(
             args: tool_args.clone(),
             deny_reason: None,
         };
-        match run_before_tool(env.loop_chain, env.cancel, parent_ctx, env.obs_session, ctx).await {
+        match run_before_tool(
+            env.loop_chain,
+            env.cancel,
+            parent_ctx,
+            env.obs_session,
+            env.obs_gate,
+            ctx,
+        )
+        .await
+        {
             Ok(out) => {
                 tool_name = out.ctx.tool_name;
                 tool_args = out.ctx.args;
@@ -220,6 +230,7 @@ pub(crate) async fn run_one(
         batch_mode_label(env.batch_mode),
         barrier_index,
         env.obs_session,
+        env.obs_gate,
     );
     let tool_missing = tool.is_none();
     let (out_tx, mut out_rx) = tokio::sync::mpsc::channel::<String>(64);
@@ -340,7 +351,14 @@ pub(crate) async fn run_one(
             }
         }
         Err(e) => {
-            super::obs::record_tool_error(name, &e, env.turn_id, parent_ctx, env.obs_session);
+            super::obs::record_tool_error(
+                name,
+                &e,
+                env.turn_id,
+                parent_ctx,
+                env.obs_session,
+                env.obs_gate,
+            );
             let err = if tool_missing {
                 format!("Unknown tool: {name}")
             } else {
@@ -416,7 +434,16 @@ pub(crate) async fn run_one(
             details: details.clone(),
             is_error: result.1,
         };
-        match run_after_tool(env.loop_chain, env.cancel, parent_ctx, env.obs_session, ctx).await {
+        match run_after_tool(
+            env.loop_chain,
+            env.cancel,
+            parent_ctx,
+            env.obs_session,
+            env.obs_gate,
+            ctx,
+        )
+        .await
+        {
             Ok(out) => {
                 result = (out.ctx.parts, out.ctx.is_error);
                 details = out.ctx.details;
@@ -544,6 +571,7 @@ mod tests {
         let permission_check: Option<Arc<PermissionCheckFn>> = None;
         let cancel = CancellationToken::new();
         let obs = xylitol_plugin_sdk::ObsSessionContext::default();
+        let gate = xylitol_plugin_sdk::ObsGate::new();
         let chain = chain_with_deny();
         let env = ToolExecEnv {
             tools: &tools,
@@ -556,6 +584,7 @@ mod tests {
             workspace: ".",
             workspaces: &[],
             obs_session: &obs,
+            obs_gate: &gate,
             loop_chain: &chain,
             step_index: 0,
         };
@@ -600,6 +629,7 @@ mod tests {
         let permission_check: Option<Arc<PermissionCheckFn>> = None;
         let cancel = CancellationToken::new();
         let obs = xylitol_plugin_sdk::ObsSessionContext::default();
+        let gate = xylitol_plugin_sdk::ObsGate::new();
         let chain = LoopChain::default();
         let env = ToolExecEnv {
             tools: &tools,
@@ -612,6 +642,7 @@ mod tests {
             workspace: ".",
             workspaces: &[],
             obs_session: &obs,
+            obs_gate: &gate,
             loop_chain: &chain,
             step_index: 0,
         };

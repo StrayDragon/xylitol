@@ -1,4 +1,5 @@
-use std::cell::RefCell;
+use std::sync::Arc;
+use std::sync::LazyLock;
 use std::sync::Mutex;
 use std::sync::MutexGuard;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
@@ -16,10 +17,6 @@ pub fn truncate_observation_text(text: &str, max: usize) -> (String, bool) {
     }
     (text.chars().take(max).collect(), true)
 }
-
-static PROVIDER_TRACE_ACTIVE: AtomicBool = AtomicBool::new(false);
-static OBSERVATION_IO_TIER: AtomicU8 = AtomicU8::new(0);
-static TOOL_OBSERVATION_IO_TIER: AtomicU8 = AtomicU8::new(0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[repr(u8)]
@@ -71,79 +68,102 @@ impl ObsGateState {
     }
 }
 
-thread_local! {
-    static SCOPED_GATES: RefCell<Option<ObsGateState>> = const { RefCell::new(None) };
+#[derive(Debug, Default)]
+struct GateAtomics {
+    active: AtomicBool,
+    observation_io: AtomicU8,
+    tool_observation_io: AtomicU8,
 }
 
-pub struct ObsGateScope {
-    prev: Option<ObsGateState>,
-}
+#[derive(Clone, Debug)]
+pub struct ObsGate(Arc<GateAtomics>);
 
-impl ObsGateScope {
-    pub fn enter(state: ObsGateState) -> Self {
-        let prev = SCOPED_GATES.with(|c| c.borrow_mut().replace(state));
-        Self { prev }
+impl Default for ObsGate {
+    fn default() -> Self {
+        Self::process()
     }
 }
 
-impl Drop for ObsGateScope {
-    fn drop(&mut self) {
-        SCOPED_GATES.with(|c| {
-            *c.borrow_mut() = self.prev.take();
-        });
+impl ObsGate {
+    pub fn new() -> Self {
+        Self(Arc::new(GateAtomics::default()))
+    }
+
+    pub fn process() -> Self {
+        PROCESS_GATE.clone()
+    }
+
+    pub fn snapshot(&self) -> ObsGateState {
+        ObsGateState {
+            active: self.provider_trace_active(),
+            observation_io: self.observation_io_tier(),
+            tool_observation_io: self.tool_observation_io_tier(),
+        }
+    }
+
+    pub fn apply(&self, state: ObsGateState) {
+        self.set_provider_trace_active(state.active);
+        self.set_observation_io_tier(state.observation_io);
+        self.set_tool_observation_io_tier(state.tool_observation_io);
+    }
+
+    pub fn set_provider_trace_active(&self, active: bool) {
+        self.0.active.store(active, Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub fn provider_trace_active(&self) -> bool {
+        self.0.active.load(Ordering::Relaxed)
+    }
+
+    pub fn set_observation_io_tier(&self, tier: ObservationIoTier) {
+        self.0.observation_io.store(tier as u8, Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub fn observation_io_tier(&self) -> ObservationIoTier {
+        ObservationIoTier::from_u8(self.0.observation_io.load(Ordering::Relaxed))
+    }
+
+    pub fn set_tool_observation_io_tier(&self, tier: ObservationIoTier) {
+        self.0
+            .tool_observation_io
+            .store(tier as u8, Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub fn tool_observation_io_tier(&self) -> ObservationIoTier {
+        ObservationIoTier::from_u8(self.0.tool_observation_io.load(Ordering::Relaxed))
     }
 }
 
-fn with_gates_mut<R>(f: impl FnOnce(&mut ObsGateState) -> R) -> Option<R> {
-    SCOPED_GATES.with(|c| {
-        let mut g = c.borrow_mut();
-        g.as_mut().map(f)
-    })
-}
+static PROCESS_GATE: LazyLock<ObsGate> = LazyLock::new(ObsGate::new);
 
 pub fn set_provider_trace_active(active: bool) {
-    if with_gates_mut(|s| s.active = active).is_some() {
-        return;
-    }
-    PROVIDER_TRACE_ACTIVE.store(active, Ordering::Relaxed);
+    ObsGate::process().set_provider_trace_active(active);
 }
 
 #[inline]
 pub fn provider_trace_active() -> bool {
-    if let Some(s) = SCOPED_GATES.with(|c| *c.borrow()) {
-        return s.active;
-    }
-    PROVIDER_TRACE_ACTIVE.load(Ordering::Relaxed)
+    ObsGate::process().provider_trace_active()
 }
 
 pub fn set_observation_io_tier(tier: ObservationIoTier) {
-    if with_gates_mut(|s| s.observation_io = tier).is_some() {
-        return;
-    }
-    OBSERVATION_IO_TIER.store(tier as u8, Ordering::Relaxed);
+    ObsGate::process().set_observation_io_tier(tier);
 }
 
 #[inline]
 pub fn observation_io_tier() -> ObservationIoTier {
-    if let Some(s) = SCOPED_GATES.with(|c| *c.borrow()) {
-        return s.observation_io;
-    }
-    ObservationIoTier::from_u8(OBSERVATION_IO_TIER.load(Ordering::Relaxed))
+    ObsGate::process().observation_io_tier()
 }
 
 pub fn set_tool_observation_io_tier(tier: ObservationIoTier) {
-    if with_gates_mut(|s| s.tool_observation_io = tier).is_some() {
-        return;
-    }
-    TOOL_OBSERVATION_IO_TIER.store(tier as u8, Ordering::Relaxed);
+    ObsGate::process().set_tool_observation_io_tier(tier);
 }
 
 #[inline]
 pub fn tool_observation_io_tier() -> ObservationIoTier {
-    if let Some(s) = SCOPED_GATES.with(|c| *c.borrow()) {
-        return s.tool_observation_io;
-    }
-    ObservationIoTier::from_u8(TOOL_OBSERVATION_IO_TIER.load(Ordering::Relaxed))
+    ObsGate::process().tool_observation_io_tier()
 }
 
 static SPAN_SINK: Mutex<Option<std::sync::Arc<Mutex<Vec<SpanRecord>>>>> = Mutex::new(None);
@@ -223,37 +243,37 @@ mod tests {
     use super::*;
 
     #[test]
-    fn global_write_without_scope_lands_in_global() {
-        set_provider_trace_active(true);
-        assert!(provider_trace_active());
-        set_provider_trace_active(false);
-        assert!(!provider_trace_active());
-        set_observation_io_tier(ObservationIoTier::Full);
-        assert_eq!(observation_io_tier(), ObservationIoTier::Full);
-        set_observation_io_tier(ObservationIoTier::None);
+    fn independent_gates_do_not_share_state() {
+        let a = ObsGate::new();
+        let b = ObsGate::new();
+        a.set_provider_trace_active(true);
+        a.set_observation_io_tier(ObservationIoTier::Full);
+        a.set_tool_observation_io_tier(ObservationIoTier::Truncated);
+        assert!(a.provider_trace_active());
+        assert!(!b.provider_trace_active());
+        assert_eq!(b.observation_io_tier(), ObservationIoTier::None);
+        assert_eq!(b.tool_observation_io_tier(), ObservationIoTier::None);
     }
 
     #[test]
-    fn scoped_write_does_not_reach_global_and_dies_with_scope() {
-        set_provider_trace_active(false);
-        set_observation_io_tier(ObservationIoTier::None);
-        set_tool_observation_io_tier(ObservationIoTier::None);
-        {
-            let _scope = ObsGateScope::enter(ObsGateState {
-                active: true,
-                observation_io: ObservationIoTier::Full,
-                tool_observation_io: ObservationIoTier::Truncated,
-            });
-            assert!(provider_trace_active());
-            assert_eq!(observation_io_tier(), ObservationIoTier::Full);
-            assert_eq!(tool_observation_io_tier(), ObservationIoTier::Truncated);
-            set_provider_trace_active(false);
-            set_observation_io_tier(ObservationIoTier::None);
-            assert!(!provider_trace_active());
-            assert_eq!(observation_io_tier(), ObservationIoTier::None);
-        }
-        assert!(!provider_trace_active());
-        assert_eq!(observation_io_tier(), ObservationIoTier::None);
-        assert_eq!(tool_observation_io_tier(), ObservationIoTier::None);
+    fn clones_share_one_gate() {
+        let gate = ObsGate::new();
+        let same = gate.clone();
+        gate.set_provider_trace_active(true);
+        assert!(same.provider_trace_active());
+    }
+
+    #[test]
+    fn snapshot_apply_roundtrip() {
+        let gate = ObsGate::new();
+        let state = ObsGateState {
+            active: true,
+            observation_io: ObservationIoTier::Truncated,
+            tool_observation_io: ObservationIoTier::Full,
+        };
+        gate.apply(state);
+        assert_eq!(gate.snapshot(), state);
+        gate.apply(ObsGateState::OFF);
+        assert_eq!(gate.snapshot(), ObsGateState::OFF);
     }
 }

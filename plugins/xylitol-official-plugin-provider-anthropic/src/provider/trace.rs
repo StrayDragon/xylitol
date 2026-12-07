@@ -2,14 +2,13 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use fastrace::prelude::*;
+pub use xylitol_plugin_sdk::ObsGate;
 
 use crate::dto::{XyChunk, XyUsage};
 
 pub use xylitol_plugin_sdk::obs_gate::{
-    OBSERVATION_IO_FULL_MAX, ObsGateScope, ObsGateState, ObservationIoTier,
-    PROVIDER_TRACE_TEXT_MAX, SpanCollectScope, observation_io_tier, provider_trace_active,
-    set_observation_io_tier, set_provider_trace_active, set_tool_observation_io_tier,
-    tool_observation_io_tier, truncate_observation_text,
+    OBSERVATION_IO_FULL_MAX, ObservationIoTier, PROVIDER_TRACE_TEXT_MAX, SpanCollectScope,
+    truncate_observation_text,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,6 +22,7 @@ pub struct ProviderRequestTrace {
     input_buf: Mutex<Option<String>>,
     output_buf: Mutex<String>,
     finalized: AtomicBool,
+    gate: ObsGate,
 }
 
 impl ProviderRequestTrace {
@@ -31,7 +31,13 @@ impl ProviderRequestTrace {
     }
 
     pub fn start_with_parent(api: &str, model: &str, parent: Option<SpanContext>) -> Option<Self> {
-        Self::start_with_parent_obs(api, model, parent, &super::obs_session_context())
+        Self::start_with_parent_obs(
+            api,
+            model,
+            parent,
+            &super::obs_session_context(),
+            &ObsGate::process(),
+        )
     }
 
     pub fn start_with_parent_obs(
@@ -39,8 +45,9 @@ impl ProviderRequestTrace {
         model: &str,
         parent: Option<SpanContext>,
         obs: &super::ObsSessionContext,
+        gate: &ObsGate,
     ) -> Option<Self> {
-        if !provider_trace_active() {
+        if !gate.provider_trace_active() {
             return None;
         }
         let request_id = uuid::Uuid::new_v4().to_string();
@@ -61,14 +68,15 @@ impl ProviderRequestTrace {
             input_buf: Mutex::new(None),
             output_buf: Mutex::new(String::new()),
             finalized: AtomicBool::new(false),
+            gate: gate.clone(),
         })
     }
 
     pub fn capture_request_input(&self, body_json: &str) {
-        if observation_io_tier() == ObservationIoTier::None {
+        if self.gate.observation_io_tier() == ObservationIoTier::None {
             return;
         }
-        let Some(max) = observation_io_tier().max_chars() else {
+        let Some(max) = self.gate.observation_io_tier().max_chars() else {
             return;
         };
         if let Ok(mut slot) = self.input_buf.lock()
@@ -80,11 +88,11 @@ impl ProviderRequestTrace {
     }
 
     pub fn emit_raw(&self, event: &str, text: &str) {
-        if !provider_trace_active() || self.finalized.load(Ordering::Acquire) {
+        if !self.gate.provider_trace_active() || self.finalized.load(Ordering::Acquire) {
             return;
         }
         let (text, truncated) = truncate_text(text, PROVIDER_TRACE_TEXT_MAX);
-        if observation_io_tier() != ObservationIoTier::None
+        if self.gate.observation_io_tier() != ObservationIoTier::None
             && is_request_body_event(event)
             && let Ok(mut slot) = self.input_buf.lock()
             && slot.is_none()
@@ -102,7 +110,7 @@ impl ProviderRequestTrace {
     }
 
     pub fn emit_mapped_chunk(&self, chunk: &XyChunk) {
-        if !provider_trace_active() || self.finalized.load(Ordering::Acquire) {
+        if !self.gate.provider_trace_active() || self.finalized.load(Ordering::Acquire) {
             return;
         }
         let (variant, text) = match chunk {
@@ -126,10 +134,14 @@ impl ProviderRequestTrace {
             }));
 
         if let XyChunk::TextDelta(t) = chunk
-            && observation_io_tier() != ObservationIoTier::None
+            && self.gate.observation_io_tier() != ObservationIoTier::None
             && let Ok(mut buf) = self.output_buf.lock()
         {
-            append_capped(&mut buf, t, observation_io_tier().max_chars().unwrap_or(0));
+            append_capped(
+                &mut buf,
+                t,
+                self.gate.observation_io_tier().max_chars().unwrap_or(0),
+            );
         }
 
         if let XyChunk::Done { usage, .. } = chunk {
@@ -181,7 +193,7 @@ impl ProviderRequestTrace {
     }
 
     fn attach_observation_io(&self) {
-        let Some(max) = observation_io_tier().max_chars() else {
+        let Some(max) = self.gate.observation_io_tier().max_chars() else {
             return;
         };
         if let Ok(guard) = self.input_buf.lock()
@@ -254,6 +266,10 @@ mod tests {
             .expect("llm.request")
     }
 
+    fn trace(api: &str, model: &str, gate: &ObsGate) -> Option<ProviderRequestTrace> {
+        ProviderRequestTrace::start_with_parent_obs(api, model, None, &Default::default(), gate)
+    }
+
     #[test]
     fn truncate_respects_max() {
         let long: String = "a".repeat(PROVIDER_TRACE_TEXT_MAX + 10);
@@ -264,15 +280,16 @@ mod tests {
 
     #[test]
     fn inactive_start_returns_none() {
-        let _g = ObsGateScope::enter(ObsGateState::OFF);
-        assert!(ProviderRequestTrace::start("openai-responses", "m").is_none());
+        let gate = ObsGate::new();
+        assert!(trace("openai-responses", "m", &gate).is_none());
     }
 
     #[test]
     fn usage_and_io_none_do_not_panic() {
-        let _g = ObsGateScope::enter(ObsGateState::active_none_io());
+        let gate = ObsGate::new();
+        gate.set_provider_trace_active(true);
         let _collect = SpanCollectScope::enter();
-        let t = ProviderRequestTrace::start("openai-responses", "m").expect("active");
+        let t = trace("openai-responses", "m", &gate).expect("active");
         t.emit_mapped_chunk(&XyChunk::Done {
             finish_reason: crate::dto::XyStopReason::Stop,
             usage: Some(XyUsage {
@@ -287,14 +304,12 @@ mod tests {
 
     #[test]
     fn capture_request_input_and_done_flush_io() {
-        let _g = ObsGateScope::enter(ObsGateState {
-            active: true,
-            observation_io: ObservationIoTier::Truncated,
-            tool_observation_io: ObservationIoTier::None,
-        });
+        let gate = ObsGate::new();
+        gate.set_provider_trace_active(true);
+        gate.set_observation_io_tier(ObservationIoTier::Truncated);
         let collect = SpanCollectScope::enter();
         {
-            let t = ProviderRequestTrace::start("openai-responses", "m").expect("active");
+            let t = trace("openai-responses", "m", &gate).expect("active");
             t.capture_request_input(r#"{"model":"m","input":[{"role":"user","content":"hi"}]}"#);
             t.emit_mapped_chunk(&XyChunk::TextDelta("hello".into()));
             t.emit_mapped_chunk(&XyChunk::Done {
@@ -320,10 +335,11 @@ mod tests {
 
     #[test]
     fn attach_usage_emits_tri_state_without_fake_cache_read() {
-        let _g = ObsGateScope::enter(ObsGateState::active_none_io());
+        let gate = ObsGate::new();
+        gate.set_provider_trace_active(true);
         let collect = SpanCollectScope::enter();
         {
-            let t = ProviderRequestTrace::start("openai-responses", "m").expect("active");
+            let t = trace("openai-responses", "m", &gate).expect("active");
             let usage = XyUsage {
                 input: 10,
                 output: 2,
@@ -350,10 +366,11 @@ mod tests {
 
     #[test]
     fn attach_usage_marks_not_applicable_without_cache_read() {
-        let _g = ObsGateScope::enter(ObsGateState::active_none_io());
+        let gate = ObsGate::new();
+        gate.set_provider_trace_active(true);
         let collect = SpanCollectScope::enter();
         {
-            let t = ProviderRequestTrace::start("parity-api", "m").expect("active");
+            let t = trace("parity-api", "m", &gate).expect("active");
             let usage = XyUsage {
                 input: 10,
                 output: 2,
@@ -383,10 +400,11 @@ mod tests {
 
     #[test]
     fn attach_usage_writes_cache_read_for_tokens() {
-        let _g = ObsGateScope::enter(ObsGateState::active_none_io());
+        let gate = ObsGate::new();
+        gate.set_provider_trace_active(true);
         let collect = SpanCollectScope::enter();
         {
-            let t = ProviderRequestTrace::start("openai-responses", "m").expect("active");
+            let t = trace("openai-responses", "m", &gate).expect("active");
             let usage = XyUsage {
                 input: 10,
                 output: 2,
@@ -413,14 +431,12 @@ mod tests {
 
     #[test]
     fn abort_drop_flushes_partial_and_marks_error() {
-        let _g = ObsGateScope::enter(ObsGateState {
-            active: true,
-            observation_io: ObservationIoTier::Truncated,
-            tool_observation_io: ObservationIoTier::None,
-        });
+        let gate = ObsGate::new();
+        gate.set_provider_trace_active(true);
+        gate.set_observation_io_tier(ObservationIoTier::Truncated);
         let collect = SpanCollectScope::enter();
         {
-            let t = ProviderRequestTrace::start("openai-responses", "m").expect("active");
+            let t = trace("openai-responses", "m", &gate).expect("active");
             t.capture_request_input(r#"{"model":"m","stream":true}"#);
             t.emit_mapped_chunk(&XyChunk::TextDelta("partial…".into()));
             drop(t);
@@ -447,14 +463,12 @@ mod tests {
 
     #[test]
     fn done_without_usage_still_flushes_io() {
-        let _g = ObsGateScope::enter(ObsGateState {
-            active: true,
-            observation_io: ObservationIoTier::Truncated,
-            tool_observation_io: ObservationIoTier::None,
-        });
+        let gate = ObsGate::new();
+        gate.set_provider_trace_active(true);
+        gate.set_observation_io_tier(ObservationIoTier::Truncated);
         let collect = SpanCollectScope::enter();
         {
-            let t = ProviderRequestTrace::start("openai-completions", "m").expect("active");
+            let t = trace("openai-completions", "m", &gate).expect("active");
             t.capture_request_input(r#"{"messages":[],"marker":"done-no-usage"}"#);
             t.emit_mapped_chunk(&XyChunk::TextDelta("x".into()));
             t.emit_mapped_chunk(&XyChunk::Done {
@@ -481,13 +495,11 @@ mod tests {
 
     #[test]
     fn finalize_blocks_late_output_writes() {
-        let _g = ObsGateScope::enter(ObsGateState {
-            active: true,
-            observation_io: ObservationIoTier::Truncated,
-            tool_observation_io: ObservationIoTier::None,
-        });
+        let gate = ObsGate::new();
+        gate.set_provider_trace_active(true);
+        gate.set_observation_io_tier(ObservationIoTier::Truncated);
         let _collect = SpanCollectScope::enter();
-        let t = ProviderRequestTrace::start("openai-completions", "m").expect("active");
+        let t = trace("openai-completions", "m", &gate).expect("active");
         t.emit_mapped_chunk(&XyChunk::TextDelta("before".into()));
         t.finalize(GenerationFinishKind::Completed);
         t.emit_mapped_chunk(&XyChunk::TextDelta("after".into()));
@@ -497,13 +509,11 @@ mod tests {
 
     #[test]
     fn truncated_io_buffers_request_and_output() {
-        let _g = ObsGateScope::enter(ObsGateState {
-            active: true,
-            observation_io: ObservationIoTier::Truncated,
-            tool_observation_io: ObservationIoTier::None,
-        });
+        let gate = ObsGate::new();
+        gate.set_provider_trace_active(true);
+        gate.set_observation_io_tier(ObservationIoTier::Truncated);
         let _collect = SpanCollectScope::enter();
-        let t = ProviderRequestTrace::start("openai-completions", "m").expect("active");
+        let t = trace("openai-completions", "m", &gate).expect("active");
         t.emit_raw(
             "chat.completion.json",
             r#"{"messages":[{"role":"user","content":"hi"}]}"#,
@@ -529,7 +539,8 @@ mod tests {
 
 #[test]
 fn records_for_filters_by_owner_session_id() {
-    let _g = ObsGateScope::enter(ObsGateState::active_none_io());
+    let gate = ObsGate::new();
+    gate.set_provider_trace_active(true);
     let collect = SpanCollectScope::enter();
     {
         let a = crate::provider::obs_session::ObsSessionContext {
@@ -540,10 +551,12 @@ fn records_for_filters_by_owner_session_id() {
             session_id: Some("owner-b".into()),
             ..Default::default()
         };
-        let _ta = ProviderRequestTrace::start_with_parent_obs("openai-responses", "m", None, &a)
-            .expect("a span");
-        let _tb = ProviderRequestTrace::start_with_parent_obs("openai-responses", "m", None, &b)
-            .expect("b span");
+        let _ta =
+            ProviderRequestTrace::start_with_parent_obs("openai-responses", "m", None, &a, &gate)
+                .expect("a span");
+        let _tb =
+            ProviderRequestTrace::start_with_parent_obs("openai-responses", "m", None, &b, &gate)
+                .expect("b span");
     }
     fastrace::flush();
     let all = collect.records();

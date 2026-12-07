@@ -8,7 +8,7 @@ use tokio_util::sync::CancellationToken;
 use xylitol_plugin_sdk::{
     AfterLlmResponseCtx, AfterStepCtx, AfterToolCtx, BeforeLlmRequestCtx, BeforeStepCtx,
     BeforeToolCtx, DecideContinueCtx, LoopChain, LoopControl, LoopMiddleware, LoopStage, LoopStep,
-    ObsSessionContext, langfuse_observation_properties_from, provider_trace_active,
+    ObsGate, ObsSessionContext, langfuse_observation_properties_from,
 };
 
 pub(crate) const LOOP_MIDDLEWARE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -77,6 +77,7 @@ struct StageCall<'a> {
     parent: Option<SpanContext>,
     scope: xylitol_plugin_sdk::LoopScope,
     obs: &'a ObsSessionContext,
+    gate: &'a ObsGate,
 }
 
 async fn call<C, F>(
@@ -91,7 +92,7 @@ where
     let id = call.middleware.id().to_string();
     let stage = call.stage;
     let order = call.middleware.order();
-    let span = provider_trace_active().then(|| {
+    let span = call.gate.provider_trace_active().then(|| {
         let parent = call.parent.unwrap_or_else(SpanContext::random);
         let id_attr = id.clone();
         let scope_attr = call.scope;
@@ -230,6 +231,7 @@ async fn run_stage<C>(
     cancel: &CancellationToken,
     parent: Option<SpanContext>,
     obs: &ObsSessionContext,
+    gate: &ObsGate,
     ctx: C,
     fingerprint: impl Fn(&C) -> String,
     mut settle: impl FnMut(&mut C),
@@ -249,6 +251,7 @@ async fn run_stage<C>(
                 parent,
                 scope: chain.scope,
                 obs,
+                gate,
             },
             before,
             invoke(mw, ctx),
@@ -277,6 +280,7 @@ pub(crate) async fn run_before_step(
     cancel: &CancellationToken,
     parent: Option<SpanContext>,
     obs: &ObsSessionContext,
+    gate: &ObsGate,
     ctx: BeforeStepCtx,
 ) -> Result<StageOutcome<BeforeStepCtx>, MiddlewareFault> {
     run_stage(
@@ -285,6 +289,7 @@ pub(crate) async fn run_before_step(
         cancel,
         parent,
         obs,
+        gate,
         ctx,
         before_step_fingerprint,
         |_| {},
@@ -298,6 +303,7 @@ pub(crate) async fn run_before_llm_request(
     cancel: &CancellationToken,
     parent: Option<SpanContext>,
     obs: &ObsSessionContext,
+    gate: &ObsGate,
     ctx: BeforeLlmRequestCtx,
 ) -> Result<StageOutcome<BeforeLlmRequestCtx>, MiddlewareFault> {
     run_stage(
@@ -306,6 +312,7 @@ pub(crate) async fn run_before_llm_request(
         cancel,
         parent,
         obs,
+        gate,
         ctx,
         before_llm_request_fingerprint,
         |_| {},
@@ -319,6 +326,7 @@ pub(crate) async fn run_after_llm_response(
     cancel: &CancellationToken,
     parent: Option<SpanContext>,
     obs: &ObsSessionContext,
+    gate: &ObsGate,
     ctx: AfterLlmResponseCtx,
 ) -> Result<StageOutcome<AfterLlmResponseCtx>, MiddlewareFault> {
     run_stage(
@@ -327,6 +335,7 @@ pub(crate) async fn run_after_llm_response(
         cancel,
         parent,
         obs,
+        gate,
         ctx,
         after_llm_response_fingerprint,
         |_| {},
@@ -340,6 +349,7 @@ pub(crate) async fn run_before_tool(
     cancel: &CancellationToken,
     parent: Option<SpanContext>,
     obs: &ObsSessionContext,
+    gate: &ObsGate,
     ctx: BeforeToolCtx,
 ) -> Result<StageOutcome<BeforeToolCtx>, MiddlewareFault> {
     let mut denied = ctx.deny_reason.clone();
@@ -349,6 +359,7 @@ pub(crate) async fn run_before_tool(
         cancel,
         parent,
         obs,
+        gate,
         ctx,
         before_tool_fingerprint,
         |ctx| {
@@ -369,6 +380,7 @@ pub(crate) async fn run_after_tool(
     cancel: &CancellationToken,
     parent: Option<SpanContext>,
     obs: &ObsSessionContext,
+    gate: &ObsGate,
     ctx: AfterToolCtx,
 ) -> Result<StageOutcome<AfterToolCtx>, MiddlewareFault> {
     run_stage(
@@ -377,6 +389,7 @@ pub(crate) async fn run_after_tool(
         cancel,
         parent,
         obs,
+        gate,
         ctx,
         after_tool_fingerprint,
         |_| {},
@@ -390,6 +403,7 @@ pub(crate) async fn run_decide_continue(
     cancel: &CancellationToken,
     parent: Option<SpanContext>,
     obs: &ObsSessionContext,
+    gate: &ObsGate,
     ctx: DecideContinueCtx,
 ) -> Result<StageOutcome<DecideContinueCtx>, MiddlewareFault> {
     run_stage(
@@ -398,6 +412,7 @@ pub(crate) async fn run_decide_continue(
         cancel,
         parent,
         obs,
+        gate,
         ctx,
         |_ctx| String::new(),
         |_| {},
@@ -411,6 +426,7 @@ pub(crate) async fn run_after_step(
     cancel: &CancellationToken,
     parent: Option<SpanContext>,
     obs: &ObsSessionContext,
+    gate: &ObsGate,
     mut ctx: AfterStepCtx,
 ) -> Result<AfterStepCtx, MiddlewareFault> {
     for mw in chain.stage(LoopStage::AfterStep) {
@@ -422,6 +438,7 @@ pub(crate) async fn run_after_step(
                 parent,
                 scope: chain.scope,
                 obs,
+                gate,
             },
             String::new(),
             mw.after_step(ctx),
@@ -533,6 +550,7 @@ mod tests {
             &cancel,
             None,
             &ObsSessionContext::default(),
+            &ObsGate::process(),
             AfterStepCtx {
                 step_index: 3,
                 continued_tools: true,
@@ -654,6 +672,7 @@ mod tests {
             &CancellationToken::new(),
             None,
             &ObsSessionContext::default(),
+            &ObsGate::process(),
             tool_ctx(),
         )
         .await
@@ -686,6 +705,7 @@ mod tests {
             &CancellationToken::new(),
             None,
             &ObsSessionContext::default(),
+            &ObsGate::process(),
             tool_ctx(),
         )
         .await
@@ -701,6 +721,7 @@ mod tests {
             &CancellationToken::new(),
             None,
             &ObsSessionContext::default(),
+            &ObsGate::process(),
             tool_ctx(),
         )
         .await

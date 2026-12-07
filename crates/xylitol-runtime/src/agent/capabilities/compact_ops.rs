@@ -8,6 +8,7 @@ impl AgentCapabilities {
             &crate::agent::compaction::EstimateOpts {
                 model_id: self.current_model().map(|m| m.id.clone()),
                 fixed_context: Some(self.fixed_request_context()),
+                obs_gate: self.obs_gate(),
                 ..Default::default()
             },
             None,
@@ -30,6 +31,7 @@ impl AgentCapabilities {
                 self.compaction_orchestrator.settings(),
                 mm,
                 &obs_session,
+                &self.obs_gate(),
             )
         })?;
 
@@ -81,6 +83,7 @@ impl AgentCapabilities {
                 self.compaction_orchestrator.settings(),
                 mm,
                 &obs_session,
+                &self.obs_gate(),
             )
         })?;
 
@@ -127,6 +130,7 @@ impl AgentCapabilities {
             &EstimateOpts {
                 model_id: self.current_model().map(|m| m.id.clone()),
                 fixed_context: Some(self.fixed_request_context()),
+                obs_gate: self.obs_gate(),
                 ..Default::default()
             },
             ContextTokenSettlementReason::LeafChanged,

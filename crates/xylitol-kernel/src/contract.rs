@@ -36,6 +36,7 @@ mod tests {
         let env = crate::test_support::isolated_env(dir.path());
         let opts = BootOptions {
             fake_script: None,
+            obs_gate: None,
             cwd: None,
             env: Some(env),
             profile: Profile::Print,
@@ -168,6 +169,7 @@ mod tests {
         let env = crate::test_support::isolated_env(dir.path());
         let opts = BootOptions {
             fake_script: None,
+            obs_gate: None,
             cwd: None,
             env: Some(env),
             profile: Profile::Print,
@@ -198,6 +200,7 @@ mod tests {
         let env = crate::test_support::isolated_env(dir.path());
         let opts = BootOptions {
             fake_script: None,
+            obs_gate: None,
             cwd: None,
             env: Some(env),
             profile: Profile::Print,
@@ -258,6 +261,7 @@ mod tests {
         let existed = crate_xy.exists();
         let opts = BootOptions {
             fake_script: None,
+            obs_gate: None,
             cwd: None,
             env: Some(env),
             profile: Profile::Embed,

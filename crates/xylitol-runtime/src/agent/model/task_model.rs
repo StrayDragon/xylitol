@@ -13,6 +13,7 @@ pub fn resolve_compaction_summary(
     settings: &CompactionSettings,
     mm: &ModelManager,
     obs_session: &xylitol_plugin_sdk::ObsSessionContext,
+    gate: &xylitol_plugin_sdk::ObsGate,
 ) -> Result<CompactionSummaryBinding, XyError> {
     let current_meta = mm
         .current_model()
@@ -64,6 +65,7 @@ pub fn resolve_compaction_summary(
         obs_parent: None,
         obs_session: obs,
         structured_output: None,
+        obs_gate: gate.clone(),
     };
 
     Ok(CompactionSummaryBinding {
@@ -153,7 +155,9 @@ mod tests {
     fn unconfigured_inherits_last_declared_thinking() {
         let mm = manager_with(vec![meta("main", true, &["off", "high"])]);
         let settings = CompactionSettings::default();
-        let binding = resolve_compaction_summary(&settings, &mm, &Default::default()).unwrap();
+        let binding =
+            resolve_compaction_summary(&settings, &mm, &Default::default(), &Default::default())
+                .unwrap();
         assert_eq!(binding.generate_options.thinking_level, "high");
         assert!(!binding.attribution.fallback);
         assert_eq!(binding.attribution.actual_model, "main");
@@ -183,7 +187,9 @@ mod tests {
             }),
             ..Default::default()
         };
-        let binding = resolve_compaction_summary(&settings, &mm, &Default::default()).unwrap();
+        let binding =
+            resolve_compaction_summary(&settings, &mm, &Default::default(), &Default::default())
+                .unwrap();
         assert_eq!(binding.meta.config.model, "summary-bot");
         assert_eq!(binding.attribution.actual_model, "summary-bot");
         assert!(!binding.attribution.fallback);
@@ -206,7 +212,9 @@ mod tests {
             model: Some(invalid_task_entry()),
             ..Default::default()
         };
-        let binding = resolve_compaction_summary(&settings, &mm, &Default::default()).unwrap();
+        let binding =
+            resolve_compaction_summary(&settings, &mm, &Default::default(), &Default::default())
+                .unwrap();
         assert_eq!(binding.attribution.actual_model, "main");
         assert!(binding.attribution.fallback);
         assert!(binding.attribution.notice_message().is_some());
@@ -219,7 +227,9 @@ mod tests {
             thinking_level: Some("off".into()),
             ..Default::default()
         };
-        let binding = resolve_compaction_summary(&hit, &mm, &Default::default()).unwrap();
+        let binding =
+            resolve_compaction_summary(&hit, &mm, &Default::default(), &Default::default())
+                .unwrap();
         assert_eq!(binding.generate_options.thinking_level, "off");
         assert!(!binding.attribution.thinking_rejected);
 
@@ -227,7 +237,9 @@ mod tests {
             thinking_level: Some("max".into()),
             ..Default::default()
         };
-        let binding = resolve_compaction_summary(&miss, &mm, &Default::default()).unwrap();
+        let binding =
+            resolve_compaction_summary(&miss, &mm, &Default::default(), &Default::default())
+                .unwrap();
         assert_eq!(binding.generate_options.thinking_level, "high");
         assert!(binding.attribution.thinking_rejected);
     }
@@ -235,9 +247,13 @@ mod tests {
     #[test]
     fn undeclared_thinking_levels_inherit_off() {
         let mm = manager_with(vec![meta("plain", false, &[])]);
-        let binding =
-            resolve_compaction_summary(&CompactionSettings::default(), &mm, &Default::default())
-                .unwrap();
+        let binding = resolve_compaction_summary(
+            &CompactionSettings::default(),
+            &mm,
+            &Default::default(),
+            &Default::default(),
+        )
+        .unwrap();
         assert_eq!(binding.generate_options.thinking_level, THINKING_OFF);
     }
 }

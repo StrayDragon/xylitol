@@ -12,12 +12,13 @@ use xylitol_plugin_sdk::model::XyChunk;
 
 pub(crate) const BDD_MODEL: &str = "claude-bdd-mock";
 
-fn c2830_options() -> xylitol_plugin_sdk::XyGenerateOptions {
+fn c2830_options(gate: &xylitol_plugin_sdk::ObsGate) -> xylitol_plugin_sdk::XyGenerateOptions {
     xylitol_plugin_sdk::XyGenerateOptions {
         obs_session: xylitol_official_plugin_provider_openai::ObsSessionContext {
             session_id: Some(crate::bdd::steps_otel_obs::SESSION_UUID.into()),
             ..Default::default()
         },
+        obs_gate: gate.clone(),
         ..Default::default()
     }
 }
@@ -154,10 +155,11 @@ pub(crate) async fn g_c2830_mock_stall(mock_upstream_bdd: &MockUpstreamBdd) {
 
 #[when("以 io=truncated 的观测闸对 mock 上游驱动一次流式生成并耗尽全部事件")]
 pub(crate) async fn w_c2830_drive(otel_bdd: &OtelBdd, mock_upstream_bdd: &MockUpstreamBdd) {
-    otel_bdd.mount_io(ObservationIoTier::Truncated);
+    let gate = xylitol_plugin_sdk::ObsGate::new();
+    otel_bdd.mount_io(&gate, ObservationIoTier::Truncated);
     let addr = mock_upstream_bdd.addr.borrow().expect("mock started");
     let model = build_model(addr);
-    let mut stream = XyModel::generate_stream(&model, vec![], &[], true, c2830_options())
+    let mut stream = XyModel::generate_stream(&model, vec![], &[], true, c2830_options(&gate))
         .await
         .expect("mock stream established");
     while let Some(item) = stream.next().await {
@@ -169,10 +171,11 @@ pub(crate) async fn w_c2830_drive(otel_bdd: &OtelBdd, mock_upstream_bdd: &MockUp
 
 #[when("流式生成收到首个文本增量后放弃该流")]
 pub(crate) async fn w_c2830_abort(otel_bdd: &OtelBdd, mock_upstream_bdd: &MockUpstreamBdd) {
-    otel_bdd.mount_io(ObservationIoTier::Truncated);
+    let gate = xylitol_plugin_sdk::ObsGate::new();
+    otel_bdd.mount_io(&gate, ObservationIoTier::Truncated);
     let addr = mock_upstream_bdd.addr.borrow().expect("mock started");
     let model = build_model(addr);
-    let mut stream = XyModel::generate_stream(&model, vec![], &[], true, c2830_options())
+    let mut stream = XyModel::generate_stream(&model, vec![], &[], true, c2830_options(&gate))
         .await
         .expect("mock stream established");
     while let Some(item) = stream.next().await {

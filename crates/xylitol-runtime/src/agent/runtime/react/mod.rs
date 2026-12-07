@@ -663,6 +663,7 @@ impl AgentRuntime {
             seeded_history,
             event_sink_inner: self.inner.event_sink(),
             obs_session_name: self.inner.session_name().map(str::to_string),
+            obs_gate: self.inner.obs_gate(),
         });
         self.coordinator.with_mut(|c| c.mark_streaming(turn_id));
         XyEventStream::with_lease(Box::pin(stream), lease)
@@ -682,6 +683,7 @@ struct LiveReactArgs {
     seeded_history: Vec<AgentMessage>,
     event_sink_inner: Arc<dyn xylitol_plugin_sdk::XyEventSink>,
     obs_session_name: Option<String>,
+    obs_gate: xylitol_plugin_sdk::ObsGate,
 }
 
 fn build_live_react_stream(args: LiveReactArgs) -> impl Stream<Item = XyEvent> + Send {
@@ -698,6 +700,7 @@ fn build_live_react_stream(args: LiveReactArgs) -> impl Stream<Item = XyEvent> +
         seeded_history,
         event_sink_inner,
         obs_session_name,
+        obs_gate,
     } = args;
 
     let FrozenRootConfig {
@@ -792,6 +795,7 @@ fn build_live_react_stream(args: LiveReactArgs) -> impl Stream<Item = XyEvent> +
         pending_prepare,
         loop_chain,
         queued_head,
+        obs_gate,
     }));
 
     combine_run_streams(react, side_rx, queue_rx)
@@ -897,6 +901,7 @@ struct ReActConfig {
     pending_prepare: Option<xylitol_plugin_sdk::SessionPrepareSnapshot>,
     loop_chain: LoopChain,
     queued_head: Option<crate::agent::capabilities::QueuedItem>,
+    obs_gate: xylitol_plugin_sdk::ObsGate,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -905,6 +910,7 @@ async fn after_step_or_fault(
     cancel: &CancellationToken,
     parent: Option<fastrace::prelude::SpanContext>,
     obs: &xylitol_plugin_sdk::ObsSessionContext,
+    gate: &xylitol_plugin_sdk::ObsGate,
     session_id: &str,
     turn: usize,
     continued_tools: bool,
@@ -918,6 +924,7 @@ async fn after_step_or_fault(
         cancel,
         parent,
         obs,
+        gate,
         AfterStepCtx {
             step_index: turn as u32,
             continued_tools,
@@ -999,6 +1006,7 @@ fn run_react_loop(cfg: ReActConfig) -> impl Stream<Item = XyEvent> + Send {
         pending_prepare,
         loop_chain,
         queued_head,
+        obs_gate,
     } = cfg;
     let mut fixed_context = crate::agent::compaction::FixedRequestContext {
         system_prompt: system_prompt.clone(),
@@ -1098,7 +1106,7 @@ fn run_react_loop(cfg: ReActConfig) -> impl Stream<Item = XyEvent> + Send {
         let agent_turn_span = super::obs::AgentTurnSpan::start_with_session(
             Some(user_preview.as_str()),
             model_api.as_deref(),
-            &obs_session,
+            &obs_session, &obs_gate,
         );
         let turn_obs_parent = super::tool_exec::capture_iteration_parent(
             agent_turn_span.as_ref().map(|s| s.span()),
@@ -1140,7 +1148,7 @@ fn run_react_loop(cfg: ReActConfig) -> impl Stream<Item = XyEvent> + Send {
                             .map(|prepare| prepare.fingerprint.clone()),
                         session_id: Some(session_id.clone()),
                     };
-                    match run_before_step(&loop_chain, &cancel, turn_obs_parent, &obs_session, ctx).await {
+                    match run_before_step(&loop_chain, &cancel, turn_obs_parent, &obs_session, &obs_gate, ctx).await {
                         Ok(out) => {
                             turn_system_prompt = fragments_into_prompt(
                                 system_prompt.clone(),
@@ -1168,8 +1176,11 @@ fn run_react_loop(cfg: ReActConfig) -> impl Stream<Item = XyEvent> + Send {
                     let (ty, phase, ctx) = super::script_hook_ctx::step_start(turn as u32);
                     observe_script_hook(bus, ty, phase, ctx).await;
                 }
-                let iteration_span =
-                    super::obs::AgentIterationSpan::start(agent_turn_span.as_ref(), turn);
+                let iteration_span = super::obs::AgentIterationSpan::start(
+                    agent_turn_span.as_ref(),
+                    &obs_gate,
+                    turn,
+                );
                 let iteration_parent = super::tool_exec::capture_iteration_parent(
                     iteration_span.as_ref().map(|s| s.span()),
                 );
@@ -1224,6 +1235,7 @@ fn run_react_loop(cfg: ReActConfig) -> impl Stream<Item = XyEvent> + Send {
                     turn_id,
                     &turn_system_prompt,
                     &mut run_model,
+                    &obs_gate,
                 ) {
                     Ok(v) => v,
                     Err(e) => {
@@ -1250,7 +1262,7 @@ fn run_react_loop(cfg: ReActConfig) -> impl Stream<Item = XyEvent> + Send {
                         todo: bar.todo().cloned(),
                         session_id: Some(session_id.clone()),
                     };
-                    match run_before_llm_request(&loop_chain, &cancel, iteration_parent, &obs_session, ctx).await {
+                    match run_before_llm_request(&loop_chain, &cancel, iteration_parent, &obs_session, &obs_gate, ctx).await {
                         Ok(out) => {
                             messages = out.ctx.messages;
                             turn_tool_schemas = out.ctx.tool_schemas;
@@ -1267,7 +1279,7 @@ fn run_react_loop(cfg: ReActConfig) -> impl Stream<Item = XyEvent> + Send {
                                     &loop_chain,
                                     &cancel,
                                     turn_obs_parent,
-                                    &obs_session,
+                                    &obs_session, &obs_gate,
                                     &session_id,
                                     turn,
                                     false,
@@ -1349,7 +1361,7 @@ fn run_react_loop(cfg: ReActConfig) -> impl Stream<Item = XyEvent> + Send {
                                 &e,
                                 obs_turn_id.as_deref(),
                                 generate_options.obs_parent,
-                                &obs_session,
+                                &obs_session, &obs_gate,
                             );
                             if retry_state.attempt() > 0 {
                                 yield XyEvent::AutoRetryEnd {
@@ -1402,7 +1414,7 @@ fn run_react_loop(cfg: ReActConfig) -> impl Stream<Item = XyEvent> + Send {
                             &mut compaction_floor_notice_emitted,
                             None,
                             turn_obs_parent,
-                            &obs_session,
+                            &obs_session, &obs_gate,
                             &cwd,
                             pending_prepare.as_ref(),
                         )
@@ -1592,7 +1604,7 @@ fn run_react_loop(cfg: ReActConfig) -> impl Stream<Item = XyEvent> + Send {
                                 &e,
                                 obs_turn_id.as_deref(),
                                 iteration_parent,
-                                &obs_session,
+                                &obs_session, &obs_gate,
                             );
                             let err_text = format!("stream error: {e}");
                             done_stop_reason =
@@ -1651,7 +1663,7 @@ fn run_react_loop(cfg: ReActConfig) -> impl Stream<Item = XyEvent> + Send {
                         assistant: msg,
                         session_id: Some(session_id.clone()),
                     };
-                    match run_after_llm_response(&loop_chain, &cancel, iteration_parent, &obs_session, ctx).await {
+                    match run_after_llm_response(&loop_chain, &cancel, iteration_parent, &obs_session, &obs_gate, ctx).await {
                         Ok(out) => {
                             let msg = out.ctx.assistant;
                             tool_calls = msg
@@ -1690,7 +1702,7 @@ fn run_react_loop(cfg: ReActConfig) -> impl Stream<Item = XyEvent> + Send {
                                     &loop_chain,
                                     &cancel,
                                     turn_obs_parent,
-                                    &obs_session,
+                                    &obs_session, &obs_gate,
                                     &session_id,
                                     turn,
                                     false,
@@ -1765,7 +1777,7 @@ fn run_react_loop(cfg: ReActConfig) -> impl Stream<Item = XyEvent> + Send {
                         &steer_queue,
                         &follow_up_queue,
                         turn_obs_parent,
-                        &obs_session,
+                        &obs_session, &obs_gate,
                         &cwd,
                         IterationClose::Settle,
                         pending_prepare.as_ref(),
@@ -1776,7 +1788,7 @@ fn run_react_loop(cfg: ReActConfig) -> impl Stream<Item = XyEvent> + Send {
                     }
                     let settle_outcome = finished.outcome;
                     if let Some(fault) =
-                        after_step_or_fault(&loop_chain, &cancel, turn_obs_parent, &obs_session, &session_id, turn, false, history.len())
+                        after_step_or_fault(&loop_chain, &cancel, turn_obs_parent, &obs_session, &obs_gate, &session_id, turn, false, history.len())
                             .await
                     {
                         note_abort(AgentEndReason::MiddlewareFault, &mut abort_reason);
@@ -1865,7 +1877,7 @@ fn run_react_loop(cfg: ReActConfig) -> impl Stream<Item = XyEvent> + Send {
                             history_len: history.len(),
                             compact: None,
                         };
-                        match run_decide_continue(&loop_chain, &cancel, turn_obs_parent, &obs_session, ctx).await {
+                        match run_decide_continue(&loop_chain, &cancel, turn_obs_parent, &obs_session, &obs_gate, ctx).await {
                             Ok(out) => match out.control {
                                 LoopControl::Continue => {
                                     if has_new_user {
@@ -1916,7 +1928,7 @@ fn run_react_loop(cfg: ReActConfig) -> impl Stream<Item = XyEvent> + Send {
                                         &event_sink,
                                         compaction.as_ref(),
                                         &fixed_context,
-                                        &obs_session,
+                                        &obs_session, &obs_gate,
                                         &cwd,
                                         pending_prepare.as_ref(),
                                         request.instructions,
@@ -2016,6 +2028,7 @@ fn run_react_loop(cfg: ReActConfig) -> impl Stream<Item = XyEvent> + Send {
                     workspace: &cwd,
                     workspaces: &workspaces,
                     obs_session: &obs_session,
+                    obs_gate: &obs_gate,
                     loop_chain: &loop_chain,
                     step_index: turn as u32,
                 };
@@ -2097,7 +2110,7 @@ fn run_react_loop(cfg: ReActConfig) -> impl Stream<Item = XyEvent> + Send {
                                     &loop_chain,
                                     &cancel,
                                     turn_obs_parent,
-                                    &obs_session,
+                                    &obs_session, &obs_gate,
                                     &session_id,
                                     turn,
                                     true,
@@ -2169,7 +2182,7 @@ fn run_react_loop(cfg: ReActConfig) -> impl Stream<Item = XyEvent> + Send {
                                         &loop_chain,
                                         &cancel,
                                         turn_obs_parent,
-                                        &obs_session,
+                                        &obs_session, &obs_gate,
                                         &session_id,
                                         turn,
                                         true,
@@ -2211,7 +2224,7 @@ fn run_react_loop(cfg: ReActConfig) -> impl Stream<Item = XyEvent> + Send {
                     &steer_queue,
                     &follow_up_queue,
                     turn_obs_parent,
-                    &obs_session,
+                    &obs_session, &obs_gate,
                     &cwd,
                     IterationClose::ContinueTools,
                     pending_prepare.as_ref(),
@@ -2221,7 +2234,7 @@ fn run_react_loop(cfg: ReActConfig) -> impl Stream<Item = XyEvent> + Send {
                     yield event;
                 }
                 if let Some(fault) =
-                    after_step_or_fault(&loop_chain, &cancel, turn_obs_parent, &obs_session, &session_id, turn, true, history.len())
+                    after_step_or_fault(&loop_chain, &cancel, turn_obs_parent, &obs_session, &obs_gate, &session_id, turn, true, history.len())
                         .await
                 {
                     note_abort(AgentEndReason::MiddlewareFault, &mut abort_reason);
@@ -2452,6 +2465,7 @@ mod loop_middleware_tests {
             append_system_prompt: Vec::new(),
             skills: Vec::new(),
             batch_mode: xylitol_plugin_sdk::XyBatchMode::Sequential,
+            obs_gate: xylitol_plugin_sdk::ObsGate::new(),
         }
     }
 

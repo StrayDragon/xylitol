@@ -17,7 +17,11 @@ impl Plugin for ObsPlugin {
         let otel = crate::config::OtelConfig::try_from_sections(&cfg.app.sections)
             .unwrap_or_default()
             .unwrap_or_default();
-        crate::init_logging(&cfg.agent_dir, &otel);
+        crate::init_logging_into(
+            &cfg.agent_dir,
+            &otel,
+            &xylitol_plugin_sdk::ObsGate::process(),
+        );
         Ok(())
     }
 }

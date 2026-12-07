@@ -94,6 +94,7 @@ pub(crate) async fn close_iteration(
     follow_up_queue: &Arc<Mutex<PendingMessageQueue>>,
     turn_obs_parent: Option<fastrace::prelude::SpanContext>,
     obs_session: &xylitol_plugin_sdk::ObsSessionContext,
+    gate: &xylitol_plugin_sdk::ObsGate,
     cwd: &str,
     kind: IterationClose,
     pending_prepare: Option<&xylitol_plugin_sdk::SessionPrepareSnapshot>,
@@ -108,6 +109,7 @@ pub(crate) async fn close_iteration(
                 fixed_context,
                 turn_obs_parent,
                 obs_session,
+                gate,
             )
             .await
         }
@@ -142,6 +144,7 @@ pub(crate) async fn close_iteration(
             settlement.as_ref().map(|s| &s.estimate),
             turn_obs_parent,
             obs_session,
+            gate,
             cwd,
             pending_prepare,
         )
@@ -200,6 +203,7 @@ pub(crate) async fn force_compact_once(
     compaction: &dyn crate::agent::compaction::XyCompaction,
     fixed_context: &crate::agent::compaction::FixedRequestContext,
     obs_session: &xylitol_plugin_sdk::ObsSessionContext,
+    gate: &xylitol_plugin_sdk::ObsGate,
     cwd: &str,
     pending_prepare: Option<&xylitol_plugin_sdk::SessionPrepareSnapshot>,
     instructions: Option<String>,
@@ -211,6 +215,7 @@ pub(crate) async fn force_compact_once(
             compaction.settings(),
             &mm,
             obs_session,
+            gate,
         )
         .map_err(|e| e.to_string())?;
         let context_window = mm.current_model().map(|m| m.context_window).unwrap_or(0);
@@ -265,6 +270,7 @@ pub(crate) async fn settle_turn_context(
     fixed_context: &crate::agent::compaction::FixedRequestContext,
     turn_obs_parent: Option<fastrace::prelude::SpanContext>,
     obs_session: &xylitol_plugin_sdk::ObsSessionContext,
+    gate: &xylitol_plugin_sdk::ObsGate,
 ) -> Option<crate::agent::compaction::ContextTokenSettlement> {
     use crate::agent::compaction::{
         ContextTokenSettlementReason, EstimateOpts, settle_from_session_entries,
@@ -287,6 +293,7 @@ pub(crate) async fn settle_turn_context(
             fixed_context: Some(fixed_context.clone()),
             obs_parent: turn_obs_parent,
             obs_session: obs_session.clone(),
+            obs_gate: gate.clone(),
             ..Default::default()
         },
         ContextTokenSettlementReason::TurnSettled,
@@ -309,6 +316,7 @@ pub(crate) async fn try_turn_end_compaction(
     precomputed: Option<&xylitol_plugin_sdk::model::ContextTokenEstimate>,
     turn_obs_parent: Option<fastrace::prelude::SpanContext>,
     obs_session: &xylitol_plugin_sdk::ObsSessionContext,
+    gate: &xylitol_plugin_sdk::ObsGate,
     cwd: &str,
     pending_prepare: Option<&xylitol_plugin_sdk::SessionPrepareSnapshot>,
 ) -> bool {
@@ -336,6 +344,7 @@ pub(crate) async fn try_turn_end_compaction(
             settings,
             &mm,
             obs_session,
+            gate,
         ) {
             Ok(s) => s,
             Err(e) => {
@@ -426,6 +435,7 @@ pub(crate) async fn try_turn_end_compaction(
         fixed_context: Some(fixed_context.clone()),
         obs_parent: turn_obs_parent,
         obs_session: obs_session.clone(),
+        obs_gate: gate.clone(),
         ..Default::default()
     };
     if let Err(e) = compaction

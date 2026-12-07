@@ -471,7 +471,7 @@ pub(crate) fn g_decide_always_continue(agent: &AgentState, ws: &Workspace) {
 
 #[given("注册 before_llm_request 中间件且在观测闸开启下运行一回合")]
 pub(crate) async fn g_trace_before_llm_request(agent: &AgentState, ws: &Workspace) {
-    use xylitol_plugin_sdk::{SpanCollectScope, set_provider_trace_active};
+    use xylitol_plugin_sdk::SpanCollectScope;
 
     let registry = fresh_registry();
     registry
@@ -480,7 +480,7 @@ pub(crate) async fn g_trace_before_llm_request(agent: &AgentState, ws: &Workspac
     let mut runner = ar_make_runner(agent, ws);
     runner.set_loop_middleware(Some(registry));
     agent.fake_script.set_text("traced");
-    set_provider_trace_active(true);
+    agent.obs_gate.set_provider_trace_active(true);
     LOOP_COLLECT.with(|slot| slot.borrow_mut().replace(SpanCollectScope::enter()));
     let local = {
         let mut stream = agent_submit_root(&mut runner, "trace run").await;
@@ -495,7 +495,7 @@ pub(crate) async fn g_trace_before_llm_request(agent: &AgentState, ws: &Workspac
     };
     ar_store_runner(runner);
     ar_store_events(local);
-    set_provider_trace_active(false);
+    agent.obs_gate.set_provider_trace_active(false);
 }
 
 #[when("读取 loop.middleware span 属性")]

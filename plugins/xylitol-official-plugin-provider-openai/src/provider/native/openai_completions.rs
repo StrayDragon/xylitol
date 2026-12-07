@@ -531,6 +531,7 @@ mod tests {
             obs_parent: None,
             obs_session: Default::default(),
             structured_output: None,
+            obs_gate: Default::default(),
         };
         let _ = adapter
             .generate_stream(vec![XyLlmMessage::user("hi")], &[], false, opts)
@@ -737,7 +738,7 @@ mod tests {
         use std::time::Duration;
 
         use crate::provider::obs_session::{ObsSessionContext, ObsSessionScope, set_obs_session};
-        use crate::provider::trace::{ObsGateScope, ObsGateState, SpanCollectScope};
+        use crate::provider::trace::{ObsGate, SpanCollectScope};
 
         let server = MockServer::start().await;
         Mock::given(method("POST"))
@@ -751,7 +752,8 @@ mod tests {
             .mount(&server)
             .await;
 
-        let _g = ObsGateScope::enter(ObsGateState::active_none_io());
+        let gate = ObsGate::new();
+        gate.set_provider_trace_active(true);
         let _sess = ObsSessionScope::enter(ObsSessionContext {
             session_id: Some("process-wrong".into()),
             session_name: None,
@@ -773,6 +775,7 @@ mod tests {
                 session_name: None,
                 ..Default::default()
             },
+            obs_gate: gate.clone(),
             ..Default::default()
         };
         let opts_b = crate::thinking::XyGenerateOptions {
@@ -781,6 +784,7 @@ mod tests {
                 session_name: None,
                 ..Default::default()
             },
+            obs_gate: gate.clone(),
             ..Default::default()
         };
 

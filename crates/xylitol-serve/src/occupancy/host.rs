@@ -3913,6 +3913,7 @@ mod tests {
             append_system_prompt: Vec::new(),
             skills: Vec::new(),
             batch_mode: xylitol_plugin_sdk::XyBatchMode::Sequential,
+            obs_gate: xylitol_plugin_sdk::ObsGate::new(),
         };
         HostState::new(
             ports,

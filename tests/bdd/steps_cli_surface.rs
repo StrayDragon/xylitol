@@ -850,6 +850,7 @@ fn w_c2826_load_config(ws: &Workspace, cli_entry_bdd: &CliEntryBdd) {
         env: None,
         cwd: None,
         fake_script: None,
+        obs_gate: None,
         config_path: Some(path.into()),
         session: None,
         model: None,

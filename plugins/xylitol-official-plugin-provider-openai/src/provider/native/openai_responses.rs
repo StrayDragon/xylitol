@@ -275,6 +275,7 @@ impl OpenAiResponsesAdapter {
             &self.model,
             options.obs_parent,
             &crate::provider::obs_for_llm_request(&options.obs_session, self.client.api_base()),
+            &options.obs_gate,
         );
         let body = self.build_body(messages, tools, true, &options);
         if let Some(t) = &trace {
@@ -305,6 +306,7 @@ impl OpenAiResponsesAdapter {
             &self.model,
             options.obs_parent,
             &crate::provider::obs_for_llm_request(&options.obs_session, self.client.api_base()),
+            &options.obs_gate,
         );
         let body = self.build_body(messages, tools, false, &options);
         if let Some(t) = &trace {
@@ -1360,6 +1362,7 @@ mod tests {
             obs_session: Default::default(),
             max_output_tokens: None,
             structured_output: None,
+            obs_gate: Default::default(),
         };
         let body_map = adapter.build_body(vec![XyLlmMessage::user("hi")], &[], false, &mapped);
         assert_eq!(body_map["reasoning"]["effort"], "max");

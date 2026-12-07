@@ -94,6 +94,7 @@ pub(crate) fn make_agent_with_store(
         hook_bus,
     );
     session.install_compaction(xylitol_kernel::composition::official_compaction_factory());
+    session.set_obs_gate(agent.obs_gate.clone());
     if session.current_model().is_none()
         && let Some(id) = agent.registry.borrow().list().first().map(|m| m.id.clone())
     {

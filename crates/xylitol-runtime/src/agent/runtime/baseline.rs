@@ -29,6 +29,7 @@ pub struct RuntimeBaseline {
     pub append_system_prompt: Vec<String>,
     pub skills: Vec<SkillInfo>,
     pub batch_mode: XyBatchMode,
+    pub obs_gate: xylitol_plugin_sdk::ObsGate,
 }
 
 impl RuntimeBaseline {
@@ -51,6 +52,7 @@ impl RuntimeBaseline {
         );
         caps.install_compaction(self.compaction_factory.clone());
         caps.set_tool_mode(self.batch_mode);
+        caps.set_obs_gate(self.obs_gate.clone());
         if !self.skills.is_empty() {
             caps.apply_skills(self.skills.clone());
         }
@@ -125,6 +127,7 @@ mod tests {
             append_system_prompt: Vec::new(),
             skills: Vec::new(),
             batch_mode: XyBatchMode::Sequential,
+            obs_gate: xylitol_plugin_sdk::ObsGate::new(),
         }
     }
 
