@@ -47,6 +47,25 @@ impl Workspace {
     }
 }
 
+pub(crate) fn scoped_env(
+    root: &std::path::Path,
+    plugins_dir: Option<std::path::PathBuf>,
+) -> xylitol_plugin_sdk::EnvLookup {
+    let root = root.to_path_buf();
+    std::sync::Arc::new(move |key: &str| match key {
+        "HOME" => Some(root.display().to_string()),
+        "XYLITOL_CONFIG_DIR" => Some(root.join(".config").join("xylitol").display().to_string()),
+        "XYLITOL_PLUGINS_DIR" => Some(
+            plugins_dir
+                .clone()
+                .unwrap_or_else(|| root.join("plugins").join("bin"))
+                .display()
+                .to_string(),
+        ),
+        other => std::env::var(other).ok(),
+    })
+}
+
 pub struct XySessionStore {
     pub mgr: RefCell<Option<Arc<LogSessionStore>>>,
     pub entries: RefCell<Vec<SessionEntry>>,

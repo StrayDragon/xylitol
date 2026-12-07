@@ -182,18 +182,15 @@ async fn w_boot(infra_plugin_bdd: &InfraPluginBdd) {
         .clone()
         .and_then(|script| script.parent().map(Path::to_path_buf))
         .expect("plugin installed");
-    if let Some(parent) = config_path.parent() {
-        unsafe {
-            std::env::set_var("XYLITOL_CONFIG_DIR", parent.join(".config").join("xylitol"));
-            std::env::set_var("HOME", parent);
-            std::env::set_var("XYLITOL_PLUGINS_DIR", &plugin_dir);
-        }
-    }
+    let env = crate::bdd::fixtures::scoped_env(
+        config_path.parent().expect("config has a parent"),
+        Some(plugin_dir),
+    );
     let opts = BootOptions {
         fake_script: None,
         obs_gate: None,
         cwd: None,
-        env: None,
+        env: Some(env),
         profile: Profile::Print,
         config_path: Some(config_path),
         session: None,

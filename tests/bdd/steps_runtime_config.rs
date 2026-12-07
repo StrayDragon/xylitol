@@ -812,18 +812,14 @@ async fn w_rc_boot_assembly(rc_boot_bdd: &RcBootBdd) {
         .borrow()
         .clone()
         .expect("boot config prepared");
-    if let Some(parent) = config_path.parent() {
-        unsafe {
-            std::env::set_var("XYLITOL_CONFIG_DIR", parent.join(".config").join("xylitol"));
-            std::env::set_var("HOME", parent);
-        }
-    }
+    let env =
+        crate::bdd::fixtures::scoped_env(config_path.parent().expect("config has a parent"), None);
     rc_warn_log::install();
     let opts = BootOptions {
         fake_script: None,
         obs_gate: None,
         cwd: None,
-        env: None,
+        env: Some(env),
         profile: Profile::Print,
         config_path: Some(config_path),
         session: None,

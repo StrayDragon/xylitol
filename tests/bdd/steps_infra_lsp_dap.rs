@@ -72,17 +72,13 @@ async fn w_boot(lsp_dap_bdd: &LspDapBdd) {
         .borrow()
         .clone()
         .expect("config prepared");
-    if let Some(parent) = config_path.parent() {
-        unsafe {
-            std::env::set_var("XYLITOL_CONFIG_DIR", parent.join(".config").join("xylitol"));
-            std::env::set_var("HOME", parent);
-        }
-    }
+    let env =
+        crate::bdd::fixtures::scoped_env(config_path.parent().expect("config has a parent"), None);
     let opts = BootOptions {
         fake_script: None,
         obs_gate: None,
         cwd: None,
-        env: None,
+        env: Some(env),
         profile: Profile::Print,
         config_path: Some(config_path),
         session: None,
@@ -145,6 +141,11 @@ fn t_no_dap(lsp_dap_bdd: &LspDapBdd) {
 
 #[then("工具注册表含 lsp_diagnostics 与 lsp_symbols 与 lsp_hover")]
 fn t_has_lsp(lsp_dap_bdd: &LspDapBdd) {
+    assert!(
+        lsp_dap_bdd.error.borrow().is_none(),
+        "boot failed: {:?}",
+        lsp_dap_bdd.error.borrow()
+    );
     let names = lsp_dap_bdd.tool_names.borrow();
     for expected in ["lsp_diagnostics", "lsp_symbols", "lsp_hover"] {
         assert!(
@@ -156,6 +157,11 @@ fn t_has_lsp(lsp_dap_bdd: &LspDapBdd) {
 
 #[then("工具注册表含 dap_launch 与 dap_stack 与 dap_evaluate 与 dap_disconnect")]
 fn t_has_dap(lsp_dap_bdd: &LspDapBdd) {
+    assert!(
+        lsp_dap_bdd.error.borrow().is_none(),
+        "boot failed: {:?}",
+        lsp_dap_bdd.error.borrow()
+    );
     let names = lsp_dap_bdd.tool_names.borrow();
     for expected in ["dap_launch", "dap_stack", "dap_evaluate", "dap_disconnect"] {
         assert!(
