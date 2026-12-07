@@ -3,7 +3,7 @@ mod support;
 use support::vt_feed::feed_vt;
 use support::{LoggingVirtualTerminal, VirtualTerminal};
 use xylitol_tui::tui::{Component, InputEvent};
-use xylitol_tui::{TUI, terminal::Terminal};
+use xylitol_tui::{MockClock, TUI, terminal::Terminal};
 
 struct LinesComponent {
     lines: Vec<String>,
@@ -243,6 +243,7 @@ fn try_render_renders_after_request() {
 fn try_render_throttles_within_16ms() {
     let term = LoggingVirtualTerminal::new(20, 5);
     let mut tui = TUI::new(term);
+    tui.set_clock(Box::new(MockClock::new()));
     tui.add_child(Box::new(LinesComponent::new(vec!["x"])));
 
     tui.request_render(false);
@@ -257,22 +258,50 @@ fn try_render_throttles_within_16ms() {
     assert_eq!(tui.terminal.write_count(), 0);
 }
 
-#[tokio::test]
-async fn try_render_fires_after_throttle_window() {
+#[test]
+fn try_render_fires_after_throttle_window() {
     let term = LoggingVirtualTerminal::new(20, 5);
     let mut tui = TUI::new(term);
     tui.add_child(Box::new(LinesComponent::new(vec!["x"])));
+    let mut clock = MockClock::new();
+    tui.set_clock(Box::new(clock.clone()));
 
     tui.request_render(false);
     assert!(tui.try_render().unwrap());
     tui.terminal.clear_writes();
 
-    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    clock.advance(std::time::Duration::from_millis(20));
+    tui.set_clock(Box::new(clock));
     tui.request_render(false);
     assert!(
         tui.try_render().unwrap(),
         "render after throttle window should fire"
     );
+}
+
+#[test]
+fn try_render_throttle_window_boundary_is_sixteen_millis() {
+    let term = LoggingVirtualTerminal::new(20, 5);
+    let mut tui = TUI::new(term);
+    tui.add_child(Box::new(LinesComponent::new(vec!["x"])));
+    let mut clock = MockClock::new();
+    tui.set_clock(Box::new(clock.clone()));
+
+    tui.request_render(false);
+    assert!(tui.try_render().unwrap());
+
+    clock.advance(std::time::Duration::from_millis(15));
+    tui.set_clock(Box::new(clock.clone()));
+    tui.request_render(false);
+    assert!(
+        !tui.try_render().unwrap(),
+        "15ms after a paint must still be throttled"
+    );
+
+    clock.advance(std::time::Duration::from_millis(1));
+    tui.set_clock(Box::new(clock));
+    tui.request_render(false);
+    assert!(tui.try_render().unwrap(), "16ms after a paint must paint");
 }
 
 #[test]

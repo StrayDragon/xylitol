@@ -38,6 +38,7 @@ pub struct HostPumpBdd {
     pub observe_notice: RefCell<Option<&'static str>>,
     pub storage: RefCell<Option<std::sync::Arc<xylitol_app_tui::storage::ClientStorage>>>,
     pub width_probe: RefCell<Option<Vec<(u16, &'static str)>>>,
+    pub exit_error: RefCell<Option<xylitol_app_tui::XyDriverError>>,
 }
 
 #[fixture]
@@ -54,6 +55,7 @@ pub fn host_pump_bdd() -> HostPumpBdd {
         observe_notice: RefCell::new(None),
         storage: RefCell::new(None),
         width_probe: RefCell::new(None),
+        exit_error: RefCell::new(None),
     }
 }
 
@@ -3781,6 +3783,10 @@ pub(crate) fn t_c2827_no_repaint(c2827_bdd: &C2827Bdd) {
     let pump = take_c(c2827_bdd);
     let before = c2827_bdd.frames.borrow()[0];
     let after = pump.session.engine_frame_count();
+    assert!(
+        !pump.session.tui.is_render_requested(),
+        "c2827: 无态变 MUST NOT 排帧"
+    );
     put_c(c2827_bdd, pump);
     assert_eq!(
         before, after,
@@ -4326,6 +4332,50 @@ pub(crate) fn t_c3400_degraded_then_ready(host_pump_bdd: &HostPumpBdd) {
         pump.session.mode(),
         LayoutMode::Ready,
         "must return to Ready after the size recovers"
+    );
+    put_pump(host_pump_bdd, pump);
+}
+
+#[given("以会渲染超宽行的根组件挂载主机泵且降级提示帧同样超宽")]
+pub(crate) fn g_c3400_mount_overwide_hint_too(host_pump_bdd: &HostPumpBdd) {
+    let rebuild =
+        |_mode: LayoutMode| -> Vec<Box<dyn Component>> { vec![Box::new(OverwideRootStub)] };
+    put_pump(
+        host_pump_bdd,
+        HostPump {
+            session: HostSession::new(TestTerminal::new(80, 24), rebuild),
+            driver: ScriptedDriver::new(),
+        },
+    );
+}
+
+#[when("降级提示帧渲染再次因行宽超出终端列宽失败")]
+pub(crate) fn w_c3400_hint_overflow_exits(host_pump_bdd: &HostPumpBdd) {
+    let mut pump = take_pump(host_pump_bdd);
+    let err = pump
+        .session
+        .step(HostEvent::Tick)
+        .expect_err("a hint frame that still overflows must exit instead of retrying forever");
+    *host_pump_bdd.exit_error.borrow_mut() = Some(err);
+    put_pump(host_pump_bdd, pump);
+}
+
+#[then("置退出标志且返回 IO 错误")]
+pub(crate) fn t_c3400_too_extreme_exits(host_pump_bdd: &HostPumpBdd) {
+    let pump = take_pump(host_pump_bdd);
+    assert!(pump.session.should_quit(), "must request a clean exit");
+    let err = host_pump_bdd
+        .exit_error
+        .borrow_mut()
+        .take()
+        .expect("the step must fail with an error");
+    assert!(
+        matches!(err, xylitol_app_tui::XyDriverError::Io { .. }),
+        "must surface an IO error, got {err}"
+    );
+    assert!(
+        err.to_string().contains("restoring and exiting"),
+        "the IO error must announce terminal restoration, got {err}"
     );
     put_pump(host_pump_bdd, pump);
 }

@@ -364,6 +364,12 @@ fn test_ath_c3400_render_overflow_degradation(host_pump_bdd: HostPumpBdd) {}
 
 #[scenario(
     path = "llmanspec/specs/app-tui-host/app-tui-host.feature",
+    name = "降级提示帧仍溢出则干净退出"
+)]
+fn test_ath_c3400_too_extreme_exit(host_pump_bdd: HostPumpBdd) {}
+
+#[scenario(
+    path = "llmanspec/specs/app-tui-host/app-tui-host.feature",
     name = "宽度边界全档不漏错误"
 )]
 fn test_ath_c3400_width_boundary(host_pump_bdd: HostPumpBdd) {}

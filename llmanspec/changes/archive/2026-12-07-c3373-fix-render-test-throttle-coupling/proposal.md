@@ -2,6 +2,9 @@
 depends_on: []
 title: 渲染节流相关测试与真实时间解耦并补齐降级退出覆盖
 needs_specs_change: true
+branch: sdd/c3373-fix-render-test-throttle-coupling
+base_branch: main
+base_sha: 0419179edefe639bea13d9a83ad9ecc36678fb81
 ---
 
 ## Why
@@ -22,3 +25,12 @@ needs_specs_change: true
 - 四处依赖真实 16ms 窗口的测试改用 `MockClock`，断言不再随负载漂移。
 - 两处「未武装 Moved 不得排帧」断言改为直接测量「没有排帧」，不再靠节流掩盖。
 - `app-tui-host` 规格 r3371 增加场景「降级提示帧仍溢出则干净退出」，并补 BDD 步骤与绑定。
+
+## Further Notes
+
+五轮独立复审结论：0 CRITICAL。已知残余一处：r3371 的「错误路径运行时会走到 `TUI::finish`」只有静态护栏
+（源码扫描要求 `session.tui.finish();` 位于 `detach_session()` 之后，且限定在 `run_host_loop` 函数体内）
+与 `emergency_restore()` 兜底，缺少运行时证据——`run_host_loop` 固定接受具体的 `CrosstermTerminal`，
+无法用 `TestTerminal` 驱动；若把循环内错误改成 `.await?` 早退，静态扫描仍通过而 `finish` 会被跳过。
+终端可见状态由行为测试（`finish()` 后断言 stopped / 鼠标捕获 / 备用屏 / 会话态）覆盖，可接受；
+「运行时到达性 + 错误传播形状」留待后续把 host 循环泛型化后再补。

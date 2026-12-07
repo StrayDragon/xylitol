@@ -58,13 +58,14 @@ impl<T: Terminal> TUI<T> {
         };
         if !self.ao_components_stale
             && cadence_last.is_some_and(|last| {
-                last.elapsed() < std::time::Duration::from_millis(MIN_RENDER_INTERVAL_MS)
+                self.clock.now().duration_since(last)
+                    < std::time::Duration::from_millis(MIN_RENDER_INTERVAL_MS)
             })
         {
             return Ok(false);
         }
         self.render_requested = false;
-        let now = std::time::Instant::now();
+        let now = self.clock.now();
         self.last_render_at = Some(now);
         if ao_wheel_reproject {
             self.last_ao_wheel_render_at = Some(now);
@@ -79,7 +80,7 @@ impl<T: Terminal> TUI<T> {
                 self.ao_render_width(self.terminal.columns() as usize),
             );
         self.render_requested = false;
-        let now = std::time::Instant::now();
+        let now = self.clock.now();
         self.last_render_at = Some(now);
         if ao_wheel_reproject {
             self.last_ao_wheel_render_at = Some(now);

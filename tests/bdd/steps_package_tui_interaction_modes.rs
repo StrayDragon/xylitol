@@ -580,17 +580,17 @@ fn when_unarmed_moved() {
         let mut harness = h.borrow_mut();
         let harness = harness.as_mut().expect("harness");
         let before = harness.tui.frame_count();
+        let stale_before = harness.tui.ao_components_stale();
         let reaction =
             harness
                 .tui
                 .dispatch_event(InputEvent::Mouse(mouse(MouseEventKind::Moved, 1, 0)));
-        if reaction == InputReaction::Rerender {
-            harness.tui.request_render(false);
-        }
         let _ = harness.tui.try_render();
         LAST_BOOL.with(|b| {
-            *b.borrow_mut() =
-                reaction == InputReaction::None && harness.tui.frame_count() == before;
+            *b.borrow_mut() = reaction == InputReaction::None
+                && !harness.tui.is_render_requested()
+                && harness.tui.frame_count() == before
+                && harness.tui.ao_components_stale() == stale_before;
         });
     });
 }

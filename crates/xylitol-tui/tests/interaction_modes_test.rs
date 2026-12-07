@@ -3,8 +3,8 @@ mod support;
 use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use support::LoggingVirtualTerminal;
 use xylitol_tui::{
-    Component, Hit, InputEvent, InteractionMode, PointerClickPhase, RecordingClipboardSink,
-    ScreenRect, ScrollView, SelectionController, TUI, Terminal,
+    Component, Hit, InputEvent, InteractionMode, MockClock, PointerClickPhase,
+    RecordingClipboardSink, ScreenRect, ScrollView, SelectionController, TUI, Terminal,
 };
 
 struct StaticLines {
@@ -358,6 +358,7 @@ fn application_owned_wheel_first_paint_is_immediate_then_continuous_stream_is_ca
         LoggingVirtualTerminal::new(40, 6),
         InteractionMode::ApplicationOwned,
     );
+    tui.set_clock(Box::new(MockClock::new()));
     tui.set_dock_rows(2);
     tui.add_child(Box::new(StaticLines {
         lines: (0..20).map(|i| format!("L{i:02}")).collect(),
@@ -1291,7 +1292,10 @@ fn unarmed_moved_does_not_force_full_frame() {
         tui.dispatch_event(InputEvent::Mouse(mouse_at(MouseEventKind::Moved, 1, 0))),
         xylitol_tui::InputReaction::None
     );
-    tui.request_render(false);
+    assert!(
+        !tui.is_render_requested(),
+        "unarmed Moved must not schedule a frame"
+    );
     let _ = tui.try_render();
     assert_eq!(tui.frame_count(), before);
     assert_eq!(tui.ao_components_stale(), stale_before);

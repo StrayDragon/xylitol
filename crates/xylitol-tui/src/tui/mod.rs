@@ -1,4 +1,5 @@
 use crate::application_owned_runtime::ApplicationOwnedRuntime;
+use crate::clock::{Clock, SystemClock};
 use crate::interaction_mode::InteractionMode;
 use crate::pointer::{Hit, HitId, HitRegionList, PointerClickPhase, PointerPipeline, PointerView};
 use crate::scroll_view::ScrollView;
@@ -169,6 +170,7 @@ pub struct TUI<T: Terminal> {
     render_requested: bool,
     last_render_at: Option<std::time::Instant>,
     last_ao_wheel_render_at: Option<std::time::Instant>,
+    clock: Box<dyn Clock>,
     interaction_mode: InteractionMode,
     application_session_active: bool,
     application_owned: Option<ApplicationOwnedRuntime>,
@@ -215,6 +217,7 @@ impl<T: Terminal> TUI<T> {
             render_requested: false,
             last_render_at: None,
             last_ao_wheel_render_at: None,
+            clock: Box::new(SystemClock),
             interaction_mode: InteractionMode::Inline,
             application_session_active: false,
             application_owned: None,
@@ -236,6 +239,10 @@ impl<T: Terminal> TUI<T> {
 
     pub fn interaction_mode(&self) -> InteractionMode {
         self.interaction_mode
+    }
+
+    pub fn set_clock(&mut self, clock: Box<dyn Clock>) {
+        self.clock = clock;
     }
 
     pub fn begin_application_owned_session(&mut self) {
@@ -654,12 +661,10 @@ impl<T: Terminal> TUI<T> {
         {
             return None;
         }
-        Some(
-            self.last_ao_wheel_render_at
-                .map_or_else(std::time::Instant::now, |last| {
-                    last + std::time::Duration::from_millis(MIN_RENDER_INTERVAL_MS)
-                }),
-        )
+        Some(self.last_ao_wheel_render_at.map_or_else(
+            || self.clock.now(),
+            |last| last + std::time::Duration::from_millis(MIN_RENDER_INTERVAL_MS),
+        ))
     }
 
     pub fn add_child(&mut self, component: Box<dyn Component>) {

@@ -512,6 +512,11 @@
       当 渲染因行宽超出终端列宽返回 RenderError
       那么 进入 TooSmall 提示且进程不 panic 且恢复尺寸后回到 Ready
 
+    场景: 降级提示帧仍溢出则干净退出
+      假如 以会渲染超宽行的根组件挂载主机泵且降级提示帧同样超宽
+      当 降级提示帧渲染再次因行宽超出终端列宽失败
+      那么 置退出标志且返回 IO 错误
+
   @req:r3372
   规则: render-width-boundary
     产品 TUI 在任意终端宽度下渲染结果 须为成功或进入 TooSmall 降级，不得向调用方漏出未处理的 RenderError；最小尺寸提示语义沿用 resize-and-min-size（r1270），不重复约定。

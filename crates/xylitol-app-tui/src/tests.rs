@@ -4,7 +4,7 @@ use super::host::{HostEvent, HostSession, LayoutMode, TOO_SMALL_HINT, is_too_sma
 use super::layout::{UiRoot, build_root};
 use crate::driver::XyEvent;
 use xylitol_tui::utils::strip_ansi_codes as strip_ansi;
-use xylitol_tui::{Component, InputEvent, Terminal};
+use xylitol_tui::{Component, InputEvent, MockClock, Terminal};
 
 // ==== Shared fixtures ==== ~keep
 fn mouse_at(
@@ -428,6 +428,9 @@ fn mouse_moved_does_not_request_render_by_default() {
 #[test]
 fn application_owned_host_coalesced_wheel_paints_once_without_tick_tail() {
     let mut session = HostSession::new_product_ui(TestTerminal::new(80, 12));
+    let mut clock = MockClock::new();
+    let t0 = clock.peek();
+    session.tui.set_clock(Box::new(clock.clone()));
     for i in 0..40 {
         session.push_scroll_notice(format!("wheel-history-{i:02}"));
     }
@@ -456,25 +459,40 @@ fn application_owned_host_coalesced_wheel_paints_once_without_tick_tail() {
     );
 
     let frames_after_first = session.tui.frame_count();
+    clock.advance(std::time::Duration::from_millis(5));
+    session.tui.set_clock(Box::new(clock.clone()));
+    session.tui.request_render(true);
+    session.tui.try_render().expect("forced repaint");
+    let frames_after_forced = session.tui.frame_count();
+    assert_eq!(
+        frames_after_forced,
+        frames_after_first + 1,
+        "forced repaint must paint"
+    );
+    clock.advance(std::time::Duration::from_millis(1));
+    session.tui.set_clock(Box::new(clock.clone()));
     session
         .apply_ao_wheel_delta(-notch)
         .expect("continuous wheel delta");
     assert_eq!(
         session.tui.frame_count(),
-        frames_after_first,
+        frames_after_forced,
         "continuous wheel paint should respect the independent 60fps cap"
     );
     let deadline = session
         .tui
         .application_owned_wheel_render_deadline()
         .expect("capped wheel paint must expose its exact deadline");
-    assert!(
-        deadline <= std::time::Instant::now() + std::time::Duration::from_millis(16),
+    assert_eq!(
+        deadline,
+        t0 + std::time::Duration::from_millis(16),
         "wheel deadline must be based on the previous paint, not a fresh host tick"
     );
     session
         .apply_ao_wheel_delta(-notch)
         .expect("additional wheel delta before deadline");
+    clock.advance(std::time::Duration::from_millis(5));
+    session.tui.set_clock(Box::new(clock.clone()));
     assert_eq!(
         session.tui.application_owned_wheel_render_deadline(),
         Some(deadline),
@@ -618,6 +636,10 @@ fn idle_tick_skips_paint_when_clean() {
     session.render_now().expect("warm");
     let frames = session.tui.frame_count();
     session.step(HostEvent::Tick).expect("tick");
+    assert!(
+        !session.tui.is_render_requested(),
+        "idle Tick must not schedule a frame"
+    );
     assert_eq!(
         session.tui.frame_count(),
         frames,
@@ -4433,6 +4455,8 @@ async fn load_earlier_reports_driver_error_and_clears_hint_on_empty_page() {
 #[test]
 fn bang_chunk_marks_dirty_and_paints_on_tick() {
     let mut session = HostSession::new_product_ui(TestTerminal::new(80, 24));
+    let mut clock = MockClock::new();
+    session.tui.set_clock(Box::new(clock.clone()));
     session.begin_bash_exec("echo hi", false);
     session.render_now().expect("warm");
     let frames = session.tui.frame_count();
@@ -4442,7 +4466,8 @@ fn bang_chunk_marks_dirty_and_paints_on_tick() {
         frames,
         "chunk must not force immediate paint"
     );
-    std::thread::sleep(std::time::Duration::from_millis(20));
+    clock.advance(std::time::Duration::from_millis(20));
+    session.tui.set_clock(Box::new(clock));
     session.step(HostEvent::Tick).expect("tick");
     assert!(
         session.tui.frame_count() > frames,
@@ -8051,6 +8076,89 @@ fn render_error_degrades_to_toosmall_hint_and_recovers() {
         .expect("resize after degradation");
     session.render_now().expect("repaint after recovery");
     assert_eq!(session.mode(), LayoutMode::Ready);
+}
+
+#[test]
+fn render_error_exit_finishes_terminal() {
+    render_degrade_log::install();
+    let rebuild =
+        |_mode: LayoutMode| -> Vec<Box<dyn Component>> { vec![Box::new(OverwideFrameStub)] };
+    let mut session = HostSession::new_with_interaction_mode(
+        TestTerminal::new(80, 24),
+        xylitol_tui::InteractionMode::ApplicationOwned,
+        rebuild,
+    );
+    session.tui.terminal.start();
+    session.tui.begin_application_owned_session();
+    assert!(session.tui.terminal.mouse_capture_active());
+    assert!(session.tui.terminal.alternate_screen_active());
+    let err = session
+        .step(HostEvent::Tick)
+        .expect_err("a hint frame that still overflows must exit");
+    assert!(session.should_quit());
+    assert!(matches!(err, crate::XyDriverError::Io { .. }));
+
+    session.tui.finish();
+    assert!(
+        session.tui.terminal.stopped,
+        "finish must stop TestTerminal"
+    );
+    assert!(
+        !session.tui.terminal.mouse_capture_active(),
+        "finish must not leave mouse capture enabled"
+    );
+    assert!(
+        !session.tui.terminal.alternate_screen_active(),
+        "finish must not leave the alternate screen active"
+    );
+    assert!(
+        !session.tui.application_session_active(),
+        "finish must end the application session"
+    );
+}
+
+#[test]
+fn host_loop_finishes_the_terminal_on_exit() {
+    let src = include_str!("lib.rs");
+    let start = src
+        .find("async fn run_host_loop(")
+        .expect("the host loop must exist");
+    let end = src[start..]
+        .find("\nasync fn ")
+        .map(|offset| start + offset)
+        .unwrap_or(src.len());
+    let body = &src[start..end];
+    let finish = body
+        .lines()
+        .position(|line| line.trim() == "session.tui.finish();")
+        .expect("the host loop must restore the terminal with TUI::finish when it exits");
+    let detach = body
+        .lines()
+        .position(|line| line.trim() == "if let Err(e) = driver.detach_session().await {")
+        .expect("the host loop must detach the driver before finishing");
+    assert!(finish > detach, "finish must run after the driver detaches");
+}
+
+#[test]
+fn wheel_deadline_before_first_paint_uses_injected_clock() {
+    let mut session = HostSession::new_product_ui(TestTerminal::new(80, 12));
+    let mut clock = MockClock::new();
+    let t0 = clock.peek();
+    session.tui.set_clock(Box::new(clock.clone()));
+    for i in 0..40 {
+        session.push_scroll_notice(format!("wheel-history-{i:02}"));
+    }
+    session.render_now().expect("seed long AO viewport");
+
+    clock.advance(std::time::Duration::from_secs(10));
+    session.tui.set_clock(Box::new(clock.clone()));
+    let notch = session.tui.application_owned_wheel_notch();
+    assert!(session.tui.application_owned_scroll_by(-notch));
+    assert_eq!(
+        session.tui.application_owned_wheel_render_deadline(),
+        Some(t0 + std::time::Duration::from_secs(10)),
+        "before the first wheel paint the deadline must come from the injected clock"
+    );
 }
 
 // ==== Width boundary invariant (c3400 T5) ==== ~keep
