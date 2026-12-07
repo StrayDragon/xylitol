@@ -7,7 +7,11 @@ pub enum GlyphSet {
 
 impl GlyphSet {
     pub fn from_env() -> Self {
-        match std::env::var("XYLITOL_TUI_GLYPH_SET").ok().as_deref() {
+        Self::from_lookup(|key| std::env::var(key).ok())
+    }
+
+    pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Self {
+        match lookup("XYLITOL_TUI_GLYPH_SET").as_deref() {
             Some("ascii") | Some("ASCII") => Self::Ascii,
             _ => Self::Unicode,
         }

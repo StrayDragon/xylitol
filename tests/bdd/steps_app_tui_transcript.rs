@@ -14,6 +14,7 @@ use xylitol_plugin_sdk::session::SessionTreeTravel;
 
 pub struct TranscriptBdd {
     pub glyph_pair: RefCell<Option<(&'static str, &'static str)>>,
+    pub glyph_set: RefCell<Option<GlyphSet>>,
     pub previews: RefCell<Vec<String>>,
     pub plain_frame: RefCell<Option<String>>,
     pub frames: RefCell<Vec<String>>,
@@ -26,6 +27,7 @@ pub struct TranscriptBdd {
 pub fn transcript_bdd() -> TranscriptBdd {
     TranscriptBdd {
         glyph_pair: RefCell::new(None),
+        glyph_set: RefCell::new(None),
         previews: RefCell::new(Vec::new()),
         plain_frame: RefCell::new(None),
         frames: RefCell::new(Vec::new()),
@@ -42,19 +44,24 @@ fn render_plain(script: impl FnOnce(&mut SceneBuilder)) -> String {
     plain
 }
 
-fn read_glyph_pair() -> (&'static str, &'static str) {
-    let gs = GlyphSet::from_env();
+fn read_glyph_pair(gs: GlyphSet) -> (&'static str, &'static str) {
     (gs.fold(), gs.unfold())
 }
 
 #[given("折叠字形环境未指定（默认 Unicode 集）")]
-fn given_glyph_env_unset() {
-    unsafe { std::env::remove_var("XYLITOL_TUI_GLYPH_SET") };
+fn given_glyph_env_unset(transcript_bdd: &TranscriptBdd) {
+    transcript_bdd
+        .glyph_set
+        .replace(Some(GlyphSet::from_lookup(|_| None)));
 }
 
 #[when("读取折叠与展开字形")]
 fn when_read_glyphs(transcript_bdd: &TranscriptBdd) {
-    transcript_bdd.glyph_pair.replace(Some(read_glyph_pair()));
+    let gs = transcript_bdd
+        .glyph_set
+        .borrow()
+        .expect("glyph set prepared by the given step");
+    transcript_bdd.glyph_pair.replace(Some(read_glyph_pair(gs)));
 }
 
 #[then("折叠为 ▸ 展开为 ▾ 且各占单列")]
@@ -69,14 +76,10 @@ fn then_unicode_glyphs(transcript_bdd: &TranscriptBdd) {
 
 #[then("切换环境变量 XYLITOL_TUI_GLYPH_SET=ascii 并重新读取")]
 fn when_flip_ascii_reread(transcript_bdd: &TranscriptBdd) {
-    unsafe {
-        std::env::set_var("XYLITOL_TUI_GLYPH_SET", "ascii");
-    }
-    let pair = read_glyph_pair();
-    unsafe {
-        std::env::remove_var("XYLITOL_TUI_GLYPH_SET");
-    }
-    transcript_bdd.glyph_pair.replace(Some(pair));
+    let gs =
+        GlyphSet::from_lookup(|key| (key == "XYLITOL_TUI_GLYPH_SET").then(|| "ascii".to_string()));
+    transcript_bdd.glyph_set.replace(Some(gs));
+    transcript_bdd.glyph_pair.replace(Some(read_glyph_pair(gs)));
 }
 
 #[then("折叠回退为 > 展开回退为 v 且各占单列")]
