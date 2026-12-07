@@ -584,7 +584,9 @@ fn when_unarmed_moved() {
             harness
                 .tui
                 .dispatch_event(InputEvent::Mouse(mouse(MouseEventKind::Moved, 1, 0)));
-        harness.tui.request_render(false);
+        if reaction == InputReaction::Rerender {
+            harness.tui.request_render(false);
+        }
         let _ = harness.tui.try_render();
         LAST_BOOL.with(|b| {
             *b.borrow_mut() =

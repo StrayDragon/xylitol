@@ -4321,6 +4321,7 @@ pub(crate) fn t_c3400_degraded_then_ready(host_pump_bdd: &HostPumpBdd) {
             rows: 30,
         })
         .expect("resize after degradation");
+    pump.session.render_now().expect("repaint after recovery");
     assert_eq!(
         pump.session.mode(),
         LayoutMode::Ready,

@@ -8049,6 +8049,7 @@ fn render_error_degrades_to_toosmall_hint_and_recovers() {
             rows: 30,
         })
         .expect("resize after degradation");
+    session.render_now().expect("repaint after recovery");
     assert_eq!(session.mode(), LayoutMode::Ready);
 }
 
