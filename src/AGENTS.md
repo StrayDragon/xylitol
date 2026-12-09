@@ -1,6 +1,6 @@
 # 代码架构 SSOT
 
-本文件是代码架构的单一真值源。覆盖目标 crate 图、依赖方向、seam、`Xy*`、消息/工具边界、扩展开闭、复杂度与体量策略。全局工作方式见根 `AGENTS.md`；可验证产品行为见 `llmanspec/specs/`。子目录 `AGENTS.md` 只写本端例外，不重复本文件。
+本文件是代码架构的单一真值源。覆盖 crate 边界、依赖方向、seam、`Xy*`、消息/工具边界、扩展开闭、复杂度与体量策略。全局工作方式见根 `AGENTS.md`；可验证产品行为见 `llmanspec/specs/`。子目录 `AGENTS.md` 只写本端例外，不重复本文件。
 
 真值顺序：代码与测试最高，本文件次之，archive design 仅作设计史。本文件写稳定规则，不写文件清单、change id 进度、超标表。现行 workspace 成员以根 `Cargo.toml` 为准。词表以 `xylitol-plugin-sdk` 为准。线协议（JSON-RPC 2.0 文本形状）以 `xylitol-protocol` 为准（不认识 `XyEvent`）；`XyEvent` 与 wire 的映射以 `xylitol-wire` 为准。新代码必须按目标依赖方向落点。
 
@@ -8,146 +8,13 @@
 
 三层词汇（session、turn、step）、事件载体与提交边界的定义见根 `AGENTS.md`「术语：三层词汇」。
 
-## 目标 crate 图（normative）
+## crate 边界
 
 crate 边界按替换、开关、生命周期划，不得按 `app / agent / infra` 各拆一 crate，不再抽 `xylitol-domain` / `xylitol-types` / `xylitol-assemble` / `xylitol-host`，不用 `xylitol-protocol` 承接 plugin-sdk，不把发给模型的形状搬进主仓 `xylitol`。分层纪律留在每个 crate 内部。
 
-```mermaid
-flowchart TB
-  subgraph contracts["1 契约叶 · tui 与 sdk、protocol 互不依赖；sdk 到 protocol 单向允许（Command 词表）"]
-    direction LR
-    xylitol_plugin_sdk["xylitol-plugin-sdk<br/>词表 + 端口 + rt"]
-    xylitol_protocol["xylitol-protocol<br/>JSON-RPC 信封"]
-    xylitol_tui["xylitol-tui<br/>引擎"]
-  end
+成员、依赖边与禁用依赖由 `scripts/check_crate_graph.py` 守；现行成员以根 `Cargo.toml` 为准。
 
-  subgraph plugins["2 官方可替换插件 · 只依赖 xylitol-plugin-sdk"]
-    direction TB
-    subgraph plugins_loop["会话 / 压缩 / 上下文"]
-      direction LR
-      xylitol_official_plugin_session["xylitol-official-plugin-session"]
-      xylitol_official_plugin_compaction["xylitol-official-plugin-compaction"]
-      xylitol_official_plugin_context_inject["xylitol-official-plugin-context-inject"]
-    end
-    subgraph plugins_model["模型方言"]
-      direction LR
-      xylitol_official_plugin_provider_openai["xylitol-official-plugin-provider-openai"]
-      xylitol_official_plugin_provider_anthropic["xylitol-official-plugin-provider-anthropic"]
-    end
-    subgraph plugins_ext["工具 / 配置启用"]
-      direction LR
-      xylitol_official_plugin_tools["xylitol-official-plugin-tools<br/>core tools"]
-      xylitol_official_plugin_tools_fff["xylitol-official-plugin-tools-fff<br/>fff search"]
-      xylitol_official_plugin_todo["xylitol-official-plugin-todo"]
-      xylitol_official_plugin_workflow["xylitol-official-plugin-workflow"]
-      xylitol_official_plugin_codemode["xylitol-official-plugin-codemode<br/>run_code / catalog"]
-      xylitol_official_plugin_mcp["xylitol-official-plugin-mcp"]
-      xylitol_official_plugin_hooks["xylitol-official-plugin-hooks"]
-      xylitol_official_plugin_loop_policies["xylitol-official-plugin-loop-policies"]
-      xylitol_official_plugin_lsp["xylitol-official-plugin-lsp<br/>LSP tools"]
-      xylitol_official_plugin_dap["xylitol-official-plugin-dap<br/>DAP tools"]
-    end
-    subgraph plugins_host["配置 / 观测"]
-      direction LR
-      xylitol_official_plugin_config["xylitol-official-plugin-config"]
-      xylitol_official_plugin_obs["xylitol-official-plugin-obs"]
-    end
-    xylitol_external_plugins["external_plugins<br/>trust + stdio JSON-RPC"]
-  end
-
-  subgraph exec["3 执行权威与内核"]
-    xylitol_runtime["xylitol-runtime<br/>XyDriver + 准入 + ReAct 内环"]
-    xylitol_kernel["xylitol-kernel<br/>boot / 核心插件 / Builtins / admit"]
-  end
-
-  subgraph surfaces["4 载体与端"]
-    direction LR
-    xylitol_wire["xylitol-wire<br/>XyEvent 与 wire 映射"]
-    xylitol_serve["xylitol-serve<br/>监听 + 分派"]
-    xylitol_app_print["xylitol-app-print"]
-    xylitol_app_tui["xylitol-app-tui<br/>协议客户端 + tui + sdk词表投影"]
-  end
-
-  subgraph root["5 根包"]
-    xylitol["xylitol<br/>argv + profile"]
-  end
-
-  xylitol_plugin_sdk --> xylitol_protocol
-  xylitol_official_plugin_session --> xylitol_plugin_sdk
-  xylitol_official_plugin_compaction --> xylitol_plugin_sdk
-  xylitol_official_plugin_context_inject --> xylitol_plugin_sdk
-  xylitol_official_plugin_provider_openai --> xylitol_plugin_sdk
-  xylitol_official_plugin_provider_anthropic --> xylitol_plugin_sdk
-  xylitol_official_plugin_tools --> xylitol_plugin_sdk
-  xylitol_official_plugin_tools_fff --> xylitol_plugin_sdk
-  xylitol_official_plugin_todo --> xylitol_plugin_sdk
-  xylitol_official_plugin_workflow --> xylitol_plugin_sdk
-  xylitol_official_plugin_codemode --> xylitol_plugin_sdk
-  xylitol_official_plugin_mcp --> xylitol_plugin_sdk
-  xylitol_official_plugin_hooks --> xylitol_plugin_sdk
-  xylitol_official_plugin_loop_policies --> xylitol_plugin_sdk
-  xylitol_official_plugin_lsp --> xylitol_plugin_sdk
-  xylitol_official_plugin_dap --> xylitol_plugin_sdk
-  xylitol_official_plugin_config --> xylitol_plugin_sdk
-  xylitol_official_plugin_obs --> xylitol_plugin_sdk
-  xylitol_external_plugins -.-> xylitol_kernel
-  xylitol_runtime --> xylitol_plugin_sdk
-  xylitol_kernel --> xylitol_plugin_sdk
-  xylitol_kernel --> xylitol_runtime
-  xylitol_kernel --> xylitol_protocol
-  xylitol_kernel --> xylitol_serve
-  xylitol_kernel --> xylitol_app_print
-  xylitol_kernel --> plugins
-  xylitol_serve --> xylitol_runtime
-  xylitol_serve --> xylitol_protocol
-  xylitol_serve --> xylitol_wire
-  xylitol_serve --> xylitol_plugin_sdk
-  xylitol_wire --> xylitol_protocol
-  xylitol_wire --> xylitol_plugin_sdk
-  xylitol_app_print --> xylitol_runtime
-  xylitol_app_tui --> xylitol_protocol
-  xylitol_app_tui --> xylitol_wire
-  xylitol_app_tui --> xylitol_tui
-  xylitol_app_tui --> xylitol_plugin_sdk
-  xylitol --> xylitol_kernel
-  xylitol --> xylitol_app_print
-  xylitol --> xylitol_app_tui
-```
-
-图中虚线 = 配置驱动、trust 门禁的外进程插件；只贡献工具，不替换内核 / 官方插件名。根包直依以根 `Cargo.toml` 为准（图中只画主干，另含 runtime、sdk、protocol、serve 与官方插件）。
-
-rutis 落点：只出现在 `xylitol-plugin-sdk` 与 `xylitol-kernel` 的 `Cargo.toml`（版本精确锁，以两处 `Cargo.toml` 为准）；`rutis-loader` 只在 kernel；官方插件与 runtime 只依赖 sdk（经 `xylitol_plugin_sdk::rt`），不得 `use rutis`；产品端不得依赖 rutis。
-
-rutis 用法：一张监听器表、发射方选 mode；`Call::next` 仅 waterfall，双模式事件必须 `CallExt::chain`，不得无条件 `next`；kernel 作 host 时用 `rutis::host`。
-
-| crate | 必须 | 不得 |
-|---|---|---|
-| `xylitol-plugin-sdk` | 词表 + 端口 + 错误 + `rt` 再导出。插件作者只依赖这一包；可单向依赖 `xylitol-protocol` 的 Command 词表（翻译合约落点） | 承担信封职责（JSON-RPC envelope / 分派）；放 HTTP / 传输栈 / 假模型 / 观测写出；再拆 `xylitol-types` |
-| `xylitol-protocol` | 四象限信封（JSON-RPC 2.0 文本）+ `PROTOCOL_VERSION`（仅 `host.describe` 协商） | 认识端口；认识 `XyEvent`；承接 plugin-sdk；依赖 wire / runtime |
-| `xylitol-runtime` | `XyDriver` + trust + 会话槽 + ReAct 内环 + 唤醒准入 + 资源发现 + 权限后端。进程内直调合法 | 依赖官方插件；依赖信封或 wire 映射；`use rutis` |
-| `xylitol-kernel` | `boot` 构造 `Kernel`；核心插件挂载；loader rows；admit；`Command` 经 `xylitol-protocol` | 依赖 `xylitol-app-tui`；把每 token delta 送上 rutis 总线 |
-| `xylitol-serve` | 监听；JSON-RPC 分派（`POST /rpc` / `WS /rpc` / healthz）；`XyEvent` 经 `xylitol-wire` 映射 | 自写 `XyEvent` 与 wire 的映射；把映射放进 protocol / plugin-sdk / runtime |
-| `xylitol-wire` | `XyEvent` 与 wire `Event` 的唯一映射（逐变体显式、无 catch-all）；依赖 protocol + plugin-sdk | 依赖 runtime / serve / app-tui；serde 往返代替显式映射；静默吞掉映射失败 |
-| `xylitol-official-plugin-*` | 只依赖 plugin-sdk（config/obs 可依赖 sdk + 配置类型）。依赖用端口 / 服务声明 | 插件之间 `use` 实现；依赖 protocol；客户端进这个前缀 |
-| `xylitol-app-tui` | 线协议客户端（JSON-RPC 文本）+ `xylitol-wire` + `xylitol-tui`；Host 词表（`XyEvent` / `SessionEntry`）经 attach 投影；客户端剪贴板 | 依赖 runtime、官方插件 |
-| `xylitol-app-print` | 同进程直调 runtime | 依赖 serve / protocol / wire；编线协议 |
-| 根包 `xylitol` | argv + profile。列出官方插件的 `Cargo.toml` 经 kernel 转发 | 把装配逻辑塞回根包 `src/`；`use rutis` |
-
-| 类 | 成员 |
-|---|---|
-| 核心插件（kernel 直接挂，不可经 rows 替换） | config、obs、trust、registries、agent-react |
-| 内置官方插件（默认挂） | session、compaction、provider-openai、provider-anthropic、tools、todo |
-| 配置启用官方插件（没配置则不 start） | workflow、codemode、context-inject、mcp、hooks、loop-policies、lsp、dap |
-
-| 插件 | 只提供 |
-|---|---|
-| todo | todo 工具与中间件 |
-| workflow | workflow 中间件 |
-| codemode | run_code、工具 catalog / 声明与 Wasmtime 隔离 |
-| loop-policies | 插件作者的 loop 中间件参考实现（见 `crates/xylitol-plugin-sdk/`） |
-| tools | read / write / edit / bash / grep / find / ls 与 ask |
-| tools-fff | ffgrep / fffind |
-| lsp / dap | 各自的语言服务 / 调试工具 |
+rutis 落点：只出现在 `xylitol-plugin-sdk` 与 `xylitol-kernel`；官方插件与 runtime 经 `xylitol_plugin_sdk::rt`，不得 `use rutis`；产品端不得依赖 rutis。用法：一张监听器表、发射方选 mode；`Call::next` 仅 waterfall，双模式事件必须 `CallExt::chain`，不得无条件 `next`；kernel 作 host 时用 `rutis::host`。
 
 subagent 与外进程插件（`external_plugins`）配置启用；外进程插件须显式 `trusted: true`，只贡献工具（公开名 `{plugin}__{tool}`），不替换核心 / 官方插件名。未交付方向见根 `AGENTS.md`「产品定调」。
 
@@ -315,14 +182,7 @@ Hook 三条接缝只认可移植 JSON（headers map + body Value）；不把 req
 
 ## 复杂度与体量
 
-生产模块避免无结构 God 文件。不得以文件物理行数作为质量约束。行数与可维护性无直接映射；行数硬测会逼出按 impl 块散落的假拆分。函数级质量信号用两套互补工具：
-
-| 工具 | 度量 | 门禁 |
-|---|---|---|
-| `cccc-rs` | Sonar cognitive + McCabe cyclomatic | 硬闸：ath12 TUI 入口四文件（`qa-check-complexity`）cognitive 上限 32、cyclomatic 上限 27 |
-| `cargo-crap` | CRAP（cyclomatic 乘未覆盖行）+ 结构重复 | CI 回归（`.github/workflows/crap.yaml`）；重复扫描（`crap-duplicates.yaml`）；不进 `just qa` |
-
-不得用 cargo-crap 替代 cccc 硬闸：CRAP 无 cognitive 维度。本地软雷达：`just complexity`（cccc 认知）、`just crap-duplicates`、`just coverage-lcov` + `just crap`（有 LCOV 时）。
+生产模块避免无结构 God 文件。不得以文件物理行数作为质量约束。行数与可维护性无直接映射；行数硬测会逼出按 impl 块散落的假拆分。函数级质量信号用两套互补工具：`cccc-rs`（Sonar cognitive + McCabe cyclomatic，硬闸；阈值与入口名单以 `justfile` 的 `qa-check-complexity` 为准）与 `cargo-crap`（CRAP 乘未覆盖行 + 结构重复，CI 回归，不进 `just qa`）。不得用 cargo-crap 替代 cccc 硬闸：CRAP 无 cognitive 维度。本地软雷达：`just complexity`、`just crap-duplicates`、`just coverage-lcov` + `just crap`（有 LCOV 时）。
 
 全树认知雷达：`just complexity`。复杂度高的函数优先拆分/重构，不用行数 KPI。
 
@@ -339,4 +199,4 @@ obs / env / 键位 / cwd / 固定路径与端口等跨测会互相踩的状态�
 - 新测试不得无必要引入新的进程级可变全局；能注入 / 局部化则注入。
 - 必须串行时用 `#[serial(<domain>_global)]`，不得默认空组把无关域捆在一起。
 - 主门禁 `just qa` 走 nextest（一测一进程）：不得假设 in-process `#[serial]` 跨测生效。无固定端口 / 共享非 temp 路径等外部共享资源时不配置 `[test-groups]`；出现再开。
-- 配置 / trust / session 测走注入与 tempfile；不得改 `HOME`、不得指到开发者真实 `~/.xylitol/sessions`。产品路径不得无必要写包级 `GLOBAL_KEYBINDINGS`。
+- 配置 / trust / session 测走注入与 tempfile，不得指到开发者真实 `~/.xylitol/sessions`；环境隔离由 `scripts/check_test_discipline.py` 卡。产品路径不得无必要写包级 `GLOBAL_KEYBINDINGS`。

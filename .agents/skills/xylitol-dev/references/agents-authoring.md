@@ -75,5 +75,5 @@ rg --files -0 -g '*.{sh,py,lua,js,mjs,ts}' . | while IFS= read -r -d '' f; do aw
 - 六个月后是否仍真？否则不要进 AGENTS。
 - **移除即改写**：不留「曾／已退役／原名」墓碑，描述对现状自解释（沿革查 git 与 archive）。
 - **同审项目 skills**（`.agents/skills/` 下 `xylitol-*` 等）：事实性断言（路径 / 命令 / 约束）对照代码复核，漂移即修——skill 与 AGENTS 同一抗衰老纪律。
-- **触发面自 harness**：`references/*.md` frontmatter `brief:` 用一句自解释的话说明本 reference 覆盖什么（它同时就是该文件的触发面）；SKILL.md 描述里 marker 之后的尾串由 `just gen-skill-description` 按文件名顺序把各 `brief` 用 `；` 拼成（漂移由 `scripts/check_skill_description.py` 随 `just qa` 卡住）。**新增 reference 必须写 `brief:` 并跑生成器**，勿手改尾串。
+- **触发面自 harness**：`references/*.md` frontmatter `brief:` 用一句自解释的话说明本 reference 覆盖什么（它同时就是该文件的触发面）；SKILL.md 描述尾串由 `just gen-skill-description` 生成，漂移由 `scripts/check_skill_description.py` 卡住。**新增 reference 必须写 `brief:` 并跑生成器**，勿手改尾串。
 - 复杂度门禁与拆分默认策略在 `src/AGENTS.md`；**不**另维护超标表。

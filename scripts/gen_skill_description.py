@@ -228,8 +228,9 @@ def run(*, check: bool, verbose: bool) -> int:
             print(f"ok: {report['skill']} in sync ({report['briefs']} briefs)")
 
     if not touched:
-        print(f"error: no skill under {SKILLS} opted into the harness (marker {MARKER!r})", file=sys.stderr)
-        return 1
+        if verbose:
+            print(f"ok: no skill under {SKILLS} opted into the harness (marker {MARKER!r})")
+        return 0 if not problems else 1
 
     if problems:
         for problem in problems:

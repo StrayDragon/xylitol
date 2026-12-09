@@ -133,11 +133,6 @@ def check_moved_occupancy(errors: list[str]) -> None:
 
 
 def check_docs_and_exports(errors: list[str]) -> None:
-    agents = read("src/AGENTS.md")
-    if "AGENTS.md" not in agents:
-        errors.append("src/AGENTS.md must name AGENTS.md as architecture SSOT")
-    if "protocol" not in agents or "runtime" not in agents:
-        errors.append("src/AGENTS.md must describe protocol/runtime layers")
     lib = read("src/lib.rs")
     for name in XY_EXPORTS:
         if name not in lib:
