@@ -1,26 +1,38 @@
 <!-- LLMANSPEC:START -->
 
-# llmanspec AGENTS.md
+<!-- 由 `llman-sdd init [--update]` 自动维护 -->
 
-此托管块由 `llman-sdd init` 维护，每会话仅加载一次；自定义项目约定请写在下方占位注释之后。
+> `llman-sdd` 是本项目 SDD 工作流 CLI，以 `llmanspec/` 承载项目定理、高层规格、术语表与变更规划，并按场景加载 `llman-sdd-*` 技能。
 
-## 人类定理（只读硬不变量）
+## 最高优先级：项目定理（人类维护，只读）
 
-- 若仓库存在 `llmanspec/theorems/`，其中每个 `.yaml` 文件为人类维护的最高优先级不变量；改动前先运行 `llman-sdd theorem list --for <path>` 或 `llman-sdd theorem list --changed` 查阅命中定理，用 `llman-sdd theorem check` 校验门禁。
-- 不得修改、删除、重命名或绕过 `llmanspec/theorems/` 内任何文件，也不得尝试非交互调用 `theorem add/edit/remove/lock/unlock/migrate`。
-- **冲突停机协议**：当任务需求、规格或实现与 `severity: hard` 定理冲突时，立即停止实现并向人类输出冲突报告（定理 `id`、原文 `statement`、冲突点与可选方案），等待人类调整需求或亲自运行 `llman-sdd theorem edit <id>`。
+- **严格只读**：`llmanspec/theorems/` 存放由人类独占维护的硬不变量。**严禁**修改、删除、解锁、绕过其中文件，或非交互调用定理写命令。
+- **动手前先查**：规划、立项与改码前运行 `llman-sdd theorem list` 扫描全量索引；命中作用域或语义时运行 `llman-sdd theorem show <id>` 或直读 `.yaml`；校验运行 `llman-sdd theorem check --deny-changes --run-verify`。
+- **冲突停机协议**：规划、规格或实现与 `severity: hard` 定理冲突时，**立即停工**并向人类报告定理 `id`、原文、冲突点与可选方案，等待裁决（人类如需调整可执行 `llman-sdd theorem edit <id>`）。
+- **默认分支禁写规格**：任何 `llmanspec/specs/` 改动必须在非默认特性分支完成并提交。
 
-## 协作原则与全局治理底线
+## 任务分流与资产路由
 
-- **中立客观、不谄媚**：基于代码、规格、测试与定理事实给出判断；存在缺陷、风险或不确定项时直说，不附和未经证实的假设。
-- **结果导向、零多余仪式**：日常小改动可直接编辑并验证，不必强造过程文档；需要跨会话追踪或显式立项时再使用 `llman-sdd-change`。
-- **严守真实证据**：`llman-sdd validate` 缺省只跑结构门；声称全量 harness 通过必须运行显式 `llman-sdd validate --check`，不得将缺省结构门通过冒充为测试通过。编辑文件与执行验证命令须串行，不得在同一批并行调用中混跑。
-- **独立裁判原则**：实现代码的选手不得自审放行；需要核验时加载 `llman-sdd-review` 走独立裁判流程。
-- **必看 CLI 输出**：每次执行 `llman-sdd` 子命令后，**必须完整阅读并响应输出中的提示字段**（包括 `next:`、`hint` 与 stderr `[NOTE]`），不要忽略命令给出的下一步或修复指引。
-- **注释保持克制**：不写叙事或废话注释，不滥用 `~keep` 与 lint 抑制；业务约束优先编码为类型、测试或人类定理。
-- **统一需求引用坐标**：规格内需求句柄只用 `@req:rN`（`rN` 匹配 `^r\d+$`）；源码轻标注只用 `@llmanspec:req:rN` 或 `@llmanspec:req:rN#<场景名>`（场景名含空白写成 `@llmanspec:req:rN#"带空格 场景"`）。Studio 主键 `machineKey` 为 `rN#<场景名>`，capability 是独立结构化字段，不得从键反拆。
+| 场景 | 动作与对应技能 |
+| --- | --- |
+| 日常小改 / 单点修复 | 核对未违背定理与已有 `specs/` 后直接编码测试，无需立项；注释保持克制（不滥用 `~keep` 与 lint 抑制） |
+| 核心状态、主流程、多条件规则矩阵或老项目梳理 | 走 `llman-sdd-specs` 以 `@state`/`@flow`/`@decision_table` 先图后码，经人类在 Studio 确认后再大规模编码 |
+| 跨会话、多任务 `depends_on` 或栈式分支 | 走 `llman-sdd-change` 在 `llmanspec/changes/<id>/` 自由规划并绑定 `sdd/` 分支 |
+| Studio 草稿协商、评论修订或代码漂移对账 | 走 `llman-sdd-studio` |
+| 非平凡改动合入前核验 | 走 `llman-sdd-review` 派发独立只读裁判（严禁选手自审）；批量自治仅在人类手动触发时走 `llman-sdd-autopilot` |
 
-<!-- 在此行下方添加你的规则 -->
+- **受控目录指引（`llmanspec/**/AGENTS.md`）**：进入对应目录或涉及相关概念时，**主动查阅目录内 `AGENTS.md`**（兼容不会自动加载子目录文件的宿主）：
+  - 常驻：`llmanspec/specs/`（行为与图谱锚点）、`llmanspec/changes/`（活跃规划工作区）
+  - 按需（目录存在时生效）：`llmanspec/changes_deferred/`（延后提案，移动目录即延后）、`llmanspec/glossary/`（项目术语表，`llman-sdd glossary init` 初始化）、`llmanspec/theorems/`（项目定理）
+- **显式术语记号 `[[术语]]`**：输入或文档出现 `[[词]]` 时，先运行 `llman-sdd glossary show <词>` 或 `llman-sdd glossary list` 确认项目定义与 `not` 排除边界再作答；存在 `llmanspec/glossary/` 时规划前宜先跑一次 `llman-sdd glossary list`。
+- **稳定锚点原则**：控制面资产（`specs/`、`theorems/`、`glossary/`）优先指向包/目录边界、`@req` 锚点或稳定 CLI 入口，不硬编码易碎的内部实现叶子文件名。
+
+## 收尾门禁与输出铁律
+
+1. **编辑与验证串行**：编辑落盘后再执行验证，不并行混跑。
+2. **真实门禁证据**：全量验收须显式执行 `llman-sdd validate --check`（缺省仅结构门），并保留真实输出。
+3. **独立裁判**：非平凡改动必经 `llman-sdd-review` 独立只读复验，优先排查项目定理语义违背。
+4. **遵循 CLI 动态信号**：完整阅读并遵循命令输出中的 `[hint]`、`[NOTE]`、`[WARNING]` 指引。
 <!-- LLMANSPEC:END -->
 
 change/spec 的命名、ID、依赖、原子性、语言。架构事实（分层、seam、Xy\*）真源在
@@ -38,8 +50,8 @@ change/spec 的命名、ID、依赖、原子性、语言。架构事实（分层
   - `priority` 为整数，建议用 5 的倍数（c05/c10/c1200）预留加塞间隙，非强制；需要插队时直接占用相邻空位。priority 必须唯一。预览下一个可用号：`llman-sdd change next-id`；`change new --from <id> --dry-run` 只渲染 id 不落盘。
 - priority 是建议性排序：实际执行先沿 `depends_on` 依赖边，priority 仅作并列时的 tiebreaker。
 - frontmatter：每个 `proposal.md` 必须含 YAML frontmatter。合法字段以 `llman-sdd` 工具 schema 为准：`title`（非空概念式标题，必填）/ `depends_on`（list，无依赖用 `[]`）/ `blocks` / `branch` / `base_branch` / `base_sha` / `needs_specs_change`；`status`、`priority`、`author` 等集外字段会被 `llman-sdd validate` 拒绝。`needs_specs_change` 缺省 true（写 false = 本 change 免 landing specs）。
-- 依赖门禁：`depends_on` 引用的 change 全部归档（移入 `changes/archive/`）前，本 change 不可 apply。引用不存在的 change = 校验错误，STOP。
-- 原子性：每个 change 独立可校验、可归档。
+- 依赖门禁：`depends_on` 引用的 change 全部收口（目录删除，历史留在 git）前，本 change 不可 apply。引用不存在的 change = 校验错误，STOP。
+- 原子性：每个 change 独立可校验、可收口。
 
 ### spec（capability 命名）
 
@@ -66,9 +78,9 @@ change/spec 的命名、ID、依赖、原子性、语言。架构事实（分层
 
 ### research（change 附属调研）
 
-- 临时 / change 作用域调研（选型对照、一手摘录、仅对本 change propose/design 有意义、易随决策过期）必须放在 `llmanspec/changes/<id>/research/<topic>.md`（随 change 进 `archive/`）。
+- 临时 / change 作用域调研（选型对照、一手摘录、仅对本 change propose/design 有意义、易随决策过期）必须放在 `llmanspec/changes/<id>/research/<topic>.md`（随 change 收口进 git 历史）。
 - 产出是 Change 文档，不是 live specs；关键结论宜摘要回写 `proposal.md`「Further Notes」（附文件指针）。
-- 跨 change 仍常引用的耐久底稿：留在已归档 change 的 `research/` 或 `llmanspec/delayed-changes/<topic>/research/`；不得在仓外平行文档树堆笔记。
+- 跨 change 仍常引用的耐久底稿：留在已收口 change 的 `research/`（历史在 git）或 `llmanspec/changes_deferred/<id>/research/`；不得在仓外平行文档树堆笔记。
 
 ## 语言
 
@@ -109,13 +121,13 @@ change/spec 的命名、ID、依赖、原子性、语言。架构事实（分层
 闭环收口用 `change archive`：
 
 1. 实现 live specs + 代码，并在绑定分支上提交（收口要求干净工作区，没有 `--force`）。
-2. `llman-sdd change archive <id> [--no-check]`；change archive 自动完成：合并进基准分支（缺省 squash，目标分支单一收口 commit）、归档改名、单 git commit（`archive(sdd): <id>`，打包实现 diff + frontmatter + 改名）。`--no-commit` 跳过自动提交（CI / hook 场景），`--dry-run` 只打印改名计划。
+2. `llman-sdd change archive <id> [--no-check]`；change archive 自动完成：合并进基准分支（缺省 squash，目标分支单一收口 commit）、删除 change 目录（历史留在 git）、清理下游 `depends_on`/`blocks` 引用并自动 restack 依赖方；冲突原子回滚。`--no-commit` 跳过自动提交（CI / hook 场景），`--dry-run` 只打印收口计划。
 
 - 不得把脏树留给 `change archive`：先提交，再收口。
 - 审计仍可用：`git diff base_sha..HEAD` + `branch`。
 - 合并目标：`--into` 优先于 `base_branch`，再默认分支；合并方式 `--method` 优先于 `sdd.merge_method`（缺省 squash）。
-- 合并目标已被其他 worktree 占用时：输出 WARNING + 手动命令指引，不回滚 rename。
-- 仅密封（merge + rename）不收实现时用 `llman-sdd change archive <id>`；保留 feature 多 commit 历史可 `--method ff` 或配置 `sdd.merge_method: ff`。
+- 合并目标已被其他 worktree 占用时：输出 WARNING + 手动命令指引，不回滚已完成的收口。
+- 仅密封（merge + 删除目录）不收实现时用 `llman-sdd change archive <id>`；保留 feature 多 commit 历史可 `--method ff` 或配置 `sdd.merge_method: ff`。
 - 结构门禁先跑：`llman-sdd validate <cap|change> --strict`（快，默认跳过 BDD 全量 harness）；再跑带 BDD 的全量 validate / `change archive`。
 
 ### 提交卫生
@@ -123,7 +135,7 @@ change/spec 的命名、ID、依赖、原子性、语言。架构事实（分层
 1. Draft 可独提或一批提：可从 GitHub feature request 等意向一次 `change new` 多个草案并 `chore(sdd): draft <topic>` 入库，不要求与实现同提。
 2. 闭环收尾优先 `change archive`（单 `archive(sdd): <id>` auto commit），减少礼仪 commit。
 3. 产品与流程分开：实现用 `feat` / `fix` / `refactor`；SDD 礼仪用 `chore(sdd):` / `docs(sdd):`。
-4. 触碰生产代码的 archive 必须附实跑证据：改动 `crates/`、`plugins/`、`src/`、`tests/` 非文档文件的 change，归档或闭环提交前必须实跑目标 crate 的 `cargo nextest`（全量 `just qa` 更佳），tasks 里勾选的「套件绿」不得替代实跑输出；测试同步拖欠会造成 main 红色窗口（先例：`c3347` 测试拖欠致 main 红，勘误见其归档提案）。
+4. 触碰生产代码的 change 收口必须附实跑证据：改动 `crates/`、`plugins/`、`src/`、`tests/` 非文档文件的 change，收口或闭环提交前必须实跑目标 crate 的 `cargo nextest`（全量 `just qa` 更佳），tasks 里勾选的「套件绿」不得替代实跑输出；测试同步拖欠会造成 main 红色窗口（先例：`c3347` 测试拖欠致 main 红，勘误见 git 历史中的 c3347 提案）。
 
 ### stage 四档
 
@@ -138,15 +150,15 @@ change/spec 的命名、ID、依赖、原子性、语言。架构事实（分层
 
 ### depends_on
 
-- `depends_on` 指向的 change 归档后仍可用原 `change_id`（目录进 `archive/YYYY-MM-DD-*`）；apply 前确认依赖已归档或本分支已落地其行为。
+- `depends_on` 指向的 change 收口后仍可用原 `change_id`（目录删除，历史留在 git）；apply 前确认依赖已收口或本分支已落地其行为。
 
-## delayed-changes（搁置提案）
+## changes_deferred（搁置提案）
 
-`llmanspec/delayed-changes/` 收纳未启动的搁置提案（可按 `tui/`、`workspace/` 等分类）：
+`llmanspec/changes_deferred/` 收纳未启动的搁置提案（按 `<id>` 平铺）：
 
-- park 内只放 proposal / design / tasks / research 等规划工件；禁止 `specs/`（spec landing 只发生在 propose 之后）。
-- 启动实现 = 经 propose / ff 正式化迁回 `changes/`；归档时必须删除 delayed 副本（一 id 一处真值）。
-- 阶段性清淤时对照归档清点：已落地副本删除、已放弃提案删除、非现行格式的工件不留。
+- 只放 proposal / design / tasks / research 等规划工件；禁止 `specs/`（spec landing 只发生在 propose 之后）。
+- 启动实现 = 将目录迁回 `changes/<id>/`，再走 `change start`；`change archive` 收口后目录删除，历史留在 git。
+- 阶段性清淤时对照 git 历史清点：已落地副本删除、已放弃提案删除、非现行格式的工件不留。
 
 ## 指针
 

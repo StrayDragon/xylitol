@@ -23,7 +23,7 @@ formats) and any token appearing as a URL path segment on the same line (line co
 Scope: crates/ plugins/ src/ tests/ scripts/ and .agents/skills/ (.claude/skills is a
 symlink to it), llmanspec/specs/ at any depth, every AGENTS.md, the root justfile and
 every *.toml. Pruned: target/ vendor/ .git/ __pycache__/ node_modules/ .tools/ .venv/,
-and llmanspec/changes/ + llmanspec/delayed-changes/ at any depth (archive included).
+and llmanspec/changes/ + llmanspec/changes_deferred/ at any depth.
 Cargo.lock is skipped; this file is self-excluded (FORBIDDEN_LITERALS is its only
 definition site).
 
@@ -48,7 +48,7 @@ SCAN_PREFIXES = (".agents/skills/",)
 PRUNED_DIR_NAMES = frozenset(
     {"target", "vendor", ".git", "__pycache__", "node_modules", ".tools", ".venv"}
 )
-PRUNED_LLMANSPEC_DIRS = frozenset({"changes", "delayed-changes"})
+PRUNED_LLMANSPEC_DIRS = frozenset({"changes", "changes_deferred"})
 SKIPPED_FILE_NAMES = frozenset({"Cargo.lock"})
 IDENTIFIER_SUFFIXES = frozenset({".rs", ".py"})
 

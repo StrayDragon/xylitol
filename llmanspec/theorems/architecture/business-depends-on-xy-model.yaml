@@ -1,0 +1,19 @@
+id: business-depends-on-xy-model
+title: 业务只依赖 XyModel，provider SDK 限定在方言插件
+statement: |-
+  业务代码必须只依赖 `XyModel` 抽象；OpenAI 兼容与 Anthropic Messages 两族方言必须经对应 provider 插件接入。业务 crate 不得直接依赖 provider SDK，`async-openai` 仅允许出现在 `plugins/xylitol-official-plugin-provider-openai`。模型配置面（`models.entries` 与 `thinking_level_map`）是跨仓契约，改动必须同步 `StrayDragon/x-magpie` 的 `packages/xylitol` 连接器。
+rationale: |-
+  业务面稳定是 provider 扩展与跨仓契约的前提；直接依赖具体 SDK 会让方言扩展、配置面与测试 seam 分叉，并破坏 `XyModel` 单一契约。
+severity: hard
+status: active
+scope:
+  - crates/xylitol-runtime/**
+  - plugins/xylitol-official-plugin-provider-*/**
+  - llmanspec/specs/infra-provider/**
+tags:
+  - architecture
+  - provider
+  - contract
+verify:
+  command: python3.11 scripts/check_crate_graph.py
+  timeout_sec: 60

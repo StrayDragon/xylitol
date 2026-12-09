@@ -190,7 +190,7 @@ Hook 三条接缝只认可移植 JSON（headers map + body Value）；不把 req
 
 ## 测试
 
-跨层：BDD + 回归 + 端 / Driver 行为测。细则与命令见根 `AGENTS.md`。设计史：`llmanspec/changes/archive/`。
+跨层：BDD + 回归 + 端 / Driver 行为测。细则与命令见根 `AGENTS.md`。设计史：git 历史（`git log -- llmanspec/changes/`）。
 
 ### 进程级全局状态与并行纪律
 

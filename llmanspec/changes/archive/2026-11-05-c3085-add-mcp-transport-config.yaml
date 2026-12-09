@@ -1,2 +1,0 @@
-title: "MCP transport config and legacy SSE rejection"
-depends_on: [c3055-add-mcp-scope-pool]

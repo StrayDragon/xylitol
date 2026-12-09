@@ -12,13 +12,13 @@
 [[repos]]
 repo = "builtin"
 hooks = [
-  { id = "trailing-whitespace" },
-  { id = "end-of-file-fixer" },
+  { id = "trailing-whitespace", exclude = '^llmanspec/theorems/' },
+  { id = "end-of-file-fixer", exclude = '^llmanspec/theorems/' },
   { id = "check-toml" },
   { id = "check-yaml" },
   { id = "check-merge-conflict" },
   { id = "check-added-large-files", args = ["--maxkb=512"] },
-  { id = "mixed-line-ending", args = ["--fix=lf"] },
+  { id = "mixed-line-ending", args = ["--fix=lf"], exclude = '^llmanspec/theorems/' },
   { id = "detect-private-key" },
   { id = "check-case-conflict" },
 ]

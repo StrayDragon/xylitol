@@ -17,7 +17,7 @@ session（会话）> turn（问答轮）> step（模型调用周期 + 工具批�
 ## 工作原则
 
 - 目标不清先确认范围；改动聚焦，不顺手改无关代码。
-- 代码是真值源；架构规则读 `src/AGENTS.md`；设计史查 `llmanspec/changes/archive/`。
+- 代码是真值源；架构规则读 `src/AGENTS.md`；设计史查 git 历史（`git log -- llmanspec/changes/`）。
 - 动代码前读相关代码，沿目录树遵循最近的 `AGENTS.md`。
 - 黑话首现附标准词或英文；内部编号（`c####` / `ath##`）单独引用时带 12 字以内语义尾。
 - 未交付方向不写成现行必须；移除即改写，不留墓碑。

@@ -68,7 +68,7 @@ capability ranking. For a stable signal, rerun with the same commit, lock and
 profile.
 
 Latest baseline: `tools/eval/reports/actionlint-baseline.md`.
-Historical 5-task results: `llmanspec/changes/archive/2026-11-09-c3006-add-minimal-eval-harness/research/eval-report-2026-11.md`.
+Historical 5-task results: git history at `llmanspec/changes/archive/2026-11-09-c3006-add-minimal-eval-harness/research/eval-report-2026-11.md` (`git log --all -- <path>`).
 
 ## Images
 
