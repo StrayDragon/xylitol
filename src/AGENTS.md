@@ -66,6 +66,7 @@ Skill / extension slash 尚未交付：需要时在端或 `XyDriver` 侧注册�
 - steer / follow-up / abort：只经 `XyDriver` 队列 API；端不得改 ReAct 内部队列。产品语义：`llmanspec/specs/agent-runtime/`。
 - 会话能力覆盖：工具 / MCP 的会话级开关只经 `XyDriver` capability API；下一回合边界生效，不写全局配置、不写会话日志。产品语义：`llmanspec/specs/agent-session/`。
 - 会话 actor（硬约束）：一个 runtime 显式绑定一个 session 后才可根提交；任意时刻至多一个 ReAct worker 可写该 session。根提交默认拒绝忙碌并发；busy 时 `steer` / `follow_up` 是轮内改向，不是第二次根提交。子 agent = 另建隔离 runtime；只读子代理 `subagent_readonly` 配置驱动，只暴露只读工具、不共享父 session。Host 进程可 lazy 物化 N 个 session 槽 Driver。例外：driver 便捷路径（`run_with_context`）未绑定时自动生成临时会话并绑定后照常提交，产品入口依赖此行为。
+- 驱动命令回复时机（硬约束）：actor 必须在快照发布与 runtime 放回 slot 之后再回复命令；调用方在回复返回后读驱动状态 必须 看到该命令的结果。`barrier` 只作并发命令的防御，不得替代该顺序。
 
 | 必须 | 不得 |
 |---|---|
@@ -73,6 +74,7 @@ Skill / extension slash 尚未交付：需要时在端或 `XyDriver` 侧注册�
 | busy 时只用 steer / follow-up 改向 | 忙碌中塞第二次根提交 |
 | 子 agent 另建隔离 runtime | 子 agent 挤进现有 runtime 共享状态 |
 | `TurnId` 仅运行时内部 | `TurnId` 进 `XyEvent` / 信封 |
+| 命令回复晚于快照发布与 slot 放回 | 在回复后才发布状态或放回 runtime |
 
 开箱与配置后置见根 `AGENTS.md`。库嵌入：`xylitol::embed`。
 

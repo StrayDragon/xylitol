@@ -785,7 +785,7 @@ async fn run_actor(
         if let Some(registry) = state.shared.take_pending_model_registry() {
             state.runtime.replace_model_registry(registry);
         }
-        dispatch(&mut state, command).await;
+        let send = dispatch(&mut state, command).await;
         state
             .shared
             .set_builtin_tools(state.runtime.clone_tools().iter().cloned().collect());
@@ -796,9 +796,12 @@ async fn run_actor(
             .shared
             .set_tools_frozen(state.runtime.is_tools_frozen());
         state.refresh_snapshot();
-        let mut guard = snapshot.lock().unwrap_or_else(|e| e.into_inner());
-        *guard = state.snapshot();
+        {
+            let mut guard = snapshot.lock().unwrap_or_else(|e| e.into_inner());
+            *guard = state.snapshot();
+        }
         slot.put(state.into_runtime());
+        send();
     }
 }
 
@@ -806,7 +809,16 @@ fn reply<T>(tx: tokio::sync::oneshot::Sender<T>, value: T) {
     tx.send(value).ok();
 }
 
-async fn dispatch(state: &mut ActorState, command: DriverCommand) {
+fn defer<T: Send + 'static>(
+    tx: tokio::sync::oneshot::Sender<T>,
+    value: T,
+) -> Box<dyn FnOnce() + Send> {
+    Box::new(move || {
+        let _ = tx.send(value);
+    })
+}
+
+async fn dispatch(state: &mut ActorState, command: DriverCommand) -> Box<dyn FnOnce() + Send> {
     match command {
         DriverCommand::Run {
             parts,
@@ -818,111 +830,91 @@ async fn dispatch(state: &mut ActorState, command: DriverCommand) {
                 .runtime
                 .submit_turn(parts, context, system_prompt)
                 .await;
-            reply(tx, Box::pin(stream));
+            defer(tx, Box::pin(stream))
         }
         DriverCommand::RunQueued { reply: tx } => {
             let stream = state.runtime.submit_queued().await;
-            reply(tx, Box::pin(stream));
+            defer(tx, Box::pin(stream))
         }
         DriverCommand::SelectModel {
             model_id,
             reply: tx,
-        } => {
-            reply(tx, select_model(state, &model_id).await);
-        }
-        DriverCommand::CycleModel { reply: tx } => {
-            reply(tx, cycle_model(state).await);
-        }
-        DriverCommand::SetThinkingLevel { level, reply: tx } => {
-            reply(
-                tx,
-                state
-                    .runtime
-                    .set_thinking_level(level)
-                    .await
-                    .map_err(XyDriverError::from),
-            );
-        }
+        } => defer(tx, select_model(state, &model_id).await),
+        DriverCommand::CycleModel { reply: tx } => defer(tx, cycle_model(state).await),
+        DriverCommand::SetThinkingLevel { level, reply: tx } => defer(
+            tx,
+            state
+                .runtime
+                .set_thinking_level(level)
+                .await
+                .map_err(XyDriverError::from),
+        ),
         DriverCommand::BindSession {
             session_id,
             reply: tx,
-        } => {
-            reply(
-                tx,
-                state
-                    .runtime
-                    .bind_session(session_id)
-                    .map_err(XyDriverError::from),
-            );
-        }
+        } => defer(
+            tx,
+            state
+                .runtime
+                .bind_session(session_id)
+                .map_err(XyDriverError::from),
+        ),
         DriverCommand::SwitchSession {
             session_id,
             reply: tx,
-        } => {
-            reply(tx, actor_switch_session(state, &session_id).await);
-        }
-        DriverCommand::NewSession { reply: tx } => {
-            reply(tx, actor_new_session(state).await);
-        }
+        } => defer(tx, actor_switch_session(state, &session_id).await),
+        DriverCommand::NewSession { reply: tx } => defer(tx, actor_new_session(state).await),
         DriverCommand::ForkSession {
             entry_id,
             position,
             reply: tx,
-        } => {
-            reply(tx, actor_fork_session(state, &entry_id, position).await);
-        }
+        } => defer(tx, actor_fork_session(state, &entry_id, position).await),
         DriverCommand::SetSessionName { name, reply: tx } => {
-            reply(tx, actor_set_session_name(state, &name).await);
+            defer(tx, actor_set_session_name(state, &name).await)
         }
         DriverCommand::SetSessionNameFor {
             session_id,
             name,
             reply: tx,
-        } => {
-            reply(
-                tx,
-                actor_set_session_name_for(state, &session_id, &name).await,
-            );
-        }
+        } => defer(
+            tx,
+            actor_set_session_name_for(state, &session_id, &name).await,
+        ),
         DriverCommand::Compact {
             instructions,
             reply: tx,
-        } => {
-            reply(
-                tx,
-                state
-                    .runtime
-                    .force_compact(instructions)
-                    .await
-                    .map(|()| true)
-                    .map_err(XyDriverError::from),
-            );
-        }
-        DriverCommand::SetTools { tools, reply: tx } => {
-            reply(tx, state.runtime.set_tools(tools));
-        }
+        } => defer(
+            tx,
+            state
+                .runtime
+                .force_compact(instructions)
+                .await
+                .map(|()| true)
+                .map_err(XyDriverError::from),
+        ),
+        DriverCommand::SetTools { tools, reply: tx } => defer(tx, state.runtime.set_tools(tools)),
         DriverCommand::SetWorkspaces {
             workspaces,
             reply: tx,
         } => {
             state.runtime.set_workspaces(workspaces);
-            reply(tx, ());
+            defer(tx, ())
         }
         DriverCommand::FreezeTools { tools, reply: tx } => {
             state.runtime.freeze_tools(tools);
-            reply(tx, ());
+            defer(tx, ())
         }
         DriverCommand::ReopenToolsForRegate { reply: tx } => {
             state.runtime.reopen_tools_for_regate();
-            reply(tx, ());
+            defer(tx, ())
         }
         DriverCommand::BeginToolGating { reply: tx } => {
             state.runtime.begin_tool_gating();
-            reply(tx, ());
+            defer(tx, ())
         }
         DriverCommand::ClearToolFreeze { reply: tx } => {
             state.runtime.clear_tool_freeze();
-            reply(tx, ());
+            defer(tx, ())
         }
         DriverCommand::ApplyPromptResources {
             context_files,
@@ -935,34 +927,32 @@ async fn dispatch(state: &mut ActorState, command: DriverCommand) {
                 system_prompt,
                 append_system_prompt,
             );
-            reply(tx, ());
+            defer(tx, ())
         }
         DriverCommand::ApplySkills { skills, reply: tx } => {
             state.runtime.apply_skills(skills);
-            reply(tx, ());
+            defer(tx, ())
         }
         DriverCommand::ReplaceModelRegistry {
             registry,
             reply: tx,
         } => {
             state.runtime.replace_model_registry(registry);
-            reply(tx, ());
+            defer(tx, ())
         }
         DriverCommand::ScriptHookCancel {
             event_type,
             phase,
             context,
             reply: tx,
-        } => {
-            reply(
-                tx,
-                state
-                    .runtime
-                    .script_hook_cancel(&event_type, &phase, context)
-                    .await
-                    .map_err(XyDriverError::from),
-            );
-        }
+        } => defer(
+            tx,
+            state
+                .runtime
+                .script_hook_cancel(&event_type, &phase, context)
+                .await
+                .map_err(XyDriverError::from),
+        ),
         DriverCommand::ScriptHookObserve {
             event_type,
             phase,
@@ -973,45 +963,39 @@ async fn dispatch(state: &mut ActorState, command: DriverCommand) {
                 .runtime
                 .script_hook_observe(&event_type, &phase, context)
                 .await;
-            reply(tx, ());
+            defer(tx, ())
         }
         DriverCommand::EnsureSession {
             session_id,
             reply: tx,
-        } => {
-            reply(
-                tx,
-                state
-                    .runtime
-                    .ensure_session(&session_id, None)
-                    .await
-                    .map_err(XyDriverError::from),
-            );
-        }
+        } => defer(
+            tx,
+            state
+                .runtime
+                .ensure_session(&session_id, None)
+                .await
+                .map_err(XyDriverError::from),
+        ),
         DriverCommand::BuiltinsForReload { reply: tx } => {
-            reply(tx, state.runtime.clone_tools().iter().cloned().collect());
+            defer(tx, state.runtime.clone_tools().iter().cloned().collect())
         }
-        DriverCommand::PrepareStageName { force, reply: tx } => {
-            reply(
-                tx,
-                state
-                    .runtime
-                    .prepare_stage_name(force)
-                    .await
-                    .map_err(XyDriverError::from),
-            );
-        }
-        DriverCommand::CommitStageName { commit, reply: tx } => {
-            reply(
-                tx,
-                state
-                    .runtime
-                    .commit_prepared_stage_name(commit)
-                    .await
-                    .map_err(XyDriverError::from),
-            );
-        }
-        DriverCommand::Barrier { reply: tx } => reply(tx, ()),
+        DriverCommand::PrepareStageName { force, reply: tx } => defer(
+            tx,
+            state
+                .runtime
+                .prepare_stage_name(force)
+                .await
+                .map_err(XyDriverError::from),
+        ),
+        DriverCommand::CommitStageName { commit, reply: tx } => defer(
+            tx,
+            state
+                .runtime
+                .commit_prepared_stage_name(commit)
+                .await
+                .map_err(XyDriverError::from),
+        ),
+        DriverCommand::Barrier { reply: tx } => defer(tx, ()),
     }
 }
 
@@ -1219,4 +1203,59 @@ fn error_stream(error: XyDriverError) -> EventStream {
             error.to_string(),
         ),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::agent::runtime::baseline::RuntimeBaseline;
+    use crate::test_support::{MemoryStore, NoopSink};
+
+    fn actor_state() -> ActorState {
+        let store: Arc<dyn xylitol_plugin_sdk::XySessionStore> = Arc::new(MemoryStore::new());
+        let baseline = RuntimeBaseline {
+            store: store.clone(),
+            sink: Arc::new(NoopSink),
+            permission: crate::permission::allow_all_permission(),
+            hook_bus: None,
+            model_registry: crate::agent::ModelRegistry::new(),
+            model_builder: crate::test_support::dummy_model_builder(),
+            cwd: "/tmp".to_string(),
+            steering_mode: crate::agent::capabilities::QueueMode::default(),
+            follow_up_mode: crate::agent::capabilities::QueueMode::default(),
+            compaction_settings: None,
+            compaction_factory: xylitol_plugin_sdk::noop_compaction_factory(),
+            tools: crate::agent::tools::ToolSet::empty(),
+            system_prompt: None,
+            context_files: Vec::new(),
+            append_system_prompt: Vec::new(),
+            skills: Vec::new(),
+            batch_mode: xylitol_plugin_sdk::XyBatchMode::Sequential,
+            obs_gate: xylitol_plugin_sdk::ObsGate::new(),
+        };
+        ActorState::new(baseline.materialize_runtime(), Arc::new(Vec::new()))
+    }
+
+    #[tokio::test]
+    async fn dispatch_defers_the_reply_until_the_deferred_send_runs() {
+        let mut state = actor_state();
+        let (tx, mut rx) = tokio::sync::oneshot::channel();
+        let send = dispatch(
+            &mut state,
+            DriverCommand::SetWorkspaces {
+                workspaces: vec!["/tmp/ws".into()],
+                reply: tx,
+            },
+        )
+        .await;
+        assert!(
+            rx.try_recv().is_err(),
+            "dispatch must not fire the reply before the runtime is back in the slot"
+        );
+        send();
+        rx.await.expect("the deferred send must fire the reply");
+        assert_eq!(state.runtime.workspaces(), ["/tmp/ws".to_string()]);
+    }
 }
