@@ -56,6 +56,7 @@ async fn run_participants(
                 cancelled: true,
             });
         }
+        driver.barrier().await;
         let step = step_report(participant.name(), participant.reload(driver, &ctx).await);
         steps.push(step);
     }

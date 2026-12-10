@@ -574,7 +574,8 @@ impl XyInProcessDriver {
             .await;
     }
 
-    async fn barrier(&mut self) {
+    /// ~keep 跨 crate 接缝：kernel 的重载参与方读取驱动状态前，必须等 actor 把 runtime 放回 slot。
+    pub async fn barrier(&mut self) {
         if self.actor.is_some() {
             return;
         }
