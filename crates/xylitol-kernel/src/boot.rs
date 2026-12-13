@@ -43,7 +43,7 @@ impl From<&BootOptions> for BootstrapInput {
             env: opts.env.clone(),
             session: opts.session.clone(),
             cwd: opts.cwd.clone(),
-            fake_script: opts.fake_script.clone(),
+            fake_script: Some(resolve_fake_script(opts)),
             obs_gate: opts.obs_gate.clone(),
             model: opts.model.clone(),
             trust_override: opts.trust_override,
@@ -79,7 +79,6 @@ fn resolve_fake_script(opts: &BootOptions) -> crate::provider::factory::FakeScri
 // @llmanspec:req:r3384#系统主体节点
 pub async fn boot(opts: BootOptions) -> Result<Kernel, BootstrapError> {
     let mut opts = opts;
-    opts.fake_script = Some(resolve_fake_script(&opts));
     opts.obs_gate = Some(
         opts.obs_gate
             .clone()
@@ -740,6 +739,42 @@ for line in sys.stdin:
             caller: "contract",
             ephemeral_sessions: true,
         }
+    }
+
+    #[test]
+    fn from_boot_options_resolves_fake_script_from_env() {
+        let env: crate::bootstrap::EnvLookup = std::sync::Arc::new(|key: &str| match key {
+            "XYLITOL_FAKE_TOOL_CALL" => {
+                Some(r#"{"name":"read","args":{"path":"a.txt"}}"#.to_string())
+            }
+            _ => None,
+        });
+        let opts = BootOptions {
+            fake_script: None,
+            obs_gate: None,
+            cwd: None,
+            env: Some(env),
+            profile: Profile::Print,
+            config_path: None,
+            session: None,
+            model: None,
+            trust_override: None,
+            interactive: false,
+            caller: "test",
+            ephemeral_sessions: false,
+        };
+        let input = BootstrapInput::from(&opts);
+        let script = input
+            .fake_script
+            .expect("fake script should resolve from env");
+        assert_eq!(
+            script
+                .lock()
+                .tool_call
+                .as_ref()
+                .map(|(name, _)| name.as_str()),
+            Some("read")
+        );
     }
 
     fn write_external_config(
