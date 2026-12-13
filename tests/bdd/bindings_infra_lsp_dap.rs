@@ -15,13 +15,13 @@ async fn test_infra_lsp_zero(ws: Workspace, lsp_dap_bdd: LspDapBdd) {}
 async fn test_infra_lsp_configured(ws: Workspace, lsp_dap_bdd: LspDapBdd) {}
 
 #[scenario(
-    path = "llmanspec/specs/infra-dap/infra-dap.feature",
+    path = "llmanspec/specs/infra-lsp/infra-lsp.feature",
     name = "未配置DAP零装配"
 )]
 async fn test_infra_dap_zero(ws: Workspace, lsp_dap_bdd: LspDapBdd) {}
 
 #[scenario(
-    path = "llmanspec/specs/infra-dap/infra-dap.feature",
+    path = "llmanspec/specs/infra-lsp/infra-lsp.feature",
     name = "配置DAP注册工具"
 )]
 async fn test_infra_dap_configured(ws: Workspace, lsp_dap_bdd: LspDapBdd) {}

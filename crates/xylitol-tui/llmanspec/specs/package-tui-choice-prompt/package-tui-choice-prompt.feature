@@ -1,11 +1,32 @@
 # language: zh-CN
 # purpose: 通用 ChoicePrompt：单选/多选、Other 自由输入、多题 Tab 混搭（AskQuestion 形态，供 agent_demo / 产品内联槽）。
+# 图声明: 本 spec 的图谱只示主干方向，具体行为由单测覆盖。
 
 功能: package-tui-choice-prompt
 
   @req:r1581
-  规则: single-and-multi
+  规则: 单选与多选
     ChoicePrompt 须 支持每题 ChoiceMode::Single（互斥）与 ChoiceMode::Multi（可勾选多项）；提交结果 须 区分单值与多值；Single 行视觉 不得 使用 ●/○ 单选圆点（用 →/反色）。
+
+    # 图声明: 本图只示问卷选择主干方向，具体分支/边界由单测覆盖。
+    @state
+    场景大纲: 问卷选择流转
+
+      例子:
+        | 当前 | 触发 | 目标 |
+        | [开始] | 构造问卷 | 题目作答 |
+        | 题目作答 | Enter 存答（单题） | [结束:已答] |
+        | 题目作答 | Enter 存答（多题非末题） | 题目作答 |
+        | 题目作答 | 末题 Enter 存答 | Review 页 |
+        | 题目作答 | Tab 聚焦 Other 输入 | Other 输入 |
+        | Other 输入 | Enter 存自定义文本 | 题目作答 |
+        | Review 页 | Enter 无未答 | [结束:已答] |
+        | Review 页 | Enter 有未答 | 跳过确认 |
+        | 跳过确认 | 再次 Enter | [结束:跳过] |
+        | 跳过确认 | ← 或切题 | 题目作答 |
+        | 题目作答 | Esc | [结束:跳过] |
+        | Review 页 | Esc | [结束:跳过] |
+
   @req:r1582
   规则: other-free-text
     当题目 allow_other 为真时 须 提供 Other 选项；用户 须 能经 Tab 聚焦自由输入并在提交中带回自定义文本。

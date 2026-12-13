@@ -430,7 +430,7 @@
     产品方法表 须登记 `session_detach` unary（写入、Result、Inline），参数 session_id；最后一个 client detach 时释放该 session 资源租约；仍有其他 client 或 turn in flight 时不得释放。client clean exit 须发送该 unary；失败由 transport close / linger 兜底。由协议注册表 / host 单测覆盖，不扩 BDD step。
 
   @req:r3370
-  规则: workflow-updated-payload-fidelity
+  规则: 工作流往返保真
     信封往返以 @req 场景「工作流事件往返保真」为可执行真源；本图只示往返方向。
     领域事件 WorkflowUpdated 须能经 wire Event 表达并往返保真（Workflow 目标、嵌套任务与可选子工作流逐字段不丢失）；未映射该变体的端 须可降级忽略，不得 panic。
 

@@ -1,5 +1,5 @@
 # language: zh-CN
-# purpose: Agent 会话管理 — 会话生命周期、能力状态、prompt 构造与回合编排。
+# purpose: Agent 会话管理 — 会话生命周期、能力状态、prompt 构造与轮次编排。
 
 功能: agent-session
   背景:
@@ -16,7 +16,7 @@
       当 agent 构建 system prompt
       那么 system prompt 含 AGENTS.md 内容且 loader 有值时 不回退硬编码占位符
   @req:r1062
-  规则: 回合事件
+  规则: 轮次事件
     System 须每轮发出：step_start、message_start、message_update（流式）、message_end。
 
     场景: 文本应答
@@ -25,14 +25,14 @@
       那么 响应事件流包含 TextDelta "你好"
       并且 step_end 事件触发
 
-    场景: 回合顺序
+    场景: 轮次顺序
       假如 mock 模型返回文本 "分析完成"
       当 启动 agent 会话
       那么 事件按顺序为: step_start, message_start, message_update, message_end, step_end
 
-    场景: 回合事件
-      假如 agent 处理含工具调用的回合
-      当 回合开始
+    场景: 轮次事件
+      假如 agent 处理含工具调用的轮次
+      当 轮次开始
       那么 事件按序发出：step_start message_start message_update* message_end step_end
   @req:r1066
   规则: 工具事件
@@ -79,7 +79,7 @@
       那么 新级别钳制到模型能力
   @req:r1069
   规则: abort·a6
-    System 须支持中止当前 agent 操作（abort 或等价），并清理进行中的回合。
+    System 须支持中止当前 agent 操作（abort 或等价），并清理进行中的轮次。
 
     场景: 中止
       假如 agent 流式响应中
@@ -96,7 +96,7 @@
       那么 返回 tokens 约为 20000
       并且 percent 约为 10
   @req:r1071
-  规则: agent-session-store
+  规则: 会话条目落盘
     AgentCapabilities 或 ReAct 运行时 须在每条 user、assistant、toolResult 消息完成时（对齐 pi message_end）经 XySessionStore::append_session_entry 写入当前 session；tool 执行结束后 须持久化对应 toolResult；一轮结束后 session 文件或内存 backend 须含本轮消息。不得仅把对话留在 ReAct 本地 history 而不写入 store。
 
     场景: 持久化用户助手
@@ -114,7 +114,7 @@
 
     场景: 提示词构建
       假如 system prompt 已配置上下文文件
-      当 agent 开始回合
+      当 agent 开始轮次
       那么 messages 数组为 system prompt、history、user message
   @req:r1063
   规则: slash 命令
@@ -200,7 +200,7 @@
   规则: 从 store 播种 history
     AgentRuntime::run_with_id（或等价入口）在已有 session 上开新一轮时 须经 leaf 分支路径、经与 pi buildContextEntries 同构的 compaction-aware 裁切（取路径上最新 CompactionEntry：保留该摘要，并仅保留 firstKeptEntryId 起至该 compaction 前的条目及 compaction 之后的条目；无 compaction 则保留整条 leaf），再经统一 SessionEntry→AgentMessage 投影灌入 history（含 type=message 内的 LLM/Env 角色，以及 compaction/branchSummary 投影；bang-bash 仅接受 message+role=bashExecution），再追加本轮 user prompt；须尊重 exclude_from_context。不得把 firstKept 之前已被摘要的消息再送入工作 history；不得每轮从空 history 起步；不得仅过滤 Message 行而永久丢弃合法 bang-bash 或摘要上下文；不得将旧顶层 type=bashExecution/bash_execution 提升为合法 history（此类行由 agent-session-store s20 跳过）。
 
-    场景: 第二次回合看见首次
+    场景: 第二次轮次看见首次
       假如 同一 session_id 第一轮 user/assistant 已在 store
       当 第二轮 run_with_id
       那么 送给模型的 history 含第一轮消息
@@ -241,6 +241,10 @@
         | 中断提示 | 构建 LLM 历史 | 投影中断行 | 未被排除 |
         | 不投影 | 构建 LLM 历史 | 无投影 | exclude_from_context |
         | 运行中 | 构建 LLM 历史 | 无投影 | running 条目 |
+        | 开始执行 | 旧条目无 status | 已落 done | 旧条目缺 bash_id/status |
+        | 已落 done | 新一次 bang | 开始执行 | 同会话再次执行 |
+        | 中断提示 | 新一次 bang | 开始执行 | 同会话再次执行 |
+        | 已落 done | 会话恢复重建 | 已落 done | resume 重建前缀一致 |
 
   @req:r1082
   规则: 持久化带 tag 的 agent 部件
@@ -274,13 +278,13 @@
       那么 经 SessionEntry → as_agent_message → project_for_llm 同一路径且 Env 折叠形状稳定
 
   @req:r2982
-  规则: session-capability-overlay
-    会话内工具与 MCP 服务器开关 须为会话级临时覆盖：toggle 须只影响本会话，会话结束即丢，不得写全局配置或会话 JSONL。覆盖 须在下一回合边界生效（回合内 toggle 不得拆除当前回合已开工的工具），待生效状态 须可经能力快照观测。工具以 `tool:<name>` 标识、MCP 服务器以 `mcp:<server>` 标识；禁用 MCP 服务器 须隐藏其 `mcp__<server>__*` 工具，但不得改变服务器连接本身。未知标识 须拒绝且不得静默成功。
+  规则: 会话级能力覆盖
+    会话内工具与 MCP 服务器开关 须为会话级临时覆盖：toggle 须只影响本会话，会话结束即丢，不得写全局配置或会话 JSONL。覆盖 须在下一轮次边界生效（轮次内 toggle 不得拆除当前轮次已开工的工具），待生效状态 须可经能力快照观测。工具以 `tool:<name>` 标识、MCP 服务器以 `mcp:<server>` 标识；禁用 MCP 服务器 须隐藏其 `mcp__<server>__*` 工具，但不得改变服务器连接本身。未知标识 须拒绝且不得静默成功。
 
-    场景: 覆盖于下一回合生效
+    场景: 覆盖于下一轮次生效
       假如 会话已装配工具 "read" 且工具表已冻结
-      当 禁用能力 "tool:read" 并开始下一回合
-      那么 下一回合工具表不含 "read" 且待生效标记清除
+      当 禁用能力 "tool:read" 并开始下一轮次
+      那么 下一轮次工具表不含 "read" 且待生效标记清除
 
     场景: 覆盖不跨会话
       假如 会话 A 禁用能力 "tool:read"
@@ -294,23 +298,16 @@
   规则: 单一上下文投影
     送往模型的上下文 须由单一投影入口从 head 产生；预览与实际发送 须共用同一结果。不得另建平行投影或让预览与实际请求分叉。
 
-  @req:r3214
-  规则: 前缀 epoch 稳定
-    前缀不变量由单测覆盖；本图只示 bang 条目推进方向。
-    上下文投影 须标记最新 epoch（compaction）；同一 epoch 内追加尾部节点后，既有投影消息 须逐字节保持前缀。投影前缀指纹 须覆盖规范化 JSON（键排序、时间戳归零）；新 epoch 须产生新指纹。
-
     @flow
-    场景大纲: bang生命周期条目推进
+    场景大纲: 上下文投影单源推进
 
       例子:
-        | 当前步骤 | 分支 | 下一步 |
-        | 未开始 | 开始执行 | running |
-        | running | 正常完成 | done |
-        | running | 取消或中止 | done |
-        | running | 会话中断无 done | interrupted |
-        | done | 再次投影 | done |
-        | done | 会话恢复重建 | done |
-        | interrupted | 再次投影 | interrupted |
-        | done | 新一次 bang | 未开始 |
-        | interrupted | 新一次 bang | 未开始 |
-        | 未开始 | 旧条目无 status | done |
+        | 当前步骤 | 分支 | 下一步 | 条件 |
+        | [开始] | 读取 head | 投影入口 | 有会话 |
+        | 投影入口 | 生成投影 | 预览 | 已生成 |
+        | 预览 | 同一结果 | 实际发送 | 已预览 |
+        | 实际发送 | 同一结果 | [结束] | 已发送 |
+  @req:r3214
+  规则: 前缀 epoch 稳定
+    前缀不变量由单测覆盖。
+    上下文投影 须标记最新 epoch（compaction）；同一 epoch 内追加尾部节点后，既有投影消息 须逐字节保持前缀。投影前缀指纹 须覆盖规范化 JSON（键排序、时间戳归零）；新 epoch 须产生新指纹。

@@ -140,7 +140,7 @@
       那么 返回 false（最近祖先胜出）
   @req:r73
   规则: 信任解析管线
-    信任解析以 @req 场景「覆盖胜出」「无输入自动信任」等为可执行真源；本图只示优先级方向。
+    信任解析以 @req 场景「覆盖胜出」「无输入自动信任」等为可执行真源
     项目 trust 解析 须遵循固定优先级：(1) 显式 CLI 覆盖（--trust / --no-trust）；(2) 无 trust 所需输入时自动 trust；(3) 带父继承的持久 store 查找；(4) 配置默认策略（always / never / ask）；(5) 仅 has_ui 为 true 时 app UI 提示；(6) 回退 deny。解析 须同时返回决策与原因。
 
     场景: 覆盖胜出
@@ -232,13 +232,23 @@
       当 写入 trust store
       那么 审计含 trust_grant 且 actor=tui、source=tui_prompt
   @req:r3218
-  规则: trust-advisory-boundary
+  规则: 信任仅作建议
     trust store 是 advisory，不是安全边界；文档 须明示同用户进程可改 store / key / audit，真隔离依赖 OS sandbox / 独立用户 / 容器；不得把 HMAC 描述为防同用户攻击。
 
+    # 说明: 文档性规则（advisory 边界），无法程序化表达；保留裸规则并在此记录理由。
   @req:r3219
-  规则: trust-human-only
+  规则: 信任决策仅人类
     trust 决策 只允许人类操作（CLI/TUI 交互或 host unary 已认证 client）；不得注册为 LLM 可调用工具。
 
+    @decision_table
+    场景大纲: trust 人类唯一
+
+      例子:
+        | 操作来源 | 结论 |
+        | CLI/TUI 交互 | 允许 |
+        | host unary 已认证 client | 允许 |
+        | LLM 工具 | 拒绝 |
+        | * | 拒绝 |
   @req:r3220
   规则: trust-resume-recheck
     resume / 物化 writer 时 须按 workspace 重新解析 trust 并记 trust_recheck；不得直接复用启动缓存作为唯一来源。
@@ -257,7 +267,7 @@
     run_code 须映射 check_process(workspace)；嵌套调用须逐次走权限；凭据不得进入 guest；文档须明示 permission 非安全边界。由单测覆盖，不扩 BDD step。
 
   @req:r3316
-  规则: context-inject-project-trust
+  规则: 项目注入器信任门禁
     context_inject 的 project 层 必须 随 trust 门禁：未信任项目 不得 加载其注入器配置。
 
   @req:r3344
@@ -265,5 +275,5 @@
     文件锁 须 以 RAII guard 持有（Drop 删锁文件）；持锁路径 panic 不得 留下死锁文件；获取 须 指数退避重试。由单测覆盖。
 
   @req:r3345
-  规则: stale-lock-reclaim
+  规则: 陈旧锁回收
     锁文件 mtime 超阈值（默认 30s）须 视为陈旧并回收后重试；锁内容 须 记 pid 辅助诊断。由单测覆盖。

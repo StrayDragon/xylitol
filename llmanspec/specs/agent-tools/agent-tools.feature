@@ -613,7 +613,7 @@
 
   @req:r1161
   规则: 工具执行会话工作区
-    模型侧内置工具 须以运行时注入的会话工作区为基：bash 子进程在该目录内启动；文件类工具（read/write/edit/ls/grep/find）的相对路径相对该目录解析；绝对路径行为不变。运行时未注入工作区时 须回落 Host 进程 cwd。同一回合（含工具环）内工作区 须保持开跑时冻结值，不得随进程外状态漂移。
+    模型侧内置工具 须以运行时注入的会话工作区为基：bash 子进程在该目录内启动；文件类工具（read/write/edit/ls/grep/find）的相对路径相对该目录解析；绝对路径行为不变。运行时未注入工作区时 须回落 Host 进程 cwd。同一轮次（含工具环）内工作区 须保持开跑时冻结值，不得随进程外状态漂移。
 
     场景: ls缺省工作目录
       假如 工作区根目录存在文件 "in_root.txt"
@@ -676,7 +676,6 @@
   规则: tool-outcome-structured-details
     工具调用结束 须携带结构化 details 与 error_kind；宿主与 TUI 只消费结构化字段，不得解析工具特定文本。details 缺失时 须回退文本；details 不得改变权限、执行顺序或取消语义。run_code details 须含脚本摘要、耗时、截断、嵌套调用摘要。
 
-
     场景: run-code-success-details
       假如 run_code 返回脚本结果与嵌套调用摘要
       当 工具执行结束事件到达
@@ -692,11 +691,22 @@
       当 TUI 渲染工具结果
       那么 回退到文本且不伪造嵌套摘要
   @req:r3293
-  规则: schedule-tool-contract
+  规则: 调度工具契约
     模型工具 schedule_create / schedule_list / schedule_pause / schedule_resume / schedule_cancel 须由 automation 插件注册并绑定当前 session；工具只追加 automation 事实，不得直接触发提交；schedule_* 不得计入核心 7 工具闭集；非法 cadence 须返回可分类错误。
 
+    @decision_table
+    场景大纲: schedule 工具注册
+
+      例子:
+        | 工具 | 注册方 | 计入核心 7 工具 | 结论 |
+        | schedule_create | automation 插件 | 否 | 注册并绑定 session |
+        | schedule_list | automation 插件 | 否 | 注册并绑定 session |
+        | schedule_pause | automation 插件 | 否 | 注册并绑定 session |
+        | schedule_resume | automation 插件 | 否 | 注册并绑定 session |
+        | schedule_cancel | automation 插件 | 否 | 注册并绑定 session |
+        | * | * | * | 不注册 |
   @req:r3303
-  规则: goal-tool-contract
+  规则: 目标工具契约
     模型工具 goal_set / goal_status / goal_pause / goal_resume / goal_clear 须由 goal 插件或 automation 插件注册并绑定当前 session；工具只追加 automation 事实，不得直接调用 evaluator 或触发提交；goal_set 须取代旧 active goal；acceptance 上限 4000 字符且不得为空；非法 goal_id 须返回可分类错误；goal_* 不得计入核心 7 工具闭集。
 
     场景大纲: 工具批调度分类矩阵

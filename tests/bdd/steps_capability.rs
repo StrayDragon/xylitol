@@ -32,7 +32,7 @@ pub(crate) async fn g_cap_frozen(agent: &AgentState, capability_bdd: &Capability
     *capability_bdd.driver.borrow_mut() = Some(driver);
 }
 
-#[when("禁用能力 {id:string} 并开始下一回合")]
+#[when("禁用能力 {id:string} 并开始下一轮次")]
 pub(crate) async fn w_cap_disable_next_turn(capability_bdd: &CapabilityBdd, id: String) {
     let id = id.trim_matches('"');
     let mut driver = capability_bdd
@@ -53,14 +53,14 @@ pub(crate) async fn w_cap_disable_next_turn(capability_bdd: &CapabilityBdd, id: 
     *capability_bdd.driver.borrow_mut() = Some(driver);
 }
 
-#[then("下一回合工具表不含 {tool:string} 且待生效标记清除")]
+#[then("下一轮次工具表不含 {tool:string} 且待生效标记清除")]
 pub(crate) fn t_cap_next_turn_applied(capability_bdd: &CapabilityBdd, tool: String) {
     let tool = tool.trim_matches('"');
     let driver = capability_bdd.driver.borrow();
     let driver = driver.as_ref().expect("capability driver mounted");
     assert!(
         !driver.tool_names_for_test().iter().any(|name| name == tool),
-        "capability: 下一回合工具表仍含 `{tool}`"
+        "capability: 下一轮次工具表仍含 `{tool}`"
     );
     assert!(
         !driver.capability_pending(),

@@ -4,14 +4,30 @@
 功能: package-tui-diff
 
   @req:r1589
-  规则: diff-component-api
-    xylitol-tui 须 提供 Diff 组件（及/或 render_diff_lines），接受 display_diff 文本、unified diff 文本或 old/new 行对，输出 Vec of ANSI 行；主题 须 经闭包注入；不得 依赖主 crate xylitol。
+  规则: Diff 组件接口
+    xylitol-tui 须 提供 Diff 组件（及/或 render_diff_lines），接受 display_diff 文本、unified diff 文本或 old/new 行对，输出 Vec of ANSI 行；主题 须 经闭包注入；不得 依赖主 crate xylitol。本规则兼作 Diff capability 主干入口；图只示解析/词级/宽度主干，具体分支由 r1590–r1597 与单测覆盖。
+
+    场景大纲: Diff 渲染主干流程
+
+      例子:
+        | 当前步骤 | 分支 | 下一步 |
+        | [开始] | 解析输入 | 行对列表 |
+        | 行对列表 | 恰好一对相邻删除与添加 | 词级高亮 |
+        | 行对列表 | 无增减对 | 不做词级 |
+        | 行对列表 | 多行连续增减 | 不做词级 |
+        | 词级高亮 | 判定可用宽度 | 宽度已判定 |
+        | 不做词级 | 判定可用宽度 | 宽度已判定 |
+        | 宽度已判定 | 达阈值且启用 side-by-side | side-by-side |
+        | 宽度已判定 | 低于阈值或未启用 | unified |
+        | side-by-side | 输出 ANSI 行 | [结束] |
+        | unified | 输出 ANSI 行 | [结束] |
   @req:r1590
   规则: diff-word-level
     当恰好一对相邻删除行与添加行时，Diff 须 对该对做词级（或字级）对比并用 reverse/word_change 高亮变更片段；多行连续增减 不得 做词级对比。
   @req:r1591
   规则: diff-width-cjk
     Diff 行宽 须 按 visible_width（CJK/emoji）处理；当宽度低于 side-by-side 阈值时 须 使用 unified；达到阈值且启用时 MAY 左右对照；不得 使用 Unicode 表线装饰。
+
   @req:r1592
   规则: diff-edit-text-format
     xylitol-tui Diff 须 接受 DiffInput::EditText，解析 pi edit 行格式（^[+-\\s](\\s*\\d*)\\s(.*)$），并在 unified 路径以紧凑 ±{lineNum} {content} 渲染；行号宽度 须 按本输入 max line pad。

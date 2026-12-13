@@ -214,7 +214,7 @@ pub(crate) fn t_t2_todo_export(t2_todo_bdd: &T2TodoBdd) {
     assert!(!as_user, "c2827: todo 快照 MUST NOT 伪装为用户消息");
 }
 
-#[when("以触发 todo_update 工具的回合收集事件")]
+#[when("以触发 todo_update 工具的轮次收集事件")]
 pub(crate) async fn w_t6_todo_event_round(agent: &AgentState) {
     use crate::bdd::helpers::make_agent;
     use futures::StreamExt;
@@ -249,7 +249,7 @@ thread_local! {
     static T6_TODO_EVENT2: RefCell<(bool, Option<usize>)> = const { RefCell::new((false, None)) };
 }
 
-#[then("回合事件流含 TodoUpdated 全量快照")]
+#[then("轮次事件流含 TodoUpdated 全量快照")]
 pub(crate) fn t_t6_todo_event_assert() {
     T6_TODO_EVENT2.with(|c| {
         let (saw, len) = *c.borrow();

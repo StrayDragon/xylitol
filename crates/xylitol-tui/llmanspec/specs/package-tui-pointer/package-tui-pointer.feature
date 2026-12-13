@@ -17,8 +17,25 @@
       当 登记视口命中区并改变视口滚动后查询同一屏幕格
       那么 命中 id 仍钉在同一屏幕格
   @req:r1932
-  规则: pointer-click-phase
+  规则: 指针点击相位
     ApplicationOwned 指针 click 相位默认 须 为按下即吞（Left Down 命中 id 则 不得 启动 transcript 拖选；随后 Drag 与 Up 不得 再报告 click）。库 须 提供 opt-in：仅当选区为空且指针未拖动时在 Left Up 报告 click；该相位下空 click 不得 发出复制。拖动过程 不得 报告 click。
+
+    场景大纲: 指针按下相位流转
+
+      例子:
+        | 当前 | 触发 | 目标 | 条件 |
+        | 空闲 | Left Down 命中 content 或 viewport 命中区 | 按下待定 | DownSwallow |
+        | 空闲 | Left Down 命中 content 或 viewport 命中区 | 按下待定 | UpIfEmptySelection |
+        | 空闲 | Left Down 未命中命中区 | 拖选中 | — |
+        | 空闲 | Left Down 命中 capturing 区 | 捕获中 | — |
+        | 空闲 | Left Down 命中面板矩形 | 捕获中 | — |
+        | 按下待定 | Left Up 未拖动 | 空闲 | DownSwallow（按下已报告） |
+        | 按下待定 | Left Up 未拖动 | 空闲 | UpIfEmptySelection（松开报告） |
+        | 按下待定 | Drag | 按下待定 | — |
+        | 拖选中 | Drag | 拖选中 | — |
+        | 拖选中 | Left Up | 空闲 | — |
+        | 捕获中 | Drag | 捕获中 | — |
+        | 捕获中 | Left Up | 空闲 | — |
 
     场景: 缺省向下吞掉向上静默
       假如 click 相位为 "DownSwallow"

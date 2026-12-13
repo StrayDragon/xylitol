@@ -10,7 +10,7 @@ pub const LINK_RECOVERED_NOTICE: &str = "Host 连接已恢复";
 
 pub const OBSERVE_INFLIGHT_NOTICE: &str =
     "另一端正在对话：已显示会话快照；结束后 /session-resume 收看与接管";
-pub const OBSERVE_ENDED_NOTICE: &str = "另一端回合已结束：/session-resume 收看刚才的回合";
+pub const OBSERVE_ENDED_NOTICE: &str = "另一端轮次已结束：/session-resume 收看刚才的轮次";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinkNotice {

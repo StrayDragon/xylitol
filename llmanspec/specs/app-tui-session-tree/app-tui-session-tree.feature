@@ -40,9 +40,9 @@
       那么 注解以括号形式先于主标签渲染
 
   @req:r1336
-  规则: tree-reflects-persisted-turn
-    在 auto-persist 与稳定 session_id 就绪后，产品双 Esc 打开的 MessageHistory 树 须能反映已完成回合写入 store 的消息节点；一轮 user/assistant 成功结束后 Command::SessionTree（MessageHistory）不得因 store 仅有 header 而长期为 0 节点（空会话除外）。
-    场景: 树反映已持久化回合
+  规则: 会话树反映轮次
+    在 auto-persist 与稳定 session_id 就绪后，产品双 Esc 打开的 MessageHistory 树 须能反映已完成轮次写入 store 的消息节点；一轮 user/assistant 成功结束后 Command::SessionTree（MessageHistory）不得因 store 仅有 header 而长期为 0 节点（空会话除外）。
+    场景: 树反映已持久化轮次
       当 designing 装载场景 "session-tree-multiturn"
       当 以主机泵空编辑器双 Esc 开树
       那么 会话树非空且含 fixture 用户正文
@@ -103,23 +103,5 @@
 
   @req:r1331
   规则: demo-travel-notice-trailing
-    尾插无独立转移函数；本图只示推进方向，行为由 harness 覆盖。
+    尾插无独立转移函数
     agent_demo 会话树 travel 重建 transcript 后 须与产品同源：history @ 通知 须尾插于路径条目之后；不得在 clear 后先插 ScrollNotice 再推路径（旧顶插）。
-
-  @flow
-  场景大纲: 会话树活树操作推进
-
-    例子:
-      | 当前步骤 | 分支 | 下一步 | 元信息 |
-      | 未打开 | 双Esc开树 | 已打开 | path=产品端 |
-      | 已打开 | 键入搜索串 | 已过滤 | path=产品端 |
-      | 已打开 | 切换过滤模式 | 已过滤 | path=产品端 |
-      | 已过滤 | 折叠子树 | 已折叠 | path=产品端 |
-      | 已折叠 | 展开子树 | 已打开 | path=产品端 |
-      | 已打开 | Enter旅行 | 已关闭 | path=产品端 |
-      | 已打开 | ShiftF分叉 | 已关闭 | path=产品端 |
-      | 已打开 | ShiftL标标签 | 已打开 | path=产品端 |
-      | 未打开 | 双Esc开样例树 | 已打开 | path=演示端 |
-      | 已打开 | Enter演示旅行 | 已关闭 | path=演示端 |
-      | 已关闭 | 重置树槽 | 未打开 | path=产品端 |
-      | 已关闭 | 重置样例树槽 | 未打开 | path=演示端 |

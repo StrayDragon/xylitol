@@ -235,7 +235,7 @@ async fn test_c7_summary_fallback(agent: AgentState, sess: XySessionStore, ws: W
 async fn test_c7_thinking_override(agent: AgentState, sess: XySessionStore, ws: Workspace) {}
 #[scenario(
     path = "llmanspec/specs/domain-compaction/domain-compaction.feature",
-    name = "回合结束溢出事件之前agent结束"
+    name = "轮次结束溢出事件之前agent结束"
 )]
 async fn test_c2844_turn_end_compaction_events(
     compaction_probe: crate::bdd::steps_domain_compaction::CompactionProbe,

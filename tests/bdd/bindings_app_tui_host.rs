@@ -190,7 +190,7 @@ async fn test_ats2_live_tree_via_command(host_pump_bdd: HostPumpBdd) {}
 
 #[scenario(
     path = "llmanspec/specs/app-tui-session-tree/app-tui-session-tree.feature",
-    name = "树反映已持久化回合"
+    name = "树反映已持久化轮次"
 )]
 async fn test_ats6_tree_reflects_persisted(host_pump_bdd: HostPumpBdd) {}
 
@@ -334,7 +334,7 @@ fn test_c2826_ath_copy_notice(host_pump_bdd: HostPumpBdd) {}
 
 #[scenario(
     path = "llmanspec/specs/app-tui-host/app-tui-host.feature",
-    name = "合成夹具完整回合链"
+    name = "合成夹具完整轮次链"
 )]
 async fn test_c2826_ath_chain(host_pump_bdd: HostPumpBdd) {}
 

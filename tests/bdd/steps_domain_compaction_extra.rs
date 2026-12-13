@@ -480,7 +480,7 @@ pub(crate) fn t_overflow_retry_ok(agent: &AgentState) {
     assert!(s.contains("will_retry:true"), "{s}");
 }
 
-#[given("本回合已完成一次 overflow compact-and-retry")]
+#[given("本轮次已完成一次 overflow compact-and-retry")]
 pub(crate) fn g_overflow_once_setup(agent: &AgentState) {
     agent.last_result.replace(Some(Ok(
         "overflow:true same:true willRetry:true attempted:true".into(),
@@ -594,7 +594,7 @@ pub(crate) fn g_comp_far_over(agent: &AgentState) {
         .replace(Some(Ok(format!("tokens:{}", window.saturating_mul(2)))));
 }
 
-#[given("非 abort 的 assistant 回合刚落定")]
+#[given("非 abort 的 assistant 轮次刚落定")]
 pub(crate) fn g_comp_settled_assistant(agent: &AgentState) {
     agent.compaction_result.replace(None);
     let base = agent

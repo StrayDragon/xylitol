@@ -469,7 +469,7 @@ pub(crate) fn g_decide_always_continue(agent: &AgentState, ws: &Workspace) {
     ar_store_runner(runner);
 }
 
-#[given("注册 before_llm_request 中间件且在观测闸开启下运行一回合")]
+#[given("注册 before_llm_request 中间件且在观测闸开启下运行一轮次")]
 pub(crate) async fn g_trace_before_llm_request(agent: &AgentState, ws: &Workspace) {
     use xylitol_plugin_sdk::SpanCollectScope;
 
@@ -1145,7 +1145,7 @@ pub(crate) async fn g_inject_fragment(agent: &AgentState, ws: &Workspace) {
     ar_store_events(with_fragment);
 }
 
-#[when("运行 AgentRuntime 并比较有无碎片的回合结算估计")]
+#[when("运行 AgentRuntime 并比较有无碎片的轮次结算估计")]
 pub(crate) async fn w_compare_settlement(agent: &AgentState, ws: &Workspace) {
     let with_fragment = crate::bdd::steps_agent_runtime::ar_events();
     let with_tokens = settlement_tokens(&with_fragment);

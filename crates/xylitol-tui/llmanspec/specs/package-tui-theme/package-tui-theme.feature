@@ -16,8 +16,20 @@
   规则: demo-full-restyle
     当 agent_demo theme_mode 为 Light 时 须 将 markdown、diff、tool 背景与 muted 固定区 切换为 Light 色板；Dark 时 须 使用 Dark 色板。
   @req:r1673
-  规则: detect-opt-in
+  规则: 检测选择加入
     终端色探测 须 仅在显式 opt-in（如 XYLITOL_AGENT_DEMO_THEME_AUTO）时启用；未启用时 须 保持 Dark。
+    场景大纲: 色板选择判定
+
+      例子:
+        | 自动探测 | 探测来源 | 探测结论 | 选用色板 |
+        | 关闭 | — | — | Dark |
+        | 开启 | OSC11 | Light | Light |
+        | 开启 | OSC11 | Dark | Dark |
+        | 开启 | CSI 色方案查询 | Light | Light |
+        | 开启 | COLORFGBG | Light | Light |
+        | 开启 | COLORFGBG | Dark | Dark |
+        | 开启 | 无回复 | — | Dark |
+
   @req:r1674
   规则: host-feed-replies
     包 须 导出 OSC11 / CSI 色方案查询常量，并允许宿主将 reply 喂入 resolve_terminal_color_scheme；不得 因本变更强制产品 host 打开自动亮色。

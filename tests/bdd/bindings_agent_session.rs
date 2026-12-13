@@ -13,7 +13,7 @@ async fn test_agent_text_response(agent: AgentState, ws: Workspace) {}
 async fn test_agent_tool_call(agent: AgentState, ws: Workspace) {}
 #[scenario(
     path = "llmanspec/specs/agent-session/agent-session.feature",
-    name = "回合顺序"
+    name = "轮次顺序"
 )]
 async fn test_agent_event_order(agent: AgentState, ws: Workspace) {}
 #[scenario(
@@ -50,7 +50,7 @@ async fn test_sess_no_template_dispatch(agent: AgentState, ws: Workspace) {}
 fn test_sess_context_files(agent: AgentState, ws: Workspace) {}
 #[scenario(
     path = "llmanspec/specs/agent-session/agent-session.feature",
-    name = "第二次回合看见首次"
+    name = "第二次轮次看见首次"
 )]
 async fn test_sess_second_turn(agent: AgentState, sess: XySessionStore, ws: Workspace) {}
 #[scenario(
@@ -71,7 +71,7 @@ fn test_sess_legacy(agent: AgentState, sess: XySessionStore, ws: Workspace) {}
 
 #[scenario(
     path = "llmanspec/specs/agent-session/agent-session.feature",
-    name = "回合事件"
+    name = "轮次事件"
 )]
 async fn test_sess_turn_events(agent: AgentState, ws: Workspace) {}
 

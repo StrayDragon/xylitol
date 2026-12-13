@@ -1,5 +1,5 @@
 # language: zh-CN
-# purpose: 经 shell 子进程执行 Bash 命令，含流式输出与取消。
+# purpose: 经 shell 子进程执行 Bash 命令，含流式输出、取消、子进程派生与进程组整树回收。
 
 功能: infra-bash
 
@@ -89,8 +89,8 @@
       那么 调用失败且返回 MissingArgument 错误码
 
   @req:r3351
-  规则: bash-result-outcome
-    bash 结局无独立转移函数；本图只示结局方向，行为由单测覆盖。
+  规则: bash结局枚举
+    bash 结局无独立转移函数
     bash 结果 须 以显式结局枚举（完成 / 被终止 / 超时）表达；exit_code 语义单一（仅真实退出码，无退出码时为 None）。由单测覆盖。
 
     @flow
@@ -102,3 +102,33 @@
         | 运行中 | 取消令牌触发 | Killed |
         | 运行中 | 调用方超时 | TimedOut |
         | 运行中 | 启动前已取消 | Killed |
+
+  @req:r1493
+  规则: 跨平台bash定位
+    System 须跨平台定位可用的 bash：Windows 上 Git Bash，Unix 上 /bin/bash，回退到 sh。
+
+    场景: bash路径发现
+      当 请求跨平台 bash 定位
+      那么 返回可执行 shell 配置
+  @req:r1494
+  规则: shell环境装配
+    System 须构造注入 agent bin 目录后的 shell PATH 环境。
+
+    场景: shell环境变量路径查找
+      当 读取 shell 环境装配边界
+      那么 以 PATH 定位可执行 bash
+  @req:r1495
+  规则: 进程树整树终止
+    System 须支持按进程整树终止：在所有平台上结束目标进程及其所有子进程。
+
+    场景: 杀死进程树回收
+      当 以整树终止子进程
+      那么 目标进程及其子进程一并结束
+  @req:r1496
+  规则: 子进程等待回收
+    子进程等待以 @req 场景「子项等待带回收守卫」为可执行真源
+    System 须等待子进程退出并取得 exit code，不得因 detached 后代进程持有继承 stdio handle 而挂起。
+
+    场景: 子项等待带回收守卫
+      当 读取外部工具进程回收边界
+      那么 等待退出取得状态且整树回收

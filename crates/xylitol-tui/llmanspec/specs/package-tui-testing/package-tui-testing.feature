@@ -6,6 +6,7 @@
   @req:r1661
   规则: 四层测试架构
     TUI 测试 harness 须 组织为四层互不重叠：第 1 层按键序列→状态断言（以字节序列驱动 Component::handle_input 并断言模型状态，仿 helix test_key_sequence）；第 2 层 insta 快照黄金（经 assert_snapshot! 断言整屏 viewport 输出）；第 3 层时序基础设施（可注入 Clock trait 用于同步逻辑如 paste-burst，tokio start_paused 用于异步逻辑如 debounce）；第 4 层端到端终端集成（portable-pty 为主驱动 + tmux 真终端兼容冒烟）。每层 须 职责 distinct 互不重叠：1-3 层经现有 VirtualTerminal 单元格网格 oracle 进程内运行；第 4 层 spawn 真实二进制。
+
   @req:r1662
   规则: 按键序列辅助
     TUI 测试支持 须 提供通用按键序列驱动：接受终端输入字节串，经组件输入入口分发，并暴露状态断言（assert_text、assert_cursor、assert_screen_contains）。MutableComponent 模式（Rc<RefCell> 注入为 Component）须 收敛为包级共享辅助（而非每测手写），使任意测试可挂载 widget、驱动按键并在多帧断言。测试辅助 须 原地变更同一实例，不得 重建第二实例观察后续帧。

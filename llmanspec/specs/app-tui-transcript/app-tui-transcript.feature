@@ -34,7 +34,7 @@
       当 读取应用面对包组件的复用
       那么 左轨只经包 paint_left_rail_line 绘制
   @req:r3323
-  规则: system-message-rows
+  规则: 系统提醒整包判定
     user 角色消息正文若以 `<system-reminder>` 与 `</system-reminder>` 整包包裹（首尾完整匹配，非子串），产品 TUI 须按系统消息呈现：须剥去标签、以滚动区 muted 样式绘制，不得按真人用户气泡样式渲染；`custom_type = context_reminder` 且 display 为真的 custom_message 行 须按同一检测口径呈现。续跑指导与 context_reminder 两类来源 须共用同一整包匹配口径，不得各写一套。
 
   @req:r1370
@@ -217,11 +217,11 @@
       当 空选左键单击已展开 "t-read" 的 painted 正文
       那么 该块经覆盖表收起且覆盖表只有这一个条目
   @req:r1353
-  规则: activity-nested-envelope-cluster
+  规则: 嵌套活动信封簇
     产品 须将 live scrollback 中间活动按嵌套 Activity 管理：信封（一轮）套簇套块。信封折叠可见 须为 User + 一行 Worked for + 该轮最后一段助手正文；中间助手正文与 Compaction、工具与 thinking 一并收纳。待办栏（checklist 投影）不得进信封。ScrollNotice 与 Error 不得进信封。信封展开 须仍画出夹在簇之间的中间助手正文，且 须留下 Worked for 头行与展开标记以便再折。簇展开后块级折叠 须仍服从 att20/att21。每信封与每簇 须有稳定 id，且 live 与 travel/fork/resume 重建 须同构。展开任一级 须留下该级头行与展开标记（att19），以便再折；例外：一簇的中间活动全部为 Compaction 时 不得再画簇摘要头，信封展开 须直接露出既有 Compaction 块。abort 终止的轮次（以落盘轮次结束标记为准）须同样形成信封，即使该轮无任何可收纳中间活动；仅含该标记的簇 不得画簇摘要头；无助手正文的 abort 轮信封折叠视图 须为 User 加 Worked for 行，不得画空正文行。信封头、簇头与块头 须与未折叠细账同一列展示；不得用前导缩进表达嵌套层级。
 
     场景: 信封折叠隐藏内部保留头部无头
-      当 以场景构建器回放四轮活动并按回合结束收纳
+      当 以场景构建器回放四轮活动并按轮次结束收纳
       那么 最旧信封折叠为用户行加 Worked for 加末段正文且无内层块
       当 左键单击折叠命中表中的信封三角列
       那么 该信封定点展开且中间助手正文与簇头行重新可见
@@ -250,22 +250,22 @@
       当 左键单击折叠命中表中的簇头三角列
       那么 仅该簇被定点展开且内层块行可见
   @req:r1356
-  规则: activity-fold-auto-collapse
-    产品 须提供 ActivityFold 自动收纳：enabled 默认 true（关闭则全细账，块级折叠仍可用）；keep_recent_turns 默认 2（仅约束 auto_on_turn_end：最近 K 个已结束 Activity 轮信封默认展开，更旧信封默认折叠）；auto_on_rebuild 默认 true（travel/resume/fork 重建后对全部已结束 Activity 轮套折叠信封，不按 keep_recent_turns 留近窗）；auto_on_turn_end 默认 true（回合结束后对超窗已结束轮套折叠）。流式当前轮 不得被收成 Worked for 信封，须走 att33 live window。YAML 键与非法值见 runtime-config。近窗口内从未进入 ActivityFold 的细账 不得被当作 collapseNearest 目标。旧键 auto_l3_distant 不得再作为产品配置面。 另须提供 display_level 预设（默认 full）：quiet 隐藏 thinking/工具头/输出/diff；summary 显示 thinking 头一行并附最新正文行，隐藏输出/diff；recent 保留最近 4 轮且 thinking 全文，工具输出收起；full 全展开。visible_items 可逐项覆盖 thinking/tool_header/tool_output/diff；显式旧字段仍生效。enabled=false 时 不得画信封头。
+  规则: 活动折叠与显示档
+    产品 须提供 ActivityFold 自动收纳：enabled 默认 true（关闭则全细账，块级折叠仍可用）；keep_recent_turns 默认 2（仅约束 auto_on_turn_end：最近 K 个已结束 Activity 轮信封默认展开，更旧信封默认折叠）；auto_on_rebuild 默认 true（travel/resume/fork 重建后对全部已结束 Activity 轮套折叠信封，不按 keep_recent_turns 留近窗）；auto_on_turn_end 默认 true（轮次结束后对超窗已结束轮套折叠）。流式当前轮 不得被收成 Worked for 信封，须走 att33 live window。YAML 键与非法值见 runtime-config。近窗口内从未进入 ActivityFold 的细账 不得被当作 collapseNearest 目标。旧键 auto_l3_distant 不得再作为产品配置面。 另须提供 display_level 预设（默认 full）：quiet 隐藏 thinking/工具头/输出/diff；summary 显示 thinking 头一行并附最新正文行，隐藏输出/diff；recent 保留最近 4 轮且 thinking 全文，工具输出收起；full 全展开。visible_items 可逐项覆盖 thinking/tool_header/tool_output/diff；显式旧字段仍生效。enabled=false 时 不得画信封头。
 
     场景: 活动自动折叠窗口无头
-      当 以场景构建器回放四轮活动并按回合结束收纳
+      当 以场景构建器回放四轮活动并按轮次结束收纳
       那么 仅最旧两轮折叠为 Worked for 且近窗轮正文与簇头保持
       当 以重建路径应用重建收纳
       那么 全部四轮折叠为 Worked for
-      当 关闭 ActivityFold 重挂并按回合结束收纳
+      当 关闭 ActivityFold 重挂并按轮次结束收纳
       那么 全帧无 Worked for
   @req:r1357
-  规则: activity-fold-markers-and-hints
+  规则: 折叠标记与提示
     信封与簇头行折叠标记 须遵守 att19（Unicode ▸/▾；Ascii >/v）。信封头与簇头 不得写组合键旁注（见 app-tui-mouse-actions echo-without-key-names）；可点性 由折叠三角与整行命中表达。Ask 等待的 Asking questions 不得画折叠三角。不得画 Planning next moves。
 
     场景: 信封簇标记无键名旁注无头
-      当 以场景构建器回放四轮活动并按回合结束收纳
+      当 以场景构建器回放四轮活动并按轮次结束收纳
       那么 折叠信封与收起簇头行均只有折叠三角且不含括号组合键
       当 左键单击折叠命中表中的簇头三角列
       那么 展开簇头且信封簇头行不含括号组合键
@@ -365,8 +365,8 @@
       当 以场景构建器在两个工具活动之间插入助手正文
       那么 正文封口前簇且新簇在其下方独立开口
   @req:r1366
-  规则: explore-cluster-head-category-counts
-    含探索活动（读 / 搜索调用）的簇，其簇头 须在 att24 文件层词形之后附加类目计数后缀，形如 `· 5 reads · 2 searches`：计数为调用次数（非去重路径数，与 att24 文件计数可区分），仅列非零类目，无路径的搜索调用计入 searches。进行时 须用 Exploring 词形且后缀计数随工具开始更新（对齐 att24 计数时机）。簇内子块的既有默认收纳与展开语义（点击簇头 / att28 就近展开）须保持不变；本条不改变 att23 嵌套结构、att24 基础词形、att26 回合窗语义。
+  规则: 探索簇头类目计数
+    含探索活动（读 / 搜索调用）的簇，其簇头 须在 att24 文件层词形之后附加类目计数后缀，形如 `· 5 reads · 2 searches`：计数为调用次数（非去重路径数，与 att24 文件计数可区分），仅列非零类目，无路径的搜索调用计入 searches。进行时 须用 Exploring 词形且后缀计数随工具开始更新（对齐 att24 计数时机）。簇内子块的既有默认收纳与展开语义（点击簇头 / att28 就近展开）须保持不变；本条不改变 att23 嵌套结构、att24 基础词形、att26 轮次窗语义。
 
     场景: 探索头部后缀计数
       当 以场景构建器回放多读多检索序列（三读两检索且检索无路径）
@@ -419,8 +419,8 @@
     产品 TUI markdown 代码块 须显式使用 `MermaidFenceMode::Final`；流式期间 不得把 mermaid fence 当裸文本铺开；引擎默认不变；无产品配置。由产品 snapshot 覆盖。
 
   @req:r3263
-  规则: run-code-outer-presentation
-    外层呈现以 @req 场景「run-code-details-visible」「run-code-no-details-fallback」为可执行真源；本图只示折叠推进方向。
+  规则: run_code外层呈现
+    外层呈现以 @req 场景「run-code-details-visible」「run-code-no-details-fallback」为可执行真源
     `run_code` 外层工具块 须按结构化 `details` 显示脚本摘要、结果、错误类别、截断标记、耗时与嵌套调用摘要；`details` 缺失 须回退通用文本，不得解析脚本 JSON 或伪造嵌套摘要。不得新增 `/codemode` 命令、面板或常驻状态短标识。
 
     场景: run-code-details-visible
@@ -432,17 +432,3 @@
       假如 run_code 完成但无 details
       当 TUI 应用工具结束事件
       那么 工具块只显示结果文本
-
-  @flow
-  场景大纲: 可展开块折叠推进
-
-    例子:
-      | 当前步骤 | 分支 | 下一步 | 元信息 |
-      | 已展开 | 左键点击块头 | 已折叠 | kind=thinking |
-      | 已折叠 | 左键点击块头 | 已展开 | kind=thinking |
-      | 已展开 | 左键点击工具块头 | 已折叠 | kind=tool |
-      | 已折叠 | 左键点击工具块头 | 已展开 | kind=tool |
-      | 已折叠 | 流式新增增量 | 已折叠 | kind=thinking |
-      | 已折叠 | 结算时长 | 已折叠 | kind=thinking |
-      | 已展开 | 左键点击diff块头 | 已折叠 | kind=diff |
-      | 已折叠 | 左键点击diff块头 | 已展开 | kind=diff |

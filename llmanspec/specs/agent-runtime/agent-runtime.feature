@@ -23,7 +23,7 @@
 
   @req:r1047
   规则: 工具批后继续
-    同一模型响应中的全部工具调用 须在下一轮模型调用前执行完毕（可并行或串行）；不得因流结束 Done 而提前结束含 tool_calls 的回合。该续跑 须关闭本 iteration（与 StepStart 成对的 StepEnd），不得因此做 ContextTokenSettlement、auto-compact 预检或 should_stop_after_step。该行为 须有可执行 BDD 场景（live `.feature`，`@req`）。
+    同一模型响应中的全部工具调用 须在下一轮模型调用前执行完毕（可并行或串行）；不得因流结束 Done 而提前结束含 tool_calls 的轮次。该续跑 须关闭本 iteration（与 StepStart 成对的 StepEnd），不得因此做 ContextTokenSettlement、auto-compact 预检或 should_stop_after_step。该行为 须有可执行 BDD 场景（live `.feature`，`@req`）。
 
     场景: 继续之后工具
       假如 mock 模型先 tool 后无 tool
@@ -40,18 +40,18 @@
       那么 MessageUpdate 含工具意图且早于任意 ToolExecutionStart；ToolExecutionStart 不早于 MessageEnd
 
   @req:r1039
-  规则: system-via-generate-options
+  规则: 系统提示经生成选项
     配置的 system prompt 须经 XyGenerateOptions.system_prompt 传给模型适配层；不得将 system 正文作为 AgentMessage::user 写入会话 history（空会话首条 须为真实用户输入）。由 ReAct 单测覆盖，不得为静态存在性单独扩 BDD step。
 
-    场景: 首次回合历史为真实用户
+    场景: 首次轮次历史为真实用户
       假如 配置了 mock 模型 "test-model"
       当 运行一轮对话后检查持久化条目
       那么 首条消息条目为真实 user 输入且无 system 角色行
 
   @req:r1055
-  规则: builder-ports
+  规则: 构建器端口
     Agent 装配 须经 AgentBuilder，依赖 protocol 端口与 agent 会话词汇；app 组合根注入具体 infra 实现。装配入口由单元测试 / 组合根覆盖，不得为静态存在性单独扩 BDD step。
-    场景: 构建器端口驱动一回合
+    场景: 构建器端口驱动一轮次
       假如 mock 模型先 tool 后无 tool
       当 运行 AgentRuntime 并收集事件
       那么 先执行工具再结束且无 adk 类型
@@ -101,13 +101,13 @@
       那么 队列项列表仅剩第二条且其不入本轮 turn
 
   @req:r3322
-  规则: one-submission-one-turn
+  规则: 提交即轮次
     会话提交 须一律进入会话信箱按序消费：每次提交（含 follow_up FIFO 弹出）须产生独立 turn 与独立 AgentStart/AgentEnd；follow_up 须逐条弹出，不得合并进同一次模型调用；steer 在 turn 在途时 须在 step 边界注入当前 turn，settle 后到达的 steer 视为一次提交（新 turn）。abort 须取消当前 turn、清空 steer 并保留 follow_up FIFO。队列非空时 须立即弹出下一条（新 turn）；队列空时才进入空闲。
 
-    场景: 追问逐条独立回合
+    场景: 追问逐条独立轮次
       假如 装配无工具 agent 并入队 follow_up
       当 运行至将结束
-      那么 follow_up 逐条独立成回合
+      那么 follow_up 逐条独立成轮次
 
   @req:r3375
   规则: 会话信箱单写者
@@ -165,8 +165,8 @@
       那么 恰好一次成功且另一次应答 kind=NotFound
 
   @req:r1028
-  规则: abort-queue-semantics
-    中止队列语义以 @req 场景「中止清除改向」与「中止取消bang」为可执行真源；本图只示推进方向。
+  规则: 中止队列语义
+    中止队列语义以 @req 场景「中止清除改向」与「中止取消bang」为可执行真源
     abort 须立即投递会话信箱且不得等待回执；须取消当前 turn、清空 steer 并保留 follow_up FIFO（后续提交照常弹出）；须取消当前 CancellationToken 与进行中工具/交互 bash；不得仅靠无人订阅的 EventBus 旁路传队列状态。
 
     场景: 中止清除改向
@@ -179,19 +179,6 @@
       当 检查 bash 结果
       那么 cancelled 为 true
 
-    @flow
-    场景大纲: 中止处理推进
-
-      例子:
-        | 当前步骤 | 分支 | 下一步 | 条件 |
-        | 收到中止 | 投递信箱 | 取消当前回合 | 立即投递不等待回执 |
-        | 取消当前回合 | 取消令牌 | 取消工具 | 当前 CancellationToken |
-        | 取消工具 | 中止交互 bash | 清理队列 | 进行中工具 |
-        | 取消工具 | 中止交互 bash | 清理队列 | 交互 bash 在运行 |
-        | 清理队列 | 清空 steer | 保留续跑 | steer 队列非空 |
-        | 清理队列 | 清空 steer | 保留续跑 | steer 队列为空 |
-        | 保留续跑 | 结束 | 中止收口 | follow_up FIFO 保持 |
-
   @req:r1029
   规则: abort-resets-token
     每次提交 须安装新 CancellationToken；abort 后下一次提交 不得因沿用已取消 token 立刻 aborted。
@@ -203,23 +190,13 @@
 
   @req:r1030
   规则: abort-cancels-provider-stream
-    模型流中止以 @req 场景「中止丢弃SSE」为可执行真源；本图只示推进方向。
+    模型流中止以 @req 场景「中止丢弃SSE」为可执行真源
     模型流进行中 abort 须停止 poll 并 drop provider stream，以 aborted 结束；应用面 须经 Driver::abort。该行为 须有可执行 BDD 场景（live `.feature`，`@req`），并复用既有 abort step 词表。
 
     场景: 中止丢弃SSE
       假如 配置了 mock 模型 test-model 且慢速流式 40 段间隔 20 毫秒
       当 经 Driver 启动会话并在首个 TextDelta 后 abort
       那么 事件流包含 aborted 错误
-
-    @flow
-    场景大纲: 模型流中止推进
-
-      例子:
-        | 当前步骤 | 分支 | 下一步 | 条件 |
-        | 流进行中 | 应用面经 Driver::abort | 取消令牌 | 收到 abort |
-        | 取消令牌 | 检查取消 | 停止 poll | cancel 已置位 |
-        | 停止 poll | 丢弃流 | 产出 aborted | provider stream 已 drop |
-        | 产出 aborted | 结束 | 中止收口 | 事件流含 aborted |
 
   @req:r3376
   规则: abort 轮次结束墙钟落盘
@@ -262,10 +239,10 @@
       那么 信任时项目 skill 注入且可查询已加载名而未信任时被跳过
 
   @req:r1040
-  规则: persist-done-usage
+  规则: 完成用量落盘
     ReAct 在模型流正常结束时 须将 XyChunk::Done 携带的 usage 与 stop_reason（若有）写入随后持久化的 AssistantMessage；不得在 Done 已提供非空 usage 时仍硬编码 usage: None。该行为 须有可执行 BDD 或等价单测场景。
     场景: 完成用量锚点已持久化
-      假如 会话条目含 stop 回合的 usage 锚点
+      假如 会话条目含 stop 轮次的 usage 锚点
       当 以同源估计器估计上下文
       那么 估计来源为 Api
 
@@ -284,9 +261,9 @@
       那么 正常出现 AgentEnd 且恰好一轮 StepStart
 
   @req:r1042
-  规则: next-turn-refresh-model-thinking
+  规则: 次轮重读模型思考
     ReAct 须在每次模型调用前（turn 边界，对齐 pi prepareNextTurn）从 session 重读当前选中模型与 thinking level，并据此重建本 turn 的 XyModel 与 XyGenerateOptions（或等价绑定）；不得在整个 turn 内握死首帧 model/thinking snapshot。已开始的 in-flight generate_stream 须继续使用该次调用开始时的绑定，不得中途拆流。turn 结束（AgentEnd）或 abort 后无 in-flight 时，active 与 selected 须收敛。该行为 须有可执行 BDD 或等价单测场景。
-    场景: 下一回合重读模型与思考
+    场景: 下一轮次重读模型与思考
       当 以桥缝注入元数据事件（模型选择与 thinking 档位）
       那么 模型不 panic 且条目与相位不变
 
@@ -360,18 +337,18 @@
       那么 采样记账按发起序汇聚
 
   @req:r1843
-  规则: iteration-close-vs-settle
+  规则: 迭代关闭与结算
     一次提交即一个 turn（观测根 agent.turn，AgentStart…AgentEnd）内，每一轮模型 generate 及其工具批是一次 iteration（观测 agent.iteration，XyEvent StepStart/StepEnd 成对）。本轮仍有 tool_calls、将再 generate 时 须以 ContinueTools 关闭 iteration：发 StepEnd 配成对，不得 ContextTokenSettlement、不得 auto-compact 预检、不得 should_stop_after_step。本轮不再要工具时 须 Settle：StepEnd + settlement + threshold/overflow 预检 + should_stop。generate 失败走 overflow Case1 的收尾仍为 Settle。不得用「跳过 StepEnd」或「导出侧去重 skipped」代替这组穷举。由单测覆盖，不得为静态存在性单独扩 BDD step。
 
-    场景: 工具回合两轮次一结算
+    场景: 工具轮次两步骤一结算
       假如 mock 模型先 tool 后无 tool
       当 运行 AgentRuntime 并收集事件
       那么 StepStart 与 StepEnd 成对出现两次且 ContextTokenSettlement 恰一次
 
   @req:r1049
-  规则: turn-end-threshold-compaction
+  规则: 轮末阈值压缩
     ReAct 或 session 编排在 Settle（本轮不再续跑工具、非 abort）后 须调用 threshold auto-compact 检查（domain-compaction c2 地板感知有效触发阈值 + c17/c18）；ContinueTools、CompactionSettings.enabled 为 false、未超有效阈值、abort、或 stale 守卫命中时 不得 compact；不得仅依赖 TUI host 轮询触发。该行为 须有可执行 BDD 或等价单测场景。
-    场景: 回合结束阈值自动压缩
+    场景: 轮次结束阈值自动压缩
       假如 会话叶上存在可信 Api usage 锚点且 footer 同源估计可用
       当 执行 auto-compact reserve 触发判断
       那么 所用 token 数字与同源估计一致且 不另算独立启发式总和
@@ -470,6 +447,17 @@
       当 运行 AgentRuntime 并收集事件
       那么 after_step 中间件已被调用且 turn 继续到下一步
 
+    @decision_table
+    场景大纲: loop控制裁决
+      例子:
+        | 阶段            | control  | 结论 |
+        | decide_continue | continue | 继续 |
+        | decide_continue | stop     | 停止 |
+        | decide_continue | compact  | 压缩 |
+        | decide_continue | handoff  | 报错 |
+        | after_step      | continue | 继续 |
+        | after_step      | 其他     | 记入观测并忽略 |
+
   @req:r2922
   规则: loop-middleware-tool-gate
     before_tool 中间件 须在脚本 hooks 与 AgentHooks 之后、core permission 之前运行，且在工具批执行规划之前完成预演：中间件可改工具参数与工具名；core 须按最终工具名与最终参数重算权限目标并再裁一次，并按最终工具的执行分类重排并发窗，不得沿用原工具名或原参数的任何判定。中间件拒绝 须使工具以 tool-error 回写且不执行；中间件放行 不得撤销上游拒绝，也不得绕过 core permission。路由目标 须限于本次运行已装配的工具集，不得新增工具调用，也不得借路由绕过 MCP 前缀的串行纪律；找不到目标即 tool-error。审批只能更严；更松须显式 capability 与用户信任，不在本要求范围。预演 须先于本批任何工具执行完成；批内前序调用返回 stop 时，后续调用的中间件 已运行 但其工具 不得执行，中间件 不得假设「放行即执行」。
@@ -528,11 +516,11 @@
       那么 事件流含 kind 为 LoopMiddlewareLimit 的错误且随后出现 AgentEnd
 
   @req:r2924
-  规则: loop-middleware-trace
+  规则: 中间件观测留痕
     观测激活时，每次中间件调用 须留 loop.middleware span，属性至少含中间件 id、阶段、order、返回 control、改动摘要与结果；span 须携带 langfuse.session.id、langfuse.observation.type=span 与 xylitol.obs.lane=llm，使其与 agent.turn 同会话分组。中间件 可经 `LoopStep.properties` 追加语义属性，键约定 `loop.middleware.<feature>.<field>`，core 须原样写入 span；链为空时 不得建 span。由单测或观测场景覆盖。
 
     场景: 观测可指认改动来源
-      假如 注册 before_llm_request 中间件且在观测闸开启下运行一回合
+      假如 注册 before_llm_request 中间件且在观测闸开启下运行一轮次
       当 读取 loop.middleware span 属性
       那么 属性含该中间件 id、阶段名与改动摘要
 
@@ -614,8 +602,8 @@
       那么 事件流含压缩后结算
 
   @req:r2926
-  规则: loop-middleware-visible-consistency
-    中间件改动 须与对外可见形状一致：before_step 注入的系统碎片与 before_llm_request 改写的 system / tool schema 须回流到本 turn 的压缩固定上下文（token 估计与压缩阈值按最终形状计算，不得沿用启动快照）；before_tool 改写的参数须在 ToolExecutionStart 中呈现，不得先发原始参数再执行改写后参数；after_llm_response 改写的 assistant（含新增 tool_call）须在 MessageEnd 之前生效，不得让已发出的 MessageEnd 与随后落盘/执行的形状不一致。中间件超时或取消结束本 turn 时，回合观测须标记为非正常结束，不得记为成功。
+  规则: 中间件形状一致
+    中间件改动 须与对外可见形状一致：before_step 注入的系统碎片与 before_llm_request 改写的 system / tool schema 须回流到本 turn 的压缩固定上下文（token 估计与压缩阈值按最终形状计算，不得沿用启动快照）；before_tool 改写的参数须在 ToolExecutionStart 中呈现，不得先发原始参数再执行改写后参数；after_llm_response 改写的 assistant（含新增 tool_call）须在 MessageEnd 之前生效，不得让已发出的 MessageEnd 与随后落盘/执行的形状不一致。中间件超时或取消结束本 turn 时，轮次观测须标记为非正常结束，不得记为成功。
 
     场景: 改写参数可见
       假如 注册 before_tool 中间件把 bash 命令改为 echo safe
@@ -629,12 +617,12 @@
 
     场景: 系统碎片进入压缩上下文
       假如 注册 before_step 中间件注入长系统碎片
-      当 运行 AgentRuntime 并比较有无碎片的回合结算估计
+      当 运行 AgentRuntime 并比较有无碎片的轮次结算估计
       那么 含碎片的估计不低于无碎片基线
 
   @req:r2927
-  规则: turn-event-boundary
-    一次提交即一个 turn：每个 turn 须以 AgentStart 开始、以 AgentEnd 结束。流内首个 AgentStart 须在会话与历史装配完成、回合观测建立之后、首个 StepStart 之前发出，且为流内第一个事件；每个 turn 的 AgentEnd 须为该 turn 的最后一个事件；队列非空时 turn 之间 须以 AgentEnd → AgentStart 相邻衔接。AgentStart 的 session_id 须为本 turn 绑定的会话，model 须取本 turn 启动时的当前模型标识，流内不得重读以免与回合观测属性不一致；未选模型时 model 为空串。装配失败（会话或历史加载失败）时 不得发 AgentStart。
+  规则: 轮次事件边界
+    一次提交即一个 turn：每个 turn 须以 AgentStart 开始、以 AgentEnd 结束。流内首个 AgentStart 须在会话与历史装配完成、轮次观测建立之后、首个 StepStart 之前发出，且为流内第一个事件；每个 turn 的 AgentEnd 须为该 turn 的最后一个事件；队列非空时 turn 之间 须以 AgentEnd → AgentStart 相邻衔接。AgentStart 的 session_id 须为本 turn 绑定的会话，model 须取本 turn 启动时的当前模型标识，流内不得重读以免与轮次观测属性不一致；未选模型时 model 为空串。装配失败（会话或历史加载失败）时 不得发 AgentStart。
 
     场景: 首末事件边界
       假如 mock 模型先 tool 后无 tool
@@ -703,13 +691,13 @@
       那么 该消息已可在会话存储读到
 
   @req:r2939
-  规则: todo-reminder
-    todo 提醒中间件 须在 before_llm_request 读取当前 todo（经 BeforeLlmRequestCtx.todo）；当 todo 非空且仍有未完成项，并满足以下任一条件时，向本回合模型上下文追加一条短提醒：连续 N 次工具调用未更新 todo、最后一条 assistant 宣称完成、上一次工具失败。同一 turn 至多提醒一次。提醒 须只读：不得自动改写 todo、不得产生新事件、不得调用模型或工具；未满足条件或 todo 为空时 不得追加任何内容。阈值与开关 须可配置。提醒行为 由中间件单测覆盖。
+  规则: 待办提醒中间件
+    todo 提醒中间件 须在 before_llm_request 读取当前 todo（经 BeforeLlmRequestCtx.todo）；当 todo 非空且仍有未完成项，并满足以下任一条件时，向本轮次模型上下文追加一条短提醒：连续 N 次工具调用未更新 todo、最后一条 assistant 宣称完成、上一次工具失败。同一 turn 至多提醒一次。提醒 须只读：不得自动改写 todo、不得产生新事件、不得调用模型或工具；未满足条件或 todo 为空时 不得追加任何内容。阈值与开关 须可配置。提醒行为 由中间件单测覆盖。
 
     场景: 未完成 todo 触发一次提醒
       假如 todo 非空且仍有未完成项
       当 连续工具调用未更新 todo
-      那么 本回合模型上下文追加一条短提醒且同一 turn 至多一次
+      那么 本轮次模型上下文追加一条短提醒且同一 turn 至多一次
 
   @req:r2940
   规则: tool-exposure
@@ -784,5 +772,5 @@
     BeforeStepCtx 必须 暴露只读资源快照：skills / tools_fingerprint / prepare_fingerprint 与 session_id；运行时 必须 在每次 BeforeStep 供数，不得 暴露可变句柄。由运行时单测覆盖。
 
   @req:r3320
-  规则: middleware-turn-boundary-reset
+  规则: 中间件轮次复位
     有状态的 loop 中间件（如 generator-critic）必须在 turn 边界（BeforeStep 且 has_new_user_messages）复位其阶段与计数，不得跨问答轮泄漏终态；复位 必须 经单一入口。由单测覆盖（第二问含 follow-up 续问变体）。

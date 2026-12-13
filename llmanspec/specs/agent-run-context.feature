@@ -4,8 +4,8 @@
 功能: agent-run-context
 
   @req:r3364
-  规则: request-context-seed
-    请求 必须 可携带前序 user/assistant/toolResult 消息，作为本轮种子历史；有上下文时 不得 从会话加载历史。
+  规则: 请求上下文装配
+    请求级上下文装配 须读取请求并判定来源：携带前序 user/assistant/toolResult 消息时以请求上下文为种子历史，未携带时从会话加载历史；有上下文时 不得 从会话加载历史。
 
     场景: 上下文作为种子
       假如 请求携带两条前序消息

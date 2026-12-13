@@ -1,6 +1,6 @@
 # 调研：主流 agent 在 JSON-RPC / 类 JSON-RPC 下如何处理大图、视频与大载荷
 
-> 背景：xylitol 线协议 `MAX_BODY_BYTES = 4 MiB`、`MAX_BATCH_ITEMS = 100`；`infra-image` 多模态 base64 上限约 **4.5MB**；远程 `prompt` 目前仅文本。本稿供未来「读图 / 读视频 / 远程 attach 多模态」增强时对照，**非现行产品承诺**。
+> 背景：xylitol 线协议 `MAX_BODY_BYTES = 4 MiB`、`MAX_BATCH_ITEMS = 100`；`infra-clipboard` 多模态 base64 上限约 **4.5MB**；远程 `prompt` 目前仅文本。本稿供未来「读图 / 读视频 / 远程 attach 多模态」增强时对照，**非现行产品承诺**。
 
 ## 1. 「JSON-RPC」往往只占一层
 
@@ -34,7 +34,7 @@
 - Host ↔ Model：HTTP(S) 内联 base64 image blocks。
 - 工具读图：Host 进程内 `read` → resize → `AgentPart::Image`，**不**要求用户经 POST 上传原图。
 
-xylitol 现状与此一致（远程 `prompt` 无图；Read 在 Host + `infra-image`）。
+xylitol 现状与此一致（远程 `prompt` 无图；Read 在 Host + `infra-clipboard`）。
 
 ### B. 路径 / 链接，不传字节（ACP + MCP 推荐）
 
@@ -92,4 +92,4 @@ xylitol 类似：`session/event` journal + tool 预览 **`[image]`**，避免 WS
 | 图 resize | `plugins/.../image/resize.rs` 默认 2000×2000、4_500_000 bytes base64 |
 | Journal | `occupancy/ws.rs` `DEFAULT_JOURNAL_CAPACITY = 10_000` |
 
-Spec：`protocol-app` r1927/r2917/r2918；`server-core` r1804；`infra-image` r1443。
+Spec：`protocol-app` r1927/r2917/r2918；`server-core` r1804；`infra-clipboard` r1443。

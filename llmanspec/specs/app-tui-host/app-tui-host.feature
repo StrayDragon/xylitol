@@ -179,10 +179,10 @@
       当 以主机泵挂起重载进行中提交上行并取消收尾
       那么 提交被软闸拒绝且草稿保留且未发第二次运行时重载
   @req:r1281
-  规则: synthetic-harness-one-round
+  规则: 合成验收整轮
     产品 TUI 须提供可在无真 TTY/无真 LLM 下运行的合成验收：ScriptedDriver（或等价）记录 run/steer/follow_up/abort/clear_queue，并能将预置 XyEvent 流回流 HostSession。须覆盖全链场景清单：提交→流式/工具→steer/follow-up queue strip→abort 后再提交→/exit 触发 finish（按当前交互模式分发 teardown；默认 ApplicationOwned）并 stop（场景清单随 harness 命名漂移，以全链覆盖语义为准）；不得把活树、bash、compaction UI 纳入本切片。
 
-    场景: 合成夹具完整回合链
+    场景: 合成夹具完整轮次链
       当 以合成验收链驱动一整轮含工具与 abort 的会话并 /exit
       那么 提交流式工具 steer abort 再提交按序生效且会话请求退出
   @req:r1282
@@ -255,12 +255,12 @@
       那么 排空不被未决 unary 阻塞且返回可读投影批
 
   @req:r1265
-  规则: attach-mux-session-lifetime
-    订阅寿命以 @req 场景「agent结束保留复用订阅」为可执行真源；本图只示推进方向。
+  规则: 订阅寿命随会话
+    订阅寿命以 @req 场景「agent结束保留复用订阅」为可执行真源
     产品 TUI attach 须在进入 host 循环前完成握手并订阅该 session 的 mux（启动即订，不等第一次 prompt）。单次 AgentEnd 不得拆掉该订阅。WS 断开后 须用 last_seq 再次 subscribe 续传；收到 session/resync_required 后 须在同一连接再订并收到 last_seq 起的事件回放，按 server-core 重建可见 transcript，不得只留一行错误后放弃事件流。退出 TUI 才关闭 mux。
     场景: agent结束保留复用订阅
       假如 客户端已订阅会话 s-sub
-      当 会话回合以 AgentEnd 结束后又追加新事件
+      当 会话轮次以 AgentEnd 结束后又追加新事件
       那么 订阅仍存活且新事件继续送达
 
     @flow
@@ -269,7 +269,7 @@
       例子:
         | 当前步骤 | 分支 | 下一步 | 条件 |
         | 启动 | 握手并订阅 | 已订阅 | 进入 host 循环前完成 |
-        | 已订阅 | 回合结束 | 已订阅 | AgentEnd 不拆订阅 |
+        | 已订阅 | 轮次结束 | 已订阅 | AgentEnd 不拆订阅 |
         | 已订阅 | WS 断开 | 续传中 | 持有 last_seq |
         | 续传中 | 以 last_seq 订阅 | 已订阅 | 订阅成功 |
         | 已订阅 | 收到再同步要求 | 重订中 | session/resync_required |
@@ -278,8 +278,8 @@
         | 已关闭 | 保持关闭 | 已关闭 | 退出后不再订阅 |
 
   @req:r1266
-  规则: attach-restore-projection
-    产品 TUI attach 恢复（CLI --session 启动与空闲 Resume 切换）须以 Host 消息快照一次重建 transcript：完整历史一次可见、会话 Idle、无假 spinner、无逐条回放；恢复窗内的冷订实况磁带（AgentStart / TextDelta 等回合磁带）不得渲染进 transcript；不得以 loading 态掩盖回放。
+  规则: 恢复单一快照
+    产品 TUI attach 恢复（CLI --session 启动与空闲 Resume 切换）须以 Host 消息快照一次重建 transcript：完整历史一次可见、会话 Idle、无假 spinner、无逐条回放；恢复窗内的冷订实况磁带（AgentStart / TextDelta 等轮次磁带）不得渲染进 transcript；不得以 loading 态掩盖回放。
     场景: 冷恢复单一快照
       假如 会话 s0 已有 3 条历史条目且客户端无有效 last_seq
       当 冷订客户端调用消息快照
@@ -292,27 +292,13 @@
 
   @req:r1267
   规则: attach-reload-cooperative-cancel
-    合作取消以 @req 场景「attach重载取消停止后续步骤」为可执行真源；本图只示推进方向。
+    合作取消以 @req 场景「attach重载取消停止后续步骤」为可执行真源
     产品 TUI attach 下 `/reload` 进行中用户触发取消（interrupt/clear 键位）时，client 须将取消意图经 Host 转达（合作取消该次进程级 reload），不得继续等待原 reload 完成；取消后 reload 界面 须以已取消收尾，Host 须停止后续重装步骤。正常完成路径行为保持不变。
     场景: attach重载取消停止后续步骤
       当 以主机泵开启重载并输入草稿后按 Enter
       那么 通知条为 reloading 且草稿保留且未新增滚动提示
       当 经输入流注入 Esc 取消挂起重载
       那么 重载结束且通告为已取消
-
-    @flow
-    场景大纲: 重载合作取消推进
-
-      例子:
-        | 当前步骤 | 分支 | 下一步 | 条件 |
-        | 空闲 | 发起 /reload | 重载中 | 已取到取消令牌 |
-        | 重载中 | 客户端步骤执行 | 重载中 | BeforeHost 阶段 |
-        | 重载中 | Host 重载执行 | 已取消 | 用户触发 interrupt |
-        | 重载中 | Host 重载执行 | 已取消 | 用户触发 clear |
-        | 重载中 | Host 重载完成 | 已完成 | 未收到取消意图 |
-        | 重载中 | 输入流结束 | 已取消 | 输入流关闭 |
-        | 已取消 | 收尾 | 空闲 | 推已取消通知条 |
-        | 已完成 | 收尾 | 空闲 | 推完成通知条 |
 
   @req:r1268
   规则: attach-fixed-zone-downlink-driven
@@ -339,7 +325,7 @@
       那么 客户端判定半开并结束该订阅
   @req:r1272
   规则: attach-reconnect-backoff-generation
-    重连退避以 @req 场景「重连退避升级」「重连过期生成已丢弃」为可执行真源；本图只示推进方向。
+    重连退避以 @req 场景「重连退避升级」「重连过期生成已丢弃」为可执行真源
     产品 TUI attach 的订阅重连循环 须指数退避，且单次连接存活达到阈值后才 须归零退避：存活不足阈值的反复闪断 须按持续故障逐次升级，不得以固定高频重试冲击 Host。重订/重连循环 须携带代际计数，旧代连接的迟到帧 不得进入新代投影。
 
     场景: 重连退避升级
@@ -369,26 +355,12 @@
 
   @req:r1273
   规则: attach-reconnect-grace-ux
-    重连宽限以 @req 场景「重连宽限然后提示条」为可执行真源；本图只示推进方向。
+    重连宽限以 @req 场景「重连宽限然后提示条」为可执行真源
     产品 TUI attach 下初始连接与重连 须各有宽限期：宽限内 不得因断线/重试打扰信息面（transcript 与状态条零输出）；超宽限 须以通知条（toast notice）提示断线重连中，恢复成功 须以通知条收尾并清除断线态；重连窗内 不得向 transcript 推错误行。
     场景: 重连宽限然后提示条
       假如 真进程 serve 已启动且 attach 客户端已订阅
       当 server 的 mux 连接被断开且期间 journal 新增事实事件
       那么 客户端 在宽限内不上屏断线错误并自动重连
-
-    @state
-    场景大纲: 连接宽限推进
-
-      例子:
-        | 当前 | 触发 | 目标 | 条件 |
-        | 在线 | 连接断开 | 初始宽限 | 首次连接尚未成功过 |
-        | 在线 | 连接断开 | 重连宽限 | 已成功连接过 |
-        | 初始宽限 | 宽限到期 | 已提示断线 | 断线持续超过初始宽限 |
-        | 重连宽限 | 宽限到期 | 已提示断线 | 断线持续超过重连宽限 |
-        | 初始宽限 | 连接恢复 | 在线 | 宽限内恢复 |
-        | 重连宽限 | 连接恢复 | 在线 | 宽限内恢复 |
-        | 已提示断线 | 连接恢复 | 在线 | 恢复后清除断线态 |
-        | 已提示断线 | 保持断开 | 已提示断线 | 断线未恢复 |
 
   @req:r1274
   规则: attach-coalesce-downlink
@@ -431,13 +403,13 @@
 
   @req:r2897
   规则: 观景态提示与重挂指引
-    产品 TUI 于观景态（远端 attach 落在回合成中）须在进入时以通知条一次性提示已显示快照，并在对端回合结束后转为可重挂提示；两条提示均指引 /session-resume 重挂收看。提示仅随状态变化沿出现一次，不得刷屏。重挂经既有 /session-resume 路径完成，产品端不得发明第二重挂入口。
+    产品 TUI 于观景态（远端 attach 落在轮次进行中）须在进入时以通知条一次性提示已显示快照，并在对端轮次结束后转为可重挂提示；两条提示均指引 /session-resume 重挂收看。提示仅随状态变化沿出现一次，不得刷屏。重挂经既有 /session-resume 路径完成，产品端不得发明第二重挂入口。
 
     场景: 观察提示转换
       假如 产品 TUI 主循环守望观景态
-      当 远端驱动报告回合成中观景
+      当 远端驱动报告轮次进行中观景
       那么 一次性提示进入观景并指引 session-resume
-      当 远端驱动报告对端回合已结束
+      当 远端驱动报告对端轮次已结束
       那么 一次性提示可重挂收看
 
   @req:r3287
@@ -518,7 +490,7 @@
       那么 置退出标志且返回 IO 错误
 
   @req:r3372
-  规则: render-width-boundary
+  规则: 渲染宽度边界
     产品 TUI 在任意终端宽度下渲染结果 须为成功或进入 TooSmall 降级，不得向调用方漏出未处理的 RenderError；最小尺寸提示语义沿用 resize-and-min-size（r1270），不重复约定。
 
     场景: 宽度边界全档不漏错误

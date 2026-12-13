@@ -261,7 +261,7 @@ pub(crate) fn t_sess_legacy_rejected(sess: &XySessionStore) {
     );
 }
 
-#[given("agent 处理含工具调用的回合")]
+#[given("agent 处理含工具调用的轮次")]
 pub(crate) fn g_turn_events_setup(agent: &AgentState, _ws: &Workspace) {
     agent
         .fake_script
@@ -269,7 +269,7 @@ pub(crate) fn g_turn_events_setup(agent: &AgentState, _ws: &Workspace) {
     agent.fake_script.set_tool_result("hello world");
 }
 
-#[when("回合开始")]
+#[when("轮次开始")]
 pub(crate) async fn w_turn_events_run(agent: &AgentState) {
     let mut runner = make_agent(agent);
     let mut stream = agent_submit_root(&mut runner, "读取文件").await;
@@ -742,7 +742,7 @@ pub(crate) fn g_sess_prompt_build(ws: &Workspace, agent: &AgentState) {
     agent.last_result.replace(Some(Ok(ws.ws("AGENTS.md"))));
 }
 
-#[when("agent 开始回合")]
+#[when("agent 开始轮次")]
 pub(crate) async fn w_sess_start_turn(agent: &AgentState, ws: &Workspace) {
     agent.fake_script.reset();
     agent.fake_script.set_text("ok");

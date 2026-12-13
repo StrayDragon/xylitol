@@ -7,8 +7,22 @@
   规则: completion-source-registry
     Editor 须 经 set_completion_sources() 支持可插拔 CompletionSource。Editor 须 在 edit/Tab 时按顺序探测已注册 source；首个 probe hit 拥有 popup。包 须 提供内置 SlashCommandSource（/）与 AtPathSource（@）；应用注册启用的 source。注册表为空时，Tab/newline/Enter 须 回退到正常 editor 行为。
   @req:r1609
-  规则: autocomplete-selectlist-popup
+  规则: 补全选择列表弹层
     CompletionSource 返回建议时，Editor 须 用建议创建 SelectList popup，计算 best-match 预选项（精确 value 匹配 > prefix 起始匹配），并在 render() 中渲染于 editor 边框下方。popup 激活时，Tab/Enter 须 经 active source 的 apply() 应用选中项，Esc 须 取消 popup，上下箭头 须 导航列表。应用后 popup 须 关闭且光标 须 定位到补全后位置。
+
+    场景大纲: 补全弹层可见性流转
+
+      例子:
+        | 当前 | 触发 | 目标 |
+        | 弹层隐藏 | probe 命中 | 弹层显示 |
+        | 弹层隐藏 | probe 未命中 | 弹层隐藏 |
+        | 弹层隐藏 | 单结果显式 Tab | 弹层隐藏 |
+        | 弹层显示 | 编辑或移动刷新命中 | 弹层显示 |
+        | 弹层显示 | dismiss 条件命中 | 弹层隐藏 |
+        | 弹层显示 | probe 失败 | 弹层隐藏 |
+        | 弹层显示 | 上下箭头 | 弹层显示 |
+        | 弹层显示 | Tab 或 Enter 应用 | 弹层隐藏 |
+        | 弹层显示 | Esc | 弹层隐藏 |
   @req:r1610
   规则: edit-cursor-refresh
     任意文本插入、删除或光标移动后，Editor 须 咨询 CompletionSource 注册表：popup 打开时，should_dismiss_active 或 failed probe 须 取消；否则 须 刷新建议；无 popup 时 probe_first 须 打开匹配 source。单结果 Tab 补全（force+explicitTab）须 自动应用而不显示 popup。SlashCommandSource 须 在 popup 已打开且前缀仅为 lone `/` 时 dismiss。

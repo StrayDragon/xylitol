@@ -34,7 +34,7 @@ async fn test_ar_abort_drops_sse(agent: AgentState, ws: Workspace) {}
 async fn test_ar_steer_before_llm_request(agent: AgentState, ws: Workspace) {}
 #[scenario(
     path = "llmanspec/specs/agent-runtime/agent-runtime.feature",
-    name = "追问逐条独立回合"
+    name = "追问逐条独立轮次"
 )]
 async fn test_ar_followup_extends(agent: AgentState, ws: Workspace) {}
 #[scenario(
@@ -111,7 +111,7 @@ async fn test_ar_batch_history_source_order(agent: AgentState, ws: Workspace) {}
 
 #[scenario(
     path = "llmanspec/specs/agent-runtime/agent-runtime.feature",
-    name = "首次回合历史为真实用户"
+    name = "首次轮次历史为真实用户"
 )]
 async fn test_c2826_first_turn_history(agent: AgentState, ws: Workspace) {}
 
@@ -161,7 +161,7 @@ async fn test_ar_step_limit_reason(agent: AgentState, ws: Workspace, bridge_bdd:
 async fn test_ar_retry_once_no_spurious_end(agent: AgentState, ws: Workspace) {}
 #[scenario(
     path = "llmanspec/specs/agent-runtime/agent-runtime.feature",
-    name = "工具回合两轮次一结算"
+    name = "工具轮次两步骤一结算"
 )]
 async fn test_c2826_two_iterations(agent: AgentState, ws: Workspace) {}
 
@@ -177,7 +177,7 @@ use crate::bdd::steps_runtime_config::{RcSnap, rc_snap};
 
 #[scenario(
     path = "llmanspec/specs/agent-runtime/agent-runtime.feature",
-    name = "构建器端口驱动一回合"
+    name = "构建器端口驱动一轮次"
 )]
 async fn test_ar1_builder_ports(agent: AgentState, ws: Workspace) {}
 
@@ -213,13 +213,13 @@ async fn test_ar6_done_usage_persisted(t2_est_bdd: T2EstBdd) {}
 
 #[scenario(
     path = "llmanspec/specs/agent-runtime/agent-runtime.feature",
-    name = "下一回合重读模型与思考"
+    name = "下一轮次重读模型与思考"
 )]
 async fn test_ar7_next_turn_reresolve(bridge_bdd: BridgeBdd) {}
 
 #[scenario(
     path = "llmanspec/specs/agent-runtime/agent-runtime.feature",
-    name = "回合结束阈值自动压缩"
+    name = "轮次结束阈值自动压缩"
 )]
 async fn test_ar8_turn_end_threshold(agent: AgentState) {}
 

@@ -1,15 +1,34 @@
 # language: zh-CN
 # purpose: 通用 TreeSelector：flatten/过滤/搜索/翻页/fold/annotation（供双 Esc 会话树）。
+# 图声明: 本 spec 的图谱只示主干方向，具体行为由单测覆盖。
 
 功能: package-tui-tree-selector
 
   @req:r1677
-  规则: tree-node-model
-    包 须 提供 TreeNode（id/label/children）与可导航 TreeSelector 组件；不得 依赖主 crate xylitol 或 session 类型。
+  规则: 树节点模型
+    包 须 提供 TreeNode（id/label/children）与可导航 TreeSelector 组件；不得 依赖主 crate xylitol 或 session 类型。本规则兼作 TreeSelector capability 主干入口；图只示导航/搜索/折叠主干，具体分支由 r1683–r1688 与单测覆盖。
 
     场景: 树选择器可导航模型无头
       当 以样例树挂载 TreeSelector
       那么 根与子节点行可见且选中态落在首项
+
+    @state
+    场景大纲: 导航搜索与折叠流转
+
+      例子:
+        | 当前 | 触发 | 目标 |
+        | [开始] | 挂载 TreeSelector | 导航 |
+        | 导航 | 输入可打印字符 | 搜索中 |
+        | 搜索中 | 输入可打印字符 | 搜索中 |
+        | 搜索中 | Backspace | 搜索中 |
+        | 搜索中 | Backspace 删至空 | 导航 |
+        | 搜索中 | Esc | 导航 |
+        | 导航 | Esc | [结束:取消] |
+        | 导航 | select confirm | [结束:选中] |
+        | 导航 | foldOrUp 于可折叠节点 | 折叠导航 |
+        | 折叠导航 | unfoldOrDown | 导航 |
+        | 折叠导航 | 输入可打印字符 | 搜索中 |
+        | 搜索中 | include_node 变更 | 搜索中 |
   @req:r1683
   规则: include-node-filter
     TreeSelector 须 支持 include_node 钩子过滤可见节点，并在过滤后重算 indent/connector/gutter；不得 硬编码产品 FilterMode 枚举。

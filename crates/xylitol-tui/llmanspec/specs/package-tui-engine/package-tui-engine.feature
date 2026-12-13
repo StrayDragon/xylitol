@@ -33,12 +33,24 @@
       当 dispatch_event 收到该指针
       那么 焦点组件收不到该事件
   @req:r1954
-  规则: viewport-overlay-after-clip
+  规则: 裁剪后视口叠层
     xylitol-tui 须 在可见帧拼好之后做视口叠层：ApplicationOwned 为 project_frame 与 reproject_frame 之后（含只投影的滚轮帧）；Inline 为 Component::render 之后。视口叠层 须 先按屏格 composite 已登记 overlay（锚点相对终端高宽，不得 blit 到未裁切内容缓冲），再对每个根 Component 调用默认空操作的 overlay_viewport(&self, lines, width, transcript_rows)。overlay_viewport 须 只改已裁切的 lines；transcript_rows 须 为可见 transcript 行数（不含 dock）；默认实现 须 为 no-op。不得 为视口装饰把组件树标为整段 stale。库 copy-notice 仍只发信号（r1640），不得 在引擎内画 Copied 文案。
     场景: 覆盖层视口钉住之后再投影
       假如 ApplicationOwned 已 ingest 长内容且根组件 overlay_viewport 会在可见顶行写标记
       当 只 reproject_frame 且 scroll_top 大于 0
       那么 可见帧顶行含该标记且 ScrollView 内容第 0 行不含
+
+    场景大纲: 可见帧叠层流程
+
+      例子:
+        | 当前步骤 | 分支 | 下一步 |
+        | [开始] | Inline 路径 | 组件 render |
+        | [开始] | ApplicationOwned 路径 | project_frame 或 reproject_frame |
+        | 组件 render | 拼出可见帧 | 可见帧 |
+        | project_frame 或 reproject_frame | 拼出可见帧 | 可见帧 |
+        | 可见帧 | 合成已登记 overlay | overlay 已合成 |
+        | overlay 已合成 | 调用 overlay_viewport | 视口装饰已应用 |
+        | 视口装饰已应用 | 输出帧 | [结束] |
 
   @req:r3288
   规则: panel-region-bounds

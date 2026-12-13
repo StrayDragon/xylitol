@@ -12,29 +12,13 @@
       那么 条目为有序集合且 content 与状态受约束
   @req:r1123
   规则: custom-agent-todo-latest-wins
-    最新胜出以 @req 场景「待办快照最新胜出」为可执行真源；本图只示推进方向。
+    最新胜出以 @req 场景「待办快照最新胜出」为可执行真源
     Todo 真源 须以会话 Custom 条目持久化：custom_type 为 agent_todo，载荷为当前全量 items 快照。每次成功变更 须 append 一条完整快照；读取 须在当前 leaf 分支上 latest-wins（全叶扫描，不得仅依赖裁切后的 LLM context 窗）。不得另开旁路文件当真源；不得用会进模型前缀的 CustomMessage/session_env 冒充 Todo SSOT。
 
     场景: 待办快照最新胜出
       假如 已绑定会话的 todo 网关
       当 todo_rewrite 先写 A 表再覆盖为 B 表
       那么 读取当前清单为最新快照
-
-    @state
-    场景大纲: 待办快照推进
-
-      例子:
-        | 当前 | 触发 | 目标 | 条件 |
-        | 无快照 | todo_rewrite | 已建快照 | 整表替换成功 |
-        | 无快照 | todo_update | 无快照 | 未知 id 整批拒绝 |
-        | 已建快照 | todo_update | 快照已更新 | 至少一个改动字段 |
-        | 已建快照 | todo_update | 已建快照 | 无改动字段整批拒绝 |
-        | 已建快照 | todo_rewrite | 快照已更新 | 整表替换成功 |
-        | 快照已更新 | 读取清单 | 快照已更新 | 当前 leaf 反向取最后一条 |
-        | 已建快照 | 压缩后重载 | 已建快照 | 裁剪后仍有快照 |
-        | 已建快照 | 压缩后缺失 | 快照已更新 | 裁剪丢弃须补写 |
-        | 已建快照 | todo_rewrite 空表 | 无快照 | 空表清除 |
-        | 快照已更新 | todo_rewrite 空表 | 无快照 | 空表清除 |
 
   @req:r1124
   规则: todo-request-time-prefix-inject
@@ -122,11 +106,11 @@
       当 执行压后 todo 保全
       那么 最新快照被重追加到会话
   @req:r1120
-  规则: todo-builtins-first-turn-freeze
-    todo_rewrite / todo_update 属核心 builtins，须在会话首次工具表定稿前进入可见工具表；不得在回合中途热加这两个名字。与既有首轮冻表门闸一致；由单测覆盖，不得单独扩 BDD step。
+  规则: 待办内置首轮冻结
+    todo_rewrite / todo_update 属核心 builtins，须在会话首次工具表定稿前进入可见工具表；不得在轮次中途热加这两个名字。与既有首轮冻表门闸一致；由单测覆盖，不得单独扩 BDD step。
 
-    场景: 待办内置首次回合冻结
-      当 读取首回合工具定稿清单
+    场景: 待办内置首次轮次冻结
+      当 读取首轮次工具定稿清单
       那么 todo builtins 在定稿前进入可见工具表
   @req:r1121
   规则: export-shows-agent-todo
@@ -145,15 +129,15 @@
       当 写入超过 80 标量的 content
       那么 超长写入被拒绝且原表不变
   @req:r1122
-  规则: typed-live-projection-event
+  规则: 类型化待办事件
     todo_* 成功写入后 host 须经领域事件发布类型化 TodoList 全量快照（空表亦然，语义为清除）；产品 client 的 live 待办栏投影 须源自该事件，不得依赖端侧解析工具结果字符串或调用 args 维持待办栏。resume / 重建 须仍读 agent_todo SSOT 快照，与 live 投影 latest-wins 同构。事件未送达（如旧线协议端）时待办栏 须可降级为仅 resume 刷新，不得 panic。不得要求 LLM 前缀、SSOT 持久形态或工具结果 JSON 形态为此改变。
 
     场景: 待办更新发出类型化事件
-      当 以触发 todo_update 工具的回合收集事件
-      那么 回合事件流含 TodoUpdated 全量快照
+      当 以触发 todo_update 工具的轮次收集事件
+      那么 轮次事件流含 TodoUpdated 全量快照
 
   @req:r3321
-  规则: todo-checkpoint-gate-retry
+  规则: 待办检查点闸门
     todo checkpoint 闸门 必须 先判 session_id 再置位；restore 失败 必须 回滚 restored 以便下轮重试。reminder 的 stale 计数 / 最近错误 / 最近提醒轮次 必须 以单 Mutex 快照一致读取；进度解析 必须 使用 SDK TodoStatus 枚举，未知值 必须 显式失败。由单测覆盖。
 
     场景大纲: 状态栏投影裁决矩阵

@@ -2081,7 +2081,7 @@ async fn g_subscribe_ssub(server_test: &ServerTest) {
     assert!(r.ok, "{r:?}");
 }
 
-#[when("会话回合以 AgentEnd 结束后又追加新事件")]
+#[when("会话轮次以 AgentEnd 结束后又追加新事件")]
 async fn w_agent_end_then_more(server_test: &ServerTest) {
     let mut mux = server_test.mux_rx.borrow_mut().take().expect("mux");
     let host = server_test.host.borrow().as_ref().expect("host").clone();
@@ -3569,7 +3569,7 @@ fn observe_agent_ends(frames: &[(String, Option<Event>)]) -> usize {
         .count()
 }
 
-#[given("会话回合成中且已有一路直播订阅")]
+#[given("会话轮次进行中且已有一路直播订阅")]
 async fn g_observe_inflight(server_test: &ServerTest) {
     let host = xylitol_kernel::occupancy::host_state_for_test().expect("host");
     let rx_a = observe_bind_a(&host).await;
@@ -3596,7 +3596,7 @@ async fn g_observe_idle_journal(server_test: &ServerTest) {
     *server_test.observe_rx_a.borrow_mut() = Some(rx_a);
 }
 
-#[given("会话回合进行中")]
+#[given("会话轮次进行中")]
 async fn g_busy_inflight(server_test: &ServerTest) {
     let host = xylitol_kernel::occupancy::host_state_for_test().expect("host");
     host.slot(OBSERVE_SESSION)
@@ -3695,7 +3695,7 @@ fn t_observe_targeted(server_test: &ServerTest) {
     assert_eq!(a_events, 0, "在订者不收重放突发: {a:?}");
 }
 
-#[then("得到稳定 session_busy 错误且不产生第二回合并发")]
+#[then("得到稳定 session_busy 错误且不产生第二轮次并发")]
 fn t_busy_rejected(server_test: &ServerTest) {
     let code = server_test
         .busy_code
@@ -4240,7 +4240,7 @@ fn t_tape_no_seq(server_test: &ServerTest) {
     );
 }
 
-#[given("会话回合成中且客户端以 last_seq>0 订阅")]
+#[given("会话轮次进行中且客户端以 last_seq>0 订阅")]
 async fn g_midturn_subscribe(server_test: &ServerTest) {
     start_host(server_test).await;
     let host = server_test.host.borrow().as_ref().expect("host").clone();
@@ -4289,7 +4289,7 @@ async fn w_subscription_established(server_test: &ServerTest) {
     );
 }
 
-#[then("应答含 partial 且其内容为当前回合最新累积消息")]
+#[then("应答含 partial 且其内容为当前轮次最新累积消息")]
 fn t_partial_present(server_test: &ServerTest) {
     let body = server_test.unary_body.borrow();
     let value: serde_json::Value =
@@ -4438,7 +4438,7 @@ fn t_snapshot_contains(server_test: &ServerTest) {
     );
 }
 
-#[then("客户端 以 partial 快照恢复当前回合的工具意图行")]
+#[then("客户端 以 partial 快照恢复当前轮次的工具意图行")]
 async fn t_client_applies_partial(server_test: &ServerTest) {
     let host = server_test.host.borrow().as_ref().expect("host").clone();
     let slot = host.slot("s-mid").await;

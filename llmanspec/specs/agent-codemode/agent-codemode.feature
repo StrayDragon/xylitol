@@ -12,6 +12,16 @@
       当 生成模型工具表与 codemode catalog
       那么 模型只含 direct 与 model-only 且 catalog 含 direct/codemode/deferred
 
+    @decision_table
+    场景大纲: 工具暴露面裁决矩阵
+      例子:
+        | exposure   | visibility                  |
+        | direct     | 模型可见且catalog且内联     |
+        | model-only | 模型可见且catalog不含且内联 |
+        | codemode   | 模型不可见且catalog且内联   |
+        | deferred   | 模型不可见且catalog且不内联 |
+        | hidden     | 模型不可见且catalog不含且不内联 |
+
   @req:r3251
   规则: tool-exposure-intersection
     codemode catalog 与 dispatch 须与 loop_policies.tool_exposure 的有效模型可见集取交集；allow/deny/read_only 拒绝的工具 不得出现在 catalog，也不得被 dispatch 调用。
@@ -119,7 +129,7 @@
     run_code 每次提交的取消与超时 须 相互隔离：一个提交超时或取消 不得 中断仍在执行的并发提交；中断结果 须 可归因到具体提交。由单测覆盖。
 
   @req:r3353
-  规则: script-body-and-result
+  规则: 脚本执行与结果信封
     run_code 脚本 须以异步函数体执行（顶层 await 与 return 可用）；结果 须为完成信封（completed/failed + 耗时 + 有序输出项：return、text()、console）；顶层未 return 且无输出通道调用时 须显式无输出标识，不得产出裸 null；text() 须为输出通道。
 
     场景: 顶层await与return可用
@@ -136,16 +146,3 @@
       假如 脚本调用 text(值)
       当 执行脚本并记录结果
       那么 信封含该文本项
-
-  场景大纲: 工具暴露面裁决矩阵
-    假如 工具声明的暴露为 <exposure>
-    当 生成模型工具表与 codemode catalog 与内联声明
-    那么 可见性为 <visibility>
-
-    例子:
-      | exposure   | visibility                  |
-      | direct     | 模型可见且catalog且内联     |
-      | model-only | 模型可见且catalog不含且内联 |
-      | codemode   | 模型不可见且catalog且内联   |
-      | deferred   | 模型不可见且catalog不内联   |
-      | hidden     | 模型不可见且catalog不含     |

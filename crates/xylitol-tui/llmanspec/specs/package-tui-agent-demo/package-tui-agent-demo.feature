@@ -4,11 +4,13 @@
 功能: package-tui-agent-demo
 
   @req:r1572
-  规则: command-plate-slot
-    agent_demo 须 提供 command plate（经 Ctrl+P 或等价 slash），以替换 editor 槽的方式展示可选演示项；不得 做成居中大 overlay 仪表盘。
+  规则: 命令面板槽
+    agent_demo 须 提供 command plate（经 Ctrl+P 或等价 slash），以替换 editor 槽的方式展示可选演示项；不得 做成居中大 overlay 仪表盘。本规则兼作 demo capability 主干入口；图只示主干方向，具体分支由 r1573/r1576/r1577 与单测覆盖。
+
   @req:r1573
   规则: canned-triggers
     command plate 每一项 须 绑定预制动作或预制 prompt；选中后 须 触发可重复的演示脚本（含 Markdown 全语法、流式代码高亮、Diff、工具三态、会话树等已支持场景中的子集）。
+
   @req:r1574
   规则: slim-default-seed
     默认 seed transcript 须 保持短小（帮助指向 plate）；重型 showcase 须 经 plate 或显式 slash（如 /md）注入，不得 仅依赖过长默认 seed。

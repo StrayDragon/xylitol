@@ -63,8 +63,8 @@
       当 注入 edit 工具成功结果（JSON 含 display_diff）
       那么 同一条工具行的 display_diff 被填入
   @req:r1174
-  规则: tool-intent-fixed-zone
-    bridge 收到 MessageUpdate 且 message 含 AgentPart::ToolCall 时 须按 tool id upsert UiEntry::Tool（可缺完整 args）；后续同 id 的 MessageUpdate 须刷新 args_preview；ToolExecutionStart 须 upsert 同一行而非再 push。MessageUpdate 只携带 message 快照，bridge 不得期待独立 text/thinking 字段，也不得把快照写入 streaming 缓冲（防与 TextDelta 重复）。助手 Markdown 路径 不得把 toolCall 当正文。resume/travel 重建路径对同 toolCallId 的 call+result 须复用与本条 upsert 及 ToolExecutionEnd 等价的单行合入语义（细则 att12）。中段重连时 当前回合的工具意图行 须由订阅应答的 partial 快照恢复，不得要求 tape 重放。
+  规则: 工具意图固定区
+    bridge 收到 MessageUpdate 且 message 含 AgentPart::ToolCall 时 须按 tool id upsert UiEntry::Tool（可缺完整 args）；后续同 id 的 MessageUpdate 须刷新 args_preview；ToolExecutionStart 须 upsert 同一行而非再 push。MessageUpdate 只携带 message 快照，bridge 不得期待独立 text/thinking 字段，也不得把快照写入 streaming 缓冲（防与 TextDelta 重复）。助手 Markdown 路径 不得把 toolCall 当正文。resume/travel 重建路径对同 toolCallId 的 call+result 须复用与本条 upsert 及 ToolExecutionEnd 等价的单行合入语义（细则 att12）。中段重连时 当前轮次的工具意图行 须由订阅应答的 partial 快照恢复，不得要求 tape 重放。
 
     场景: 工具意图upsert单一行无头
       当 以桥缝注入含 ToolCall 的助手快照

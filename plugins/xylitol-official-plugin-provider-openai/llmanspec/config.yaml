@@ -1,0 +1,8 @@
+schema: spec-driven
+locale: zh-Hans
+
+specs:
+  framework: none
+  check_command: "cargo test -p xylitol-official-plugin-provider-openai"
+  verify_prompt: |
+    Map test failures to the requirement IDs whose behavior they cover.

@@ -137,7 +137,7 @@ fn test_rc_tool_batch_mode() {}
 
 #[scenario(
     path = "llmanspec/specs/runtime-config/runtime-config.feature",
-    name = "会话最大回合已加载"
+    name = "会话最大轮次已加载"
 )]
 fn test_rc_session_max_steps_per_turn(agent: AgentState, ws: Workspace) {}
 

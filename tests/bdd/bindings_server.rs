@@ -550,7 +550,7 @@ async fn test_sr_tape_no_seq(server_test: ServerTest) {}
 
 #[scenario(
     path = "llmanspec/specs/server-core/server-core.feature",
-    name = "中段重连带当前回合快照"
+    name = "中段重连带当前轮次快照"
 )]
 async fn test_sr_midturn_partial(server_test: ServerTest) {}
 

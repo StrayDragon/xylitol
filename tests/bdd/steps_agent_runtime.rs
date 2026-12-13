@@ -802,7 +802,7 @@ pub(crate) async fn _w_ar8_run_until_end() {
     ar_take_run_store("主提示").await;
 }
 
-#[then("follow_up 逐条独立成回合")]
+#[then("follow_up 逐条独立成轮次")]
 pub(crate) fn _t_ar8_followups_one_turn_each() {
     let events = ar_events();
     let starts = events
@@ -2044,7 +2044,7 @@ pub(crate) fn t_c2826_two_iterations_one_settlement(agent: &AgentState) {
     assert_eq!(
         (turn_starts, turn_ends),
         (2, 2),
-        "c2826: 带工具回合应为两个成对 iteration"
+        "c2826: 带工具轮次应为两个成对 iteration"
     );
     assert_eq!(
         settlements, 1,

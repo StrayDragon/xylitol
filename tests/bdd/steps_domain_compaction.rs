@@ -221,7 +221,7 @@ async fn g_c2844_overflow_runtime(compaction_probe: &CompactionProbe, _agent: &A
     compaction_probe.runtime.replace(Some(agent));
 }
 
-#[when("提交一次回合并收齐事件名序列")]
+#[when("提交一次轮次并收齐事件名序列")]
 async fn w_c2844_collect(compaction_probe: &CompactionProbe) {
     use futures::StreamExt;
     let mut agent = compaction_probe
@@ -243,7 +243,7 @@ async fn w_c2844_collect(compaction_probe: &CompactionProbe) {
     compaction_probe.events.replace(names);
 }
 
-#[then("压缩开始与结束事件均到达且结束先于回合收尾")]
+#[then("压缩开始与结束事件均到达且结束先于轮次收尾")]
 fn t_c2844_order(compaction_probe: &CompactionProbe) {
     let names = compaction_probe.events.borrow();
     assert!(

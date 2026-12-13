@@ -7,8 +7,22 @@
   规则: visual-line-map
     Editor 须 经 build_visual_line_map(width) 从逻辑行构建 visual-line map，将每个 wrapped visual segment 映射到 logical line index、start column 与 byte length。map 须 考虑宽于 width 的 word-wrap，空行 须 占一行 visual line。map 是跨 wrapped 行垂直光标移动的基础。
   @req:r1599
-  规则: sticky-column-vertical-move
+  规则: 粘滞列垂直移动
     Editor 须 经 compute_vertical_move_column(current_col, src_max, tgt_max) 实现粘滞列垂直光标移动，遵循 P/S/T/U 决策表：（P=has preferred，S=cursor in middle，T=target shorter than current，U=target shorter than preferred）。editor 须 存储 preferred_visual_col 与 snapped_from_cursor_col。set_cursor_col 须 清除两者。move_cursor(dl, dc) 在 dl != 0 时 须 委托 move_to_visual_line。
+
+    场景大纲: 粘滞列垂直移动裁决
+
+      例子:
+        | 有首选列 | 光标在行中 | 目标短于当前 | 目标短于首选 | 目标列 |
+        | 否 | 是 | 否 | — | 保持当前列并清除首选列 |
+        | 否 | 是 | 是 | — | 夹紧到目标末尾并记首选列 |
+        | 否 | 否 | 否 | — | 保持当前列并清除首选列 |
+        | 否 | 否 | 是 | — | 夹紧到目标末尾并记首选列 |
+        | 是 | 是 | 否 | — | 保持当前列并清除首选列 |
+        | 是 | 是 | 是 | — | 夹紧到目标末尾并记首选列 |
+        | 是 | 否 | 是 | — | 夹紧到目标末尾 |
+        | 是 | 否 | 否 | 是 | 夹紧到目标末尾 |
+        | 是 | 否 | 否 | 否 | 恢复首选列并清除 |
   @req:r1600
   规则: page-scroll
     Editor 须 按宽度相关视觉行布局实现 pageScroll（或等价滚动入口），page size 为 max(5, terminal_rows * 30 / 100)。光标 须 按 page 大小移动 visual lines，而非硬编码 logical-line 偏移。

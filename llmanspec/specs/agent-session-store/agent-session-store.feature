@@ -4,8 +4,8 @@
 功能: agent-session-store
 
   @req:r41
-  规则: compaction
-    当 CompactionSettings.enabled 且上下文占用超过 window−reserve（c1630）时，System 须在 agent/capabilities 回合落定后自动 compact（c1640）；不得仅依赖百分比闸或仅 TUI 轮询。
+  规则: 压缩触发边界
+    当 CompactionSettings.enabled 且上下文占用超过 window−reserve（c1630）时，System 须在 agent/capabilities 轮次落定后自动 compact（c1640）；不得仅依赖百分比闸或仅 TUI 轮询。
 
     场景: 压缩触发时预留超出
       当 读取压缩触发边界
@@ -448,6 +448,27 @@
   规则: 会话图边日志
     会话存储 须维护只追加的边日志；每条边记录含 edgeKind（parent / context / fork）、from、to、order、enabled 与 timestamp。禁用一条边 须追加 enabled=false 的新记录，不得删除节点或既有边；上下文投影 须按 order 排序取每个 (from, to) 的最新记录。
 
+    @flow
+    场景大纲: 会话图边落盘推进
+
+      例子:
+        | 当前步骤 | 分支 | 下一步 | 条件 |
+        | [开始] | 追加边 | 边日志 | 有边 |
+        | 边日志 | 记录字段 | 记录 | 已追加 |
+        | 记录 | 禁用边 | 追加禁用记录 | 禁用 |
+        | 记录 | 无需禁用 | 投影 | 正常 |
+        | 追加禁用记录 | 保留旧边 | 投影 | 已追加 |
+        | 投影 | 按 order 取最新 | [结束] | 已投影 |
   @req:r3211
   规则: 分支与父引用
     会话 manifest 须记录 branches、parent 引用与 workspaceRef；parent 引用 须只指向 sessions root 内已封存的段。fork 子会话 须引用父段并写 fork 边，不得复制父条目或重写父条目 id；子会话头 须保留 parent_session 与 fork_at_entry_id。
+
+    @flow
+    场景大纲: 分支父引用解析推进
+
+      例子:
+        | 当前步骤 | 分支 | 下一步 | 条件 |
+        | [开始] | fork 子会话 | 写 manifest | 有父段 |
+        | 写 manifest | 记 branches | 写 fork 边 | 已记 |
+        | 写 fork 边 | 引用父段 | 子会话头 | 已写 |
+        | 子会话头 | 保留 parent | [结束] | 已保留 |

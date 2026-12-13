@@ -1,11 +1,27 @@
 # language: zh-CN
 # purpose: "crates/xylitol-tui 双交互模式（Inline 主屏 / ApplicationOwned 应用自管视口）完整库基础：视口、transcript 选区、dock 拖选夹边、Editor 独立多行选区、复制与短提示、生命周期，供产品 TUI 下游迁移。"
+# 图声明: 本 spec 的图谱只示主干方向，具体行为由单测覆盖。
 
 功能: package-tui-interaction-modes
 
   @req:r1626
-  规则: dual-mode-seam
+  规则: 双模式接缝
     xylitol-tui 须 支持两种交互模式：Inline（主屏差分 / 终端 scrollback 与终端原生选区）与 ApplicationOwned（应用自管视口 + 应用内选区）。库 须 提供可观察的**构造期**模式入口；一次会话 须 只有一个主模式。不得 在同一渲染栈上混用终端原生选区与应用内选区。产品 host 不得 提供运行中热切（改模式 = 新建 TUI/HostSession 或结束进程）；库 API 不得 把「改标志」包装成无感热切。
+
+    @state
+    场景大纲: 交互模式生命周期流转
+
+      例子:
+        | 当前 | 触发 | 目标 |
+        | [开始] | 构造默认 TUI | Inline |
+        | [开始] | 构造 ApplicationOwned | ApplicationOwned |
+        | ApplicationOwned | begin 应用会话 | ApplicationOwned 激活 |
+        | ApplicationOwned 激活 | suspend 终端 | ApplicationOwned 挂起 |
+        | ApplicationOwned 挂起 | resume 终端 | ApplicationOwned 激活 |
+        | ApplicationOwned 激活 | end 应用会话 | ApplicationOwned |
+        | ApplicationOwned 激活 | teardown | [结束] |
+        | ApplicationOwned | teardown | [结束] |
+        | Inline | 结束进程 | [结束] |
 
     场景: 缺省模式行内2
       假如 新建默认 TUI

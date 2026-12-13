@@ -311,7 +311,7 @@
         | plugins   | 是  | 非表面动词  |
 
   @req:r3363
-  规则: plugin-subcommand-surface
+  规则: 插件子命令面
     CLI 子命令面 须含 `plugins`；外部名不得遮蔽内置名。
 
     场景: 插件子命令可见

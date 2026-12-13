@@ -47,24 +47,5 @@
 
   @req:r3238
   规则: mcp-stateful-fixture
-    清理无独立转移函数；本图只示推进方向，行为由 fixture self-check 覆盖。
+    清理无独立转移函数
     MCP 状态化 fixture 须位于 tests/support/，使用 Python 官方 SDK mcp==2.3.0 的 MCPServer 与 PEP 723 inline metadata；uv run 直接运行且不初始化 venv；现有 minimal fixture 不得改动；CI 须安装 uv 并运行 fixture self-check。
-
-  @flow
-  场景大纲: 临时产物清理推进
-
-    例子:
-      | 当前步骤 | 分支 | 下一步 | 元信息 |
-      | 未创建 | 创建资源 | 已创建 | kind=临时目录 |
-      | 已创建 | 测试结束 | 已清理 | kind=临时目录 |
-      | 未创建 | 创建会话资源 | 已创建 | kind=端到端会话 |
-      | 已创建 | 会话结束 | 已清理 | kind=端到端会话 |
-      | 已创建 | 测试panic | 已清理 | kind=端到端会话 |
-      | 未创建 | 自检通过 | 已创建 | kind=MCP夹具 |
-      | 未创建 | 自检失败 | 已跳过 | kind=MCP夹具 |
-      | 已清理 | 创建资源 | 已创建 | kind=临时目录 |
-      | 已跳过 | 重跑自检 | 已创建 | kind=MCP夹具 |
-      | 已清理 | 重新创建 | 未创建 | kind=临时目录 |
-      | 已清理 | 重新创建会话 | 未创建 | kind=端到端会话 |
-      | 已创建 | 释放夹具 | 未创建 | kind=MCP夹具 |
-      | 已跳过 | 放弃夹具 | 未创建 | kind=MCP夹具 |

@@ -117,12 +117,12 @@ pub(crate) fn t_template_vars_home_only() {
     assert_layer_invariants();
 }
 
-#[then("工具批缺省并行且回合上限须为正整数")]
+#[then("工具批缺省并行且轮次上限须为正整数")]
 pub(crate) fn t_tool_batch_and_max_steps_per_turn_defaults() {
     assert_layer_invariants();
 }
 
-#[then("活动折叠启用且保留两回合与信封折叠")]
+#[then("活动折叠启用且保留两轮次与信封折叠")]
 pub(crate) fn t_activity_fold_defaults() {
     assert_layer_invariants();
 }
@@ -396,12 +396,12 @@ pub(crate) fn t_mcp_call_timeout() {
     assert_layer_invariants();
 }
 
-#[when("读取首回合工具定稿门禁")]
+#[when("读取首轮次工具定稿门禁")]
 pub(crate) fn w_first_turn_gate() {
     assert_layer_invariants();
 }
 
-#[then("无配置立即定稿且有配置时首回合后门闸定稿")]
+#[then("无配置立即定稿且有配置时首轮次后门闸定稿")]
 pub(crate) fn t_first_turn_gate() {
     assert_layer_invariants();
 }
@@ -536,7 +536,7 @@ pub(crate) fn t_todo_status_bar_boundary() {
     assert_layer_invariants();
 }
 
-#[when("读取首回合工具定稿清单")]
+#[when("读取首轮次工具定稿清单")]
 pub(crate) fn w_first_turn_tool_freeze_list() {
     assert_layer_invariants();
 }

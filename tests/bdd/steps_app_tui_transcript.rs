@@ -1151,7 +1151,7 @@ fn worked_for_lines(frame: &str) -> usize {
     frame.lines().filter(|l| l.contains("Worked for")).count()
 }
 
-#[when("以场景构建器回放四轮活动并按回合结束收纳")]
+#[when("以场景构建器回放四轮活动并按轮次结束收纳")]
 fn when_mount_four_turns_turn_end(tui_interaction: &TuiInteraction) {
     mount_activity_turns(tui_interaction, 4);
     let mut fx = tui_interaction.fx.borrow_mut();
@@ -1326,7 +1326,7 @@ fn then_abort_turn_envelope_with_duration(tui_interaction: &TuiInteraction) {
     );
 }
 
-#[when("关闭 ActivityFold 重挂并按回合结束收纳")]
+#[when("关闭 ActivityFold 重挂并按轮次结束收纳")]
 fn when_mount_disabled_fold(tui_interaction: &TuiInteraction) {
     use xylitol_app_tui::ActivityFoldSettings;
     mount_activity_turns(tui_interaction, 4);

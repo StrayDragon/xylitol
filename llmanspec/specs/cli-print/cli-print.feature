@@ -19,7 +19,7 @@
       那么 工具名与结果摘要按人话格式生成
   @req:r49
   规则: thinking-to-stderr
-    思考块相位以 @req 场景「思考流至stderr仅」「新消息打断未闭合思考块」为可执行真源；本图只示相位方向。
+    思考块相位以 @req 场景「思考流至stderr仅」「新消息打断未闭合思考块」为可执行真源
     Print 模式下 System 须将 reasoning/thinking 内容流式写入 stderr（非 stdout），使正式答案不被污染，包裹于 <think>...</think>；模型已自行发出 <think> 标签时 不得双重包裹。
 
     场景: 思考流至stderr仅
@@ -34,20 +34,6 @@
       当 以闭合标签跨片的思考流渲染 print 输出
       那么 stderr 闭合标签只出现一份
 
-    @state
-    场景大纲: 思考块相位推进
-
-      例子:
-        | 当前 | 触发 | 目标 | 条件 |
-        | 块外 | 思考增量无自带标签 | 块内未闭合 | 增量不含 <think> |
-        | 块外 | 思考增量带开标签 | 块内未闭合 | 模型自带 <think> |
-        | 块内未闭合 | 思考增量带闭标签 | 块内已闭合 | 增量含 </think> |
-        | 块内未闭合 | 正文增量 | 块外 | 先补 </think> 再写正文 |
-        | 块内未闭合 | 消息开始或结束 | 块外 | 先补 </think> |
-        | 块内已闭合 | 正文增量 | 块外 |  |
-        | 块内已闭合 | 再次思考增量 | 块内未闭合 | 闭标签已写过不再补 |
-        | 块外 | 再次思考增量 | 块内未闭合 | 新一轮思考开始 |
-
   @req:r52
   规则: message-dedup
     Print 模式下 System 须仅将增量 TextDelta 写入 stdout，不得将累积 MessageUpdate payload 写入 stdout，以避免前缀重复输出。
@@ -56,8 +42,9 @@
       当 渲染 print 事件流到缓冲
       那么 stdout 恰为增量拼接且无前缀重复
   @req:r3325
-  规则: no-user-echo
-    Print 模式 不得回显会话 user 行（含 goal 续跑指导）；输出 须只由 TextDelta、工具摘要与错误/归因构成。续跑指导的 `<system-reminder>` 标签 不得出现在 print stdout。
+  规则: print输出装配
+    Print 模式 须按 print 输出装配推进：不得回显会话 user 行（含 goal 续跑指导）；输出 须只由 TextDelta、工具摘要与错误/归因构成；续跑指导的 `<system-reminder>` 标签 不得出现在 print stdout。
+
 
   @req:r55
   规则: error-nonzero-exit

@@ -25,23 +25,9 @@
       那么 队列与重试等有单测
   @req:r1837
   规则: Session 子组件测试覆盖
-    测试分层以 @req 场景「会话子组件已测」为可执行真源；本图只示归属方向。
+    测试分层以 @req 场景「会话子组件已测」为可执行真源
     以下 agent/ 子组件 须有 #[cfg(test)]：model_manager.rs（cycle/select/thinking）、tool_manager.rs（register/filter）、skill_manager.rs（activation/XML 展开）。
 
     场景: 会话子组件已测
       当 扫描会话子组件测试
       那么 模型与工具管理器有单测
-
-  @flow
-  场景大纲: 测试分层归属推进
-
-    例子:
-      | 当前步骤 | 分支 | 下一步 | 元信息 |
-      | 未分层 | 判定分层 | 归BDD | layer=端到端 |
-      | 未分层 | 判定纯逻辑分层 | 归单元 | layer=纯逻辑 |
-      | 归BDD | 重复覆盖纯逻辑 | 已拒绝 | layer=端到端 |
-      | 归单元 | 补关键路径 | 已覆盖 | layer=纯逻辑 |
-      | 归单元 | 补序列化往返 | 已覆盖 | layer=纯逻辑 |
-      | 已覆盖 | 新增分支 | 未分层 | layer=纯逻辑 |
-      | 已拒绝 | 撤销重复用例 | 未分层 | layer=端到端 |
-      | 归BDD | 新增分支 | 未分层 | layer=端到端 |

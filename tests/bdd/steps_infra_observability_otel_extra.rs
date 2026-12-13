@@ -2,7 +2,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use crate::bdd::prelude::*;
-use crate::bdd::steps_otel_obs::OtelBdd;
+use crate::bdd::steps_infra_observability::OtelBdd;
 use rstest::fixture;
 use rstest_bdd_macros::{given, then, when};
 use xylitol_official_plugin_provider_anthropic::provider::AnthropicMessagesAdapter;
@@ -15,7 +15,7 @@ pub(crate) const BDD_MODEL: &str = "claude-bdd-mock";
 fn c2830_options(gate: &xylitol_plugin_sdk::ObsGate) -> xylitol_plugin_sdk::XyGenerateOptions {
     xylitol_plugin_sdk::XyGenerateOptions {
         obs_session: xylitol_official_plugin_provider_openai::ObsSessionContext {
-            session_id: Some(crate::bdd::steps_otel_obs::SESSION_UUID.into()),
+            session_id: Some(crate::bdd::steps_infra_observability::SESSION_UUID.into()),
             ..Default::default()
         },
         obs_gate: gate.clone(),

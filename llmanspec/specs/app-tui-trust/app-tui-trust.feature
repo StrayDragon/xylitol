@@ -4,8 +4,8 @@
 功能: app-tui-trust
 
   @req:r1374
-  规则: choice-prompt-not-stdio
-    产品 TUI 路径（默认裸跑或 tui 动词）在需要 Ask trust 时 须在 raw-mode TUI 内用 crates/xylitol-tui ChoicePrompt（替换 editor 槽）完成选择；不得调用 prompt_trust_options_stdio 或等价 stderr 数字菜单。
+  规则: TUI信任选择
+    产品 TUI 路径的信任决策 须在 raw-mode TUI 内用 crates/xylitol-tui ChoicePrompt（替换 editor 槽）完成选择，并按人类确认/工具触发/已信任/拒绝推进；不得调用 prompt_trust_options_stdio 或等价 stderr 数字菜单。
 
     场景: 信任问卷使用选择提示词于TUI
       假如 项目尚未信任
@@ -42,13 +42,6 @@
       当 运行 AgentRuntime 触发 bash
       那么 tool-error 回写且未执行
 
-    @decision_table
-    场景大纲: 已信任工具执行判定
-
-      例子:
-        | 工具事件 | 执行结果 |
-        | 常规工具调用 | 默认执行且无逐工具审批 UI |
-        | before hook 拒绝 | 回写 tool-error 且不执行 |
   @req:r1377
   规则: slash-persist-no-auto-reload
     产品 /trust slash 须经 Driver/composition 缝调用 TrustManager（或等价端口）持久化 cwd/parent/deny 决策；不得从 app/tui 直接 reach infra::trust；不得解冻 Choice/Plate 活板作为本命令唯一路径；写盘成功后本会话 不得自动重载项目 skills/MCP/context（用户显式 /reload 或重启除外）。
@@ -79,5 +72,5 @@
         | 下标越界 | 视为取消（不信任）且拒绝项目资源加载 |
 
   @req:r3223
-  规则: trust-human-confirm-only
+  规则: 信任仅人类确认
     产品 TUI 的 trust 决策 只由人类确认产生；不得经 agent 工具或 elicitation 触发；提交 须带 tui 审计来源。

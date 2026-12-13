@@ -54,7 +54,7 @@ fn test_t3_todo_barrier() {}
 fn test_t3_todo_status_bar() {}
 #[scenario(
     path = "llmanspec/specs/agent-todo/agent-todo.feature",
-    name = "待办内置首次回合冻结"
+    name = "待办内置首次轮次冻结"
 )]
 fn test_t3_todo_freeze() {}
 

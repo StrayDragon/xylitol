@@ -84,10 +84,11 @@
 
       例子:
         | 当前 | 触发 | 目标 |
+        | [开始] | 装配启动 | starting |
         | starting | assembly_complete | ready |
-        | starting | assembly_fail | failed |
-        | ready | graceful_stop | stopping |
-        | ready | assembly_fail | failed |
+        | starting | assembly_fail | [结束:failed] |
+        | ready | graceful_stop | [结束:stopping] |
+        | ready | assembly_fail | [结束:failed] |
 
   @req:r1787
   规则: serve 注册文件发现契约
@@ -111,7 +112,7 @@
 
   @req:r1798
   规则: 重连 journal
-    Host 须维护每会话单调事件序号与事件 journal；客户端经产品订阅携带 last_seq 重连时 须从 last_seq+1 重放事件；journal 截断超过 last_seq 时 Host 须发出 session/resync_required。journal 须只承载事实事件（生命周期边界、消息边界、工具边界、状态变更），流式 tape（TextDelta、ThinkingDelta、MessageUpdate、ToolExecutionUpdate）不得写入 journal、不得消耗 seq。tape 帧携带的 `seq` 只表示其所属事实位置快照，不唯一标识帧；客户端 不得按 `seq` 去重或过滤 tape，须按到达顺序处理。中段重连（last_seq>0 且回合成中）须在订阅应答的可选 partial 字段携带当前回合最新累积消息快照，使客户端无需 tape 重放即可恢复当前回合文本与工具意图行；冷订阅（last_seq=0）不得携带 partial。
+    Host 须维护每会话单调事件序号与事件 journal；客户端经产品订阅携带 last_seq 重连时 须从 last_seq+1 重放事件；journal 截断超过 last_seq 时 Host 须发出 session/resync_required。journal 须只承载事实事件（生命周期边界、消息边界、工具边界、状态变更），流式 tape（TextDelta、ThinkingDelta、MessageUpdate、ToolExecutionUpdate）不得写入 journal、不得消耗 seq。tape 帧携带的 `seq` 只表示其所属事实位置快照，不唯一标识帧；客户端 不得按 `seq` 去重或过滤 tape，须按到达顺序处理。中段重连（last_seq>0 且轮次进行中）须在订阅应答的可选 partial 字段携带当前轮次最新累积消息快照，使客户端无需 tape 重放即可恢复当前轮次文本与工具意图行；冷订阅（last_seq=0）不得携带 partial。
 
     场景: 重连回放
       假如 客户端断开 N 秒后以 last_seq 经 POST /rpc 订阅
@@ -123,15 +124,15 @@
       当 读取 journal 最大序号
       那么 tape 未消耗任何序号且仅事实事件可被重放
 
-    场景: 中段重连带当前回合快照
-      假如 会话回合成中且客户端以 last_seq>0 订阅
+    场景: 中段重连带当前轮次快照
+      假如 会话轮次进行中且客户端以 last_seq>0 订阅
       当 订阅确立
-      那么 应答含 partial 且其内容为当前回合最新累积消息
-      并且 客户端 以 partial 快照恢复当前回合的工具意图行
+      那么 应答含 partial 且其内容为当前轮次最新累积消息
+      并且 客户端 以 partial 快照恢复当前轮次的工具意图行
 
   @req:r1799
   规则: 问卷与作答
-    Host 须支持问卷：经 WS /rpc 下行 `question/requested` 通知告知，挂起回合，并在匹配 call 的第一笔作答 unary（`approve_tool` 取 approved 布尔，`answer_question` 取 answer 字符串）时恢复。不得再以 POST /api/respond 为产品作答路径。
+    Host 须支持问卷：经 WS /rpc 下行 `question/requested` 通知告知，挂起轮次，并在匹配 call 的第一笔作答 unary（`approve_tool` 取 approved 布尔，`answer_question` 取 answer 字符串）时恢复。不得再以 POST /api/respond 为产品作答路径。
 
     场景: 布尔问卷往返
       假如 工具发起布尔问卷
@@ -157,7 +158,7 @@
       那么 失败返回且不绑定 18791
 
   @req:r1802
-  规则: unary 驱动回合
+  规则: unary 驱动轮次
     Host 须以 unary prompt 入队/驱动对话（HTTP 200 + 产品应答）；abort 为 unary。不得再提供 POST /api/v1/session/{id}/run、DELETE /api/v1/session/{id} 或 GET /api/v1/session/{id}/events 作为产品路径。
 
     场景: 运行端点可用
@@ -268,15 +269,15 @@
       那么 已登记且为只读 unary 不占写者
 
     场景: 估算上下文Host来源不自身估算
-      假如 会话条目含 stop 回合的 usage 锚点
+      假如 会话条目含 stop 轮次的 usage 锚点
       当 以同源估计器估计上下文
       那么 估计来源为 Api
-      假如 会话条目仅含 abort 回合的 usage 锚点
+      假如 会话条目仅含 abort 轮次的 usage 锚点
       当 以同源估计器估计上下文
       那么 估计来源降级而非 Api
 
     场景: 估算上下文携带缓存三态
-      假如 会话条目含缓存命中的 stop 回合 usage 锚点
+      假如 会话条目含缓存命中的 stop 轮次 usage 锚点
       当 以同源估计器估计上下文
       那么 估计缓存状态为命中且 token 数一致
 
@@ -314,7 +315,7 @@
 
   @req:r1775
   规则: abort 对进程级 reload 的合作取消
-    进程级 reload 进行中收到 abort unary 时，Host 须合作取消该次 reload（停止后续重装步骤），须以 cancelled 指示应答；reload 未进行时该 unary 须落回既有会话 abort 处理。reload 仅 idle 可发起，不得与回合 abort 产生并发歧义。
+    进程级 reload 进行中收到 abort unary 时，Host 须合作取消该次 reload（停止后续重装步骤），须以 cancelled 指示应答；reload 未进行时该 unary 须落回既有会话 abort 处理。reload 仅 idle 可发起，不得与轮次 abort 产生并发歧义。
 
     场景: 重载协作取消
       假如 进程级 reload 正在进行（取消令牌已注册）
@@ -347,17 +348,17 @@
       那么 返回 steer 与 follow-up 队列深度
 
   @req:r1792
-  规则: 订阅跨回合存活
+  规则: 订阅跨轮次存活
     客户端对某 session 的事件订阅 须持续到该连接断开或再次订阅替换。单次 prompt 的 AgentEnd 不得结束该订阅，不得停止后续 session/event（含 QueueUpdate 与下一轮）。
 
     场景: 订阅存活agent结束
       假如 客户端已订阅会话 s-sub
-      当 会话回合以 AgentEnd 结束后又追加新事件
+      当 会话轮次以 AgentEnd 结束后又追加新事件
       那么 订阅仍存活且新事件继续送达
 
   @req:r1793
   规则: session 写占用
-    同一已物化 session 跨进程 须至多一个写占用。占用 须为内核排他对象：POSIX 对该会话目录内 `session.lock` 取 `flock`（锁文件 不得在释放时 unlink，不得锁会原子改写的提交指针）；Windows 须用由该锁路径派生的命名内核对象，不得对会话数据文件做强制文件锁。不得用协议令牌或进程内 UUID 当跨进程所有权。持有进程退出后内核 须释放。他进程争用 须以业务错误拒绝（HTTP 仍 200），不得静默成功后再等待回合结束。
+    同一已物化 session 跨进程 须至多一个写占用。占用 须为内核排他对象：POSIX 对该会话目录内 `session.lock` 取 `flock`（锁文件 不得在释放时 unlink，不得锁会原子改写的提交指针）；Windows 须用由该锁路径派生的命名内核对象，不得对会话数据文件做强制文件锁。不得用协议令牌或进程内 UUID 当跨进程所有权。持有进程退出后内核 须释放。他进程争用 须以业务错误拒绝（HTTP 仍 200），不得静默成功后再等待轮次结束。
     该 session 最后一条事件订阅连接干净关闭（含客户端主动退出与切走会话）须立即释放写占用。异常断开 须在可配置宽限后释放（缺省约 60 秒，0 表示立即）。宽限内同一进程重连 须续占。不得在宽限到期时抢夺他进程仍持有的内核锁。
     只读方法 不得单独要求持锁。载荷与应答 不得携带 writerToken 或 X-Writer-Token。
 
@@ -452,27 +453,12 @@
 
   @req:r2932
   规则: 会话槽释放
-    会话槽 须在最后一条事件订阅连接消失且宽限到期后从 Host 的会话表移除，不得随进程常驻；释放前 须确认无进行中的回合且无订阅者。释放 须同时清空该槽的驱动，不得因槽与驱动互相持有而无法回收。释放 不得删除会话数据，也不得改变跨进程重启后序号从头开始的既有行为。宽限到期驱逐 须 与同会话订阅绑定互斥：驱逐提交前 在互斥区内重检回合标志与订阅者，重连绑定 先于 驱逐提交 则放弃驱逐；重连在驱逐提交后到达 须 取得续接序号水位的新槽，不得 绑定已出表的旧槽。进行中回合标志 须由随事件流生命周期存在的守卫承载：正常收尾、任务 panic 与流提前丢弃 均须自动复位，不得留下永久 busy 的槽。
+    会话槽 须在最后一条事件订阅连接消失且宽限到期后从 Host 的会话表移除，不得随进程常驻；释放前 须确认无进行中的轮次且无订阅者。释放 须同时清空该槽的驱动，不得因槽与驱动互相持有而无法回收。释放 不得删除会话数据，也不得改变跨进程重启后序号从头开始的既有行为。宽限到期驱逐 须 与同会话订阅绑定互斥：驱逐提交前 在互斥区内重检轮次标志与订阅者，重连绑定 先于 驱逐提交 则放弃驱逐；重连在驱逐提交后到达 须 取得续接序号水位的新槽，不得 绑定已出表的旧槽。进行中轮次标志 须由随事件流生命周期存在的守卫承载：正常收尾、任务 panic 与流提前丢弃 均须自动复位，不得留下永久 busy 的槽。
 
     场景: 释放后重建续接序号
       假如 会话槽已产生若干事件后被释放
       当 同会话以更大 last_seq 重新订阅
       那么 重建槽的下一事件序号大于客户端 last_seq
-
-    @state
-    场景大纲: 会话槽生命周期推进
-
-      例子:
-        | 当前 | 触发 | 目标 | 条件 |
-        | 占用 | 最后订阅消失 | 宽限 | 非干净断开且宽限非零 |
-        | 占用 | 最后订阅消失 | 驱逐 | 干净断开 |
-        | 占用 | 最后订阅消失 | 驱逐 | 宽限为零 |
-        | 占用 | 最后订阅消失 | 占用 | 仍有进行中回合 |
-        | 宽限 | 宽限到期 | 驱逐 | 无进行中回合且无订阅者 |
-        | 宽限 | 宽限到期 | 宽限 | 仍有订阅者 |
-        | 宽限 | 重连绑定 | 占用 | 驱逐提交前完成绑定 |
-        | 驱逐 | 重新订阅 | 占用 | 以更大 last_seq 续接 |
-        | 驱逐 | 保持移除 | 驱逐 |  |
 
   @req:r3355
   规则: WS 连接活性心跳
@@ -485,7 +471,7 @@
 
   @req:r1808
   规则: resync 流程
-    再同步恢复以 @req 场景「再同步恢复」为可执行真源；本图只示恢复方向。
+    再同步恢复以 @req 场景「再同步恢复」为可执行真源
     收到 session/resync_required 后，客户端 须以更新的 last_seq（如 0 全量重放）再次订阅以恢复事件流。
 
     场景: 再同步恢复
@@ -582,13 +568,14 @@
 
       例子:
         | 当前 | 触发 | 目标 | 元信息 |
-        | pending | approve_true | consumed | verdict=首个应答胜出并恢复批准 |
-        | pending | approve_false | consumed | verdict=首个应答胜出并恢复拒绝 |
-        | pending | answer | consumed | verdict=首个问卷应答胜出 |
-        | pending | timeout_60s | expired | verdict=条目移除并投递 Expired，宿主收口为 ApprovalTimeout |
+        | [开始] | 创建审批条目 | pending | 有审批请求 |
+        | pending | approve_true | [结束:consumed] | verdict=首个应答胜出并恢复批准 |
+        | pending | approve_false | [结束:consumed] | verdict=首个应答胜出并恢复拒绝 |
+        | pending | answer | [结束:consumed] | verdict=首个问卷应答胜出 |
+        | pending | timeout_60s | [结束:expired] | verdict=条目移除并投递 Expired，宿主收口为 ApprovalTimeout |
 
   @req:r1774
-  规则: no-conflict-arbitration
+  规则: 首答胜出重复忽略
     首版 不得实现多客户端冲突仲裁；给定 call id 的首个审批/问卷 unary 胜出；同一 call id 的后续 unary 须被静默忽略。
 
     场景: 第二次作答忽略
@@ -631,7 +618,7 @@
 
   @req:r1905
   规则: 下行通知与 seq 语义平移
-    下行 必须为 JSON-RPC notification（method 为 session/event，params 含 seq 与 event）；每会话单调 seq、journal 环形重放、resync、订阅跨回合存活、冷恢复快照投影的既有语义 必须原样保持（与载体格式无关）。transient 模型同步 必须以 session/model（无 seq、不写 journal）承载。固定区 session/resources 与审批/问卷告知在产品路径上 须保持：不消耗 journal seq、不写入 journal、不识别的端 须可忽略且其余行为不受影响。
+    下行 必须为 JSON-RPC notification（method 为 session/event，params 含 seq 与 event）；每会话单调 seq、journal 环形重放、resync、订阅跨轮次存活、冷恢复快照投影的既有语义 必须原样保持（与载体格式无关）。transient 模型同步 必须以 session/model（无 seq、不写 journal）承载。固定区 session/resources 与审批/问卷告知在产品路径上 须保持：不消耗 journal seq、不写入 journal、不识别的端 须可忽略且其余行为不受影响。
 
     场景: 事件携带序号
       假如 产品客户端已订阅会话且 prompt 运行
@@ -711,24 +698,24 @@
       那么 各 body 判非法信封 HTTP 400 且不执行业务
 
   @req:r2894
-  规则: 根提交回合成中稳定拒绝
-    同一会话回合进行中时，任何连接（含先到端）再发根提交（prompt）须获稳定业务错误 session_busy（HTTP 仍 200 的信封内错误），不得并行第二根对话写历史，不得偷跑第二轮，不得静默转插话。单端产品 TUI 忙碌时 Enter 已映射为插话，不经此守卫回归；插话（steer）与续跑（follow_up）为会话级共享道，回合成中任何连接仍可入队。
+  规则: 根提交轮次进行中稳定拒绝
+    同一会话轮次进行中时，任何连接（含先到端）再发根提交（prompt）须获稳定业务错误 session_busy（HTTP 仍 200 的信封内错误），不得并行第二根对话写历史，不得偷跑第二轮，不得静默转插话。单端产品 TUI 忙碌时 Enter 已映射为插话，不经此守卫回归；插话（steer）与续跑（follow_up）为会话级共享道，轮次进行中任何连接仍可入队。
 
     场景: 第二次根忙碌拒绝
-      假如 会话回合进行中
+      假如 会话轮次进行中
       当 任一连接对该会话再发根提交
-      那么 得到稳定 session_busy 错误且不产生第二回合并发
+      那么 得到稳定 session_busy 错误且不产生第二轮次并发
 
   @req:r3378
   规则: 续跑队列由主机自消费
-    Host 须是 follow_up 队列的唯一消费者：会话空闲（无回合在途）且 follow_up 为空时收到的首条 steer，以及任何 follow_up，须进入 follow_up 并立即弹出队头起一轮（工具表尚未冻结时须等冻结后再起，等待期间队列仍可被 ClearQueue 撤空）。follow_up 已有队头时再到达的插话须留在 steer 队列，不得改记为 follow_up；该队头一轮正文输出期间这条插话仍留在队列中，到该轮 step 边界才注入，不得并进队头的首次模型调用。回合收尾后队列仍非空须继续串接下一轮；客户端不得被要求再发根提交来推进队列。被唤醒的队头须经与回合边界串接相同的注入路径进入历史（发射 role=user 的 MessageStart / MessageEnd），不得当作没有用户消息事件的根提交。护栏：`xylitol-serve` 占用层单测 `follow_up_while_idle_starts_its_own_turn_in_arrival_order`、`follow_up_enqueued_mid_run_is_picked_up_at_turn_teardown`，`xylitol-kernel` 适配层单测 `occupancy_driver_run_queued_delegates_to_the_real_queue`。
+    Host 须是 follow_up 队列的唯一消费者：会话空闲（无轮次在途）且 follow_up 为空时收到的首条 steer，以及任何 follow_up，须进入 follow_up 并立即弹出队头起一轮（工具表尚未冻结时须等冻结后再起，等待期间队列仍可被 ClearQueue 撤空）。follow_up 已有队头时再到达的插话须留在 steer 队列，不得改记为 follow_up；该队头一轮正文输出期间这条插话仍留在队列中，到该轮 step 边界才注入，不得并进队头的首次模型调用。轮次收尾后队列仍非空须继续串接下一轮；客户端不得被要求再发根提交来推进队列。被唤醒的队头须经与轮次边界串接相同的注入路径进入历史（发射 role=user 的 MessageStart / MessageEnd），不得当作没有用户消息事件的根提交。护栏：`xylitol-serve` 占用层单测 `follow_up_while_idle_starts_its_own_turn_in_arrival_order`、`follow_up_enqueued_mid_run_is_picked_up_at_turn_teardown`，`xylitol-kernel` 适配层单测 `occupancy_driver_run_queued_delegates_to_the_real_queue`。
 
   @req:r2895
   规则: 观景态订阅
-    会话回合成中时，主机向冷订阅（last_seq=0）的新到端提供观景态：不重放历史 tape，下行流式 tape 冻结，仅放行 AgentEnd 生命周期帧与队列、审批等非 tape 帧。订阅确立应答 须携带绑定时刻回合成况标记 inflight。中段重连（last_seq>0）与空闲绑定不进入观景态；中段重连的当前回合内容 须经订阅应答的 partial 字段补齐，不得依赖 tape 重放。观景端显式重挂（同会话再次订阅）后 须按彼时回合成况重新决定订阅形态，主机不得自动升格。
+    会话轮次进行中时，主机向冷订阅（last_seq=0）的新到端提供观景态：不重放历史 tape，下行流式 tape 冻结，仅放行 AgentEnd 生命周期帧与队列、审批等非 tape 帧。订阅确立应答 须携带绑定时刻轮次状态标记 inflight。中段重连（last_seq>0）与空闲绑定不进入观景态；中段重连的当前轮次内容 须经订阅应答的 partial 字段补齐，不得依赖 tape 重放。观景端显式重挂（同会话再次订阅）后 须按彼时轮次状态重新决定订阅形态，主机不得自动升格。
 
     场景: 在途冷订阅观察
-      假如 会话回合成中且已有一路直播订阅
+      假如 会话轮次进行中且已有一路直播订阅
       当 第二路冷订阅同一会话
       那么 订阅应答标记 inflight 且第二路不收到历史 tape 重放
 
@@ -794,7 +781,7 @@
       那么 生命周期视为 persistent
 
   @req:r3063
-  规则: serve-stop
+  规则: serve 停止
     xylitol serve stop 必须读取注册文件中的 pid 并请求该进程退出；进程退出后注册文件必须不残留。pid 不存在时必须给出可操作错误且不得误杀其他进程。
 
   @req:r3295
@@ -807,9 +794,9 @@
       那么 该 pid 已退出且注册文件不残留
 
   @req:r3222
-  规则: host-trust-decision
+  规则: host 信任决策
     host 的 trust 决策 unary 须要求已认证 client；resume 物化 writer 时 须重新校验 workspace trust 并记 trust_recheck 审计；不得把 trust 决策暴露为模型工具。
 
   @req:r3225
-  规则: session-workspace-binding
+  规则: 会话工作区绑定
     host 须按 subscribe 解析会话 primary workspace：新会话取 client primary，resume 取会话存储的 primary（header cwd）；`new_session` 须用 primary workspace，不得用 host 进程 cwd；primary 不可解析时 回退 host cwd 并诊断。additional workspace 暂不启用。由 host / driver 单测覆盖，不扩 BDD step。

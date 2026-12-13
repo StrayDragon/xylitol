@@ -31,7 +31,7 @@ use crate::bdd::steps_tokenizer::{TokenizerBdd, tokenizer_bdd};
 
 #[scenario(
     path = "llmanspec/specs/runtime-model-registry/runtime-model-registry.feature",
-    name = "厂商登记驱动回合"
+    name = "厂商登记驱动轮次"
 )]
 async fn test_m20_provider_registration(agent: AgentState, ws: Workspace) {}
 

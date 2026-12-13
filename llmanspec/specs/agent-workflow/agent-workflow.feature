@@ -5,29 +5,13 @@
 
   @req:r2946
   规则: workflow-middleware
-    中间件注入以 @req 场景「workflow 中间件按状态注入」为可执行真源；本图只示阶段判定方向。
+    中间件注入以 @req 场景「workflow 中间件按状态注入」为可执行真源
     workflow 中间件 须在 before_llm_request 读取最新 workflow：无 workflow 时注入一次建计划契约（要求模型调用 `workflow_write` 工具，不得输出 `<plan>` 原始块）；有 runnable 任务时注入当前任务（含 inputs 与 verification）；有失败任务时注入局部重规划指令；有 blocked 任务时注入阻塞说明。after_tool 须在 `workflow_write` 成功时从会话重新加载并采用；失败时保留旧 workflow 并在下一次 before_llm_request 注入 `<workflow_error>`；任务声明了 `tools` 时 只有该集合内工具失败才把当前 in_progress 任务标记 failed，未声明 `tools` 的旧 workflow 回退为任何工具失败即标记 failed；与任务无关的工具错误 只回写错误，不得改变任务状态。任务 completed / failed 后清除其审批。decide_continue 须满足：blocked 且未批准 → Stop；blocked 且用户有新消息 → 批准一次并 Continue；有失败且 replan 次数小于 max_replans → Continue；有 runnable → Continue；全部完成且尚未总结 → Continue 一次，已总结 → Stop；无法推进 → Stop。中间件 不得自行调用模型或工具，不得用 workflow 工具以外的入口写 workflow。max_replans 须有界并记录停止原因。容器阶段 必须 收敛为 WorkflowPhase（Contract / Executing / AwaitingApproval / Replanning / SubWorkflow / Summarizing / Done）；reload 与 after_tool 的失败标记 必须 合一；任务批准 必须 一次消费一次（解锁即清位），重跑 必须 重新批准。
 
     场景: workflow 中间件按状态注入
       假如 会话无 workflow 或存在可运行/失败任务
       当 运行 before_llm_request
       那么 分别注入建计划契约、当前任务或局部重规划指令
-
-    @state
-    场景大纲: 容器阶段判定
-
-      例子:
-        | 当前 | 触发 | 目标 |
-        | 无 workflow | 求值阶段 | Contract |
-        | Contract | 写入计划 | Executing |
-        | Executing | 遇 blocked | AwaitingApproval |
-        | AwaitingApproval | 用户批准 | Executing |
-        | Executing | 任务失败 | Replanning |
-        | Replanning | 重规划写入 | Executing |
-        | Executing | 进入子计划 | SubWorkflow |
-        | SubWorkflow | 子计划完成 | Executing |
-        | Executing | 全部完成 | Summarizing |
-        | Summarizing | 总结完成 | Done |
 
   @req:r2966
   规则: workflow-tools
@@ -48,15 +32,16 @@
 
       例子:
         | 当前 | 触发 | 目标 |
+        | [开始] | 创建任务 | Pending |
         | Pending | Start | InProgress |
-        | InProgress | Finish | Completed |
+        | InProgress | Finish | [结束:Completed] |
         | InProgress | Fail | Failed |
         | InProgress | Block | Blocked |
         | Blocked | Approve | InProgress |
         | Failed | Replan | InProgress |
 
   @req:r2969
-  规则: nested-workflow
+  规则: 嵌套工作流
     WorkflowTask 可含 `sub_workflow`（嵌入子 workflow）。校验 须递归：每层 id 唯一、依赖存在、无环；深度与总步数 须受 `max_depth` / `max_total_steps` 约束。执行时 容器任务 须进入子 workflow（父标记 in_progress）；子全部完成时 父须标记 completed；子失败 须先在子层重规划，`max_replans` 用尽后 父须标记 failed 并向上重规划；子 blocked 须使整轮停止直至用户批准。`resume_cursor` 须为 `/` 分隔的任务路径；缺失或无效时 须回退到根的第一个未完成任务。嵌套 workflow 仍存于同一 CustomEntry，不得新增独立条目。由 SDK / 中间件单测覆盖。
 
     场景: 嵌套子 workflow 完成后父任务标记完成

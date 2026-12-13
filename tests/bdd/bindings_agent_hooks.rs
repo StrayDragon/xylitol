@@ -80,7 +80,7 @@ async fn test_hk6_react_script_bridge(agent: AgentState) {}
 
 #[scenario(
     path = "llmanspec/specs/agent-hooks/agent-hooks.feature",
-    name = "生命周期钩子结算回合"
+    name = "生命周期钩子结算轮次"
 )]
 async fn test_hk7_lifecycle_hooks(agent: AgentState, ws: Workspace) {}
 

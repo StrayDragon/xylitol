@@ -23,7 +23,7 @@
     发往 provider 的 assistant 文本 不得包含原始 `<plan>{json}</plan>` workflow 控制块；workflow 状态 只经工具调用与 `WorkflowUpdated` 事件传递。由 workflow 插件单测覆盖。
 
   @req:r3312
-  规则: context-reminder-history-row
+  规则: 提醒行先于用户消息
     投影顺序以 @req 场景「提醒行先于用户消息投影」为可执行真源；本图只示推进方向。
     HistoryRow 放置的注入提醒 必须 以 custom_message 条目持久化（custom_type = context_reminder），并 必须 在 LLM 投影中作为 system-reminder 行呈现；该条目 必须 先于该 turn 的用户消息条目落盘。Ephemeral 放置 不得 持久化。由投影单测覆盖。
 

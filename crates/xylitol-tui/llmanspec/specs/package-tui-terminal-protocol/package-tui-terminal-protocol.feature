@@ -4,8 +4,20 @@
 功能: package-tui-terminal-protocol
 
   @req:r1654
-  规则: kitty-protocol-probe
+  规则: Kitty 协议探测
     终端层 须 在启动时探测 Kitty 键盘协议支持：发送 Kitty 渐进增强查询（CSI >7u 请求 flags，再 CSI ?u 弹出当前状态，再 CSI c 作为 device-attributes 哨兵），并在短有界窗口内读取响应。探测为尽力而为（路线 A：crossterm 保留输入层）。非零 flags 响应时，terminal 须 启用 Kitty 消歧模式（经协议开关全局生效）并禁用 modifyOtherKeys。零 flags、device-attributes 响应或窗口超时时，terminal 须 回退到 enable_modify_other_keys()。
+    场景大纲: 终端键盘协议协商推进
+
+      例子:
+        | 当前 | 触发 | 目标 |
+        | [开始] | 构造 Terminal | 未探测 |
+        | 未探测 | 启动探测 | 探测中 |
+        | 探测中 | 非零 flags 响应 | Kitty 消歧 |
+        | 探测中 | 零 flags 或 device-attributes 响应 | modifyOtherKeys 回退 |
+        | 探测中 | 响应窗口超时 | modifyOtherKeys 回退 |
+        | Kitty 消歧 | stop | [结束:已停止] |
+        | modifyOtherKeys 回退 | stop | [结束:已停止] |
+
   @req:r1655
   规则: kitty-flags-parser
     终端层 须 提供纯解析器 parse_kitty_flags(seq)，将 Kitty 协议响应（CSI ?Nu，N 为协商 flags）映射为非负整数，非匹配序列返回 None。解析器 须 区分零 flags 响应（终端理解查询但不支持 Kitty flags）与无响应（timeout）。该解析器可无真实终端单测（c405 layer 1）。

@@ -57,6 +57,6 @@ fn test_t2_mcp_timeout() {}
 
 #[scenario(
     path = "llmanspec/specs/infra-mcp/infra-mcp.feature",
-    name = "首次回合工具冻结门禁"
+    name = "首次轮次工具冻结门禁"
 )]
 fn test_t2_mcp_first_turn() {}

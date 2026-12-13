@@ -4,8 +4,22 @@
 功能: package-tui-markdown
 
   @req:r1643
-  规则: heading-sgr-no-hash
-    Markdown 渲染标题时 须 用主题色与 bold/underline 表达 H1–H6 层级；可见文本 不得 包含 # 或 ## 等井号前缀。
+  规则: 标题 SGR 无井号
+    Markdown 渲染标题时 须 用主题色与 bold/underline 表达 H1–H6 层级；可见文本 不得 包含 # 或 ## 等井号前缀。本规则兼作 Markdown 块渲染主干入口；图只示主干方向，具体分支由 r1644–r1650 与单测覆盖。
+
+    场景大纲: Markdown 块渲染主干流程
+
+      例子:
+        | 当前步骤 | 分支 | 下一步 |
+        | [开始] | 解析块类型 | 块已分类 |
+        | 块已分类 | 标题/链接/强调/引用 | 内联 SGR |
+        | 块已分类 | 代码块 | 代码行 |
+        | 块已分类 | 表格/列表/分隔线 | 对齐行 |
+        | 内联 SGR | 输出行 | 行已渲染 |
+        | 代码行 | 可选 highlight_code 回调 | 行已渲染 |
+        | 代码行 | 未设置 highlight_code 回调 | 行已渲染 |
+        | 对齐行 | 输出行 | 行已渲染 |
+        | 行已渲染 | 全部块处理完 | [结束] |
   @req:r1644
   规则: link-text-url
     Markdown 渲染链接时 须 输出可见形态 text (url)；图片 须 输出 alt (url)（无 alt 则用 url）；不得 仅依赖不可选中的 OSC 或丢弃 URL。

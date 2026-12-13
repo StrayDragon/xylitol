@@ -1,6 +1,6 @@
 use crate::bdd::fixtures::{AgentState, Workspace, agent, ws};
-use crate::bdd::steps_infra_otel_extra::{MockUpstreamBdd, mock_upstream_bdd};
-use crate::bdd::steps_otel_obs::{OtelBdd, otel_bdd};
+use crate::bdd::steps_infra_observability::{OtelBdd, otel_bdd};
+use crate::bdd::steps_infra_observability_otel_extra::{MockUpstreamBdd, mock_upstream_bdd};
 use rstest_bdd_macros::scenario;
 use serial_test::serial;
 

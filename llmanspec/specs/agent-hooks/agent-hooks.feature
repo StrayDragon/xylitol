@@ -67,21 +67,9 @@
       那么 hook 在 1 秒后被杀死
   @req:r1011
   规则: hook 环境
-    hook 环境无独立转移函数；本图只示瀑布链推进方向，行为由 hooks 插件单测覆盖。
+    hook 环境无独立转移函数
     Hook 脚本 须经 stdin 接收事件上下文 JSON，并继承配置的环境变量。
 
-    @flow
-    场景大纲: hook瀑布链推进
-
-      例子:
-        | 当前步骤 | 分支 | 下一步 |
-        | 待分发 | 脚本返回 allow | 继续下一个 |
-        | 待分发 | 脚本返回 modify | 参数已更新 |
-        | 参数已更新 | 下一个脚本 allow | 继续下一个 |
-        | 待分发 | 脚本返回 block | 已阻止 |
-        | 待分发 | 脚本执行失败 | 已阻止 |
-        | 待分发 | 脚本执行失败且 fail_open | 已放行告警 |
-        | 继续下一个 | 无更多脚本 | 已放行 |
     场景: stdin接收事件JSON
       假如 注册了匹配 before_provider_request 的 hook 且 provider 为 deepseek
       当 provider 请求发送前
@@ -138,7 +126,7 @@
   @req:r1004
   规则: 生命周期脚本 hooks
     附加 HookDispatcher 时，turn_start/turn_end/step_start/step_end/message_start/message_end 须与对应 XyEvent 发射一并分发（仅观察；fail-open）。
-    场景: 生命周期钩子结算回合
+    场景: 生命周期钩子结算轮次
       假如 注册了匹配 "step_end" 的 hook
       假如 mock 模型先 tool 后无 tool
       当 运行 AgentRuntime 并收集事件

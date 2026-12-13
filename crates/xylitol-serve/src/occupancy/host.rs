@@ -617,6 +617,7 @@ impl SessionSlot {
         )
     }
 
+    // @llmanspec:req:r1808#再同步恢复推进
     async fn replay_or_resync(
         &self,
         bound: &[u64],
@@ -2104,7 +2105,7 @@ async fn dispatch_session_unary(
         let Some(guard) = RunInflightGuard::try_acquire(slot) else {
             return RpcResult::error(
                 "session_busy",
-                "会话回合进行中：根提交须等待结束后重试，或以插话（steer / follow_up）改向",
+                "会话轮次进行中：根提交须等待结束后重试，或以插话（steer / follow_up）改向",
             );
         };
         let driver = slot.driver.clone();

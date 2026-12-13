@@ -68,12 +68,12 @@
       当 读取 MCP 单次调用超时配置
       那么 每笔请求有调用期超时且可分类
   @req:r1453
-  规则: first-turn-tool-freeze
+  规则: 首轮工具冻结
     轨 A（开箱定稿，非 c1960 search）：无 mcp_servers 时 须立即以仅核心工具定稿。有配置时，会话首次 agent generate（及尚未 FROZEN 时）必须等待会话准备事件 settle 或 code-first 门闸超时后再定稿；单 server 连接 须有 code-first 墙钟超时（挂死不得让准备永 Running）。门闸超时 须以当时已武装子集定稿、收口 connecting UI、并暴露用户可见诊断（可 `/reload`），不得自动重试连接。TUI 不得在 host tick 上阻塞长等门闸（可跨 tick Assembling）。定稿后 provider 可见工具表 须冻结，直至 idle `/reload` 或 resume/切会话触发的重定稿。idle `/reload` 与 resume/切会话 必须清冻、开火准备事件且 unary 不得 wait；下一次 generate 才 wait 并按 tool name upsert 重定稿（有则替换、无则追加），不得留下同名多行。正确性优先于供应商 KV cache：准备结果有变时须在下一用户提问前追加 Env 行（见 agent-prompt），不得改写既有 turn；无变不得追加。重定稿 MAY 用 mcp pending / 超时 notice 作可见 cue。能力覆盖（`/capabilities`）重定稿 须以冻结收口，不得停留在未定稿相位。由单测覆盖门闸/冻结/upsert/超时收口；产品 cue 可由 host 场景覆盖。
 
-    场景: 首次回合工具冻结门禁
-      当 读取首回合工具定稿门禁
-      那么 无配置立即定稿且有配置时首回合后门闸定稿
+    场景: 首次轮次工具冻结门禁
+      当 读取首轮次工具定稿门禁
+      那么 无配置立即定稿且有配置时首轮次后门闸定稿
 
     @state
     场景大纲: 工具表冻结生命周期
@@ -136,18 +136,6 @@
   规则: mcp-host-resource-lease
     MCP 连接 须由 host 作为资源租约管理：session attach 获取 claim，clean detach / session eviction 释放 claim；同 key 复用；最后一个 claim 释放后，连接保留 keep_alive_ms + idle_ttl_ms 后关闭；延迟期内新 claim 须复用未关闭连接。Shared 跨 session，Workspace 同 workspace，Session 单 session 且结束即关（忽略 keep_alive_ms / idle_ttl_ms）；有状态 server 须用 Session。租约相位 须显式建模（Leased / IdleGrace / Closed）并以相位为权威、claims 降为观测；延迟关闭任务 须可取消（新 claim 到达时中止旧任务，插件卸载时不得残留触发）；空闲过期 须计入独立的 idle_closes 观测，不得计入重建/重连计数。LoadedResourcesSnapshot 只含当前 session claim，不得聚合 idle 或其他 session 的连接。由单测覆盖，不扩 BDD step。
 
-    @state
-    场景大纲: 租约相位推进
-
-      例子:
-        | 当前 | 触发 | 目标 | 条件 |
-        | Leased | 释放 claim | IdleGrace | 最后一个 claim 释放 |
-        | Leased | 释放 claim | Leased | 仍有其他 claim |
-        | IdleGrace | 获取 claim | Leased | 延迟期内到达 |
-        | IdleGrace | 延迟到期 | Closed | 无 claim 且相位为 IdleGrace |
-        | Closed | 获取 claim | Leased | 同 key 重新获取 |
-        | Closed | 保持关闭 | Closed |  |
-
   @req:r3235
   规则: mcp-canonical-transport
     MCP transport 只支持 `stdio` 与 `http`（Streamable HTTP）；`transport: sse` 须破坏性拒绝并给迁移提示；legacy HTTP+SSE 不支持；不得保留兼容别名。由单测覆盖，不扩 BDD step。
@@ -201,8 +189,8 @@
     /mcp 诊断须显示每 server 的 transport / scope / credential 是否存在 / 连接状态 / tools / prompts / resources / timeout 配置 / last error；不得显示 credential 值；不得把未知当 configured=0。由单测覆盖，不扩 BDD step。
 
   @req:r3268
-  规则: mcp-oauth-authorization
-    远程 MCP 须支持 OAuth 2.1 + PKCE（S256），且只支持 public client（不得使用 client_secret）；须发现 Protected Resource Metadata 与 AS metadata，优先使用 401 challenge 的 resource_metadata；须校验 state、RFC 8707 resource 与 RFC 9207 iss；token 刷新 不得 reset 连接；refresh 被拒 须提示重新授权；scope 不足 须发起 step-up；revoke 须清 credential store；授权未完成 不得阻塞 bootstrap / 首回合 / UI，须以可恢复 auth-required 状态暴露，完成后按既有准备/重定稿语义恢复，不得静默热加工具；token 不得进入 config / secret.env / 日志 / 错误 / 导出 / 工具子进程 env；`/mcp` 只显示 credential 是否存在。由单测覆盖，不扩 BDD step。
+  规则: MCP授权流程
+    远程 MCP 须支持 OAuth 2.1 + PKCE（S256），且只支持 public client（不得使用 client_secret）；须发现 Protected Resource Metadata 与 AS metadata，优先使用 401 challenge 的 resource_metadata；须校验 state、RFC 8707 resource 与 RFC 9207 iss；token 刷新 不得 reset 连接；refresh 被拒 须提示重新授权；scope 不足 须发起 step-up；revoke 须清 credential store；授权未完成 不得阻塞 bootstrap / 首轮次 / UI，须以可恢复 auth-required 状态暴露，完成后按既有准备/重定稿语义恢复，不得静默热加工具；token 不得进入 config / secret.env / 日志 / 错误 / 导出 / 工具子进程 env；`/mcp` 只显示 credential 是否存在。由单测覆盖，不扩 BDD step。
 
   @req:r3269
   规则: mcp-oauth-keychain-fallback
@@ -213,8 +201,8 @@
     Host 须监听 localhost 一次性 callback（默认 127.0.0.1 临时端口；pre-registered client 可固定 redirect URI，固定端口不得为 0）；callback 只接受 GET；取消须终止 listener；redirect URI 须与 client 注册一致；多个并发 flow 须按 flow_id / state 隔离；TUI 须展示 URL 与同意/取消；code exchange 成功后 须保存 credential 并发完成事件，失败 须发失败事件；code/token 不得进事件或日志；TUI 与 Host 不同机器时 不得承诺 localhost callback 可达，须明确不支持远程 TUI OAuth。OAuth 终态 须必达且以 status 表为唯一真值（flow 只承载 channel）：回调失败、监听器死亡或超时、查询时已过期 均须落 Failed 并发布 Failed 事件；cancel 须落 Cancelled；无 gateway 时 须在创建 flow 前失败，不得留下 Pending。由单测覆盖，不扩 BDD step。
 
   @req:r3271
-  规则: mcp-capability-probe
-    连接 initialize 成功后 须异步探测 `server/discover`；不得阻塞 bootstrap / 首回合 / UI；按 connection key 缓存；TTL 取 `ttl_ms` 夹取 60s–1h；失败 须诊断 unsupported / timeout / transport / auth / invalid_response 且保留连接；legacy 不支持时沿用 initialize + tools/list。由单测覆盖，不扩 BDD step。
+  规则: MCP能力探测
+    连接 initialize 成功后 须异步探测 `server/discover`；不得阻塞 bootstrap / 首轮次 / UI；按 connection key 缓存；TTL 取 `ttl_ms` 夹取 60s–1h；失败 须诊断 unsupported / timeout / transport / auth / invalid_response 且保留连接；legacy 不支持时沿用 initialize + tools/list。由单测覆盖，不扩 BDD step。
 
   @req:r3272
   规则: mcp-reconnect-count
@@ -229,7 +217,7 @@
     `mcp_servers[].name` 须只含 `[A-Za-z0-9_-]`；含 `/`、空白、引号、冒号、点号 须配置校验失败并给可操作错误；不得只在 adapter debug_assert。由单测覆盖，不扩 BDD step。
 
   @req:r3267
-  规则: mcp-pending-settled
+  规则: MCP待定收口
     MCP pending cue 须仅在准备未完成时显示；bootstrap complete 且 tools frozen 后 不得因旧 connecting_label 显示。freeze / arm / gate timeout / reload / resume / 切会话后 须刷新同一 loaded-resources 快照；gate timeout 须收口为 complete / frozen 并保留诊断；connect_timeout_ms 须覆盖 stdio initialize / handshake，超时收口 Failed / timed-out。
 
     场景: settled snapshot 清 cue

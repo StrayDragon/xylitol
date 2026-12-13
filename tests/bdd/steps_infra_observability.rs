@@ -106,39 +106,39 @@ fn prop<'a>(record: &'a fastrace::collector::SpanRecord, key: &str) -> Option<&'
         .map(|(_, v)| v.as_ref())
 }
 
-#[when("以观测闸开启、会话 UUID 与收集槽运行一次带工具调用的 agent 回合")]
+#[when("以观测闸开启、会话 UUID 与收集槽运行一次带工具调用的 agent 轮次")]
 pub(crate) async fn w_otel_run_traced(otel_bdd: &OtelBdd, agent: &AgentState) {
     *otel_bdd.io_tier.borrow_mut() = ObservationIoTier::None;
     otel_bdd.mount_scopes(&agent.obs_gate, None);
     run_turn_with_tool(agent, None).await;
 }
 
-#[when("以观测闸开启运行一次带工具调用的 agent 回合")]
+#[when("以观测闸开启运行一次带工具调用的 agent 轮次")]
 pub(crate) async fn w_otel_run_gate_only(otel_bdd: &OtelBdd, agent: &AgentState) {
     w_otel_run_traced(otel_bdd, agent).await;
 }
 
-#[when("以带 display name 的会话身份运行一次 agent 回合")]
+#[when("以带 display name 的会话身份运行一次 agent 轮次")]
 pub(crate) async fn w_otel_run_named(otel_bdd: &OtelBdd, agent: &AgentState) {
     *otel_bdd.io_tier.borrow_mut() = ObservationIoTier::None;
     otel_bdd.mount_scopes(&agent.obs_gate, Some("my session"));
     run_turn_with_tool(agent, Some("my session")).await;
 }
 
-#[when("以无 name 的会话身份运行一次 agent 回合")]
+#[when("以无 name 的会话身份运行一次 agent 轮次")]
 pub(crate) async fn w_otel_run_unnamed(otel_bdd: &OtelBdd, agent: &AgentState) {
     otel_bdd.mount_scopes(&agent.obs_gate, None);
     run_turn_with_tool(agent, None).await;
 }
 
-#[when("以 io=none 的观测闸运行一次带工具调用的 agent 回合")]
+#[when("以 io=none 的观测闸运行一次带工具调用的 agent 轮次")]
 pub(crate) async fn w_otel_run_io_none(otel_bdd: &OtelBdd, agent: &AgentState) {
     *otel_bdd.io_tier.borrow_mut() = ObservationIoTier::None;
     otel_bdd.mount_scopes(&agent.obs_gate, None);
     run_turn_with_tool(agent, None).await;
 }
 
-#[when("以 io=truncated 的观测闸运行一次带工具调用的 agent 回合")]
+#[when("以 io=truncated 的观测闸运行一次带工具调用的 agent 轮次")]
 pub(crate) async fn w_otel_run_io_truncated(otel_bdd: &OtelBdd, agent: &AgentState) {
     *otel_bdd.io_tier.borrow_mut() = ObservationIoTier::Truncated;
     otel_bdd.mount_scopes(&agent.obs_gate, None);
@@ -326,7 +326,7 @@ fn find_named<'a>(
     records.iter().filter(|r| r.name == name).collect()
 }
 
-#[when("以未开启观测闸运行一次带工具调用的 agent 回合")]
+#[when("以未开启观测闸运行一次带工具调用的 agent 轮次")]
 async fn w_c2826_no_gate_run(agent: &AgentState, otel_bdd: &OtelBdd) {
     otel_bdd.mount_collector_only();
     agent.obs_gate.apply(ObsGateState::OFF);
@@ -356,11 +356,11 @@ async fn w_c2826_no_gate_run(agent: &AgentState, otel_bdd: &OtelBdd) {
     );
 }
 
-#[then("默认观测闸为关且回合正常完成不出口任何 span")]
+#[then("默认观测闸为关且轮次正常完成不出口任何 span")]
 fn t_c2826_no_gate_no_export(agent: &AgentState, otel_bdd: &OtelBdd) {
     assert!(
         !agent.obs_gate.provider_trace_active(),
-        "c2826: 回合结束后闸门必须仍为关"
+        "c2826: 轮次结束后闸门必须仍为关"
     );
     let records = otel_bdd.records();
     let names: Vec<&str> = records.iter().map(|r| r.name.as_ref()).collect();
@@ -439,7 +439,7 @@ fn t_c2826_reporter_none_diag(otel_bdd: &OtelBdd) {
     assert!(!msg.contains("sk-"), "c2826: 诊断不得携带密钥");
 }
 
-#[when("以 io=none 且 tool_io=truncated 的观测闸运行一次带工具调用的 agent 回合")]
+#[when("以 io=none 且 tool_io=truncated 的观测闸运行一次带工具调用的 agent 轮次")]
 async fn w_c2826_tool_tier_only(agent: &AgentState, otel_bdd: &OtelBdd) {
     agent.fake_script.set_text("我来读文件");
     agent
@@ -603,7 +603,7 @@ fn t_c2826_single_estimate(otel_bdd: &OtelBdd) {
         .count();
     assert_eq!(
         count, 1,
-        "c2826: 一次 TurnSettled 恰一个挂在本回合 agent.turn 下的 token.estimate，实际 {count}"
+        "c2826: 一次 TurnSettled 恰一个挂在本轮次 agent.turn 下的 token.estimate，实际 {count}"
     );
 }
 

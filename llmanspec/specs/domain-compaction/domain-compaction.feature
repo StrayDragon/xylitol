@@ -72,21 +72,21 @@
     场景: 自动越过阈值
       假如 compaction enabled 为 true
       并且 同源估计已超过 window 减 reserveTokens
-      并且 非 abort 的 assistant 回合刚落定
+      并且 非 abort 的 assistant 轮次刚落定
       当 执行 turn 后 threshold auto 检查
       那么 发生 compaction 且 CompactionStart reason 含 threshold
 
     场景: 自动低于阈值
       假如 compaction enabled 为 true
       并且 同源估计未超过 window 减 reserveTokens
-      并且 非 abort 的 assistant 回合刚落定
+      并且 非 abort 的 assistant 轮次刚落定
       当 执行 turn 后 threshold auto 检查
       那么 不发生 compaction
 
     场景: 自动关闭无压缩
       假如 compaction enabled 为 false
       并且 同源估计远超窗口
-      并且 非 abort 的 assistant 回合刚落定
+      并且 非 abort 的 assistant 轮次刚落定
       当 执行 turn 后 threshold auto 检查
       那么 不发生 compaction
 
@@ -308,8 +308,8 @@
 
   @req:r1408
   规则: overflow 识别、一次 recovery 与分流
-    压缩分流以 @req 场景「溢出重试成功」「溢出一次」等为可执行真源；本图只示分流方向。
-    System 须经单一 is_context_overflow_assistant（或等价）判定上下文溢出：含 usage 输入超 context_window、length/max_tokens 且近零输出填窗、以及 stop_reason=error 时对 error_message 的集中 overflow 模式匹配；须应用 non-overflow 排除（如 rate limit）；不得以散落英文子串匹配作为唯一手段；该判定 须同时供 compaction Case1 与 retry 互斥使用。当 sameModel（assistant 的 provider+model 等于当前模型）且判定 overflow 时，System 须以 CompactionStart.reason 含 overflow 语义执行 auto-compact；默认每个 turn/用户回合仅允许一次 compact-and-retry；二次仍 overflow 须失败并给出固定说明文案，不得无限循环；willRetry 须仅在 stop_reason 不是成功 stop 时为 true。重试前错误 assistant 不得留在将送入模型的工作上下文（session 历史可保留）。overflow Case1 须先于 threshold Case2 评估；overflow 路径 须复用 stale 防抖；CompactionEnd 须能暴露 reason=overflow、will_retry 与失败时 error_message；不得将非 overflow 错误吞进 compaction。
+    压缩分流以 @req 场景「溢出重试成功」「溢出一次」等为可执行真源
+    System 须经单一 is_context_overflow_assistant（或等价）判定上下文溢出：含 usage 输入超 context_window、length/max_tokens 且近零输出填窗、以及 stop_reason=error 时对 error_message 的集中 overflow 模式匹配；须应用 non-overflow 排除（如 rate limit）；不得以散落英文子串匹配作为唯一手段；该判定 须同时供 compaction Case1 与 retry 互斥使用。当 sameModel（assistant 的 provider+model 等于当前模型）且判定 overflow 时，System 须以 CompactionStart.reason 含 overflow 语义执行 auto-compact；默认每个 turn/用户轮次仅允许一次 compact-and-retry；二次仍 overflow 须失败并给出固定说明文案，不得无限循环；willRetry 须仅在 stop_reason 不是成功 stop 时为 true。重试前错误 assistant 不得留在将送入模型的工作上下文（session 历史可保留）。overflow Case1 须先于 threshold Case2 评估；overflow 路径 须复用 stale 防抖；CompactionEnd 须能暴露 reason=overflow、will_retry 与失败时 error_message；不得将非 overflow 错误吞进 compaction。
 
     场景: 溢出重试成功
       假如 sameModel 的 assistant 被判定为 context overflow 且 stop_reason 非 stop
@@ -319,7 +319,7 @@
       并且 工作上下文摘掉错误 assistant 后续跑模型且重试成功
 
     场景: 溢出一次
-      假如 本回合已完成一次 overflow compact-and-retry
+      假如 本轮次已完成一次 overflow compact-and-retry
       并且 再次出现 sameModel overflow
       当 执行 turn 后 overflow 检查
       那么 不再次 compact 或无限重试
@@ -333,21 +333,21 @@
     场景: 阈值路由之后结算
       假如 compaction enabled 为 true
       并且 同源估计已超过 window 减 reserveTokens
-      并且 非 abort 的 assistant 回合刚落定
+      并且 非 abort 的 assistant 轮次刚落定
       当 执行 turn 后 threshold auto 检查
       那么 发生 compaction 且 CompactionStart reason 含 threshold
 
     @flow
-    场景大纲: 回合收尾压缩分流推进
+    场景大纲: 轮次收尾压缩分流推进
 
       例子:
         | 当前步骤 | 分支 | 下一步 | 条件 |
-        | 回合收尾 | 检查 compaction | overflow 检查 | compaction enabled |
-        | 回合收尾 | 检查 compaction | 收尾结束 | compaction 未启用 |
-        | 回合收尾 | 检查 compaction | 收尾结束 | 回合已 abort |
-        | 回合收尾 | 检查 compaction | 收尾结束 | assistant 相对压缩陈旧 |
+        | 轮次收尾 | 检查 compaction | overflow 检查 | compaction enabled |
+        | 轮次收尾 | 检查 compaction | 收尾结束 | compaction 未启用 |
+        | 轮次收尾 | 检查 compaction | 收尾结束 | 轮次已 abort |
+        | 轮次收尾 | 检查 compaction | 收尾结束 | assistant 相对压缩陈旧 |
         | overflow 检查 | 判定溢出 | overflow 压缩 | sameModel 且判定 overflow |
-        | overflow 检查 | 判定溢出 | 一次失败 | 本回合已做过 recovery |
+        | overflow 检查 | 判定溢出 | 一次失败 | 本轮次已做过 recovery |
         | overflow 检查 | 判定溢出 | 收尾结束 | 非 sameModel |
         | overflow 检查 | 判定溢出 | 收尾结束 | 非 overflow |
         | overflow 压缩 | 压缩并重试 | 重试 | will_retry 为 true |
@@ -413,11 +413,11 @@
 
   @req:r1919
   规则: turn-end 压缩事件送达顺序
-    当回合收尾（threshold / overflow auto 路径）经运行流内压缩且产出 CompactionStart / CompactionEnd 时，run 流消费者（server run loop、remote driver downlink 等任何在 AgentEnd 停止读取的消费方）须收到成对的 Start 与 End，且 CompactionEnd 须先于 AgentEnd 到达；流组合 不得因主通道优先分支在无穿插 await 的收尾（如 script hook bus 缺省）饿死侧通道，静默丢弃 End（症状：TUI 折叠块滞留 Compacting…）。该顺序对任何产生方式（含 summarizer 返回空响应的 fallback 路径）一致成立。
-    场景: 回合结束溢出事件之前agent结束
+    当轮次收尾（threshold / overflow auto 路径）经运行流内压缩且产出 CompactionStart / CompactionEnd 时，run 流消费者（server run loop、remote driver downlink 等任何在 AgentEnd 停止读取的消费方）须收到成对的 Start 与 End，且 CompactionEnd 须先于 AgentEnd 到达；流组合 不得因主通道优先分支在无穿插 await 的收尾（如 script hook bus 缺省）饿死侧通道，静默丢弃 End（症状：TUI 折叠块滞留 Compacting…）。该顺序对任何产生方式（含 summarizer 返回空响应的 fallback 路径）一致成立。
+    场景: 轮次结束溢出事件之前agent结束
       假如 以 overflow 错误响应模型装配可压缩运行库并预置可压缩历史
-      当 提交一次回合并收齐事件名序列
-      那么 压缩开始与结束事件均到达且结束先于回合收尾
+      当 提交一次轮次并收齐事件名序列
+      那么 压缩开始与结束事件均到达且结束先于轮次收尾
 
   @req:r1920
   规则: 摘要响应 reasoning-only 非空
@@ -429,7 +429,7 @@
 
   @req:r1924
   规则: 压缩度量口径一致与校准
-    压缩决策链 须对同一份「替换后」请求上下文（`build_context_entries` 输出）使用同一可校准的 token 度量源：切点判定（`prepare_compaction` / `find_cut_point` 累加）、触发判定（r1406 同源纪律）与产品 footer / Driver 只读估计 须收敛到同一估算入口族；切点判定 不得以独立字符串启发式或不同除数作为度量 SSOT（lax 兜底仅限消息反序列化失败，不得作为默认决策度量）。该度量对同一上下文的估算与 provider 实测 input 的系统性偏差 须可解释且可对拍（启发式除数与 fixed_context 叠加与否必须可区分），不得出现「展示显示超窗而压缩判定无可压缩」的长期矛盾（症状：footer 高估超窗、压缩永不触发、每回合重复判定）。
+    压缩决策链 须对同一份「替换后」请求上下文（`build_context_entries` 输出）使用同一可校准的 token 度量源：切点判定（`prepare_compaction` / `find_cut_point` 累加）、触发判定（r1406 同源纪律）与产品 footer / Driver 只读估计 须收敛到同一估算入口族；切点判定 不得以独立字符串启发式或不同除数作为度量 SSOT（lax 兜底仅限消息反序列化失败，不得作为默认决策度量）。该度量对同一上下文的估算与 provider 实测 input 的系统性偏差 须可解释且可对拍（启发式除数与 fixed_context 叠加与否必须可区分），不得出现「展示显示超窗而压缩判定无可压缩」的长期矛盾（症状：footer 高估超窗、压缩永不触发、每轮次重复判定）。
 
     场景: 压缩裁切指标同一来源
       假如 会话含一批可投影的 user 与 assistant 消息（含长文本与图片）
@@ -439,10 +439,19 @@
   @req:r2971
   规则: 状态条目跨压缩保留
     Compaction 须保留最新状态类 CustomEntry：workflow、todo_checkpoint 与 agent_todo。切点 firstKeptEntryId 之前的状态条目 须在 compaction 后重新追加，使 load_leaf_branch 与 build_context_entries 可见；不得丢失活动 workflow / todo 状态。
+
   @req:r3215
   规则: compaction 作为 epoch
     compaction 条目 须作为上下文 epoch 边界；投影 须只保留该条目及其后节点，firstKeptEntryId 之前已被摘要的消息 不得再进入上下文。seal 成功后 cold 段 不得再被改写。
 
+    @flow
+    场景大纲: 压缩轮次纪元推进
+
+      例子:
+        | 当前步骤 | 分支 | 下一步 | 条件 |
+        | [开始] | 执行 compaction | epoch 边界 | 达阈值 |
+        | epoch 边界 | 只保留条目及后节点 | 投影 | 已投影 |
+        | 投影 | seal 成功 | [结束] | 已 seal |
   @req:r3315
   规则: compact-preserve-context-fingerprint
     压缩后 必须 保留 context-fingerprint-snapshot 自定义条目；缺失时 必须 从压缩前条目补写。由插件单测覆盖。
@@ -452,7 +461,7 @@
     压缩边界起点推导 须单点实现供手动压缩与溢出压缩共用；「已压缩」判定 须跳过非消息条目后看最后一条上下文条目，不得只看 entries.last()。由单测覆盖。
 
   @req:r3341
-  规则: compaction-notice-after-emit
+  规则: 压缩通知后置位
     一次性通知（fallback / floor）须在 CompactionEnd 事件 emit 之后置位；emit 之前 不得置位。由只读标志类型与 emit 后置位顺序保证。
 
   @req:r3342
@@ -460,5 +469,5 @@
     切点结果的 turn 起点 须以显式 Option 表达（None=不拆分 turn），不得用 -1 哨兵或冗余 bool 双字段。由单测覆盖。
 
   @req:r3343
-  规则: post-compact-state-single-transaction
+  规则: 压缩后不变量重建
     压缩后不变量重建（session_env / session_prepare / agent_todo / workflow 等状态条目）须单次加载逐项补齐；失败 须记日志并报告未完成（返回未完成标记），不得要求持久重试标记。由单测覆盖。

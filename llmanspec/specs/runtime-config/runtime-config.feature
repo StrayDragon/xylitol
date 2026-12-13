@@ -161,26 +161,26 @@
       那么 tui 历史种子缺省为一
 
   @req:r1737
-  规则: tool-batch-config
+  规则: 工具批配置
     AppConfig 须支持可选工具批配置节 tool_batch：含 mode（sequential 或 barrier_parallel；缺省 barrier_parallel）；非法 mode 须使配置加载失败；显式 sequential 须恢复源序串行批；不得提供将 mcp_ 工具升为并行安全的配置字段（无 parallel_safe_patterns 或等价 MCP 放行名单）。由配置单测覆盖，不得为静态字段形状单独扩 BDD step。
     场景: 工具批模式缺省与无效
       当 读取配置节字段缺省
-      那么 工具批缺省并行且回合上限须为正整数
+      那么 工具批缺省并行且轮次上限须为正整数
 
   @req:r1738
-  规则: session-max-turns
+  规则: 单轮步骤上限
     SessionConfig 须支持可选 max_steps_per_turn（正整数）；缺省或省略 须为 None（不限制）；值为 0 或非法 须使配置加载失败；该字段 须供组合根安装 should_stop_after_step（ar30），不得映射为已移除的 max_iterations。由配置单测覆盖，不得为静态字段形状单独扩 BDD step。
-    场景: 会话最大回合已加载
+    场景: 会话最大轮次已加载
       假如 按 session.max_steps_per_turn=2 安装 should_stop_after_step 且入队 follow_up 以迫使第二轮
       当 运行 AgentRuntime
       那么 至多出现 2 次 StepStart 后出现 AgentEnd
 
   @req:r1739
-  规则: tui-activity-fold
+  规则: 活动折叠配置
     AppConfig 须支持可选顶层 tui.activity_fold：enabled（缺省 true）、keep_recent_turns（缺省 2，非负整数）、stream_collapse（envelope 或 clusters，缺省 envelope）、auto_on_rebuild（缺省 true）、auto_on_turn_end（缺省 true）、display_level（quiet/summary/recent/full，缺省 full）、visible_items（可选，含 thinking/tool_header/tool_output/diff）。非法 stream_collapse 或 display_level 须使配置加载失败。enabled 为 false 须使 ActivityFold 不套信封（全细账，块级折叠仍可用）。由配置单测覆盖，不得为静态字段形状单独扩 BDD step。
     场景: 活动折叠词法契约
       当 读取配置节字段缺省
-      那么 活动折叠启用且保留两回合与信封折叠
+      那么 活动折叠启用且保留两轮次与信封折叠
 
   @req:r2928
   规则: schema-artifact-same-source
@@ -245,11 +245,31 @@
       当 以 --agent-profile missing 解析装配
       那么 装配失败且错误指向 agents.profiles
   @req:r3016
-  规则: model-entry-max-output-tokens
+  规则: 模型输出上限
     配置 必须 接受 models.*.max_output_tokens 可选正整数并进入配置 schema 产物；声明 0 必须 被配置解析拒绝。该字段 不得 与 thinking 预算字段混用。
+
+    @decision_table
+    场景大纲: max_output_tokens 配置
+
+      例子:
+        | max_output_tokens | 结论 |
+        | 正整数 | 接受并进入 schema |
+        | 0 | 拒绝 |
+        | 缺失 | 不设置 |
+        | * | 拒绝 |
   @req:r3018
-  规则: model-entry-prompt-cache-config
+  规则: 提示缓存配置
     配置 必须 接受 models.*.prompt_cache（`enabled` 可选布尔、`ttl` 可选 `5m` / `1h`、`retention` 可选 `in_memory` / `24h`）并进入配置 schema 产物；显式字段 必须 覆盖 compat 命名档提供的默认，不得 改变 compat 档自身的语义。
+
+    @decision_table
+    场景大纲: prompt_cache 配置
+
+      例子:
+        | 字段 | 值 | 结论 |
+        | enabled | true/false | 接受 |
+        | ttl | 5m/1h | 接受 |
+        | retention | in_memory/24h | 接受 |
+        | * | * | 拒绝 |
   @req:r3069
   规则: config-include-removed
     配置加载 不得 支持顶层 `include` 列表，也不得 提供通用 include / presets / import 机制；配置中出现 `include` 键 须 加载期硬失败并给出移除提示。由配置插件单测覆盖。
@@ -346,5 +366,5 @@
         | 校验报错 | 重新加载配置 | 无注入器 |
 
   @req:r3346
-  规则: settings-read-modify-write-locked
+  规则: 设置读改写持锁
     settings 读-改-写 须 全程持锁（锁内读取）；获取锁失败 须 记录错误且不写入，不得 静默无锁写入。由单测覆盖。

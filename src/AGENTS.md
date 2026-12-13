@@ -64,7 +64,7 @@ Skill / extension slash 尚未交付：需要时在端或 `XyDriver` 侧注册�
 - 产品角色（client / host）：TUI 等端是 client（键、画、TTY、编辑器、剪贴板）。模型 / 会话 / MCP / 工作区 / trust 是 host 操作器角色。print / 库嵌入仍可同进程走同一方法表。不得把 host 等同于 HTTP 监听器；产品 TUI 默认确保并 attach 本机监听器（未在听则拉起独立 Host；显式非确保口仍 fail-closed）。
 - 产品信封：四象限（`POST /rpc` unary + `WS /rpc` 双向 text 帧，同一方法表），载体为 JSON-RPC 2.0 文本（方法按名字寻址）。Command/Event 是载荷。跨进程不跳过信封直调 Driver。
 - steer / follow-up / abort：只经 `XyDriver` 队列 API；端不得改 ReAct 内部队列。产品语义：`llmanspec/specs/agent-runtime/`。
-- 会话能力覆盖：工具 / MCP 的会话级开关只经 `XyDriver` capability API；下一回合边界生效，不写全局配置、不写会话日志。产品语义：`llmanspec/specs/agent-session/`。
+- 会话能力覆盖：工具 / MCP 的会话级开关只经 `XyDriver` capability API；下一轮次边界生效，不写全局配置、不写会话日志。产品语义：`llmanspec/specs/agent-session/`。
 - 会话 actor（硬约束）：一个 runtime 显式绑定一个 session 后才可根提交；任意时刻至多一个 ReAct worker 可写该 session。根提交默认拒绝忙碌并发；busy 时 `steer` / `follow_up` 是轮内改向，不是第二次根提交。子 agent = 另建隔离 runtime；只读子代理 `subagent_readonly` 配置驱动，只暴露只读工具、不共享父 session。Host 进程可 lazy 物化 N 个 session 槽 Driver。例外：driver 便捷路径（`run_with_context`）未绑定时自动生成临时会话并绑定后照常提交，产品入口依赖此行为。
 - 驱动命令回复时机（硬约束）：actor 必须在快照发布与 runtime 放回 slot 之后再回复命令；调用方在回复返回后读驱动状态 必须 看到该命令的结果。`barrier` 只作并发命令的防御，不得替代该顺序。
 
@@ -164,7 +164,7 @@ Skill / extension slash 尚未交付：需要时在端或 `XyDriver` 侧注册�
 
 外进程插件最小切片已交付（配置驱动、trust 门禁、JSON-RPC stdio 工具桥）；不得为未交付的市场、签名、dylib、同进程静态链入预埋清单、注册中心、dylib、空壳 `Xy*` 或「已是统一口再包一层」。改名不留兼容别名 / 双解析路径（一次性改调用点）。死码分诊走 skill `l8ng-audit-dead-code`。不得为 gpui / 语音端预埋空壳 crate。
 
-Trust / Permission / MCP / LSP / DAP / subagent / 外进程插件产品语义：`llmanspec/specs/domain-security/`、`app-tui-trust/`、`infra-mcp/`、`infra-lsp/`、`infra-dap/`、`agent-subagent/`、`infra-plugin/`。边界：Trust 门禁项目本地资源；工具开箱 allow-all；MCP 有配置才装配并支持重载。
+Trust / Permission / MCP / LSP / DAP / subagent / 外进程插件产品语义：`llmanspec/specs/domain-security/`、`app-tui-trust/`、`infra-mcp/`、`infra-lsp/`（含 DAP）、`agent-subagent/`、`infra-plugin/`。边界：Trust 门禁项目本地资源；工具开箱 allow-all；MCP 有配置才装配并支持重载。
 
 ## Provider 与消息
 

@@ -44,7 +44,7 @@ fn t2_assistant_entry(
     })
 }
 
-#[given("会话条目含 stop 回合的 usage 锚点")]
+#[given("会话条目含 stop 轮次的 usage 锚点")]
 pub(crate) fn g_t2_anchor_stop(t2_est_bdd: &T2EstBdd) {
     use xylitol_plugin_sdk::message::{AgentMessage, XyStopReason, XyUsage};
     *t2_est_bdd.entries.borrow_mut() = vec![
@@ -70,7 +70,7 @@ pub(crate) fn g_t2_anchor_stop(t2_est_bdd: &T2EstBdd) {
     ];
 }
 
-#[given("会话条目含缓存命中的 stop 回合 usage 锚点")]
+#[given("会话条目含缓存命中的 stop 轮次 usage 锚点")]
 pub(crate) fn g_c2994_anchor_cache_hit(t2_est_bdd: &T2EstBdd) {
     use xylitol_plugin_sdk::dto::PromptCacheRead;
     use xylitol_plugin_sdk::message::{AgentMessage, XyStopReason, XyUsage};
@@ -109,7 +109,7 @@ pub(crate) fn t_c2994_estimate_cache_hit(t2_est_bdd: &T2EstBdd) {
     );
 }
 
-#[given("会话条目仅含 abort 回合的 usage 锚点")]
+#[given("会话条目仅含 abort 轮次的 usage 锚点")]
 pub(crate) fn g_t2_anchor_aborted(t2_est_bdd: &T2EstBdd) {
     use xylitol_plugin_sdk::message::{AgentMessage, XyStopReason, XyUsage};
     *t2_est_bdd.entries.borrow_mut() = vec![
@@ -151,7 +151,7 @@ pub(crate) fn t_t2_prov_api(t2_est_bdd: &T2EstBdd) {
     assert_eq!(
         est.provenance,
         xylitol_plugin_sdk::model::TokenProvenance::Api,
-        "c2827: stop 回合 usage 应为 Api 锚点"
+        "c2827: stop 轮次 usage 应为 Api 锚点"
     );
 }
 
@@ -161,6 +161,6 @@ pub(crate) fn t_t2_prov_not_api(t2_est_bdd: &T2EstBdd) {
     assert_ne!(
         est.provenance,
         xylitol_plugin_sdk::model::TokenProvenance::Api,
-        "c2827: abort 回合 usage MUST NOT 作 Api 锚点"
+        "c2827: abort 轮次 usage MUST NOT 作 Api 锚点"
     );
 }

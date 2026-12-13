@@ -19,9 +19,25 @@
       那么 输出恰好 5 行且末 3 行为空行
 
   @req:r3281
-  规则: scroll-navigation
+  规则: 滚动导航
     ScrollRegion 须 支持按视口高度滚动：PageUp/PageDown 每次滚动一个视口高度；滚轮每次滚动一个 wheel notch；滚动位置 须 clamp 到 0..=max_scroll；内容不超过视口高度时 不得 改变滚动位置。
     滚动 不得 依赖 transcript 视口状态。
+
+    场景大纲: 滚动位置状态推进
+
+      例子:
+        | 当前 | 触发 | 目标 | 条件 |
+        | 未溢出 | 内容超过视口 | 在顶 | 视觉行数 > 视口高 |
+        | 未溢出 | 滚轮或 PageDown | 未溢出 | 内容不超过视口 |
+        | 在顶 | PageDown | 中段 | 一页后未触底 |
+        | 在顶 | PageDown | 在底 | clamp 到 max_scroll |
+        | 在顶 | gutter 底行点击 | 在底 | 点击 gutter 底行 |
+        | 在顶 | gutter 顶行点击 | 在顶 | 点击 gutter 顶行 |
+        | 中段 | PageDown | 在底 | clamp 到 max_scroll |
+        | 中段 | PageUp | 在顶 | clamp 到 0 |
+        | 在底 | PageUp | 中段 | 一页后未到 0 |
+        | 在底 | gutter 顶行点击 | 在顶 | 点击 gutter 顶行 |
+        | 在顶 | 内容缩至不超过视口 | 未溢出 | 视觉行数 ≤ 视口高 |
 
     场景: PageDown 滚动一页
       假如 内容行数大于视口高度且滚动位置为 0
