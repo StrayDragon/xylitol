@@ -418,6 +418,7 @@ crap-package pkg verbosity=verbosity_default:
     esac
 
 # --- scripts/ QA checks -------------------------------------------------
+# scripts/check_graph_anchors.py: graph anchor gate (warn mode; hard gaps visible).
 # Convention (normative for this repo):
 #   - scripts/check_*.py or scripts/check-*.py = non-mutating gate scripts.
 #     Each MUST be reachable from `just qa` (via `qa-check-scripts` / deps).
@@ -497,6 +498,20 @@ qa-check-scripts verbosity=verbosity_default:
             "$XYLITOL_PY" "$f" ${extra[@]+"${extra[@]}"}
         fi
     done
+
+# Graph anchor gate for one llmanspec instance root (default repo root).
+# Package roots can be checked separately, e.g.
+#   just qa-graph-anchors crates/xylitol-tui strict
+[arg('mode', pattern='warn|strict')]
+qa-graph-anchors root="." mode="warn":
+    $XYLITOL_PY scripts/check_graph_anchors.py --check --root "{{root}}" --mode {{mode}}
+
+qa-graph-anchors-root:
+    $XYLITOL_PY scripts/check_graph_anchors.py --check --root . --mode strict
+
+qa-graph-anchors-packages:
+    $XYLITOL_PY scripts/check_graph_anchors.py --check --root crates/xylitol-tui --mode strict
+    $XYLITOL_PY scripts/check_graph_anchors.py --check --root plugins/xylitol-official-plugin-provider-openai --mode strict
 
 # Regenerate the skill description brief tail from references/*.md frontmatter
 # (drift gate: scripts/check_skill_description.py --check, wired via qa-check-scripts).
@@ -603,6 +618,8 @@ qa verbosity=verbosity_default: \
     (qa-check-complexity verbosity) \
     (qa-check-scripts-wired verbosity) \
     (qa-check-scripts verbosity) \
+    (qa-graph-anchors-root) \
+    (qa-graph-anchors-packages) \
     (qa-spec-validate verbosity)
     #!/usr/bin/env bash
     set -euo pipefail
