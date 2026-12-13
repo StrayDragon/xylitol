@@ -4,7 +4,7 @@ XYlitol（命令 / crate：`xylitol`）是一个 coding agent 实现：Rust work
 
 ## 术语：三层词汇
 
-session（会话）> turn（问答轮）> step（模型调用周期 + 工具批）。提交边界一律写 turn（= 一次提交 = 一对 `AgentStart` / `AgentEnd`）；事件载体 `StepStart` / `StepEnd` / `step_index`，Settle 是 turn 收尾动作。
+session（会话）> turn（轮次）> step（模型调用周期 + 工具批）。提交边界一律写 turn（= 一次提交 = 一对 `AgentStart` / `AgentEnd`）；事件载体 `StepStart` / `StepEnd` / `step_index`，Settle 是 turn 收尾动作。
 
 ## 产品定调
 

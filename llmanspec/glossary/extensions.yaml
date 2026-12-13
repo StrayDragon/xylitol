@@ -1,0 +1,112 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/StrayDragon/llman-sdd/main/artifacts/schema/glossary/llmanspec-glossary.schema.json
+domain: extensions
+description: 项目特有的扩展点、审批与隔离词
+terms:
+  - id: first-use-approval
+    name: "[[首用批准]]"
+    summary: 外进程插件工具首次纳入前的用户批准
+    aliases: ["[[first-use approval]]"]
+    meaning: 外进程插件工具首次纳入工具表前的用户批准，持久化且可被 config 停用覆盖。
+    not:
+      - 不是权限裁决
+      - 不是审批门
+      - 不是 trust
+    anchors:
+      - llmanspec/specs/infra-plugin/infra-plugin.feature
+  - id: approval-gate
+    name: "[[审批门]]"
+    summary: 可执行配置装配前的逐项审批（未交付，c3330 deferred）
+    aliases: ["[[approval gate]]"]
+    meaning: 可执行配置（hook/插件命令）装配前的逐项审批；当前未交付，见 changes_deferred/c3330。
+    not:
+      - 不是首用批准
+      - 不是权限
+    anchors:
+      - llmanspec/changes_deferred/c3330-add-hook-approval-gate/proposal.md
+  - id: template-sandbox
+    name: "[[模板沙箱]]"
+    summary: minijinja 渲染的上下文白名单与限制
+    aliases: ["[[template sandbox]]"]
+    meaning: minijinja 渲染时的上下文白名单与 loader 限制。
+    not:
+      - 不是 SecurityEngine
+      - 不是 OS 隔离
+    anchors:
+      - llmanspec/specs/agent-prompt/agent-prompt.feature
+  - id: external-plugin
+    name: "[[外进程插件]]"
+    summary: 第三方独立进程接入的插件
+    aliases: ["[[external plugin]]"]
+    meaning: 第三方独立进程，经 JSON-RPC stdio 工具桥或命令委派接入。
+    not:
+      - 不是官方插件
+      - 不是 MCP server
+    anchors:
+      - llmanspec/specs/infra-plugin/infra-plugin.feature
+  - id: dialect-plugin
+    name: "[[方言插件]]"
+    summary: 承载某 provider 方言 HTTP 的插件
+    aliases: ["[[dialect plugin]]"]
+    meaning: 承载某 provider 方言 HTTP 的插件。
+    not:
+      - 不是工具插件
+      - 不是官方插件泛称
+    anchors:
+      - llmanspec/specs/infra-provider/infra-provider.feature
+      - plugins/
+  - id: session-slot
+    name: "[[会话槽]]"
+    summary: Host 侧按会话物化的 Driver 占位
+    aliases: ["[[session slot]]"]
+    meaning: Host 侧按会话物化的 Driver 占位，含占用/宽限/驱逐生命周期。
+    not:
+      - 不是会话本身
+      - 不是连接
+      - 不是 runtime
+    anchors:
+      - src/AGENTS.md
+      - crates/xylitol-serve/src/
+  - id: loop-middleware
+    name: "[[循环中间件]]"
+    summary: 有界参与 ReAct 的阶段处理器
+    aliases: ["[[loop middleware]]"]
+    meaning: "经 {ctx, control} 有界参与 ReAct 的可注册阶段处理器。"
+    not:
+      - 不是钩子
+      - 不是可换 loop
+      - 不是插件
+    anchors:
+      - llmanspec/specs/agent-runtime/agent-runtime.feature
+      - crates/xylitol-runtime/src/agent/runtime/
+  - id: subagent
+    name: "[[子代理]]"
+    summary: 另建隔离 runtime 的从属 agent
+    aliases: ["[[subagent]]", "[[子 agent]]"]
+    meaning: 另建隔离 runtime 与临时会话、只暴露只读工具的从属 agent。
+    not:
+      - 不是同 runtime 并发任务
+      - 不是插件
+    anchors:
+      - llmanspec/specs/agent-subagent/agent-subagent.feature
+  - id: trust
+    name: "[[信任]]"
+    summary: 项目本地资源门禁
+    aliases: ["[[trust]]"]
+    meaning: 项目本地资源门禁，决定项目级 skills/资源是否注入。
+    not:
+      - 不是批准
+      - 不是审批
+      - 不是权限
+    anchors:
+      - llmanspec/specs/app-tui-trust/app-tui-trust.feature
+  - id: permission
+    name: "[[权限]]"
+    summary: XyPermission 建议性路径与网络裁决
+    aliases: ["[[permission]]"]
+    meaning: core 对最终 (name, args) 的放行或拒绝终裁；是建议性边界，不是真实隔离。
+    not:
+      - 不是审批
+      - 不是真实隔离
+      - 不是 trust
+    anchors:
+      - llmanspec/specs/domain-security/domain-security.feature
