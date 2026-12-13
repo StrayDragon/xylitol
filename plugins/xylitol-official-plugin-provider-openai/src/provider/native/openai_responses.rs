@@ -338,6 +338,7 @@ impl XyModel for OpenAiResponsesAdapter {
         &self.model
     }
 
+    // @llmanspec:req:r1539#请求生命周期流转
     async fn generate_stream(
         &self,
         messages: Vec<XyLlmMessage>,

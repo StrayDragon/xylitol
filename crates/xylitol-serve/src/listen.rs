@@ -234,6 +234,7 @@ async fn shutdown_signal(handle: ServerHandle, gateway: Arc<Gateway>) {
     handle.stop_graceful(SHUTDOWN_GRACE);
 }
 
+// @llmanspec:req:r1786#就绪阶段转换表
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
 pub enum Phase {

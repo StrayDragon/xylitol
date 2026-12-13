@@ -117,6 +117,7 @@ pub fn prefix_hash(messages: &[XyLlmMessage]) -> String {
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+// @llmanspec:req:r3213#上下文投影单源推进
 pub fn build_context(
     head: &str,
     entries: &[SessionEntry],

@@ -480,6 +480,7 @@ pub struct ExternalMcpRegistry {
     approved: std::sync::Mutex<Vec<String>>,
 }
 
+// @llmanspec:req:r3377#"mcp 声明注册状态转换表"
 impl ExternalMcpRegistry {
     pub fn register(&self, server: xylitol_official_plugin_mcp::McpServerConfig) {
         let mut guard = self

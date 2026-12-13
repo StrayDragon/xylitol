@@ -21,6 +21,7 @@ pub enum TrustReason {
     FallbackNoUi,
 }
 
+// @llmanspec:req:r73#信任解析优先级推进
 pub fn resolve_project_trusted<F>(
     manager: &TrustManager,
     cwd: &str,

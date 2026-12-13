@@ -57,6 +57,7 @@ impl IndexCache {
         }
     }
 
+    // @llmanspec:req:r2980#索引相位推进
     pub fn get(&self, base: &Path) -> Result<Arc<WorkspaceIndex>, String> {
         let key = std::fs::canonicalize(base).unwrap_or_else(|_| base.to_path_buf());
         {

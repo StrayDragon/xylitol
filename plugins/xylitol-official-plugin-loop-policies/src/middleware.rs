@@ -104,6 +104,7 @@ impl LoopMiddleware for LoopPoliciesMiddleware {
         LoopStep::continued(ctx)
     }
 
+    // @llmanspec:req:r2921#loop控制裁决
     async fn decide_continue(&self, ctx: DecideContinueCtx) -> LoopStep<DecideContinueCtx> {
         let step = match self.config.max_settles {
             Some(limit) if ctx.settle_count >= limit => LoopStep::stopped(ctx),

@@ -163,6 +163,7 @@ pub async fn decide_active_goal(
     )
     .await?;
 
+    // @llmanspec:req:r3301#"goal 续跑决策"
     match outcome.verdict {
         GoalEvalVerdict::Met => {
             set_goal_state(
@@ -297,6 +298,7 @@ fn parse_outcome(raw: &str) -> GoalEvalOutcome {
             .unwrap_or("")
             .to_string();
         if let Some(verdict) = verdict {
+            // @llmanspec:req:r3300#"goal evaluator 判定"
             let parsed = match verdict.as_str() {
                 "met" if !evidence.trim().is_empty() => GoalEvalVerdict::Met,
                 "met" => GoalEvalVerdict::NotMet,

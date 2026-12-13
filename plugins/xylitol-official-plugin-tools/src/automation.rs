@@ -619,6 +619,7 @@ pub fn goal_tools(
     ]
 }
 
+// @llmanspec:req:r3293#"schedule 工具注册"
 pub fn automation_tools(
     gateway: Arc<SessionAutomationGateway>,
 ) -> Vec<Arc<dyn xylitol_plugin_sdk::XyTool>> {

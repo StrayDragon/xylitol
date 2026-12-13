@@ -1,5 +1,6 @@
 use xylitol_plugin_sdk::{XyToolDescriptor, XyToolExposure};
 
+// @llmanspec:req:r3250#工具暴露面裁决矩阵
 pub fn render_declarations(catalog: &[XyToolDescriptor], budget: usize) -> String {
     let mut out = String::new();
     let mut deferred = Vec::new();

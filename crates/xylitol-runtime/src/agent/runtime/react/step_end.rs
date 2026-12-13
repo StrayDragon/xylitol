@@ -301,6 +301,7 @@ pub(crate) async fn settle_turn_context(
 }
 
 #[allow(clippy::too_many_arguments)]
+// @llmanspec:req:r1408#"轮次收尾压缩分流推进"
 pub(crate) async fn try_turn_end_compaction(
     store: &Arc<dyn XySessionStore>,
     session_id: &str,

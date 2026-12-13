@@ -260,6 +260,7 @@ async fn run_stage<C>(
         .await?;
         ctx = step.ctx;
         settle(&mut ctx);
+        // @llmanspec:req:r2921#loop控制裁决
         if step.control != LoopControl::Continue {
             return Ok(StageOutcome {
                 ctx,
@@ -445,6 +446,7 @@ pub(crate) async fn run_after_step(
             |_ctx| String::new(),
         )
         .await?;
+        // @llmanspec:req:r2921#loop控制裁决
         if step.control != LoopControl::Continue {
             log::warn!(
                 target: "xylitol::react",

@@ -111,6 +111,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(not(feature = "tui"))]
     let want_tui = false;
 
+    // @llmanspec:req:r1391#本机Host确保推进
     #[cfg(all(feature = "tui", feature = "server"))]
     if want_tui {
         let url =

@@ -294,6 +294,7 @@ impl XySessionStore for LogSessionStore {
     }
 }
 
+// @llmanspec:req:r3211#分支父引用解析推进
 async fn fork_impl(
     store: &LogSessionStore,
     parent_id: &str,

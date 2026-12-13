@@ -114,6 +114,7 @@ pub enum XyToolExposure {
     Hidden,
 }
 
+// @llmanspec:req:r3250#工具暴露面裁决矩阵
 impl XyToolExposure {
     pub fn model_visible(self) -> bool {
         matches!(self, Self::Direct | Self::ModelOnly)

@@ -35,6 +35,7 @@ impl ContextInjectConfig {
         Ok(())
     }
 
+    // @llmanspec:req:r3311#注入器三层覆盖推进
     pub fn merged(&self) -> Vec<InjectorConfig> {
         let mut merged: Vec<InjectorConfig> = Vec::new();
         for tier in [&self.global, &self.project, &self.user] {

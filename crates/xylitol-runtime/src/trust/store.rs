@@ -421,6 +421,7 @@ impl TrustManager {
         .unwrap_or(None)
     }
 
+    // @llmanspec:req:r3219#"trust 人类唯一"
     pub fn record_decision(
         &self,
         event: &str,

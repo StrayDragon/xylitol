@@ -65,6 +65,7 @@ impl InfraBashExecutor {
 
 #[async_trait::async_trait]
 impl XyBashExecutor for InfraBashExecutor {
+    // @llmanspec:req:r3351#bash执行结局流程
     async fn execute(&self, command: &str, opts: BashExecOpts) -> XyBashResult {
         let BashExecOpts {
             cancel,

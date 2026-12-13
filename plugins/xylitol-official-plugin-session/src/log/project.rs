@@ -303,6 +303,7 @@ pub(crate) async fn read_edges(
     Ok(edges)
 }
 
+// @llmanspec:req:r3210#会话图边落盘推进
 pub(crate) async fn append_edge(
     store: &LogSessionStore,
     session_id: &str,

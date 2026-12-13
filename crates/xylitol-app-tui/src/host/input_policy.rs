@@ -93,6 +93,7 @@ impl<T: Terminal> HostSession<T> {
         false
     }
 
+    // @llmanspec:req:r1294#取消键分流推进
     pub(super) fn try_busy_input(&mut self, input: &InputEvent) -> bool {
         let Some(root) = self.ui_root.as_ref() else {
             return false;

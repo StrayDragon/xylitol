@@ -138,6 +138,7 @@ fn mark_dead_on_transport_text(guard: &mut AgentPhase, text: &str) {
     }
 }
 
+// @llmanspec:req:r3349#DAP后端相位转移
 async fn ensure_agent<'a>(
     state: &'a DapState,
     guard: &'a mut AgentPhase,

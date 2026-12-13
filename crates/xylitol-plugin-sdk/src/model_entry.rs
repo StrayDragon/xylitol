@@ -128,6 +128,7 @@ impl XyModelEntryConfig {
     }
 }
 
+// @llmanspec:req:r3016#"max_output_tokens 配置"
 fn resolve_max_tokens(max_output_tokens: Option<u32>) -> Result<u64, String> {
     match max_output_tokens {
         Some(0) => Err("max_output_tokens must be greater than 0".into()),

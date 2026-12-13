@@ -17,6 +17,7 @@ use xylitol_official_plugin_tools::plugin::ToolsPlugin;
 use xylitol_official_plugin_tools_fff::plugin::FffToolsPlugin;
 use xylitol_official_plugin_workflow::plugin::WorkflowPlugin;
 
+// @llmanspec:req:r3314#插件装配推进
 pub fn official_builtins() -> Builtins {
     let mut builtins = Builtins::new();
     builtins.register("session-store", SessionStorePlugin::new);

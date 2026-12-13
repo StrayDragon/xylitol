@@ -196,6 +196,7 @@ impl KeybindingsManager {
         }
     }
 
+    // @llmanspec:req:r1642#键和弦匹配裁决
     pub fn matches_event(&self, event: &KeyEvent, keybinding: Keybinding) -> bool {
         if let Some(keys) = self.keys_by_id.get(keybinding) {
             for key in keys {

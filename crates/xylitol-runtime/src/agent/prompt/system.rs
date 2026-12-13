@@ -16,6 +16,7 @@ pub struct SystemPromptOpts {
     pub runtime_policy_fragments: Vec<String>,
 }
 
+// @llmanspec:req:r3310#系统提示装配顺序推进
 pub fn build_system_prompt(opts: &SystemPromptOpts) -> String {
     let mut prompt = String::new();
 

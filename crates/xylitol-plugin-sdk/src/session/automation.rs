@@ -72,6 +72,7 @@ pub enum ScheduleState {
     Failed,
 }
 
+// @llmanspec:req:r3318#目标状态合法转移
 pub fn goal_transition(from: GoalState, to: GoalState) -> Result<GoalState, String> {
     use GoalState::*;
     let allowed = matches!(

@@ -492,6 +492,8 @@ impl AgentRuntime {
         self.submit_turn(parts, Vec::new(), None).await
     }
 
+    // @llmanspec:req:r3382#单轮次主流程
+    // @llmanspec:req:r3382#主干节点
     pub async fn submit_turn(
         &mut self,
         parts: Vec<xylitol_plugin_sdk::message::AgentPart>,
@@ -732,6 +734,7 @@ fn build_live_react_stream(args: LiveReactArgs) -> impl Stream<Item = XyEvent> +
         },
     ));
 
+    // @llmanspec:req:r3250#工具暴露面裁决矩阵
     let t_schemas = std::time::Instant::now();
     let tool_schemas: Vec<XyToolSchema> = tools
         .iter()
@@ -1896,6 +1899,7 @@ fn run_react_loop(cfg: ReActConfig) -> impl Stream<Item = XyEvent> + Send {
                                     }
                                     break 'outer;
                                 }
+                                // @llmanspec:req:r2921#loop控制裁决
                                 LoopControl::Compact => {
                                     if has_new_user {
                                         stall_count = 0;
@@ -1962,6 +1966,7 @@ fn run_react_loop(cfg: ReActConfig) -> impl Stream<Item = XyEvent> + Send {
                                         }
                                     }
                                 }
+                                // @llmanspec:req:r2921#loop控制裁决
                                 LoopControl::Handoff => {
                                     yield XyEvent::Error(
                                         xylitol_plugin_sdk::lifecycle::XyEventError::new(

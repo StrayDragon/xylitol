@@ -302,6 +302,7 @@ impl UiModel {
         }
     }
 
+    // @llmanspec:req:r1180#忙碌相位推进
     pub(crate) fn settle_after_turn_boundary(&mut self) {
         if self.queue.steer_count > 0 {
             self.set_busy_status("Delivering steering");

@@ -346,6 +346,7 @@ impl ChoicePrompt {
         }
     }
 
+    // @llmanspec:req:r1581#问卷选择流转
     fn finish(&mut self, skipped: bool) {
         if self.finished {
             return;

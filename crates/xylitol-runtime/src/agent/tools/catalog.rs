@@ -12,6 +12,7 @@ pub struct ToolCatalog {
     by_name: HashMap<String, XyToolDescriptor>,
 }
 
+// @llmanspec:req:r3250#工具暴露面裁决矩阵
 impl ToolCatalog {
     pub fn from_toolset(set: &ToolSet, allowed: Option<&BTreeSet<String>>) -> Self {
         let policy = xylitol_plugin_sdk::codemode_exposure_policy();

@@ -49,6 +49,7 @@ pub enum WorkflowTaskEvent {
     Replan,
 }
 
+// @llmanspec:req:r2966#任务状态转移
 pub fn task_transition(
     from: WorkflowTaskStatus,
     event: WorkflowTaskEvent,

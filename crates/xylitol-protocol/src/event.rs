@@ -130,6 +130,7 @@ pub enum Event {
     TodoUpdated {
         list: TodoList,
     },
+    // @llmanspec:req:r3370#信封往返推进
     WorkflowUpdated {
         workflow: Value,
     },

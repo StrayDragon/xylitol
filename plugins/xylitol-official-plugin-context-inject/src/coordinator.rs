@@ -323,6 +323,7 @@ impl XyTurnInjector for ContextInjectMiddleware {
         "context-inject"
     }
 
+    // @llmanspec:req:r3312#会话消息投影推进
     async fn on_turn_submission(&self, ctx: &BeforeStepCtx) -> Vec<AgentMessage> {
         let points = self.submission_points(ctx).await;
         let rows = self

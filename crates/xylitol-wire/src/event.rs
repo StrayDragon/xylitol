@@ -36,6 +36,7 @@ fn queue_item_from_wire(
     }
 }
 
+// @llmanspec:req:r3370#信封往返推进
 pub fn event_to_wire(event: &XyEvent) -> Result<Event, WireEventError> {
     match event {
         XyEvent::AgentStart { session_id, model } => Ok(Event::AgentStart {
@@ -154,6 +155,7 @@ pub fn event_to_wire(event: &XyEvent) -> Result<Event, WireEventError> {
     }
 }
 
+// @llmanspec:req:r3370#信封往返推进
 pub fn event_from_wire(event: &Event) -> Result<XyEvent, WireEventError> {
     match event {
         Event::AgentStart { session_id, model } => Ok(XyEvent::AgentStart {

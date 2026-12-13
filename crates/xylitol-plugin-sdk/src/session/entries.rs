@@ -352,6 +352,7 @@ pub fn done_bash_ids(entries: &[SessionEntry]) -> std::collections::HashSet<Stri
         .collect()
 }
 
+// @llmanspec:req:r1073#"bang 生命周期投影推进"
 pub fn fold_interrupted_bash_rows(
     messages: Vec<AgentMessage>,
     done_bash_ids: &std::collections::HashSet<String>,
@@ -373,6 +374,7 @@ pub fn fold_interrupted_bash_rows(
         .collect()
 }
 
+// @llmanspec:req:r3215#"压缩轮次纪元推进"
 pub fn build_context_entries(path: &[SessionEntry]) -> Vec<SessionEntry> {
     let mut latest: Option<(usize, &CompactionEntry)> = None;
     for (i, entry) in path.iter().enumerate() {

@@ -997,6 +997,7 @@ impl Component for TreeSelector {
         lines
     }
 
+    // @llmanspec:req:r1677#导航搜索与折叠流转
     fn handle_input(&mut self, event: InputEvent) {
         let InputEvent::Key(ref key) = event else {
             return;

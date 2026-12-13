@@ -6,6 +6,7 @@ use super::ToolSet;
 
 pub const MCP_FIRST_TURN_GATE_TIMEOUT: Duration = Duration::from_secs(15);
 
+// @llmanspec:req:r1453#工具表冻结生命周期
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ToolFreezePhase {
     #[default]

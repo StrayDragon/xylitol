@@ -359,6 +359,7 @@ impl AnthropicMessagesAdapter {
 
 const SSE_CORRUPT_FRAME_LIMIT: u32 = 3;
 
+// @llmanspec:req:r3308#chunk流终态推进
 fn anthropic_stream(
     response: reqwest::Response,
     trace: Option<crate::provider::trace::ProviderRequestTrace>,

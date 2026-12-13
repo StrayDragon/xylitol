@@ -482,6 +482,7 @@ async fn reconnect_pause<C>(
     }
 }
 
+// @llmanspec:req:r1272#重连退避推进
 async fn downlink_loop<C>(ctx: DownlinkCtx<C>)
 where
     C: HostClient + Clone + 'static,
@@ -1052,6 +1053,7 @@ impl<C> XyDriver for XyRemoteDriver<C>
 where
     C: HostClient + Clone + 'static,
 {
+    // @llmanspec:req:r1265#订阅寿命推进
     async fn attach_session(&mut self) -> Result<(), XyDriverError> {
         self.check_host_protocol().await?;
         self.ensure_downlink();

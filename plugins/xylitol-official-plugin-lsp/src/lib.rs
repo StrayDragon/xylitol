@@ -134,6 +134,7 @@ fn mark_dead_on_transport(guard: &mut AgentPhase, error: &anyhow::Error) {
     }
 }
 
+// @llmanspec:req:r3348#LSP后端相位转移
 async fn ensure_agent<'a>(
     state: &'a LspState,
     guard: &'a mut AgentPhase,

@@ -6,6 +6,7 @@ pub(crate) enum PlannedWindow {
     Barrier(usize),
 }
 
+// @llmanspec:req:r1151#工具批窗口推进
 pub(crate) fn classify(name: &str, tool: Option<&dyn XyTool>) -> XyToolExecutionMode {
     if xylitol_plugin_sdk::is_mcp_tool_name(name) {
         return XyToolExecutionMode::Sequential;

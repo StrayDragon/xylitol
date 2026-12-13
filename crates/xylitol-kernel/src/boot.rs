@@ -75,6 +75,8 @@ fn resolve_fake_script(opts: &BootOptions) -> crate::provider::factory::FakeScri
     })
 }
 
+// @llmanspec:req:r3384#系统主体分层推进
+// @llmanspec:req:r3384#系统主体节点
 pub async fn boot(opts: BootOptions) -> Result<Kernel, BootstrapError> {
     let mut opts = opts;
     opts.fake_script = Some(resolve_fake_script(&opts));
@@ -142,6 +144,8 @@ fn static_tools_from_ctx(ctx: &Ctx) -> Vec<std::sync::Arc<dyn xylitol_plugin_sdk
         .collect()
 }
 
+// @llmanspec:req:r3388#Infra启动装配推进
+// @llmanspec:req:r3388#Infra主体节点
 pub async fn boot_ctx(opts: &BootOptions) -> Result<(Ctx, Loader), BootstrapError> {
     let handle = tokio::runtime::Handle::try_current()
         .map_err(|_| kernel_failed("rutis root requires a tokio runtime"))?;
@@ -239,6 +243,7 @@ pub async fn boot_ctx(opts: &BootOptions) -> Result<(Ctx, Loader), BootstrapErro
     Ok((ctx, loader))
 }
 
+// @llmanspec:req:r3003#观测后端装配推进
 fn rutis_error_sink() -> ErrorSink {
     Arc::new(|error: Arc<ErrorKind>| match &*error {
         ErrorKind::NotServedByName { service } => {

@@ -24,6 +24,7 @@ enum Inner {
 }
 
 impl SessionWriteLock {
+    // @llmanspec:req:r1950#跨进程写占用状态转换表
     pub(crate) fn try_acquire(dir: &Path, session_id: &str) -> Result<Self, XySessionStoreError> {
         let path = dir.join(SESSION_WRITE_LOCK_FILENAME);
         #[cfg(unix)]

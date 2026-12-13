@@ -27,6 +27,7 @@ pub fn resolve_wire_policy(
     policy
 }
 
+// @llmanspec:req:r3018#"prompt_cache 配置"
 fn apply_prompt_cache_policy(
     policy: &mut xylitol_official_plugin_provider_openai::WirePolicy,
     cache: Option<xylitol_plugin_sdk::model::XyPromptCacheConfig>,

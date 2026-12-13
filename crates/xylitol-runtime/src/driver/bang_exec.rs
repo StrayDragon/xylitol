@@ -30,6 +30,7 @@ impl BangExecHandler {
     }
 
     #[allow(clippy::too_many_arguments)]
+    // @llmanspec:req:r1073#"bang 生命周期投影推进"
     pub async fn execute(
         &self,
         store: &dyn XySessionStore,

@@ -127,6 +127,7 @@ impl StreamOutcome {
     }
 }
 
+// @llmanspec:req:r3308#chunk流终态推进
 pub fn chunk_stream_check(chunks: &[XyChunk]) -> Result<(), String> {
     let mut done = false;
     let mut open: std::collections::HashMap<&str, &str> = std::collections::HashMap::new();
