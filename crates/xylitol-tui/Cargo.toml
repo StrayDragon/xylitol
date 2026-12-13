@@ -14,7 +14,7 @@ crossterm = { workspace = true }
 unicode-width = { workspace = true }
 unicode-segmentation = { workspace = true }
 pulldown-cmark = { workspace = true }
-mermaid-text = { workspace = true }
+boxmaid = { workspace = true }
 tokio = { workspace = true, features = ["rt", "time", "macros"] }
 tokio-util = { workspace = true }
 similar = { workspace = true }

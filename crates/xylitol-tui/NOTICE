@@ -11,15 +11,22 @@ upstream pi-tui 1:1.
 
 Portions Copyright (c) 2026 L8ng and xylitol contributors.
 
-The MIT License text for both the upstream material and this fork's portions
-appears in the repository root `LICENSE` file. The upstream copyright notice
-and permission notice are reproduced below as required by the MIT License.
+This crate depends on **boxmaid**
+(https://github.com/rickthegreatest/boxmaid), Copyright (c) 2026 The boxmaid
+authors, licensed under the MIT License. `boxmaid` renders Mermaid fences in
+the markdown component.
+
+The MIT License text for the upstream material, the `boxmaid` dependency, and
+this fork's portions appears in the repository root `LICENSE` file. The
+upstream copyright notices and permission notices are reproduced below as
+required by the MIT License.
 
 ---------------------------------------------------------------------------
 
 MIT License
 
 Copyright (c) 2025 Mario Zechner
+Copyright (c) 2026 The boxmaid authors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

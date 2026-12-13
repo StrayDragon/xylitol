@@ -2756,7 +2756,7 @@ fn g_c2895_observe_watch(host_pump_bdd: &HostPumpBdd) {
     put_pump(host_pump_bdd, pump);
 }
 
-#[when("远端驱动报告回合成中观景")]
+#[when("远端驱动报告轮次进行中观景")]
 fn w_c2895_observe_inflight(host_pump_bdd: &HostPumpBdd) {
     let pump = take_pump(host_pump_bdd);
     *pump.driver.observe_state.lock().unwrap() = xylitol_app_tui::driver::AttachObserve::Inflight;
@@ -2778,7 +2778,7 @@ fn t_c2895_observe_inflight_notice(host_pump_bdd: &HostPumpBdd) {
     );
 }
 
-#[when("远端驱动报告对端回合已结束")]
+#[when("远端驱动报告对端轮次已结束")]
 fn w_c2895_observe_ended(host_pump_bdd: &HostPumpBdd) {
     let pump = take_pump(host_pump_bdd);
     *pump.driver.observe_state.lock().unwrap() = xylitol_app_tui::driver::AttachObserve::Ended;
@@ -3832,9 +3832,16 @@ pub(crate) fn w_c2827_armed_hover_header(c2827_bdd: &C2827Bdd) {
         .find(|r| matches!(&r.target, FoldTarget::Tool(id) if id == "hover-bdd"))
         .cloned()
         .expect("tool header hit after paint");
-    let row = region
-        .content_row
-        .saturating_sub(root.borrow().fold_hits().scroll_top) as u16;
+    let rows = root.borrow().fold_hits().transcript_rows as usize;
+    let content_len = pump
+        .session
+        .tui
+        .application_owned_content_lines()
+        .map(|lines| lines.len())
+        .unwrap_or(0);
+    let pad = rows.saturating_sub(content_len.min(rows));
+    let row =
+        (region.content_row + pad).saturating_sub(root.borrow().fold_hits().scroll_top) as u16;
     pump.session
         .step(HostEvent::Input(xylitol_tui::InputEvent::Mouse(
             MouseEvent {

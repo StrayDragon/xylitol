@@ -203,19 +203,19 @@ fn application_owned_selection_emits_osc52_outside_batch() {
     let down = MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
         column: 0,
-        row: 0,
+        row: first_content_row(&tui),
         modifiers: KeyModifiers::NONE,
     };
     let drag = MouseEvent {
         kind: MouseEventKind::Drag(MouseButton::Left),
         column: 4,
-        row: 0,
+        row: first_content_row(&tui),
         modifiers: KeyModifiers::NONE,
     };
     let up = MouseEvent {
         kind: MouseEventKind::Up(MouseButton::Left),
         column: 4,
-        row: 0,
+        row: first_content_row(&tui),
         modifiers: KeyModifiers::NONE,
     };
     assert_eq!(
@@ -414,13 +414,13 @@ fn application_owned_copy_notice_armed_on_release_and_clears() {
     let down = MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
         column: 1,
-        row: 0,
+        row: first_content_row(&tui),
         modifiers: KeyModifiers::NONE,
     };
     let up = MouseEvent {
         kind: MouseEventKind::Up(MouseButton::Left),
         column: 1,
-        row: 0,
+        row: first_content_row(&tui),
         modifiers: KeyModifiers::NONE,
     };
     let _ = tui.dispatch_event(InputEvent::Mouse(down));
@@ -431,19 +431,19 @@ fn application_owned_copy_notice_armed_on_release_and_clears() {
     let down = MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
         column: 0,
-        row: 0,
+        row: first_content_row(&tui),
         modifiers: KeyModifiers::NONE,
     };
     let drag = MouseEvent {
         kind: MouseEventKind::Drag(MouseButton::Left),
         column: 5,
-        row: 0,
+        row: first_content_row(&tui),
         modifiers: KeyModifiers::NONE,
     };
     let up = MouseEvent {
         kind: MouseEventKind::Up(MouseButton::Left),
         column: 5,
-        row: 0,
+        row: first_content_row(&tui),
         modifiers: KeyModifiers::NONE,
     };
     assert_eq!(
@@ -585,19 +585,19 @@ fn application_owned_dock_down_falls_through_to_focused_component() {
     let tr_down = MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
         column: 0,
-        row: 0,
+        row: first_content_row(&tui),
         modifiers: KeyModifiers::NONE,
     };
     let tr_drag = MouseEvent {
         kind: MouseEventKind::Drag(MouseButton::Left),
         column: 2,
-        row: 0,
+        row: first_content_row(&tui),
         modifiers: KeyModifiers::NONE,
     };
     let tr_up = MouseEvent {
         kind: MouseEventKind::Up(MouseButton::Left),
         column: 2,
-        row: 0,
+        row: first_content_row(&tui),
         modifiers: KeyModifiers::NONE,
     };
     tui.dispatch_event(InputEvent::Mouse(tr_down));
@@ -1178,6 +1178,15 @@ fn mouse_at(kind: MouseEventKind, col: u16, row: u16) -> MouseEvent {
     }
 }
 
+fn first_content_row(tui: &TUI<LoggingVirtualTerminal>) -> u16 {
+    let transcript_rows = (tui.terminal.rows() as usize).saturating_sub(tui.dock_rows());
+    let content_len = tui
+        .application_owned_content_lines()
+        .map(|lines| lines.len())
+        .unwrap_or(0);
+    transcript_rows.saturating_sub(content_len.min(transcript_rows)) as u16
+}
+
 #[test]
 fn hit_id_follows_live_scroll_not_registration_snapshot() {
     let content: Vec<String> = (0..20).map(|i| format!("row-{i:02}")).collect();
@@ -1233,7 +1242,7 @@ fn default_down_swallow_does_not_start_drag_or_report_on_up() {
         tui.dispatch_event(InputEvent::Mouse(mouse_at(
             MouseEventKind::Down(MouseButton::Left),
             1,
-            0
+            6
         ))),
         xylitol_tui::InputReaction::Rerender
     );
@@ -1243,7 +1252,7 @@ fn default_down_swallow_does_not_start_drag_or_report_on_up() {
     let _ = tui.dispatch_event(InputEvent::Mouse(mouse_at(
         MouseEventKind::Up(MouseButton::Left),
         1,
-        0,
+        6,
     )));
     assert!(tui.take_pointer_click().is_none());
 }
@@ -1261,13 +1270,13 @@ fn up_if_empty_reports_click_without_osc52() {
     let _ = tui.dispatch_event(InputEvent::Mouse(mouse_at(
         MouseEventKind::Down(MouseButton::Left),
         1,
-        0,
+        6,
     )));
     assert!(tui.take_pointer_click().is_none());
     let _ = tui.dispatch_event(InputEvent::Mouse(mouse_at(
         MouseEventKind::Up(MouseButton::Left),
         1,
-        0,
+        6,
     )));
     assert_eq!(tui.take_pointer_click(), Some(9));
     tui.request_render(false);
@@ -1311,7 +1320,7 @@ fn armed_probe_same_id_moved_does_not_rerender() {
     tui.mark_hit(Hit::on_line(1, 0).cols(0, 5));
     tui.arm_pointer_probe(true);
     assert_eq!(
-        tui.dispatch_event(InputEvent::Mouse(mouse_at(MouseEventKind::Moved, 1, 0))),
+        tui.dispatch_event(InputEvent::Mouse(mouse_at(MouseEventKind::Moved, 1, 6))),
         xylitol_tui::InputReaction::Rerender
     );
     assert!(
@@ -1320,7 +1329,7 @@ fn armed_probe_same_id_moved_does_not_rerender() {
     );
     assert_eq!(tui.pointer_hover_id(), Some(1));
     assert_eq!(
-        tui.dispatch_event(InputEvent::Mouse(mouse_at(MouseEventKind::Moved, 2, 0))),
+        tui.dispatch_event(InputEvent::Mouse(mouse_at(MouseEventKind::Moved, 2, 6))),
         xylitol_tui::InputReaction::None,
         "same hit id must not schedule a frame"
     );
@@ -1335,7 +1344,7 @@ fn full_rebuild_clears_sticky_hover() {
     );
     tui.mark_hit(Hit::on_line(1, 0).cols(0, 5));
     tui.arm_pointer_probe(true);
-    let _ = tui.dispatch_event(InputEvent::Mouse(mouse_at(MouseEventKind::Moved, 1, 0)));
+    let _ = tui.dispatch_event(InputEvent::Mouse(mouse_at(MouseEventKind::Moved, 1, 6)));
     assert_eq!(tui.pointer_hover_id(), Some(1));
     tui.clear_pointer_hover();
     tui.mark_ao_components_stale();
@@ -1375,11 +1384,11 @@ fn hover_id_change_rerenders_without_stale_components() {
     tui.mark_ao_components_stale();
     tui.render_frame().expect("warm");
     assert!(!tui.ao_components_stale());
-    let _ = tui.dispatch_event(InputEvent::Mouse(mouse_at(MouseEventKind::Moved, 0, 0)));
+    let _ = tui.dispatch_event(InputEvent::Mouse(mouse_at(MouseEventKind::Moved, 0, 6)));
     assert_eq!(tui.pointer_hover_id(), Some(1));
     assert!(!tui.ao_components_stale());
     assert_eq!(
-        tui.dispatch_event(InputEvent::Mouse(mouse_at(MouseEventKind::Moved, 4, 0))),
+        tui.dispatch_event(InputEvent::Mouse(mouse_at(MouseEventKind::Moved, 4, 6))),
         xylitol_tui::InputReaction::Rerender
     );
     assert_eq!(tui.pointer_hover_id(), Some(2));
@@ -1400,17 +1409,17 @@ fn capturing_region_blocks_transcript_drag() {
     let _ = tui.dispatch_event(InputEvent::Mouse(mouse_at(
         MouseEventKind::Down(MouseButton::Left),
         1,
-        0,
+        6,
     )));
     let _ = tui.dispatch_event(InputEvent::Mouse(mouse_at(
         MouseEventKind::Drag(MouseButton::Left),
         5,
-        0,
+        6,
     )));
     let _ = tui.dispatch_event(InputEvent::Mouse(mouse_at(
         MouseEventKind::Up(MouseButton::Left),
         5,
-        0,
+        6,
     )));
     assert!(!tui.application_owned_is_dragging());
     assert!(!tui.application_owned_has_selection());

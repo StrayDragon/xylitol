@@ -62,6 +62,15 @@ fn ao_scroll_probe_tui() -> TUI<RecTerm> {
     tui
 }
 
+fn first_content_row(tui: &TUI<RecTerm>) -> u16 {
+    let transcript_rows = (tui.terminal.rows() as usize).saturating_sub(tui.dock_rows());
+    let content_len = tui
+        .application_owned_content_lines()
+        .map(|lines| lines.len())
+        .unwrap_or(0);
+    transcript_rows.saturating_sub(content_len.min(transcript_rows)) as u16
+}
+
 struct RecTerm {
     cols: u16,
     rows: u16,
@@ -335,9 +344,10 @@ fn when_drag_select_release() {
     HARNESS.with(|h| {
         let mut harness = h.borrow_mut();
         let harness = harness.as_mut().expect("harness");
-        let down = mouse(MouseEventKind::Down(MouseButton::Left), 0, 0);
-        let drag = mouse(MouseEventKind::Drag(MouseButton::Left), 4, 0);
-        let up = mouse(MouseEventKind::Up(MouseButton::Left), 4, 0);
+        let row = first_content_row(&harness.tui);
+        let down = mouse(MouseEventKind::Down(MouseButton::Left), 0, row);
+        let drag = mouse(MouseEventKind::Drag(MouseButton::Left), 4, row);
+        let up = mouse(MouseEventKind::Up(MouseButton::Left), 4, row);
         assert_eq!(
             harness.tui.dispatch_event(InputEvent::Mouse(down)),
             InputReaction::Rerender
@@ -559,8 +569,9 @@ fn when_click_hit_no_drag() {
     HARNESS.with(|h| {
         let mut harness = h.borrow_mut();
         let harness = harness.as_mut().expect("harness");
-        let down = mouse(MouseEventKind::Down(MouseButton::Left), 1, 0);
-        let up = mouse(MouseEventKind::Up(MouseButton::Left), 1, 0);
+        let row = first_content_row(&harness.tui);
+        let down = mouse(MouseEventKind::Down(MouseButton::Left), 1, row);
+        let up = mouse(MouseEventKind::Up(MouseButton::Left), 1, row);
         let _ = harness.tui.dispatch_event(InputEvent::Mouse(down));
         let click_down = harness.tui.take_pointer_click();
         let _ = harness.tui.dispatch_event(InputEvent::Mouse(up));
@@ -581,10 +592,11 @@ fn when_unarmed_moved() {
         let harness = harness.as_mut().expect("harness");
         let before = harness.tui.frame_count();
         let stale_before = harness.tui.ao_components_stale();
+        let row = first_content_row(&harness.tui);
         let reaction =
             harness
                 .tui
-                .dispatch_event(InputEvent::Mouse(mouse(MouseEventKind::Moved, 1, 0)));
+                .dispatch_event(InputEvent::Mouse(mouse(MouseEventKind::Moved, 1, row)));
         let _ = harness.tui.try_render();
         LAST_BOOL.with(|b| {
             *b.borrow_mut() = reaction == InputReaction::None
@@ -600,14 +612,15 @@ fn when_two_moved_same_id() {
     HARNESS.with(|h| {
         let mut harness = h.borrow_mut();
         let harness = harness.as_mut().expect("harness");
+        let row = first_content_row(&harness.tui);
         let first =
             harness
                 .tui
-                .dispatch_event(InputEvent::Mouse(mouse(MouseEventKind::Moved, 1, 0)));
+                .dispatch_event(InputEvent::Mouse(mouse(MouseEventKind::Moved, 1, row)));
         let second =
             harness
                 .tui
-                .dispatch_event(InputEvent::Mouse(mouse(MouseEventKind::Moved, 1, 0)));
+                .dispatch_event(InputEvent::Mouse(mouse(MouseEventKind::Moved, 1, row)));
         POINTER.with(|p| {
             p.borrow_mut().first_reaction = Some(first);
             p.borrow_mut().second_reaction = Some(second);
@@ -620,15 +633,16 @@ fn when_capture_down_drag() {
     HARNESS.with(|h| {
         let mut harness = h.borrow_mut();
         let harness = harness.as_mut().expect("harness");
+        let row = first_content_row(&harness.tui);
         let _ = harness.tui.dispatch_event(InputEvent::Mouse(mouse(
             MouseEventKind::Down(MouseButton::Left),
             1,
-            0,
+            row,
         )));
         let _ = harness.tui.dispatch_event(InputEvent::Mouse(mouse(
             MouseEventKind::Drag(MouseButton::Left),
             5,
-            0,
+            row,
         )));
     });
 }
@@ -641,13 +655,14 @@ fn when_moved_changes_hit_id() {
         harness.tui.mark_ao_components_stale();
         harness.tui.request_render(true);
         let _ = harness.tui.render_now();
+        let row = first_content_row(&harness.tui);
         let _ = harness
             .tui
-            .dispatch_event(InputEvent::Mouse(mouse(MouseEventKind::Moved, 0, 0)));
+            .dispatch_event(InputEvent::Mouse(mouse(MouseEventKind::Moved, 0, row)));
         let reaction =
             harness
                 .tui
-                .dispatch_event(InputEvent::Mouse(mouse(MouseEventKind::Moved, 4, 0)));
+                .dispatch_event(InputEvent::Mouse(mouse(MouseEventKind::Moved, 4, row)));
         POINTER.with(|p| {
             p.borrow_mut().first_reaction = Some(reaction);
             p.borrow_mut().stale = harness.tui.ao_components_stale();

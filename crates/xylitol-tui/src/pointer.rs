@@ -202,8 +202,26 @@ impl HitRegionList {
         scroll_top: usize,
         transcript_rows: u16,
     ) -> Option<HitId> {
-        self.region_at(screen_col, screen_row, scroll_top, transcript_rows)
-            .map(|r| r.id)
+        self.hit_at_with_offset(screen_col, screen_row, scroll_top, transcript_rows, 0)
+    }
+
+    #[must_use]
+    pub fn hit_at_with_offset(
+        &self,
+        screen_col: u16,
+        screen_row: u16,
+        scroll_top: usize,
+        transcript_rows: u16,
+        content_offset: usize,
+    ) -> Option<HitId> {
+        self.region_at(
+            screen_col,
+            screen_row,
+            scroll_top,
+            transcript_rows,
+            content_offset,
+        )
+        .map(|r| r.id)
     }
 
     #[must_use]
@@ -214,9 +232,27 @@ impl HitRegionList {
         scroll_top: usize,
         transcript_rows: u16,
     ) -> Option<HitId> {
-        self.region_at(screen_col, screen_row, scroll_top, transcript_rows)
-            .filter(|r| r.capturing)
-            .map(|r| r.id)
+        self.capturing_at_with_offset(screen_col, screen_row, scroll_top, transcript_rows, 0)
+    }
+
+    #[must_use]
+    pub fn capturing_at_with_offset(
+        &self,
+        screen_col: u16,
+        screen_row: u16,
+        scroll_top: usize,
+        transcript_rows: u16,
+        content_offset: usize,
+    ) -> Option<HitId> {
+        self.region_at(
+            screen_col,
+            screen_row,
+            scroll_top,
+            transcript_rows,
+            content_offset,
+        )
+        .filter(|r| r.capturing)
+        .map(|r| r.id)
     }
 
     fn region_at(
@@ -225,18 +261,22 @@ impl HitRegionList {
         screen_row: u16,
         scroll_top: usize,
         transcript_rows: u16,
+        content_offset: usize,
     ) -> Option<&HitRegion> {
         let col = screen_col as usize;
         let screen_row_n = screen_row as usize;
         let in_transcript = transcript_rows != 0 && screen_row < transcript_rows;
-        let content_row = scroll_top.saturating_add(screen_row_n);
+        let content_row = screen_row_n
+            .checked_sub(content_offset)
+            .map(|row| scroll_top.saturating_add(row));
         self.regions.iter().rev().find(|r| {
             let height = r.height.max(1);
             let row_hit = match r.space {
                 HitSpace::Content => {
                     in_transcript
-                        && content_row >= r.content_row
-                        && content_row < r.content_row.saturating_add(height)
+                        && content_row.is_some_and(|row| {
+                            row >= r.content_row && row < r.content_row.saturating_add(height)
+                        })
                 }
                 HitSpace::Viewport => {
                     in_transcript
@@ -286,6 +326,8 @@ impl PointerClickPhase {
 pub struct PointerView {
     pub scroll_top: usize,
     pub transcript_rows: u16,
+    /// Blank rows the runtime prepends to bottom-align short content. ~keep
+    pub content_offset: usize,
     pub overlay_capturing: bool,
 }
 
@@ -387,10 +429,21 @@ impl PointerPipeline {
 
     pub fn hover_hit_at(&self, col: u16, row: u16, view: PointerView) -> Option<HitId> {
         self.hover_paint()
-            .hit_at(col, row, view.scroll_top, view.transcript_rows)
+            .hit_at_with_offset(
+                col,
+                row,
+                view.scroll_top,
+                view.transcript_rows,
+                view.content_offset,
+            )
             .or_else(|| {
-                self.regions
-                    .hit_at(col, row, view.scroll_top, view.transcript_rows)
+                self.regions.hit_at_with_offset(
+                    col,
+                    row,
+                    view.scroll_top,
+                    view.transcript_rows,
+                    view.content_offset,
+                )
             })
     }
 
@@ -410,8 +463,13 @@ impl PointerPipeline {
 
     #[must_use]
     pub fn hit_at(&self, col: u16, row: u16, view: PointerView) -> Option<HitId> {
-        self.regions
-            .hit_at(col, row, view.scroll_top, view.transcript_rows)
+        self.regions.hit_at_with_offset(
+            col,
+            row,
+            view.scroll_top,
+            view.transcript_rows,
+            view.content_offset,
+        )
     }
 
     fn latch_chrome_click(
@@ -453,7 +511,13 @@ impl PointerPipeline {
         let hit = self.hit_at(col, row, view);
         let capturing_region = self
             .regions
-            .capturing_at(col, row, view.scroll_top, view.transcript_rows)
+            .capturing_at_with_offset(
+                col,
+                row,
+                view.scroll_top,
+                view.transcript_rows,
+                view.content_offset,
+            )
             .is_some();
 
         match event.kind {
@@ -696,6 +760,7 @@ mod tests {
         PointerView {
             scroll_top,
             transcript_rows: 8,
+            content_offset: 0,
             overlay_capturing: false,
         }
     }
@@ -924,6 +989,7 @@ mod tests {
         PointerView {
             scroll_top: 0,
             transcript_rows: (row + 1) as u16,
+            content_offset: 0,
             overlay_capturing: false,
         }
     }
@@ -1033,6 +1099,7 @@ mod tests {
         PointerView {
             scroll_top,
             transcript_rows,
+            content_offset: 0,
             overlay_capturing: false,
         }
     }
@@ -1150,13 +1217,58 @@ mod tests {
         let mut list = HitRegionList::new();
         list.mark(Hit::at_screen(42, 2, 9).cols(0, 6));
         let region = list
-            .region_at(3, 9, 0, 4)
+            .region_at(3, 9, 0, 4, 0)
             .expect("dock hit must resolve with screen_row beyond transcript_rows");
         assert_eq!((region.id, region.space), (42, HitSpace::Dock));
         assert_eq!(
-            list.region_at(3, 9, 0, 0).map(|r| r.id),
+            list.region_at(3, 9, 0, 0, 0).map(|r| r.id),
             Some(42),
             "transcript_rows = 0 must not gate a dock hit"
+        );
+    }
+
+    #[test]
+    fn content_offset_maps_painted_rows_and_skips_padding() {
+        let mut list = HitRegionList::new();
+        list.mark(Hit::on_line(1, 0).cols(0, 5));
+        list.mark(Hit::at_cell(2, 1, 0).cols(1, 2));
+        list.mark(Hit::at_screen(3, 2, 0).cols(2, 3));
+        list.mark(Hit::on_line(4, 1).cols(0, 5).capturing());
+
+        assert_eq!(
+            list.hit_at_with_offset(1, 6, 0, 8, 6),
+            Some(1),
+            "painted row 6 maps to content row 0"
+        );
+        assert_eq!(
+            list.hit_at_with_offset(1, 5, 0, 8, 6),
+            None,
+            "padding row 5 must not hit content"
+        );
+        assert_eq!(
+            list.hit_at_with_offset(1, 7, 0, 8, 6),
+            Some(4),
+            "painted row 7 maps to content row 1"
+        );
+        assert_eq!(
+            list.hit_at_with_offset(1, 0, 0, 8, 6),
+            Some(2),
+            "Viewport hits stay screen-space and ignore content_offset"
+        );
+        assert_eq!(
+            list.hit_at_with_offset(2, 0, 0, 8, 6),
+            Some(3),
+            "Dock hits stay screen-space and ignore content_offset"
+        );
+        assert_eq!(
+            list.capturing_at_with_offset(1, 7, 0, 8, 6),
+            Some(4),
+            "capturing content row 1 resolves at painted row 7"
+        );
+        assert_eq!(
+            list.capturing_at_with_offset(1, 6, 0, 8, 6),
+            None,
+            "content row 0 is not capturing"
         );
     }
 

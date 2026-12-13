@@ -2,6 +2,7 @@ use super::bridge::{UiModel, UiPhase, apply_xy_event};
 use super::harness::{TestTerminal, alt_enter_event, enter_event, esc_event};
 use super::host::{HostEvent, HostSession, LayoutMode, TOO_SMALL_HINT, is_too_small};
 use super::layout::{UiRoot, build_root};
+use super::widgets::FoldTarget;
 use crate::driver::XyEvent;
 use xylitol_tui::utils::strip_ansi_codes as strip_ansi;
 use xylitol_tui::{Component, InputEvent, MockClock, Terminal};
@@ -52,6 +53,107 @@ fn step_left_click(session: &mut HostSession<TestTerminal>, col: u16, row: u16) 
             row,
         ))))
         .unwrap();
+}
+
+fn painted_row(session: &HostSession<TestTerminal>, needle: &str) -> u16 {
+    session
+        .tui
+        .last_painted_lines()
+        .iter()
+        .position(|line| strip_ansi(line).contains(needle))
+        .unwrap_or_else(|| {
+            panic!(
+                "painted transcript must contain {needle:?}; lines={:?}",
+                session
+                    .tui
+                    .last_painted_lines()
+                    .iter()
+                    .map(|line| strip_ansi(line))
+                    .collect::<Vec<_>>()
+            )
+        }) as u16
+}
+
+fn painted_fold_header_row(
+    session: &HostSession<TestTerminal>,
+    root: &std::rc::Rc<std::cell::RefCell<UiRoot>>,
+    target: &FoldTarget,
+    needle: &str,
+) -> (u16, u16) {
+    let row = painted_row(session, needle);
+    let region = root
+        .borrow()
+        .fold_hits()
+        .regions
+        .iter()
+        .find(|region| &region.target == target)
+        .cloned()
+        .unwrap_or_else(|| panic!("fold target {target:?} must be registered"));
+    let col = region.col_start as u16;
+    let hit = session
+        .tui
+        .hit_id_at(col, row)
+        .unwrap_or_else(|| panic!("painted row {row} ({needle:?}) must hit {target:?}"));
+    assert_eq!(
+        root.borrow().fold_hits().target_for_hit(hit),
+        Some(target.clone()),
+        "painted row {row} ({needle:?}) must map to {target:?}"
+    );
+    (row, col)
+}
+
+fn click_fold_header(
+    session: &mut HostSession<TestTerminal>,
+    root: &std::rc::Rc<std::cell::RefCell<UiRoot>>,
+    target: &FoldTarget,
+    needle: &str,
+) -> u16 {
+    let (row, col) = painted_fold_header_row(session, root, target, needle);
+    step_left_click(session, col, row);
+    row
+}
+
+fn fold_hit_screen_row(
+    session: &HostSession<TestTerminal>,
+    root: &std::rc::Rc<std::cell::RefCell<UiRoot>>,
+    target: &FoldTarget,
+) -> u16 {
+    let hits = root.borrow();
+    let region = hits
+        .fold_hits()
+        .regions
+        .iter()
+        .find(|region| &region.target == target)
+        .cloned()
+        .unwrap_or_else(|| panic!("fold target {target:?} must be registered"));
+    let transcript_rows = hits.fold_hits().transcript_rows as usize;
+    let content_len = session
+        .tui
+        .application_owned_content_lines()
+        .map(|lines| lines.len())
+        .unwrap_or(0);
+    let pad = transcript_rows.saturating_sub(content_len.min(transcript_rows));
+    let row = (region.content_row + pad).saturating_sub(hits.fold_hits().scroll_top) as u16;
+    let hit = session
+        .tui
+        .hit_id_at(region.col_start as u16, row)
+        .unwrap_or_else(|| panic!("computed row {row} must hit {target:?}"));
+    assert_eq!(
+        hits.fold_hits().target_for_hit(hit),
+        Some(target.clone()),
+        "computed row {row} must map to {target:?}"
+    );
+    row
+}
+
+fn fold_hit_col(root: &std::rc::Rc<std::cell::RefCell<UiRoot>>, target: &FoldTarget) -> u16 {
+    root.borrow()
+        .fold_hits()
+        .regions
+        .iter()
+        .find(|region| &region.target == target)
+        .map(|region| region.col_start as u16)
+        .unwrap_or_else(|| panic!("fold target {target:?} must be registered"))
 }
 
 fn ctrl_c_event() -> InputEvent {
@@ -384,6 +486,7 @@ fn mouse_moved_does_not_request_render_by_default() {
     let mut session = HostSession::new_product_ui(TestTerminal::new(80, 24));
     session.render_now().unwrap();
     assert!(!session.tui.is_render_requested());
+    let selection_row = painted_row(&session, "XYlitol");
 
     session
         .step(HostEvent::Input(InputEvent::Mouse(MouseEvent {
@@ -402,7 +505,7 @@ fn mouse_moved_does_not_request_render_by_default() {
         .step(HostEvent::Input(InputEvent::Mouse(MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),
             column: 2,
-            row: 2,
+            row: selection_row,
             modifiers: KeyModifiers::NONE,
         })))
         .unwrap();
@@ -2432,10 +2535,12 @@ fn harness_mouse_triangle_toggles_tool_fold() {
     };
     assert!(root.borrow().fold().tools_effective("click-me"));
 
-    let screen_row = region
-        .content_row
-        .saturating_sub(root.borrow().fold_hits().scroll_top) as u16;
-    let screen_col = region.col_start as u16;
+    let (screen_row, screen_col) = painted_fold_header_row(
+        &session,
+        &root,
+        &FoldTarget::Tool("click-me".into()),
+        "Read x.rs",
+    );
     step_left_click(&mut session, screen_col, screen_row);
     assert!(
         !root.borrow().fold().tools_effective("click-me"),
@@ -2449,6 +2554,12 @@ fn harness_mouse_triangle_toggles_tool_fold() {
         "AO paint must collapse tool body after triangle toggle: {after}"
     );
 
+    let (screen_row, _) = painted_fold_header_row(
+        &session,
+        &root,
+        &FoldTarget::Tool("click-me".into()),
+        "Read x.rs",
+    );
     let header_mid = region.col_end.saturating_sub(1).min(12) as u16;
     step_left_click(&mut session, header_mid, screen_row);
     assert!(
@@ -2498,10 +2609,13 @@ fn harness_mouse_empty_body_collapses_tool() {
         region.height > 1,
         "expanded tool must register a tall click body"
     );
-    let screen_row = region
-        .content_row
-        .saturating_sub(root.borrow().fold_hits().scroll_top) as u16;
-    step_left_click(&mut session, 8, screen_row.saturating_add(1));
+    let (header_row, _) = painted_fold_header_row(
+        &session,
+        &root,
+        &FoldTarget::Tool("body-click".into()),
+        "Read z.rs",
+    );
+    step_left_click(&mut session, 8, header_row.saturating_add(1));
     assert!(
         !root.borrow().fold().tools_effective("body-click"),
         "empty-selection body click must collapse"
@@ -2540,21 +2654,16 @@ fn harness_mouse_moved_armed_probe_sets_hover_without_full_stale() {
     assert!(!session.tui.is_render_requested());
     assert!(session.tui.pointer_probe_armed());
 
-    let region = root
-        .borrow()
-        .fold_hits()
-        .regions
-        .iter()
-        .find(|reg| matches!(&reg.target, FoldTarget::Tool(id) if id == "hover-me"))
-        .cloned()
-        .expect("tool hit");
-    let screen_row = region
-        .content_row
-        .saturating_sub(root.borrow().fold_hits().scroll_top) as u16;
+    let (screen_row, screen_col) = painted_fold_header_row(
+        &session,
+        &root,
+        &FoldTarget::Tool("hover-me".into()),
+        "Read h.rs",
+    );
     session
         .step(HostEvent::Input(InputEvent::Mouse(mouse_at(
             MouseEventKind::Moved,
-            region.col_start as u16,
+            screen_col,
             screen_row,
         ))))
         .unwrap();
@@ -2569,7 +2678,7 @@ fn harness_mouse_moved_armed_probe_sets_hover_without_full_stale() {
     session
         .step(HostEvent::Input(InputEvent::Mouse(mouse_at(
             MouseEventKind::Moved,
-            region.col_start as u16,
+            screen_col,
             screen_row,
         ))))
         .unwrap();
@@ -2721,18 +2830,21 @@ line-d"
     );
     session.render_now().unwrap();
 
-    let (screen_row, region_col) = {
-        let hits = root.borrow();
-        let top = hits.fold_hits().scroll_top;
-        let region = hits
-            .fold_hits()
-            .regions
-            .iter()
-            .find(|r| matches!(&r.target, FoldTarget::Tool(id) if id == "hover-fold-mid"))
-            .cloned()
-            .expect("tool fold region must be registered");
-        (region.content_row.saturating_sub(top), region.col_start)
-    };
+    let fold_target = FoldTarget::Tool("hover-fold-mid".into());
+    let region = root
+        .borrow()
+        .fold_hits()
+        .regions
+        .iter()
+        .find(|region| region.target == fold_target)
+        .cloned()
+        .expect("tool fold region must be registered");
+    let _ = session
+        .tui
+        .application_owned_set_scroll_top(region.content_row.saturating_sub(3));
+    session.render_now().unwrap();
+    let (screen_row, region_col) =
+        painted_fold_header_row(&session, &root, &fold_target, "Read a.rs");
 
     let snapshot = |s: &HostSession<TestTerminal>| -> Vec<String> {
         s.tui
@@ -2747,8 +2859,8 @@ line-d"
     session
         .step(HostEvent::Input(InputEvent::Mouse(mouse_at(
             MouseEventKind::Moved,
-            region_col as u16 + 1,
-            screen_row as u16,
+            region_col + 1,
+            screen_row,
         ))))
         .unwrap();
     session.render_now().unwrap();
@@ -2813,10 +2925,13 @@ fn harness_fold_click_clears_stale_hover() {
         region.height > 1,
         "expanded tool must register a tall click body"
     );
-    let screen_row = region
-        .content_row
-        .saturating_sub(root.borrow().fold_hits().scroll_top) as u16;
-    let body_row = screen_row.saturating_add(1);
+    let (header_row, _) = painted_fold_header_row(
+        &session,
+        &root,
+        &FoldTarget::Tool("hover-fold".into()),
+        "Read f.rs",
+    );
+    let body_row = header_row.saturating_add(1);
     session
         .step(HostEvent::Input(InputEvent::Mouse(mouse_at(
             MouseEventKind::Moved,
@@ -2877,11 +2992,13 @@ fn harness_mouse_drag_across_triangle_does_not_toggle_fold() {
         .find(|reg| matches!(&reg.target, FoldTarget::Tool(id) if id == "drag-me"))
         .cloned()
         .expect("tool triangle hit region");
-    let screen_row = region
-        .content_row
-        .saturating_sub(root.borrow().fold_hits().scroll_top) as u16;
+    let (screen_row, tri_col) = painted_fold_header_row(
+        &session,
+        &root,
+        &FoldTarget::Tool("drag-me".into()),
+        "Read y.rs",
+    );
     let body_col = (region.col_end + 4) as u16;
-    let tri_col = region.col_start as u16;
     assert!(root.borrow().fold().tools_effective("drag-me"));
 
     session
@@ -2947,26 +3064,13 @@ fn harness_mouse_triangle_toggles_thinking_fold() {
     session.tui.request_render(true);
     session.step_paint_only().unwrap();
 
-    let region = root
-        .borrow()
-        .fold_hits()
-        .regions
-        .iter()
-        .find(|reg| matches!(&reg.target, FoldTarget::Thinking(id) if id == &thinking_id))
-        .cloned()
-        .unwrap_or_else(|| {
-            panic!(
-                "expected thinking triangle hit; regions={:?}",
-                root.borrow().fold_hits().regions
-            )
-        });
     assert!(!root.borrow().fold().thinking_effective(&thinking_id));
-
-    let screen_row = region
-        .content_row
-        .saturating_sub(root.borrow().fold_hits().scroll_top) as u16;
-    let screen_col = region.col_start as u16;
-    step_left_click(&mut session, screen_col, screen_row);
+    click_fold_header(
+        &mut session,
+        &root,
+        &FoldTarget::Thinking(thinking_id.clone()),
+        "Thought",
+    );
     assert!(
         root.borrow().fold().thinking_effective(&thinking_id),
         "thinking triangle click must toggle per-id override"
@@ -2977,6 +3081,89 @@ fn harness_mouse_triangle_toggles_thinking_fold() {
     assert!(
         after.contains(&thinking_text),
         "AO paint must show thinking body after triangle expand: {after}"
+    );
+}
+
+#[test]
+fn harness_mouse_click_hidden_thinking_while_streaming() {
+    use super::widgets::FoldTarget;
+
+    let mut session = HostSession::new_product_ui(TestTerminal::new(80, 24));
+    let root = session.ui_root().expect("product ui").clone();
+    let thinking_text = "hidden-think-body".to_string();
+    let thinking_id = {
+        let mut model = session.ui_model().clone();
+        model.phase = UiPhase::Busy;
+        model.entries.push(super::bridge::UiEntry::User {
+            text: "hello".into(),
+        });
+        let id = super::bridge::allocate_thinking_id(&model.entries, &thinking_text);
+        model.entries.push(super::bridge::UiEntry::Thinking {
+            id: id.clone(),
+            text: thinking_text.clone(),
+            elapsed_secs: None,
+        });
+        model.streaming_assistant = "partial answer".into();
+        *session.ui_model_mut() = model;
+        session.sync_ui_root_from_model();
+        id
+    };
+    root.borrow_mut()
+        .toggle_fold_target(FoldTarget::Thinking(thinking_id.clone()));
+    session.step(HostEvent::Tick).unwrap();
+    session.tui.request_render(true);
+    session.step_paint_only().unwrap();
+
+    let plain_lines = |session: &HostSession<TestTerminal>| -> Vec<String> {
+        session
+            .tui
+            .last_painted_lines()
+            .iter()
+            .map(|line| strip_ansi(line))
+            .collect()
+    };
+    let cluster_row = plain_lines(&session)
+        .iter()
+        .position(|line| line.contains("Thought"))
+        .expect("thought cluster header must be painted") as u16;
+    step_left_click(&mut session, 0, cluster_row);
+    session.tui.request_render(true);
+    session.step_paint_only().unwrap();
+
+    let expanded = plain_lines(&session);
+    assert!(
+        expanded
+            .iter()
+            .any(|line| line.trim_start().starts_with("▾ Thought")),
+        "click must expand the thought cluster: {expanded:?}"
+    );
+    assert!(
+        expanded
+            .iter()
+            .any(|line| line.trim() == "hidden-think-body"),
+        "expanded cluster must reveal the thinking body: {expanded:?}"
+    );
+
+    let cluster_row = expanded
+        .iter()
+        .position(|line| line.trim_start().starts_with("▾ Thought"))
+        .expect("expanded cluster header must be painted") as u16;
+    step_left_click(&mut session, 0, cluster_row);
+    session.tui.request_render(true);
+    session.step_paint_only().unwrap();
+
+    let collapsed = plain_lines(&session);
+    assert!(
+        collapsed
+            .iter()
+            .any(|line| line.trim_start().starts_with("▸ Thought")),
+        "second click must collapse the thought cluster: {collapsed:?}"
+    );
+    assert!(
+        !collapsed
+            .iter()
+            .any(|line| line.trim() == "hidden-think-body"),
+        "collapsed cluster must hide the thinking body: {collapsed:?}"
     );
 }
 
@@ -2999,7 +3186,7 @@ fn harness_mouse_triangle_toggles_diff_fold() {
     session.tui.request_render(true);
     session.step_paint_only().unwrap();
 
-    let (region, key) = {
+    let key = {
         let r = root.borrow();
         let region = r
             .fold_hits()
@@ -3016,14 +3203,16 @@ fn harness_mouse_triangle_toggles_diff_fold() {
         let FoldTarget::Diff(key) = region.target.clone() else {
             unreachable!("matched Diff above");
         };
-        (region, key)
+        key
     };
     assert!(root.borrow().fold().tools_effective(&key));
 
-    let screen_row = region
-        .content_row
-        .saturating_sub(root.borrow().fold_hits().scroll_top) as u16;
-    step_left_click(&mut session, region.col_start as u16, screen_row);
+    click_fold_header(
+        &mut session,
+        &root,
+        &FoldTarget::Diff(key.clone()),
+        "edit unique-diff.rs",
+    );
     assert!(
         !root.borrow().fold().tools_effective(&key),
         "Diff triangle click must toggle tools override"
@@ -3060,25 +3249,13 @@ fn harness_mouse_triangle_toggles_ask_fold() {
     session.tui.request_render(true);
     session.step_paint_only().unwrap();
 
-    let region = root
-        .borrow()
-        .fold_hits()
-        .regions
-        .iter()
-        .find(|reg| matches!(&reg.target, FoldTarget::Ask(id) if id == "ask-click"))
-        .cloned()
-        .unwrap_or_else(|| {
-            panic!(
-                "expected Ask triangle hit; regions={:?}",
-                root.borrow().fold_hits().regions
-            )
-        });
     assert!(root.borrow().fold().tools_effective("ask-click"));
-
-    let screen_row = region
-        .content_row
-        .saturating_sub(root.borrow().fold_hits().scroll_top) as u16;
-    step_left_click(&mut session, region.col_start as u16, screen_row);
+    click_fold_header(
+        &mut session,
+        &root,
+        &FoldTarget::Ask("ask-click".into()),
+        "Ask · choose",
+    );
     assert!(
         !root.borrow().fold().tools_effective("ask-click"),
         "Ask triangle click must toggle tools override"
@@ -3138,24 +3315,7 @@ fn harness_mouse_triangle_toggles_compaction_fold() {
     session.tui.request_render(true);
     session.step_paint_only().unwrap();
 
-    let region = root
-        .borrow()
-        .fold_hits()
-        .regions
-        .iter()
-        .find(|reg| matches!(reg.target, FoldTarget::Compaction))
-        .cloned()
-        .unwrap_or_else(|| {
-            panic!(
-                "expected Compaction triangle hit; regions={:?}",
-                root.borrow().fold_hits().regions
-            )
-        });
-
-    let screen_row = region
-        .content_row
-        .saturating_sub(root.borrow().fold_hits().scroll_top) as u16;
-    step_left_click(&mut session, region.col_start as u16, screen_row);
+    click_fold_header(&mut session, &root, &FoldTarget::Compaction, "[compaction]");
     assert!(
         root.borrow().fold().defaults.compaction_expanded,
         "Compaction triangle must flip compaction_expanded"
@@ -3179,27 +3339,7 @@ fn harness_mouse_triangle_toggles_compaction_fold() {
 
     session.tui.request_render(true);
     session.step_paint_only().unwrap();
-    let region_expanded = root
-        .borrow()
-        .fold_hits()
-        .regions
-        .iter()
-        .find(|reg| matches!(reg.target, FoldTarget::Compaction))
-        .cloned()
-        .unwrap_or_else(|| {
-            panic!(
-                "expected Compaction triangle after expand; regions={:?}",
-                root.borrow().fold_hits().regions
-            )
-        });
-    let screen_row_expanded = region_expanded
-        .content_row
-        .saturating_sub(root.borrow().fold_hits().scroll_top) as u16;
-    step_left_click(
-        &mut session,
-        region_expanded.col_start as u16,
-        screen_row_expanded,
-    );
+    click_fold_header(&mut session, &root, &FoldTarget::Compaction, "[compaction]");
     assert!(
         !root.borrow().fold().defaults.compaction_expanded,
         "Compaction triangle must collapse after a second click"
@@ -3212,25 +3352,19 @@ fn harness_mouse_triangle_toggles_compaction_fold() {
         "AO paint must hide Compaction summary after triangle collapse: {collapsed_again}"
     );
 
-    step_left_click(
-        &mut session,
-        region_expanded.col_start as u16,
-        screen_row_expanded,
-    );
+    click_fold_header(&mut session, &root, &FoldTarget::Compaction, "[compaction]");
     assert!(root.borrow().fold().defaults.compaction_expanded);
     session.tui.request_render(true);
     session.step_paint_only().unwrap();
 
+    let (header_row, _) =
+        painted_fold_header_row(&session, &root, &FoldTarget::Compaction, "[compaction]");
     let before = root.borrow().fold().defaults.compaction_expanded;
-    step_left_click(
-        &mut session,
-        (region_expanded.col_end + 4) as u16,
-        screen_row_expanded,
-    );
+    step_left_click(&mut session, 8, header_row.saturating_add(1));
     assert_eq!(
         root.borrow().fold().defaults.compaction_expanded,
         before,
-        "non-triangle Compaction body must not toggle"
+        "Compaction body click must not toggle"
     );
 }
 
@@ -3277,23 +3411,13 @@ fn harness_mouse_hint_toggles_output_viewport() {
             .any(|r| matches!(r.target, FoldTarget::Tool(_))),
         "Bash MUST NOT register L1 Tool triangle"
     );
-    let locate_band = |id: &str| {
-        root.borrow()
-            .fold_hits()
-            .regions
-            .iter()
-            .find(
-                |reg| matches!(reg.target, FoldTarget::OutputViewport(ref hit_id) if hit_id == id),
-            )
-            .map(|reg| (reg.content_row, reg.col_start))
-            .unwrap_or_else(|| panic!("expected OutputViewport band for {id}"))
-    };
+    let band = FoldTarget::OutputViewport("bash-a".into());
     assert!(!root.borrow().fold().defaults.tools_output_expanded);
     assert!(!root.borrow().fold().output_effective("bash-a"));
 
-    let (hint_row, hint_col) = locate_band("bash-a");
-    let hint_screen_row = (hint_row.saturating_sub(root.borrow().fold_hits().scroll_top)) as u16;
-    step_left_click(&mut session, hint_col as u16, hint_screen_row);
+    let hint_screen_row = fold_hit_screen_row(&session, &root, &band);
+    let hint_col = fold_hit_col(&root, &band);
+    step_left_click(&mut session, hint_col, hint_screen_row);
     assert!(
         root.borrow().fold().output_effective("bash-a"),
         "hint click must expand the clicked block"
@@ -3314,9 +3438,9 @@ fn harness_mouse_hint_toggles_output_viewport() {
         "expanded viewport must show early lines: {expanded}"
     );
 
-    let (fold_row, fold_col) = locate_band("bash-a");
-    let fold_screen_row = (fold_row.saturating_sub(root.borrow().fold_hits().scroll_top)) as u16;
-    step_left_click(&mut session, fold_col as u16, fold_screen_row);
+    let fold_row_screen = fold_hit_screen_row(&session, &root, &band);
+    let fold_col = fold_hit_col(&root, &band);
+    step_left_click(&mut session, fold_col, fold_row_screen);
     assert!(
         !root.borrow().fold().output_effective("bash-a"),
         "fold band must collapse the block"
@@ -3379,37 +3503,10 @@ fn harness_mouse_segment_marker_toggles_one_step() {
             .any(|r| matches!(&r.target, FoldTarget::Tool(id) if id == "tool-l2")),
         "L3 envelope MUST NOT register L1 hits for collapsed middles"
     );
-    let seg_hit = root
-        .borrow()
-        .fold_hits()
-        .regions
-        .iter()
-        .find(|reg| matches!(&reg.target, FoldTarget::Segment(id) if id == "seg-0"))
-        .cloned()
-        .unwrap_or_else(|| {
-            panic!(
-                "expected Segment(seg-0) hit; regions={:?}",
-                root.borrow().fold_hits().regions
-            )
-        });
-    let tool_hit = root
-        .borrow()
-        .fold_hits()
-        .regions
-        .iter()
-        .find(|reg| matches!(&reg.target, FoldTarget::Tool(id) if id == "tool-l1"))
-        .cloned()
-        .unwrap_or_else(|| {
-            panic!(
-                "expected L1 Tool(tool-l1) hit on same screen; regions={:?}",
-                root.borrow().fold_hits().regions
-            )
-        });
-
-    let seg_row = seg_hit
-        .content_row
-        .saturating_sub(root.borrow().fold_hits().scroll_top) as u16;
-    step_left_click(&mut session, seg_hit.col_start as u16, seg_row);
+    let seg_target = FoldTarget::Segment("seg-0".into());
+    let seg_row = fold_hit_screen_row(&session, &root, &seg_target);
+    let seg_col = fold_hit_col(&root, &seg_target);
+    step_left_click(&mut session, seg_col, seg_row);
     assert_eq!(
         root.borrow().activity().level_of("seg-0"),
         SegmentLevel::L2,
@@ -3423,18 +3520,16 @@ fn harness_mouse_segment_marker_toggles_one_step() {
     }
     session.tui.request_render(true);
     session.step_paint_only().unwrap();
-    let seg_hit = root
+    let seg_region = root
         .borrow()
         .fold_hits()
         .regions
         .iter()
-        .find(|reg| matches!(&reg.target, FoldTarget::Segment(id) if id == "seg-0"))
+        .find(|reg| reg.target == seg_target)
         .cloned()
         .expect("Segment hit after re-collapse");
-    let seg_row = seg_hit
-        .content_row
-        .saturating_sub(root.borrow().fold_hits().scroll_top) as u16;
-    let header_mid = seg_hit.col_end.saturating_sub(1).min(12) as u16;
+    let seg_row = fold_hit_screen_row(&session, &root, &seg_target);
+    let header_mid = seg_region.col_end.saturating_sub(1).min(12) as u16;
     step_left_click(&mut session, header_mid, seg_row);
     assert_eq!(
         root.borrow().activity().level_of("seg-0"),
@@ -3450,11 +3545,11 @@ fn harness_mouse_segment_marker_toggles_one_step() {
     session.tui.request_render(true);
     session.step_paint_only().unwrap();
 
-    let tool_row = tool_hit
-        .content_row
-        .saturating_sub(root.borrow().fold_hits().scroll_top) as u16;
+    let tool_target = FoldTarget::Tool("tool-l1".into());
+    let tool_row = fold_hit_screen_row(&session, &root, &tool_target);
+    let tool_col = fold_hit_col(&root, &tool_target);
     let before = root.borrow().fold().tools_effective("tool-l1");
-    step_left_click(&mut session, tool_hit.col_start as u16, tool_row);
+    step_left_click(&mut session, tool_col, tool_row);
     assert_ne!(
         root.borrow().fold().tools_effective("tool-l1"),
         before,
@@ -3723,21 +3818,16 @@ fn harness_hover_survives_streaming_full_render() {
     session.step_paint_only().unwrap();
     session.render_now().unwrap();
 
-    let region = root
-        .borrow()
-        .fold_hits()
-        .regions
-        .iter()
-        .find(|reg| matches!(&reg.target, FoldTarget::Tool(id) if id == "hover-stream"))
-        .cloned()
-        .expect("tool hit");
-    let screen_row = region
-        .content_row
-        .saturating_sub(root.borrow().fold_hits().scroll_top) as u16;
+    let (screen_row, screen_col) = painted_fold_header_row(
+        &session,
+        &root,
+        &FoldTarget::Tool("hover-stream".into()),
+        "Read s.rs",
+    );
     session
         .step(HostEvent::Input(InputEvent::Mouse(mouse_at(
             MouseEventKind::Moved,
-            region.col_start as u16,
+            screen_col,
             screen_row,
         ))))
         .unwrap();
@@ -4870,6 +4960,8 @@ fn application_owned_copy_notice_fixed_zone_ath31() {
     session.push_scroll_notice("hello world for application-owned copy");
     session.render_now().unwrap();
 
+    let selection_row = painted_row(&session, "hello world");
+
     let root = session.ui_root().expect("product ui root").clone();
     let (origin_row, origin_col) = root.borrow().editor_screen_origin_for_test();
     assert_eq!(origin_col, 0);
@@ -4893,21 +4985,21 @@ fn application_owned_copy_notice_fixed_zone_ath31() {
         .step(HostEvent::Input(mouse(
             MouseEventKind::Down(MouseButton::Left),
             0,
-            0,
+            selection_row,
         )))
         .unwrap();
     session
         .step(HostEvent::Input(mouse(
             MouseEventKind::Drag(MouseButton::Left),
             5,
-            0,
+            selection_row,
         )))
         .unwrap();
     session
         .step(HostEvent::Input(mouse(
             MouseEventKind::Up(MouseButton::Left),
             5,
-            0,
+            selection_row,
         )))
         .unwrap();
     session.render_now().unwrap();
@@ -6093,23 +6185,12 @@ fn activity_fold_att33_ask_waiting_stays_clickable() {
         plain.contains("Asking questions"),
         "Ask waiting must label the live tail: {plain}"
     );
-    let region = root
-        .borrow()
-        .fold_hits()
-        .regions
-        .iter()
-        .find(|reg| matches!(&reg.target, FoldTarget::Ask(id) if id == "ask-live"))
-        .cloned()
-        .unwrap_or_else(|| {
-            panic!(
-                "Ask Waiting must stay hittable; regions={:?}",
-                root.borrow().fold_hits().regions
-            )
-        });
-    let screen_row = region
-        .content_row
-        .saturating_sub(root.borrow().fold_hits().scroll_top) as u16;
-    step_left_click(&mut session, region.col_start as u16, screen_row);
+    click_fold_header(
+        &mut session,
+        &root,
+        &FoldTarget::Ask("ask-live".into()),
+        "Ask · choose",
+    );
     assert!(
         !root.borrow().fold().tools_effective("ask-live"),
         "Ask Waiting triangle must remain interactive"

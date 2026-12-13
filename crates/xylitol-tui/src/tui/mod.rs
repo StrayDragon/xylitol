@@ -245,6 +245,7 @@ impl<T: Terminal> TUI<T> {
         self.clock = clock;
     }
 
+    // @llmanspec:req:r1626#交互模式生命周期流转
     pub fn begin_application_owned_session(&mut self) {
         if !self.interaction_mode.is_application_owned() || self.application_session_active {
             return;
@@ -546,9 +547,19 @@ impl<T: Terminal> TUI<T> {
     }
 
     fn pointer_view(&self, overlay_capturing: bool) -> PointerView {
+        let transcript_rows = self.painted_transcript_rows();
+        let content_offset = self
+            .application_owned
+            .as_ref()
+            .map(|runtime| {
+                let content_len = runtime.content_len();
+                (transcript_rows as usize).saturating_sub(content_len.min(transcript_rows as usize))
+            })
+            .unwrap_or(0);
         PointerView {
             scroll_top: self.application_owned_scroll_top(),
-            transcript_rows: self.painted_transcript_rows(),
+            transcript_rows,
+            content_offset,
             overlay_capturing,
         }
     }

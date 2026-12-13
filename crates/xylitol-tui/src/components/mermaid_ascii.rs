@@ -1,18 +1,22 @@
-use mermaid_text::{RenderOptions, render_with_options};
+use boxmaid::{Options, render};
 
 pub fn try_render_mermaid(src: &str, available_width: usize) -> Option<Vec<String>> {
     if src.trim().is_empty() {
         return None;
     }
-    let opts = RenderOptions {
-        max_width: Some(available_width.max(1)),
-        max_width_strict: true,
-        ascii: false,
-        color: false,
-        ..Default::default()
-    };
-    let art = render_with_options(src, &opts).ok()?;
-    let lines: Vec<String> = art.lines().map(str::to_string).collect();
+    let width = available_width.max(1);
+    let pic = render(
+        src,
+        &Options {
+            width,
+            ascii: false,
+        },
+    )
+    .ok()?;
+    if pic.w > width {
+        return None;
+    }
+    let lines = pic.lines();
     if lines.is_empty() {
         return None;
     }

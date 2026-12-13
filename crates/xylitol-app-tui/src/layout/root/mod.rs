@@ -2286,6 +2286,7 @@ mod tests {
         let view = xylitol_tui::PointerView {
             scroll_top: 0,
             transcript_rows: 20,
+            content_offset: 0,
             overlay_capturing: false,
         };
         let mut regions = xylitol_tui::HitRegionList::new();

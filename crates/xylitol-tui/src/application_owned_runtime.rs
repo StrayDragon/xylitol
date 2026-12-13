@@ -245,6 +245,7 @@ impl ApplicationOwnedRuntime {
                 PointerView {
                     scroll_top: self.scroll.scroll_top(),
                     transcript_rows: transcript_h.min(u16::MAX as usize) as u16,
+                    content_offset: 0,
                     overlay_capturing: false,
                 },
                 &self.hover_regions,
@@ -277,18 +278,25 @@ impl ApplicationOwnedRuntime {
         visible
     }
 
+    fn content_rect(&self, transcript_h: u16, width: u16) -> ScreenRect {
+        let content_len = self.scroll.content_len();
+        let offset =
+            (transcript_h as usize).saturating_sub(content_len.min(transcript_h as usize)) as u16;
+        ScreenRect {
+            row: offset,
+            col: 0,
+            height: transcript_h.saturating_sub(offset),
+            width,
+        }
+    }
+
     pub fn handle_mouse(&mut self, event: &MouseEvent, term_cols: u16, term_rows: u16) -> bool {
         use crossterm::event::MouseEventKind;
 
         let dock = self.dock_rows.min(term_rows as usize) as u16;
         let transcript_h = term_rows.saturating_sub(dock);
         let content_w = self.content_right(term_cols as usize) as u16;
-        let transcript = ScreenRect {
-            row: 0,
-            col: 0,
-            height: transcript_h,
-            width: content_w,
-        };
+        let content_rect = self.content_rect(transcript_h, content_w);
         let wheel_delta = match event.kind {
             MouseEventKind::ScrollUp => Some(-self.wheel_notch()),
             MouseEventKind::ScrollDown => Some(self.wheel_notch()),
@@ -382,9 +390,13 @@ impl ApplicationOwnedRuntime {
         let mut sink = CollectOsc52Sink {
             out: &mut self.pending_clipboard,
         };
-        let dirty =
-            self.selection
-                .handle_mouse(event, &mut self.scroll, transcript, dock_rect, &mut sink);
+        let dirty = self.selection.handle_mouse(
+            event,
+            &mut self.scroll,
+            content_rect,
+            dock_rect,
+            &mut sink,
+        );
         if self.selection.last_event_copied() {
             self.signal_copy_notice();
         }
@@ -399,13 +411,11 @@ impl ApplicationOwnedRuntime {
         let transcript_h = term_rows.saturating_sub(dock);
         self.scroll
             .set_viewport_height((transcript_h as usize).max(1));
-        let transcript = ScreenRect {
-            row: 0,
-            col: 0,
-            height: transcript_h,
-            width: self.content_right(term_cols as usize) as u16,
-        };
-        let dirty = self.selection.tick_autoscroll(&mut self.scroll, transcript);
+        let content_rect =
+            self.content_rect(transcript_h, self.content_right(term_cols as usize) as u16);
+        let dirty = self
+            .selection
+            .tick_autoscroll(&mut self.scroll, content_rect);
         if dirty {
             self.follow_bottom = self.scroll.at_bottom();
         }
@@ -601,14 +611,14 @@ mod tests {
             "input".into(),
         ];
         let _ = runtime.project_frame(&full, 6, 40);
-        assert!(runtime.handle_mouse(&mouse(MouseEventKind::Down(MouseButton::Left), 1, 0), 40, 6));
-        assert!(runtime.handle_mouse(&mouse(MouseEventKind::Up(MouseButton::Left), 1, 0), 40, 6));
+        assert!(runtime.handle_mouse(&mouse(MouseEventKind::Down(MouseButton::Left), 1, 2), 40, 6));
+        assert!(runtime.handle_mouse(&mouse(MouseEventKind::Up(MouseButton::Left), 1, 2), 40, 6));
         assert!(!runtime.copy_notice_active());
         assert!(!runtime.take_copy_notice());
 
-        assert!(runtime.handle_mouse(&mouse(MouseEventKind::Down(MouseButton::Left), 0, 0), 40, 6));
-        assert!(runtime.handle_mouse(&mouse(MouseEventKind::Drag(MouseButton::Left), 5, 0), 40, 6));
-        assert!(runtime.handle_mouse(&mouse(MouseEventKind::Up(MouseButton::Left), 5, 0), 40, 6));
+        assert!(runtime.handle_mouse(&mouse(MouseEventKind::Down(MouseButton::Left), 0, 2), 40, 6));
+        assert!(runtime.handle_mouse(&mouse(MouseEventKind::Drag(MouseButton::Left), 5, 2), 40, 6));
+        assert!(runtime.handle_mouse(&mouse(MouseEventKind::Up(MouseButton::Left), 5, 2), 40, 6));
         assert!(runtime.copy_notice_active());
         assert!(runtime.take_copy_notice());
         assert!(!runtime.take_copy_notice());
