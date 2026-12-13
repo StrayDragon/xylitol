@@ -485,4 +485,182 @@ mod tests {
         assert!(c.has_active_turn());
         assert_eq!(c.phase().active_turn_id(), Some(new));
     }
+
+    const PHASE_MATRIX_FEATURE: &str =
+        include_str!("../../../../../llmanspec/specs/agent-runtime/agent-runtime.feature");
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum PhaseKind {
+        Idle,
+        Starting,
+        Streaming,
+        Cancelling,
+    }
+
+    fn phase_kind(p: RuntimePhase) -> PhaseKind {
+        match p {
+            RuntimePhase::Idle => PhaseKind::Idle,
+            RuntimePhase::Starting(_) => PhaseKind::Starting,
+            RuntimePhase::Streaming(_) => PhaseKind::Streaming,
+            RuntimePhase::Cancelling(_) => PhaseKind::Cancelling,
+        }
+    }
+
+    fn phase_matrix_rows() -> Vec<(String, String, String, String)> {
+        let mut lines = PHASE_MATRIX_FEATURE.lines().peekable();
+        let mut rows = Vec::new();
+        let mut in_block = false;
+        let mut in_examples = false;
+        let mut header_seen = false;
+        while let Some(line) = lines.next() {
+            let t = line.trim();
+            if t == "@state" {
+                in_block = lines.peek().map(|l| l.trim()) == Some("场景大纲: 阶段转换矩阵");
+                continue;
+            }
+            if !in_block {
+                continue;
+            }
+            if t == "例子:" {
+                in_examples = true;
+                continue;
+            }
+            if !in_examples {
+                continue;
+            }
+            if !t.starts_with('|') {
+                if !t.is_empty() {
+                    break;
+                }
+                continue;
+            }
+            if !header_seen {
+                header_seen = true;
+                continue;
+            }
+            let cells: Vec<String> = t
+                .trim_matches('|')
+                .split('|')
+                .map(|c| c.trim().to_string())
+                .collect();
+            if cells.len() == 4 {
+                rows.push((
+                    cells[0].clone(),
+                    cells[1].clone(),
+                    cells[2].clone(),
+                    cells[3].clone(),
+                ));
+            }
+        }
+        rows
+    }
+
+    fn bring_to(c: &mut TurnCoordinator, current: &str) -> Option<TurnId> {
+        if current == "idle" {
+            return None;
+        }
+        let (id, _) = c.try_begin_immediate().expect("idle 必须能 begin");
+        if current == "streaming" {
+            c.mark_streaming(id);
+        }
+        if current == "cancelling" {
+            assert!(c.cancel_active(), "starting 必须能 cancel");
+        }
+        Some(id)
+    }
+
+    #[test]
+    fn phase_matrix_closed_set_shape() {
+        let rows = phase_matrix_rows();
+        assert_eq!(
+            rows.len(),
+            11,
+            "r2905 阶段转换矩阵应为 11 行；闭集变更须同步更新本断言"
+        );
+        assert!(
+            rows.iter()
+                .all(|(current, trigger, target, cond)| !current.is_empty()
+                    && !trigger.is_empty()
+                    && !target.is_empty()
+                    && !cond.is_empty()),
+            "阶段转换矩阵存在空单元格"
+        );
+    }
+
+    #[test]
+    fn phase_matrix_rows_drive_transition() {
+        let rows = phase_matrix_rows();
+        assert!(
+            !rows.is_empty(),
+            "未解析到 r2905 例子行，检查 .feature 路径"
+        );
+        for (current, trigger, target, cond) in rows {
+            let mut c = TurnCoordinator::new();
+            let live = bring_to(&mut c, &current);
+            assert_eq!(
+                phase_kind(c.phase()),
+                match current.as_str() {
+                    "idle" => PhaseKind::Idle,
+                    "starting" => PhaseKind::Starting,
+                    "streaming" => PhaseKind::Streaming,
+                    "cancelling" => PhaseKind::Cancelling,
+                    other => panic!("未知当前相位 {other}"),
+                },
+                "搭建失败：当前={current}"
+            );
+            let id = match cond.as_str() {
+                "turn_id_stale" => TurnId::from_raw_for_test(99),
+                "phase_idle" | "turn_id_match" | "always" | "phase_busy" => {
+                    live.unwrap_or_else(|| TurnId::from_raw_for_test(1))
+                }
+                other => panic!("未知条件 {other}"),
+            };
+            let outcome = match trigger.as_str() {
+                "begin" => c.transition(TurnEvent::Begin),
+                "stream" => c.transition(TurnEvent::StreamStarted(id)),
+                "cancel" => c.transition(TurnEvent::Cancel),
+                "finish" => c.transition(TurnEvent::Finish(id)),
+                other => panic!("未知触发 {other}"),
+            };
+            let expected = match target.as_str() {
+                "idle" => PhaseKind::Idle,
+                "starting" => PhaseKind::Starting,
+                "streaming" => PhaseKind::Streaming,
+                "cancelling" => PhaseKind::Cancelling,
+                other => panic!("未知目标 {other}"),
+            };
+            assert_eq!(
+                phase_kind(c.phase()),
+                expected,
+                "行不符：当前={current} 触发={trigger} 条件={cond} 期望={target}"
+            );
+            match (trigger.as_str(), target == current) {
+                ("begin", false) => assert!(
+                    matches!(outcome, TurnTransition::Began { .. }),
+                    "begin 应为 Began：当前={current} 条件={cond}"
+                ),
+                ("stream", false) => assert!(
+                    matches!(outcome, TurnTransition::Streaming),
+                    "stream 应为 Streaming：当前={current} 条件={cond}"
+                ),
+                ("cancel", false) => assert!(
+                    matches!(outcome, TurnTransition::Cancelling),
+                    "cancel 应为 Cancelling：当前={current} 条件={cond}"
+                ),
+                ("finish", false) => assert!(
+                    matches!(outcome, TurnTransition::Finished),
+                    "finish 应为 Finished：当前={current} 条件={cond}"
+                ),
+                ("finish", true) => assert!(
+                    matches!(outcome, TurnTransition::Finished),
+                    "stale finish 应为 Finished：当前={current} 条件={cond}"
+                ),
+                ("begin", true) | ("stream", true) => assert!(
+                    matches!(outcome, TurnTransition::Rejected),
+                    "同相 begin/stream 应为 Rejected：当前={current} 条件={cond}"
+                ),
+                (trigger, same) => panic!("未知同相组合 触发={trigger} 同相={same}"),
+            }
+        }
+    }
 }
