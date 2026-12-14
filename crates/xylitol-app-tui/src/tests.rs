@@ -1347,16 +1347,13 @@ fn harness_editor_slot_mutex_and_esc_closes() {
     let mut session = HostSession::new_product_ui(TestTerminal::new(80, 24));
     let root = session.ui_root().expect("product ui").clone();
 
-    root.borrow_mut().open_slot_for_test(EditorSlot::Plate);
-    assert_eq!(root.borrow().slot(), EditorSlotKind::Plate);
+    root.borrow_mut()
+        .open_slot_for_test(EditorSlot::choice_shell());
+    assert_eq!(root.borrow().slot(), EditorSlotKind::Choice);
     let frame = root.borrow_mut().render(80);
     assert!(
-        frame.iter().any(|l| l.contains("Command Plate")),
-        "Plate must replace editor slot: {frame:?}"
-    );
-    assert!(
         !frame.iter().any(|l| l.contains("Session tree")),
-        "slots are mutually exclusive"
+        "slots are mutually exclusive: {frame:?}"
     );
 
     root.borrow_mut()
@@ -1364,10 +1361,6 @@ fn harness_editor_slot_mutex_and_esc_closes() {
     assert_eq!(root.borrow().slot(), EditorSlotKind::Tree);
     assert!(root.borrow().tree_open());
 
-    session.step(HostEvent::Input(esc_event())).unwrap();
-    assert_eq!(root.borrow().slot(), EditorSlotKind::Editor);
-
-    root.borrow_mut().open_slot_for_test(EditorSlot::Settings);
     session.step(HostEvent::Input(esc_event())).unwrap();
     assert_eq!(root.borrow().slot(), EditorSlotKind::Editor);
 
@@ -1485,7 +1478,7 @@ fn harness_empty_enter_follows_bottom_without_submit() {
 
     assert!(session.tui.application_owned_scroll_by(-(notch * 2)));
     root.borrow_mut()
-        .open_slot_for_test(super::layout::EditorSlot::Plate);
+        .open_slot_for_test(super::layout::EditorSlot::choice_shell());
     session.step(HostEvent::Input(enter_event())).unwrap();
     assert!(
         session.tui.application_owned_scroll_by(notch),
@@ -2065,6 +2058,53 @@ async fn harness_paste_image_err_with_text_fallback() {
 }
 
 #[test]
+fn harness_error_after_streaming_flushes_partial_before_error() {
+    use super::bridge::UiEntry;
+
+    let mut model = UiModel::new();
+    model.begin_run("prompt");
+    apply_xy_event(
+        &mut model,
+        &XyEvent::MessageStart {
+            role: "assistant".into(),
+            message: None,
+        },
+    );
+    apply_xy_event(&mut model, &XyEvent::TextDelta("half".into()));
+    apply_xy_event(
+        &mut model,
+        &XyEvent::Error(xylitol_plugin_sdk::lifecycle::XyEventError::new(
+            "ProviderError",
+            "stream error: connection reset",
+        )),
+    );
+
+    let entries = &model.entries;
+    let assistant_idx = entries
+        .iter()
+        .position(|e| matches!(e, UiEntry::Assistant { text } if text == "half"));
+    let error_idx = entries
+        .iter()
+        .position(|e| matches!(e, UiEntry::Error { .. }));
+    assert!(
+        assistant_idx.is_some(),
+        "partial assistant must be flushed: {entries:?}"
+    );
+    assert!(error_idx.is_some(), "error must be pushed: {entries:?}");
+    assert!(
+        assistant_idx < error_idx,
+        "error must follow the truncated reply: {entries:?}"
+    );
+    assert!(
+        matches!(
+            &entries[error_idx.expect("error entry")],
+            UiEntry::Error { text } if text.contains("回复已截断")
+        ),
+        "error must flag truncation: {entries:?}"
+    );
+}
+
+#[test]
 fn harness_idle_up_recalls_submit_history() {
     let mut session = HostSession::new_product_ui(TestTerminal::new(80, 24));
     let root = session.ui_root().expect("product ui").clone();
@@ -2323,42 +2363,6 @@ async fn dock_chip_click_toggles_popup_in_host() {
     assert!(
         !click_chip(&mut session, &mut driver, "[详情]").await,
         "[详情] chip must not be painted"
-    );
-}
-
-#[test]
-fn dock_chip_click_opens_sidebar_in_host() {
-    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
-    let mut session = HostSession::new_product_ui(TestTerminal::new(120, 40));
-    let root = session.ui_root().expect("product ui").clone();
-    session.render_now().expect("render");
-    let lines: Vec<String> = session.tui.last_painted_lines().to_vec();
-    let (col, row) = lines
-        .iter()
-        .enumerate()
-        .find_map(|(idx, line)| {
-            let plain = xylitol_tui::utils::strip_ansi_codes(line);
-            plain
-                .find('◨')
-                .map(|pos| (xylitol_tui::visible_width(&plain[..pos]) as u16, idx as u16))
-        })
-        .expect("input marker painted");
-    for kind in [
-        MouseEventKind::Down(MouseButton::Left),
-        MouseEventKind::Up(MouseButton::Left),
-    ] {
-        session
-            .step(HostEvent::Input(InputEvent::Mouse(MouseEvent {
-                kind,
-                column: col,
-                row,
-                modifiers: crossterm::event::KeyModifiers::NONE,
-            })))
-            .expect("mouse step");
-    }
-    assert!(
-        root.borrow().has_pending_session_sidebar(),
-        "marker click must queue the sidebar open request"
     );
 }
 
@@ -3956,11 +3960,7 @@ fn layout_idle_status_is_one_blank_above_editor() {
         !lines.iter().any(|l| l.contains("Working")),
         "idle must not show busy status: {lines:?}"
     );
-    let marker_row = lines
-        .iter()
-        .position(|l| xylitol_tui::utils::strip_ansi_codes(l).contains('◨'))
-        .expect("input marker row");
-    let editor_border = lines[..marker_row]
+    let editor_border = lines
         .iter()
         .rposition(|l| xylitol_tui::utils::strip_ansi_codes(l).contains('╭'))
         .expect("editor top border");
@@ -7609,6 +7609,142 @@ async fn harness_ask_gateway_esc_resolves_skipped_success_payload() {
         .unwrap()
         .expect("Esc skip MUST NOT surface as tool error");
     assert!(result.contains("\"status\":\"skipped\""), "{result}");
+}
+
+#[tokio::test]
+async fn harness_ask_option_row_click_answers() {
+    let mut session = HostSession::new_product_ui(TestTerminal::new(80, 24));
+    let gw = std::sync::Arc::new(crate::AskHostGateway::new());
+    session.set_ask_gateway(gw.clone());
+    let root = session.ui_root().expect("product ui").clone();
+
+    let tool = {
+        use xylitol_plugin_sdk::ask::AskUserGateway;
+        let gw = gw.clone();
+        tokio::spawn(async move { gw.prompt(ask_args_fixture()).await })
+    };
+    tokio::task::yield_now().await;
+    session.poll_ask_host();
+    session.render_now().expect("render");
+
+    let top = root.borrow().slot_top_row_for_test().expect("slot top");
+    let mut clicked = false;
+    for row in top..top.saturating_add(24) {
+        if root.borrow_mut().handle_slot_row_click_for_test(row as u16) {
+            clicked = true;
+            break;
+        }
+    }
+    assert!(clicked, "ask option row must be clickable");
+    session.poll_ask_host();
+    assert!(
+        !root.borrow().ask_choice_open(),
+        "clicking a single-choice option must finish the ask"
+    );
+    let result = tool
+        .await
+        .unwrap()
+        .expect("answered ask is a success result");
+    assert!(result.contains("\"status\":\"answered\""), "{result}");
+}
+
+#[tokio::test]
+async fn harness_ask_skip_chip_resolves_skipped_payload() {
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+
+    let mut session = HostSession::new_product_ui(TestTerminal::new(80, 24));
+    let gw = std::sync::Arc::new(crate::AskHostGateway::new());
+    session.set_ask_gateway(gw.clone());
+    let root = session.ui_root().expect("product ui").clone();
+
+    let tool = {
+        use xylitol_plugin_sdk::ask::AskUserGateway;
+        let gw = gw.clone();
+        tokio::spawn(async move { gw.prompt(ask_args_fixture()).await })
+    };
+    tokio::task::yield_now().await;
+    session.poll_ask_host();
+    session.render_now().expect("render");
+
+    let lines: Vec<String> = session.tui.last_painted_lines().to_vec();
+    let (row, col) = lines
+        .iter()
+        .enumerate()
+        .find_map(|(idx, line)| {
+            let plain = strip_ansi(line);
+            plain
+                .find("[跳过]")
+                .map(|pos| (idx, xylitol_tui::visible_width(&plain[..pos])))
+        })
+        .expect("[跳过] chip painted");
+    for kind in [
+        MouseEventKind::Down(MouseButton::Left),
+        MouseEventKind::Up(MouseButton::Left),
+    ] {
+        session
+            .step(HostEvent::Input(InputEvent::Mouse(MouseEvent {
+                kind,
+                column: col as u16,
+                row: row as u16,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            })))
+            .expect("mouse step");
+    }
+    session.poll_ask_host();
+    assert!(
+        !root.borrow().ask_choice_open(),
+        "[跳过] chip must close the ask"
+    );
+    let result = tool
+        .await
+        .unwrap()
+        .expect("skipped ask is a success result");
+    assert!(result.contains("\"status\":\"skipped\""), "{result}");
+}
+
+#[tokio::test]
+async fn harness_import_accept_chip_dispatches_import() {
+    use super::harness::{ScriptedDriver, pump_host_driver};
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+
+    let mut session = HostSession::new_product_ui(TestTerminal::new(80, 24));
+    let mut driver = ScriptedDriver::new();
+    let mut stream = None;
+    session.mount_import_confirm("/tmp/session.jsonl");
+    session.render_now().expect("render");
+
+    let lines: Vec<String> = session.tui.last_painted_lines().to_vec();
+    let (row, col) = lines
+        .iter()
+        .enumerate()
+        .find_map(|(idx, line)| {
+            let plain = strip_ansi(line);
+            plain
+                .find("[是]")
+                .map(|pos| (idx, xylitol_tui::visible_width(&plain[..pos])))
+        })
+        .expect("[是] chip painted");
+    for kind in [
+        MouseEventKind::Down(MouseButton::Left),
+        MouseEventKind::Up(MouseButton::Left),
+    ] {
+        session
+            .step(HostEvent::Input(InputEvent::Mouse(MouseEvent {
+                kind,
+                column: col as u16,
+                row: row as u16,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            })))
+            .expect("mouse step");
+    }
+    pump_host_driver(&mut session, &mut driver, &mut stream)
+        .await
+        .expect("import pump");
+    assert_eq!(
+        driver.import_jsonl_calls(),
+        vec!["/tmp/session.jsonl".to_string()],
+        "[是] chip must dispatch ImportJsonl"
+    );
 }
 
 #[tokio::test]

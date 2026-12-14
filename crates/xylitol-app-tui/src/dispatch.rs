@@ -167,10 +167,6 @@ mod tests {
                 last_seq: 0,
                 workspaces: Vec::new(),
             },
-            Command::ApproveTool {
-                call_id: "c".into(),
-                approved: true,
-            },
             Command::AnswerQuestion {
                 call_id: "c".into(),
                 answer: "a".into(),

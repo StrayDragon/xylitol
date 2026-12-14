@@ -16,9 +16,7 @@ use xylitol_protocol::Notification;
 use xylitol_protocol::SessionTreeKind;
 use xylitol_protocol::registry::METHOD_SESSION_DETACH;
 use xylitol_runtime::driver::LoadedResourcesSnapshot;
-use xylitol_serve::occupancy::{
-    HostState, handle_unary, materialize_writer, materialize_writer_at,
-};
+use xylitol_serve::occupancy::{HostState, handle_unary, materialize_writer_at};
 
 use super::in_process_host::in_process_client;
 use xylitol_kernel::occupancy::runtime::{ServerConfig, serve};
@@ -382,11 +380,9 @@ async fn push_resources_is_not_journaled() {
 
 #[tokio::test]
 async fn sync_model_downlink_is_not_journaled() {
-    use materialize_writer;
-
     let host = host_state_for_test_with_default_model("fake-model").expect("host");
     let slot = host.slot("model-sync").await;
-    materialize_writer(&host, &slot)
+    materialize_writer_at(&host, &slot, &host.reload.cwd)
         .await
         .expect("materialize writer");
     let seq_before = slot.journal.lock().await.max_seq();
@@ -834,12 +830,10 @@ fn fixture_mcp(name: &str) -> xylitol_kernel::mcp_spec::McpServerSpec {
 
 #[tokio::test]
 async fn loaded_resources_reads_writer_mcp_not_hollow_shell() {
-    use materialize_writer;
-
     let host =
         host_state_for_test_with_mcp(vec![fixture_mcp("a"), fixture_mcp("b")]).expect("host");
     let slot = host.slot("mcp-sess").await;
-    materialize_writer(&host, &slot)
+    materialize_writer_at(&host, &slot, &host.reload.cwd)
         .await
         .expect("materialize writer");
     {
@@ -872,12 +866,10 @@ async fn loaded_resources_reads_writer_mcp_not_hollow_shell() {
 
 #[tokio::test]
 async fn loaded_resources_snapshot_applies_writer_mcp_without_direct_poll() {
-    use materialize_writer;
-
     let host =
         host_state_for_test_with_mcp(vec![fixture_mcp("a"), fixture_mcp("b")]).expect("host");
     let slot = host.slot("mcp-attach").await;
-    materialize_writer(&host, &slot)
+    materialize_writer_at(&host, &slot, &host.reload.cwd)
         .await
         .expect("materialize writer");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
@@ -904,11 +896,9 @@ async fn loaded_resources_snapshot_applies_writer_mcp_without_direct_poll() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn resources_watch_pushes_one_frame_on_snapshot_change() {
-    use materialize_writer;
-
     let host = host_state_for_test_with_mcp(vec![fixture_mcp("a")]).expect("host");
     let slot = host.slot("res-watch").await;
-    materialize_writer(&host, &slot)
+    materialize_writer_at(&host, &slot, &host.reload.cwd)
         .await
         .expect("materialize writer");
     let mut rx = host.in_process_downlink.subscribe();
@@ -1009,12 +999,10 @@ async fn wait_writer_frozen(host: &HostState, session_id: &str, budget: Duration
 
 #[tokio::test]
 async fn arm_tool_freeze_unary_freezes_after_mcp_settle() {
-    use materialize_writer;
-
     let host =
         host_state_for_test_with_mcp(vec![fixture_mcp("a"), fixture_mcp("b")]).expect("host");
     let slot = host.slot("mcp-freeze").await;
-    materialize_writer(&host, &slot)
+    materialize_writer_at(&host, &slot, &host.reload.cwd)
         .await
         .expect("materialize writer");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
@@ -1055,11 +1043,9 @@ async fn arm_tool_freeze_unary_freezes_after_mcp_settle() {
 
 #[tokio::test]
 async fn idle_reload_clears_occupied_writer_tool_freeze() {
-    use materialize_writer;
-
     let host = host_state_for_test_with_mcp(vec![fixture_mcp("a")]).expect("host");
     let slot = host.slot("mcp-reload").await;
-    materialize_writer(&host, &slot)
+    materialize_writer_at(&host, &slot, &host.reload.cwd)
         .await
         .expect("materialize writer");
     let arm = handle_unary(
@@ -1114,11 +1100,11 @@ async fn loaded_resources_before_writer_is_not_fake_complete() {
 
 #[tokio::test]
 async fn arm_tool_freeze_conflict_falls_back_lease_free_not_stuck() {
-    use materialize_writer;
-
     let host = host_state_for_test_with_mcp(vec![fixture_mcp("a")]).expect("host");
     let slot = host.slot("conflict-sess").await;
-    materialize_writer(&host, &slot).await.expect("materialize");
+    materialize_writer_at(&host, &slot, &host.reload.cwd)
+        .await
+        .expect("materialize");
     let first = handle_unary(
         &host,
         None,
@@ -1148,7 +1134,6 @@ async fn arm_tool_freeze_conflict_falls_back_lease_free_not_stuck() {
 
 #[tokio::test]
 async fn arm_tool_freeze_hangs_mcp_returns_frozen_within_gate_window() {
-    use materialize_writer;
     use xylitol_kernel::mcp_spec::{McpServerSpec, McpTransportSpec};
 
     let hang = McpServerSpec {
@@ -1170,7 +1155,9 @@ async fn arm_tool_freeze_hangs_mcp_returns_frozen_within_gate_window() {
     };
     let host = host_state_for_test_with_mcp(vec![hang]).expect("host");
     let slot = host.slot("hang-freeze").await;
-    materialize_writer(&host, &slot).await.expect("materialize");
+    materialize_writer_at(&host, &slot, &host.reload.cwd)
+        .await
+        .expect("materialize");
 
     let t0 = std::time::Instant::now();
     let result = handle_unary(
@@ -1205,7 +1192,6 @@ async fn arm_tool_freeze_hangs_mcp_returns_frozen_within_gate_window() {
 
 #[tokio::test]
 async fn materialize_writer_does_not_wait_session_prepare() {
-    use materialize_writer;
     use xylitol_kernel::mcp_spec::{McpServerSpec, McpTransportSpec};
 
     let hang = McpServerSpec {
@@ -1228,7 +1214,9 @@ async fn materialize_writer_does_not_wait_session_prepare() {
     let host = host_state_for_test_with_mcp(vec![hang]).expect("host");
     let slot = host.slot("hang-sess").await;
     let t0 = std::time::Instant::now();
-    materialize_writer(&host, &slot).await.expect("materialize");
+    materialize_writer_at(&host, &slot, &host.reload.cwd)
+        .await
+        .expect("materialize");
     assert!(
         t0.elapsed() < std::time::Duration::from_secs(2),
         "writer unary MUST NOT wait MCP connect: {:?}",
@@ -1847,11 +1835,13 @@ async fn export_unary_returns_content_and_cleans_stage() {
 
 #[tokio::test]
 async fn inflight_set_thinking_does_not_apply_until_flush() {
-    use xylitol_serve::occupancy::{handle_unary, materialize_writer};
+    use xylitol_serve::occupancy::handle_unary;
 
     let host = host_state_for_test_with_default_model("fake-model").expect("host");
     let slot = host.slot("th").await;
-    materialize_writer(&host, &slot).await.expect("writer");
+    materialize_writer_at(&host, &slot, &host.reload.cwd)
+        .await
+        .expect("writer");
     let before = {
         let g = slot.driver.lock().await;
         g.as_ref().expect("driver").thinking_level()
@@ -1892,11 +1882,13 @@ async fn inflight_set_thinking_does_not_apply_until_flush() {
 
 #[tokio::test]
 async fn inflight_set_model_does_not_apply_until_flush() {
-    use xylitol_serve::occupancy::{handle_unary, materialize_writer};
+    use xylitol_serve::occupancy::handle_unary;
 
     let host = host_state_for_test_with_default_model("fake-model").expect("host");
     let slot = host.slot("th-model").await;
-    materialize_writer(&host, &slot).await.expect("writer");
+    materialize_writer_at(&host, &slot, &host.reload.cwd)
+        .await
+        .expect("writer");
     let current = || async {
         let g = slot.driver.lock().await;
         g.as_ref()
@@ -1932,11 +1924,13 @@ async fn inflight_set_model_does_not_apply_until_flush() {
 
 #[tokio::test]
 async fn inflight_cycle_model_does_not_apply_until_flush() {
-    use xylitol_serve::occupancy::{handle_unary, materialize_writer};
+    use xylitol_serve::occupancy::handle_unary;
 
     let host = host_state_for_test_with_default_model("fake-model").expect("host");
     let slot = host.slot("th-cycle").await;
-    materialize_writer(&host, &slot).await.expect("writer");
+    materialize_writer_at(&host, &slot, &host.reload.cwd)
+        .await
+        .expect("writer");
     let current = || async {
         let g = slot.driver.lock().await;
         g.as_ref()
@@ -1972,11 +1966,13 @@ async fn inflight_cycle_model_does_not_apply_until_flush() {
 
 #[tokio::test]
 async fn inflight_deferred_model_and_thinking_flush_together() {
-    use xylitol_serve::occupancy::{handle_unary, materialize_writer};
+    use xylitol_serve::occupancy::handle_unary;
 
     let host = host_state_for_test_with_default_model("fake-model").expect("host");
     let slot = host.slot("th-both").await;
-    materialize_writer(&host, &slot).await.expect("writer");
+    materialize_writer_at(&host, &slot, &host.reload.cwd)
+        .await
+        .expect("writer");
     slot.mark_run_inflight_for_test(true);
     let set_model = handle_unary(
         &host,
@@ -2015,11 +2011,13 @@ async fn inflight_deferred_model_and_thinking_flush_together() {
 
 #[tokio::test]
 async fn inflight_blank_thinking_is_rejected_without_pending() {
-    use xylitol_serve::occupancy::{handle_unary, materialize_writer};
+    use xylitol_serve::occupancy::handle_unary;
 
     let host = host_state_for_test_with_default_model("fake-model").expect("host");
     let slot = host.slot("th-blank").await;
-    materialize_writer(&host, &slot).await.expect("writer");
+    materialize_writer_at(&host, &slot, &host.reload.cwd)
+        .await
+        .expect("writer");
     slot.mark_run_inflight_for_test(true);
     let result = handle_unary(
         &host,

@@ -23,11 +23,7 @@ impl Component for SidebarPanel {
             "{title} {}",
             "─".repeat(width.saturating_sub(tw + 1))
         ));
-        vec![
-            truncate_to_width(&title_line, width, "", false),
-            self.theme.paint_muted("实验特性 · 施工中"),
-            self.theme.paint_muted("正式业务后启用"),
-        ]
+        vec![truncate_to_width(&title_line, width, "", false)]
     }
 
     fn handle_input(&mut self, _event: InputEvent) {}

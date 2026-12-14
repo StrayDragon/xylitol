@@ -136,7 +136,6 @@ pub use ports::{
 };
 pub use registry::{HostRegistries, Registry, SkillEntry, XyPluginCommand};
 pub use reload::{ReloadEvent, ReloadHub, ReloadParticipant};
-pub use rt::{RUTIS_LOCK, SDK_API_VERSION};
 pub use session_prepare::{
     CUSTOM_TYPE_SESSION_PREPARE, SESSION_PREPARE_TIMEOUT_NOTICE, SessionPrepareHub,
     SessionPrepareSnapshot, SessionPrepareView, ensure_session_prepare_in_history,
@@ -155,14 +154,3 @@ pub use tool_timeout::{
     DEFAULT_TOOL_TIMEOUT_SECS, MAX_EXTERNAL_WAIT_SECS, MAX_TOOL_TIMEOUT_SECS, ToolTimeout,
     ToolTimeoutError,
 };
-
-#[cfg(test)]
-mod contract_tests {
-    use super::*;
-
-    #[test]
-    fn sdk_api_version_and_rutis_lock() {
-        assert_eq!(SDK_API_VERSION, "0.6.0");
-        assert_eq!(RUTIS_LOCK, "0.21.0");
-    }
-}

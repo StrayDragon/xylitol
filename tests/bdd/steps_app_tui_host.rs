@@ -2862,7 +2862,7 @@ async fn w_c2470_twin_and_up(host_pump_bdd: &HostPumpBdd) {
         .expect("root")
         .to_path_buf();
     let twin = StorageClient::new(root, "default").unwrap();
-    twin.record_editor_prompt("c2470-twin");
+    twin.record_editor_prompt("c2470-twin").expect("record");
     let mut pump = take_pump(host_pump_bdd);
     pump.session
         .step(HostEvent::Input(xylitol_app_tui::harness::key_event(
@@ -2905,8 +2905,8 @@ async fn w_c2917_twin_old_new_and_up(host_pump_bdd: &HostPumpBdd) {
         .expect("root")
         .to_path_buf();
     let twin = StorageClient::new(root, "default").unwrap();
-    twin.record_editor_prompt("c2917-old");
-    twin.record_editor_prompt("c2917-new");
+    twin.record_editor_prompt("c2917-old").expect("record");
+    twin.record_editor_prompt("c2917-new").expect("record");
     let mut pump = take_pump(host_pump_bdd);
     pump.session
         .step(HostEvent::Input(xylitol_app_tui::harness::key_event(
@@ -2934,71 +2934,25 @@ fn g_c2875_ready(host_pump_bdd: &HostPumpBdd) {
     g2875_mount(host_pump_bdd);
 }
 
-thread_local! {
-    static LAST_CHIP_LABEL: std::cell::RefCell<Option<&'static str>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-#[when("左键单击下边框右端 ◨")]
+#[when("触发 app.session.sidebar 动作")]
 async fn w_c3027_click_sidebar_chip(host_pump_bdd: &HostPumpBdd) {
-    assert!(
-        click_input_marker(host_pump_bdd).await,
-        "◨ marker must be painted"
-    );
-    LAST_CHIP_LABEL.with(|s| *s.borrow_mut() = Some("◨"));
+    toggle_sidebar_action(host_pump_bdd).await;
 }
 
-#[when("再次左键单击该标记")]
+#[when("再次触发该动作")]
 async fn w_c3027_click_same_chip_again(host_pump_bdd: &HostPumpBdd) {
-    let label = LAST_CHIP_LABEL
-        .with(|s| *s.borrow())
-        .expect("先前已单击过一个标记");
-    assert_eq!(label, "◨", "only the input marker toggles twice");
-    assert!(
-        click_input_marker(host_pump_bdd).await,
-        "◨ marker must stay clickable"
-    );
+    toggle_sidebar_action(host_pump_bdd).await;
 }
 
-pub(crate) async fn click_input_marker(host_pump_bdd: &HostPumpBdd) -> bool {
-    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
-    let coord = {
-        let mut pump = take_pump(host_pump_bdd);
-        pump.session.render_now().expect("marker render");
-        let lines: Vec<String> = pump.session.tui.last_painted_lines().to_vec();
-        put_pump(host_pump_bdd, pump);
-        lines.iter().enumerate().find_map(|(idx, line)| {
-            let plain = xylitol_tui::utils::strip_ansi_codes(line);
-            plain
-                .find('◨')
-                .map(|pos| (xylitol_tui::visible_width(&plain[..pos]) as u16, idx as u16))
-        })
-    };
-    let Some((col, row)) = coord else {
-        return false;
-    };
-    let mut pump = take_pump(host_pump_bdd);
-    for kind in [
-        MouseEventKind::Down(MouseButton::Left),
-        MouseEventKind::Up(MouseButton::Left),
-    ] {
-        pump.session
-            .step(HostEvent::Input(xylitol_tui::InputEvent::Mouse(
-                MouseEvent {
-                    kind,
-                    column: col,
-                    row,
-                    modifiers: crossterm::event::KeyModifiers::NONE,
-                },
-            )))
-            .expect("marker click step");
-    }
-    let mut stream = None;
-    pump_host_driver(&mut pump.session, &mut pump.driver, &mut stream)
-        .await
-        .expect("marker click pump");
-    put_pump(host_pump_bdd, pump);
-    true
+async fn toggle_sidebar_action(host_pump_bdd: &HostPumpBdd) {
+    run_session_details_action(host_pump_bdd, |root| {
+        if root.session_sidebar_on() {
+            root.close_session_sidebar();
+        } else {
+            root.request_session_sidebar();
+        }
+    })
+    .await;
 }
 
 async fn run_session_details_action(
@@ -3035,7 +2989,10 @@ fn c2905_assert_on(host_pump_bdd: &HostPumpBdd) {
         .join("\n");
     put_pump(host_pump_bdd, pump);
     assert!(frame.contains("会话侧栏"), "侧栏须上屏");
-    assert!(frame.contains("施工中"), "c2912 侧栏须为实验占位");
+    assert!(
+        !frame.contains("施工中"),
+        "c2912 侧栏不得再显示占位施工文案"
+    );
 }
 
 #[then("右侧栏上屏且内容区让宽")]
@@ -3117,10 +3074,7 @@ thread_local! {
 }
 
 async fn c2905_sidebar_toggle(host_pump_bdd: &HostPumpBdd) {
-    assert!(
-        click_input_marker(host_pump_bdd).await,
-        "◨ marker 须绘制且可点"
-    );
+    toggle_sidebar_action(host_pump_bdd).await;
 }
 
 #[given("产品 TUI 主循环就绪且侧栏已开启")]

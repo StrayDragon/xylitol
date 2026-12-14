@@ -37,7 +37,7 @@ pub trait OccupiedHost: Send + Sync + 'static {
     fn mark_shutting_down(&self);
     async fn register_unbound_mux(&self, tx: MuxSink) -> u64;
     async fn dispatch_text(self: Arc<Self>, body: &[u8], mux_id: Option<u64>) -> Reply;
-    async fn prune_mux(self: Arc<Self>, clean_close: bool);
+    async fn prune_mux(self: Arc<Self>, mux_id: u64, clean_close: bool);
 }
 
 #[derive(Clone, Debug)]
@@ -665,6 +665,12 @@ fn frame_kind(frame: &Message) -> FrameKind {
     }
 }
 
+fn lock_last_seen(
+    lock: &std::sync::Mutex<tokio::time::Instant>,
+) -> std::sync::MutexGuard<'_, tokio::time::Instant> {
+    lock.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 async fn serve_mux<S, K>(
     host: Arc<dyn OccupiedHost>,
     mut inbound: S,
@@ -724,7 +730,7 @@ async fn serve_mux<S, K>(
         loop {
             tick.tick().await;
             let silent_for = {
-                let seen = last_seen.lock().expect("last_seen");
+                let seen = lock_last_seen(&last_seen);
                 seen.elapsed()
             };
             if silent_for >= period * 2 {
@@ -743,7 +749,7 @@ async fn serve_mux<S, K>(
                 break;
             };
             {
-                let mut seen = last_seen.lock().expect("last_seen");
+                let mut seen = lock_last_seen(&last_seen);
                 *seen = tokio::time::Instant::now();
             }
             if frame.is_close() {
@@ -799,7 +805,8 @@ async fn serve_mux<S, K>(
             .await;
         let _ = outbound.close().await;
     }
-    host.prune_mux(clean_close.load(Ordering::SeqCst)).await;
+    host.prune_mux(mux_id, clean_close.load(Ordering::SeqCst))
+        .await;
 }
 
 #[cfg(test)]
@@ -817,7 +824,7 @@ mod tests {
         shutting_down: AtomicBool,
         muxes: std::sync::Mutex<Vec<MuxSink>>,
         dispatched: AtomicUsize,
-        last_prune: std::sync::Mutex<Option<bool>>,
+        last_prune: std::sync::Mutex<Option<(u64, bool)>>,
     }
 
     #[async_trait]
@@ -846,8 +853,8 @@ mod tests {
             .await
         }
 
-        async fn prune_mux(self: Arc<Self>, clean_close: bool) {
-            *self.last_prune.lock().expect("prune") = Some(clean_close);
+        async fn prune_mux(self: Arc<Self>, mux_id: u64, clean_close: bool) {
+            *self.last_prune.lock().expect("prune") = Some((mux_id, clean_close));
         }
     }
 
@@ -932,13 +939,32 @@ mod tests {
             }
             tokio::time::advance(Duration::from_millis(10)).await;
         }
-        let pruned = *harness.host.last_prune.lock().expect("prune");
+        let pruned = harness
+            .host
+            .last_prune
+            .lock()
+            .expect("prune")
+            .map(|(_, clean)| clean);
         assert_eq!(
             pruned,
             Some(false),
             "a silent client must be pruned as an unclean disconnect"
         );
         drop(harness);
+    }
+
+    #[test]
+    fn poisoned_last_seen_lock_is_recovered() {
+        let lock = std::sync::Arc::new(std::sync::Mutex::new(tokio::time::Instant::now()));
+        let poisoner = lock.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = poisoner.lock().expect("lock");
+            panic!("poison last_seen");
+        })
+        .join();
+        assert!(lock.is_poisoned());
+        let guard = lock_last_seen(&lock);
+        assert!(guard.elapsed() >= Duration::ZERO);
     }
 
     #[tokio::test(start_paused = true)]
@@ -963,7 +989,12 @@ mod tests {
             .expect("send describe again");
         let _reply2 = next_frame(&mut harness.from_server).await;
 
-        let pruned = *harness.host.last_prune.lock().expect("prune");
+        let pruned = harness
+            .host
+            .last_prune
+            .lock()
+            .expect("prune")
+            .map(|(_, clean)| clean);
         assert!(pruned.is_none(), "responsive client must stay connected");
         harness.to_server.send(Ok(Message::close())).await.ok();
         drop(harness);
@@ -1443,7 +1474,10 @@ mod tests {
         );
         h.task.await.unwrap();
         assert_eq!(h.host.dispatched.load(Ordering::SeqCst), 0);
-        assert_eq!(*h.host.last_prune.lock().unwrap(), Some(false));
+        assert_eq!(
+            h.host.last_prune.lock().unwrap().map(|(_, clean)| clean),
+            Some(false)
+        );
     }
 
     #[tokio::test]
@@ -1477,7 +1511,10 @@ mod tests {
         let h = ws_harness();
         h.to_server.unbounded_send(Ok(Message::close())).unwrap();
         h.task.await.unwrap();
-        assert_eq!(*h.host.last_prune.lock().unwrap(), Some(true));
+        assert_eq!(
+            h.host.last_prune.lock().unwrap().map(|(_, clean)| clean),
+            Some(true)
+        );
     }
 
     #[tokio::test]

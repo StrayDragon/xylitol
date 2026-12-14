@@ -7,7 +7,7 @@ use xylitol_tui::{
 };
 
 use crate::driver::SessionListEntry;
-use crate::keybindings::matches_binding;
+use crate::keybindings::{key_chord, matches_binding};
 use crate::layout::LayoutTheme;
 use xylitol_plugin_sdk::format_session_age;
 
@@ -258,12 +258,19 @@ impl SessionResumePanel {
                 .paint_muted(&truncate_to_width(&header, w, "…", true)),
         );
 
-        lines.push(self.theme.paint_muted(&truncate_to_width(
-            "tab scope · ctrl+u id · ctrl+s sort · ctrl+n named · ctrl+d delete · ctrl+p path · ctrl+r rename · re:<pattern> · \"phrase\"",
-            w,
-            "…",
-            true,
-        )));
+        let hint = format!(
+            "tab scope · {} id · {} sort · {} named · {} delete · {} path · {} rename · re:<pattern> · \"phrase\"",
+            key_chord("app.session.toggleId"),
+            key_chord("app.session.toggleSort"),
+            key_chord("app.session.toggleNamedFilter"),
+            key_chord("app.session.delete"),
+            key_chord("app.session.togglePath"),
+            key_chord("app.session.rename"),
+        );
+        lines.push(
+            self.theme
+                .paint_muted(&truncate_to_width(&hint, w, "…", true)),
+        );
         lines.push(self.theme.paint_muted(&truncate_to_width(
             "> filter… (type to search; re: / \"phrase\" supported)",
             w,

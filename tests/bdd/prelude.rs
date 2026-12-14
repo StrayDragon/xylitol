@@ -18,8 +18,6 @@ pub use xylitol_plugin_sdk::model::XyModelMeta;
 pub use xylitol_plugin_sdk::model::{XyModelConfig, XyModelKind};
 pub use xylitol_plugin_sdk::session::ForkPosition;
 pub use xylitol_plugin_sdk::{XyTool, XyToolCtx};
-pub(crate) use xylitol_runtime::agent::capabilities::{
-    AgentCapabilities, ModelRegistry, get_context_usage,
-};
+pub(crate) use xylitol_runtime::agent::capabilities::{AgentCapabilities, ModelRegistry};
 pub use xylitol_runtime::agent::runtime::{AgentRuntime, XyEvent};
 pub use xylitol_runtime::agent::tools::ToolSet;

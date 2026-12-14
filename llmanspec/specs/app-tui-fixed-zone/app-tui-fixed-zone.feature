@@ -122,7 +122,7 @@
       那么 报告诊断且界面仍正常渲染
   @req:r1221
   规则: theme-slash-slot
-    产品 /theme 无参 须使用独立 editor 槽（Themes SelectList，对齐 Models 槽模式）挂载内建主题项；选中 须调用已有主题热应用路径（atc15）并关闭槽；Esc 须关闭槽且 不得改主题；不得解冻 Plate/Settings/Choice 活板；不得将 theme auto 或 demo Ctrl+P theme-toggle 设为产品默认。
+    产品 /theme 无参 须使用独立 editor 槽（Themes SelectList，对齐 Models 槽模式）挂载内建主题项；选中 须调用已有主题热应用路径（atc15）并关闭槽；Esc 须关闭槽且 不得改主题；不得解冻 Choice 活板；不得将 theme auto 或 demo Ctrl+P theme-toggle 设为产品默认。
 
     场景: 主题槽Esc关闭无变更
       当 以主机泵在 idle 提交 "/theme"
@@ -230,13 +230,13 @@
 
   @req:r2904
   规则: 会话侧栏
-    产品 TUI 须提供会话侧栏，仅占 transcript 区，不得覆盖输入框与下缘固定区（队列条 / 待办栏 / 通知条 / status / tray / editor / footer）；下缘固定区 须保持全宽。除 `app.session.sidebar`（默认无和弦）外 须有屏上入口——下边框最右端 `◨` 可左键点击显隐；不得再画 `[侧栏]` chip；窄档 `◨` 隐藏时 不得渲染侧栏入口。DockRight 可用时 须按全宽减侧栏宽重排 transcript（换行按内容宽，不得以覆盖截断冒充让宽），侧栏 须在 transcript 区内绘制，不得整高。侧栏宽度 须支持任意值（preferred + min/max），24/32/40 为快捷档；拖拽 separator 须在 min/max 内调整宽度；DockRight 须保证内容区至少 40 列。侧栏高度 须支持可见高度上限 + 内部滚动：min 3 行，max 须为 `min(60% × transcript_rows, 24)` 行；内容不足 须按实际高度收口；内容超出 须可滚动。窄 / 矮时 须先降级为 `FloatRight` 悬浮侧栏（不重排 transcript，clip 到 transcript 矩形），仍不足 则隐藏；切换动作 须静默。降级 / 隐藏 须保留“想开”状态；空间恢复 须自动回到 DockRight。侧栏开启时滚动槽（gutter）须贴内容右边界（侧栏左缘），侧栏带内 不得渲染滚动条；鼠标滚轮与选区 须以侧栏实际矩形为界：侧栏带内滚轮 只作用于侧栏自身内容；点击侧栏带 须收起侧栏；侧栏命中区 须捕获指针，选区不得穿透。固定区命中 须按终端绝对行，不受侧栏影响。侧栏 须仅标准档及以上（≥80 列）以 DockRight 可用；FloatRight 须在 `term_cols >= 26` 且 `transcript_rows >= 3` 时可用；否则隐藏。宿主让宽对账 须与侧栏布局同口径推导——DockRight 才让宽，FloatRight / 隐藏不让宽。顶部 loaded-resources 卡片 不单独避让。宽度 / 高度上限 须经 client-local 存储全局持久化。
+    产品 TUI 须提供会话侧栏，仅占 transcript 区，不得覆盖输入框与下缘固定区（队列条 / 待办栏 / 通知条 / status / tray / editor / footer）；下缘固定区 须保持全宽。会话侧栏屏上入口 未交付：不得渲染 `◨` 或 `[侧栏]` chip；侧栏仅经 `app.session.sidebar` 动作（默认无和弦，用户可重绑）开启。DockRight 可用时 须按全宽减侧栏宽重排 transcript（换行按内容宽，不得以覆盖截断冒充让宽），侧栏 须在 transcript 区内绘制，不得整高。侧栏宽度 须支持任意值（preferred + min/max），24/32/40 为快捷档；拖拽 separator 须在 min/max 内调整宽度；DockRight 须保证内容区至少 40 列。侧栏高度 须支持可见高度上限 + 内部滚动：min 3 行，max 须为 `min(60% × transcript_rows, 24)` 行；内容不足 须按实际高度收口；内容超出 须可滚动。窄 / 矮时 须先降级为 `FloatRight` 悬浮侧栏（不重排 transcript，clip 到 transcript 矩形），仍不足 则隐藏；切换动作 须静默。降级 / 隐藏 须保留“想开”状态；空间恢复 须自动回到 DockRight。侧栏开启时滚动槽（gutter）须贴内容右边界（侧栏左缘），侧栏带内 不得渲染滚动条；鼠标滚轮与选区 须以侧栏实际矩形为界：侧栏带内滚轮 只作用于侧栏自身内容；点击侧栏带 须收起侧栏；侧栏命中区 须捕获指针，选区不得穿透。固定区命中 须按终端绝对行，不受侧栏影响。侧栏 须仅标准档及以上（≥80 列）以 DockRight 可用；FloatRight 须在 `term_cols >= 26` 且 `transcript_rows >= 3` 时可用；否则隐藏。宿主让宽对账 须与侧栏布局同口径推导——DockRight 才让宽，FloatRight / 隐藏不让宽。顶部 loaded-resources 卡片 不单独避让。宽度 / 高度上限 须经 client-local 存储全局持久化。
 
     场景: 会话侧栏切换与恢复
       假如 产品 TUI 主循环就绪
-      当 左键单击下边框右端 ◨
+      当 触发 app.session.sidebar 动作
       那么 右侧栏上屏且内容区让宽
-      当 再次左键单击该标记
+      当 再次触发该动作
       那么 侧栏消失且内容区恢复
 
     场景: 侧栏宽度档循环
@@ -297,7 +297,7 @@
 
   @req:r3085
   规则: editor-chrome
-    产品 TUI 编辑区上/下边框 须用圆角 `╭╮╰╯`，角与边框 须同色并跟随输入框 thinking/bash 色；阶段名 右对齐上边框；下边框右端 须有 `[步骤显示级别: <级别>]`；不得显示 `[侧栏]`、`[重置折叠]`、`[详情]` chip 或会话详情覆盖弹出框；内容行 须有左右 `│` 竖边，末行左侧 须绘制用户 glyph（默认 `❯`，ASCII `>`）；`◨` 须固定在末行右端、`╯` 上方，下边框 须保留 `╯`，命中按屏上实际列（含侧栏展开后），左键切换侧栏；窄档 <80 列 隐藏 `◨` 且末行右端 须为 `│`；`❯` 须使用 user 色；`[步骤显示级别: <级别>]` 与未激活 `◨` 须使用 muted 默认色；按钮 不得随 thinking 强度变化；边框与角 仍须跟随 thinking/bash 色；内容行 不得重建或剥离 ANSI，光标样式 须保留；边框内部截断 不得显示省略号；多行输入溢出时 须保留编辑器 `↑/↓ N more` 提示，再拼阶段名/摘要 chip，不得覆盖提示或断边框；状态 spinner 须固定 `⬢` 字形，以 1.2s 正弦在 accent 亮/暗间平滑脉冲（100ms tick），不得换字形或每帧翻转；固定区高度 不得因 chip 或标题变化。由 snapshot 与 harness 覆盖，不扩 BDD step。
+    产品 TUI 编辑区上/下边框 须用圆角 `╭╮╰╯`，角与边框 须同色并跟随输入框 thinking/bash 色；阶段名 右对齐上边框；下边框右端 须有 `[步骤显示级别: <级别>]`；不得显示 `[侧栏]`、`[重置折叠]`、`[详情]` chip 或会话详情覆盖弹出框；内容行 须有左右 `│` 竖边，末行左侧 须绘制用户 glyph（默认 `❯`，ASCII `>`）；末行右端 不得绘制 `◨`，须为 `│`；`❯` 须使用 user 色；`[步骤显示级别: <级别>]` 须使用 muted 默认色；按钮 不得随 thinking 强度变化；边框与角 仍须跟随 thinking/bash 色；内容行 不得重建或剥离 ANSI，光标样式 须保留；边框内部截断 不得显示省略号；多行输入溢出时 须保留编辑器 `↑/↓ N more` 提示，再拼阶段名/摘要 chip，不得覆盖提示或断边框；状态 spinner 须固定 `⬢` 字形，以 1.2s 正弦在 accent 亮/暗间平滑脉冲（100ms tick），不得换字形或每帧翻转；固定区高度 不得因 chip 或标题变化。由 snapshot 与 harness 覆盖，不扩 BDD step。
 
   @req:r3284
   规则: slot-bounded-detail-viewport

@@ -12,7 +12,7 @@ use tokio_tungstenite::{
 };
 use tokio_util::sync::CancellationToken;
 use xylitol_protocol::auth;
-use xylitol_protocol::method::{ANSWER_QUESTION, APPROVE_TOOL};
+use xylitol_protocol::method::ANSWER_QUESTION;
 use xylitol_protocol::registry::{METHOD_HOST_DESCRIBE, METHOD_RELOAD};
 use xylitol_protocol::{Notification, RpcResult};
 
@@ -373,12 +373,7 @@ impl HostClient for HttpWsClient {
             obj.entry("call_id")
                 .or_insert_with(|| serde_json::json!(call_id));
         }
-        let method = if params.get("approved").is_some() {
-            APPROVE_TOOL
-        } else {
-            ANSWER_QUESTION
-        };
-        self.unary(method, params).await.map(|_| ())
+        self.unary(ANSWER_QUESTION, params).await.map(|_| ())
     }
 
     async fn reset_mux(&self) -> Result<(), HostClientError> {

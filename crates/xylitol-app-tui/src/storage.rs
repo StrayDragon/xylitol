@@ -130,16 +130,17 @@ impl ClientStorage {
         result
     }
 
-    pub fn record_editor_prompt(&self, text: &str) {
+    pub fn record_editor_prompt(&self, text: &str) -> Result<(), String> {
         let text = text.trim().to_string();
         if text.is_empty() {
-            return;
+            return Ok(());
         }
-        let _ = self.update::<Vec<String>, _>(KEY_EDITOR_HISTORY, Vec::new(), |v| {
+        self.update::<Vec<String>, _>(KEY_EDITOR_HISTORY, Vec::new(), |v| {
             v.retain(|t| t != &text);
             v.insert(0, text.clone());
             v.truncate(EDITOR_HISTORY_CAP);
-        });
+        })?;
+        Ok(())
     }
 
     pub fn editor_history(&self) -> Vec<String> {
@@ -220,12 +221,24 @@ mod tests {
     }
 
     #[test]
+    fn record_editor_prompt_propagates_write_failure() {
+        let storage = ClientStorage::new(tmp_root("record-err"), "default").unwrap();
+        let parent = storage.dir().parent().expect("parent");
+        fs::create_dir_all(parent).unwrap();
+        fs::write(storage.dir(), b"not a directory").unwrap();
+        let error = storage
+            .record_editor_prompt("lost")
+            .expect_err("write failure must be reported");
+        assert!(!error.is_empty());
+    }
+
+    #[test]
     fn channels_are_partitioned() {
         let root = tmp_root("chan");
         let a = ClientStorage::new(root.clone(), "default").unwrap();
         let b = ClientStorage::new(root, "dev").unwrap();
-        a.record_editor_prompt("from-default");
-        b.record_editor_prompt("from-dev");
+        a.record_editor_prompt("from-default").unwrap();
+        b.record_editor_prompt("from-dev").unwrap();
         assert_eq!(a.editor_history(), vec!["from-default".to_string()]);
         assert_eq!(b.editor_history(), vec!["from-dev".to_string()]);
     }
@@ -234,9 +247,9 @@ mod tests {
     fn record_dedupes_and_caps() {
         let storage = ClientStorage::new(tmp_root("cap"), "default").unwrap();
         for i in 0..(EDITOR_HISTORY_CAP + 5) {
-            storage.record_editor_prompt(&format!("p{i}"));
+            storage.record_editor_prompt(&format!("p{i}")).unwrap();
         }
-        storage.record_editor_prompt("p3");
+        storage.record_editor_prompt("p3").unwrap();
         let v = storage.editor_history();
         assert_eq!(v.len(), EDITOR_HISTORY_CAP);
         assert_eq!(v[0], "p3");

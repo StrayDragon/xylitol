@@ -47,19 +47,30 @@ impl<T: Terminal> HostSession<T> {
                 root.session_sidebar_height_cap(),
             )
         };
-        let _ = storage.update(
+        if let Err(error) = storage.update(
             crate::storage::KEY_SIDEBAR_LAYOUT,
             crate::storage::SidebarLayout::default(),
             |layout| {
                 layout.width = width;
                 layout.height_cap = height_cap;
             },
-        );
+        ) {
+            log::warn!(
+                target: "xylitol::tui",
+                "persist sidebar layout failed: {error}"
+            );
+        }
     }
 
     pub(crate) fn persist_client_history(&mut self, text: &str) {
-        if let Some(storage) = &self.client_storage {
-            storage.record_editor_prompt(text);
+        if let Some(storage) = self.client_storage.clone()
+            && let Err(error) = storage.record_editor_prompt(text)
+        {
+            log::warn!(
+                target: "xylitol::tui",
+                "persist editor history failed: {error}"
+            );
+            self.push_toast_notice(format!("editor history not saved: {error}"));
         }
     }
 
@@ -136,14 +147,23 @@ impl<T: Terminal> HostSession<T> {
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_else(|_| self.layout_cwd.clone());
         let current_id = driver.session_id();
-        let texts = super::super::editor_history_seed::collect_new_session_seed(
+        let texts = match super::super::editor_history_seed::collect_new_session_seed(
             driver,
             &cwd,
             current_id.as_deref(),
             self.editor_history_seed_sessions,
         )
         .await
-        .unwrap_or_default();
+        {
+            Ok(texts) => texts,
+            Err(error) => {
+                log::warn!(
+                    target: "xylitol::tui",
+                    "editor history seed failed: {error}"
+                );
+                Vec::new()
+            }
+        };
         self.seed_editor_history_from_texts(texts);
         crate::lag::note("tui_seed_editor_history", t);
     }

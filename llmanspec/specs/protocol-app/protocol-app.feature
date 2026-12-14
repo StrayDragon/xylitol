@@ -4,7 +4,7 @@
 
   @req:r1693
   规则: Command 枚举
-    protocol 须定义 Command 枚举，至少覆盖 Prompt、Abort、SetModel、SetThinkingLevel、GetCommands、ApproveTool、AnswerQuestion、SwitchSession、GetMessages、ExportHtml、ExportJsonl、ImportJsonl；command-backed 方法 须反序列化为此枚举。方法 须按方法名寻址，不得引入数字 method_id。
+    protocol 须定义 Command 枚举，至少覆盖 Prompt、Abort、SetModel、SetThinkingLevel、GetCommands、AnswerQuestion、SwitchSession、GetMessages、ExportHtml、ExportJsonl、ImportJsonl；command-backed 方法 须反序列化为此枚举。方法 须按方法名寻址，不得引入数字 method_id。
 
     场景: 命令往返保真
       当 对产品命令样例做线协议序列化与反序列化往返
@@ -65,11 +65,11 @@
 
   @req:r1700
   规则: dispatch 归属
-    会话操作的执行语义 必须进入同一产品分发。订阅 必须为产品订阅（session_id 与 last_seq）。审批与问卷 必须登记为产品 unary；host 须先以下行通知告知，客户端再以 unary 作答。不得另开 respond HTTP 路径，不得以 JSON-RPC 之外的帧作答。
+    会话操作的执行语义 必须进入同一产品分发。订阅 必须为产品订阅（session_id 与 last_seq）。问卷 必须登记为产品 unary；host 须先以下行通知告知，客户端再以 unary 作答。不得另开 respond HTTP 路径，不得以 JSON-RPC 之外的帧作答。
 
-    场景: 批准工具为产品一元
+    场景: 问卷为产品一元
       当 服务端在空闲端口上启动
-      并且 POST /rpc 调用 approve_tool
+      并且 POST /rpc 调用 answer_question
       那么 应答不是未登记方法错误
 
   @req:r1691
@@ -232,7 +232,7 @@
 
   @req:r1713
   规则: 一份方法表
-    已承诺的会话操作 必须出现在一份方法表（方法名 + 载荷 + 返回）。关闭 TUI 不得停 Host。审批与问卷 必须登记为 unary。下行生命周期 必须以产品通知携带既有 Event，不得为每个增量另开方法名，不得要求客户端对事件 notification 作答。未登记方法 必须以产品未登记方法错误失败。
+    已承诺的会话操作 必须出现在一份方法表（方法名 + 载荷 + 返回）。关闭 TUI 不得停 Host。问卷 必须登记为 unary。下行生命周期 必须以产品通知携带既有 Event，不得为每个增量另开方法名，不得要求客户端对事件 notification 作答。未登记方法 必须以产品未登记方法错误失败。
 
     场景: 方法表未知为32601
       当 服务端在空闲端口上启动
@@ -291,17 +291,17 @@
       那么 命令闭集拒绝且不产生任何变体
 
   @req:r1706
-  规则: 审批问卷首应答
+  规则: 问卷首应答
     host 向 client 发起的问卷 须能经线协议往返（下行 notification + 客户端 unary）；同一 call 的第一 unary 应答 须生效，后续 须忽略。
 
     场景: 反向RPC首次作答生效
-      假如 工具发起布尔问卷
+      假如 工具发起问卷
       当 推送问卷请求
-      那么 客户端经 POST /rpc 调用 approve_tool 且问卷恢复
+      那么 客户端经 POST /rpc 调用 answer_question 且问卷恢复
 
   @req:r3381
   规则: 反向应答配对与首答终局
-    host 发起审批或问卷时先为 call id 登记待决应答位，随后下行通知；client 经 unary 回传后按载荷形状判定应答类别，审批取 approved 布尔、问卷取 answer 字符串，二者皆缺则判无效应答。待决应答位一经消费即移除，同一 call 的首个应答生效，后续应答按无待决项处理；等待侧超时或撤回同样移除应答位。应答位缺失时不得产生应答结果。
+    host 发起问卷时先为 call id 登记待决应答位，随后下行通知；client 经 unary 回传后按载荷形状判定应答，问卷取 answer 字符串，缺失则判无效应答。待决应答位一经消费即移除，同一 call 的首个应答生效，后续应答按无待决项处理；等待侧超时或撤回同样移除应答位。应答位缺失时不得产生应答结果。
 
     场景大纲: 反向应答配对状态转换表
       假如 call id 为 "<call_id>" 且应答位处于 "<slot>" 状态
@@ -310,13 +310,10 @@
 
       例子:
         | call_id | slot     | payload      | next      | verdict     |
-        | c1      | 待决     | approved真   | 已消费    | 批准生效    |
-        | c1      | 待决     | approved假   | 已消费    | 拒绝生效    |
         | c1      | 待决     | answer字符串 | 已消费    | 问卷应答生效 |
         | c1      | 待决     | 无匹配字段   | 待决      | 无效应答忽略 |
-        | c1      | 已消费   | approved真   | 已消费    | 后续应答忽略 |
         | c1      | 已消费   | answer字符串 | 已消费    | 后续应答忽略 |
-        | c1      | 已超时   | approved真   | 已超时    | 后续应答忽略 |
+        | c1      | 已超时   | answer字符串 | 已超时    | 后续应答忽略 |
 
   @req:r1927
   规则: 线上 JSON 深解析有界
@@ -423,7 +420,7 @@
 
   @req:r3224
   规则: subscribe-workspaces
-    subscribe 载荷 须正式化 `workspaces` 列表（primary = 首项）；缺省回退既有 `cwd`；additional 条目在 MVP 产生可读诊断且不启用。`Command::Subscribe` 须含 `workspaces: Vec<String>`（serde 缺省空）。由 host / 协议单测覆盖，不扩 BDD step。
+    subscribe 载荷 须正式化 `workspaces` 列表（primary = 首项）；缺省回退既有 `cwd`；additional 条目未交付：未来拟支持一个 workspace 关联多个受信任执行目录，需求形态待定；当前产生可读诊断且不启用。`Command::Subscribe` 须含 `workspaces: Vec<String>`（serde 缺省空）。由 host / 协议单测覆盖，不扩 BDD step。
 
   @req:r3296
   规则: session-detach

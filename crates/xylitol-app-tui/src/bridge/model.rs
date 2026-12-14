@@ -573,6 +573,10 @@ impl UiModel {
         self.current_role = None;
     }
 
+    pub(crate) fn has_streaming_content(&self) -> bool {
+        !self.streaming_assistant.is_empty() || !self.streaming_thinking.is_empty()
+    }
+
     pub fn note_bash_cancelled(&mut self) {
         self.bash_utf8_pending.clear();
         let mut updated = false;

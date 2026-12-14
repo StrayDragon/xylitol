@@ -67,10 +67,7 @@ impl AskHostGateway {
             let Some(host) = host else {
                 return;
             };
-            let payload = match answered {
-                Ok(Ok(text)) => serde_json::json!({ "answer": text }),
-                Ok(Err(_)) | Err(_) => serde_json::json!({ "answer": "" }),
-            };
+            let payload = answer_payload(answered);
             let _ = host.respond(&call_id, payload).await;
         });
     }
@@ -117,11 +114,24 @@ impl AskHostGateway {
         );
         self.push_notice("ask slot busy — remote request rejected");
         if let Some(host) = host {
-            let payload = serde_json::json!({ "answer": "" });
+            let payload = rejection_payload();
             tokio::spawn(async move {
                 let _ = host.respond(&call_id, payload).await;
             });
         }
+    }
+}
+
+fn rejection_payload() -> serde_json::Value {
+    serde_json::json!({ "answer": "" })
+}
+
+fn answer_payload(
+    answered: Result<Result<String, XyToolError>, oneshot::error::RecvError>,
+) -> serde_json::Value {
+    match answered {
+        Ok(Ok(text)) => serde_json::json!({ "answer": text }),
+        Ok(Err(_)) | Err(_) => rejection_payload(),
     }
 }
 
@@ -193,4 +203,26 @@ pub fn ask_questions_to_choice(questions: Vec<AskQuestionArg>) -> Vec<ChoiceQues
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ask_rejection_uses_empty_answer() {
+        assert_eq!(rejection_payload(), serde_json::json!({"answer": ""}));
+    }
+
+    #[test]
+    fn ask_answer_carries_choice_result() {
+        assert_eq!(
+            answer_payload(Ok(Ok(r#"{"status":"answered","answers":[]}"#.into()))),
+            serde_json::json!({"answer": "{\"status\":\"answered\",\"answers\":[]}"})
+        );
+        assert_eq!(
+            answer_payload(Ok(Err(XyToolError::Aborted))),
+            serde_json::json!({"answer": ""})
+        );
+    }
 }

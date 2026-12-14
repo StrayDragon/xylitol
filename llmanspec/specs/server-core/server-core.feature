@@ -5,7 +5,7 @@
 #   接入与生命周期    : host · HTTP/WS · healthz/就绪 · session 方法表
 #   信封与命令面      : unary · dispatch · 队列/订阅/写占用 · export
 #   线上协议          : JSON-RPC 信封 · 格式协商 · 方法名寻址 · seq · 演进
-#   审批/恢复         : reverse-rpc approval/question · journal · 冷恢复投影
+#   问卷/恢复         : reverse-rpc question · journal · 冷恢复投影
 #   （精确检索以 @req/规则标题为准，本导览为非强制快速导航）
 # ────────────────────────────────────────────────────────────────
 
@@ -132,12 +132,12 @@
 
   @req:r1799
   规则: 问卷与作答
-    Host 须支持问卷：经 WS /rpc 下行 `question/requested` 通知告知，挂起轮次，并在匹配 call 的第一笔作答 unary（`approve_tool` 取 approved 布尔，`answer_question` 取 answer 字符串）时恢复。不得再以 POST /api/respond 为产品作答路径。
+    Host 须支持问卷：经 WS /rpc 下行 `question/requested` 通知告知，挂起轮次，并在匹配 call 的第一笔作答 unary（`answer_question` 取 answer 字符串）时恢复。不得再以 POST /api/respond 为产品作答路径。
 
-    场景: 布尔问卷往返
-      假如 工具发起布尔问卷
+    场景: 问卷往返
+      假如 工具发起问卷
       当 推送问卷请求
-      那么 客户端经 POST /rpc 调用 approve_tool 且问卷恢复
+      那么 客户端经 POST /rpc 调用 answer_question 且问卷恢复
 
   @req:r1800
   规则: 无整机锁文件
@@ -523,63 +523,44 @@
       那么 快照内容与磁带回放无关
       并且 断线续传语义仍按 sr4 从 last_seq+1 重放
 
-  @req:r1771
-  规则: reverse-rpc-boolean-answer
-    布尔问卷请求 时，Host 须向该 session 的订阅连接广播 question/requested notification；首个匹配该 call 的 approve_tool 胜出。
+  @req:r1772
+  规则: 反向问卷
+    问卷请求 时，Host 须向该 session 的订阅连接广播 question/requested notification；首个匹配该 call 的 answer_question unary 胜出。
 
-    场景: 批准往返
-      假如 服务端和已连接的 mux 客户端
-      当 agent 发起布尔问卷
-      那么 客户端收到 question/requested notification
-      当 客户端 POST /rpc 调用 approve_tool 且 approved=true
-      那么 问卷以接受收口
-
-    场景: 问卷拒绝
-      假如 服务端和已连接的 mux 客户端
-      当 agent 发起布尔问卷
-      并且 客户端 POST /rpc 调用 approve_tool 且 approved=false
-      那么 问卷以中止收口
+    场景: 首次胜出
+      假如 2 个客户端 POST /rpc 调用 answer_question，call_id xyz（首个 answer="a"，50ms 后 "b"）
+      当 server 处理首个应答
+      那么 agent 以 answer="a" 恢复；第二个应答被忽略
 
     场景: 问卷广播
       假如 agent 发出问卷请求，call_id 为 xyz
       当 server 检查 session 的 mux 连接
       那么 3 个已连接客户端均收到 question/requested
 
-  @req:r1772
-  规则: reverse-rpc-question
-    问卷请求 时，Host 须向该 session 的订阅连接广播 question/requested notification；首个匹配该 call 的问卷 unary 胜出。
-
-    场景: 首次胜出
-      假如 2 个客户端 POST /rpc 调用 approve_tool，call_id xyz（首个 true，50ms 后 false）
-      当 server 处理首个应答
-      那么 agent 以 approved=true 恢复；第二个应答被忽略
-
   @req:r1773
-  规则: call-id-lifecycle
-    每个审批/问卷 须有稳定 call id（出现在 notification 的 params 中）；超时（默认 60s）时收到 ApprovalTimeout；过期（expired）时网关向等待方投递 Expired，宿主收口为 ApprovalTimeout；应答时收到结果；消费后 须移除条目。unary 的 JSON-RPC request id 是幂等键，不得与 call id 混用。
+  规则: 问卷 call id 生命周期
+    每个问卷 须有稳定 call id（出现在 notification 的 params 中）；超时（默认 60s）时收到超时错误；过期（expired）时网关向等待方投递 Expired，宿主收口为超时错误；应答时收到结果；消费后 须移除条目。unary 的 JSON-RPC request id 是幂等键，不得与 call id 混用。
 
     场景: 超时错误
-      假如 60s 内无客户端 POST /rpc 调用 approve_tool
+      假如 60s 内无客户端 POST /rpc 调用 answer_question
       当 server 将 call_id 标记为 expired
-      那么 agent 收到 ApprovalTimeout 错误
+      那么 agent 收到超时错误
 
     @state
-    场景大纲: 审批条目状态转换表
+    场景大纲: 问卷条目状态转换表
 
       例子:
         | 当前 | 触发 | 目标 | 元信息 |
-        | [开始] | 创建审批条目 | pending | 有审批请求 |
-        | pending | approve_true | [结束:consumed] | verdict=首个应答胜出并恢复批准 |
-        | pending | approve_false | [结束:consumed] | verdict=首个应答胜出并恢复拒绝 |
+        | [开始] | 创建问卷条目 | pending | 有问卷请求 |
         | pending | answer | [结束:consumed] | verdict=首个问卷应答胜出 |
-        | pending | timeout_60s | [结束:expired] | verdict=条目移除并投递 Expired，宿主收口为 ApprovalTimeout |
+        | pending | timeout_60s | [结束:expired] | verdict=条目移除并投递 Expired，宿主收口为超时错误 |
 
   @req:r1774
   规则: 首答胜出重复忽略
-    首版 不得实现多客户端冲突仲裁；给定 call id 的首个审批/问卷 unary 胜出；同一 call id 的后续 unary 须被静默忽略。
+    首版 不得实现多客户端冲突仲裁；给定 call id 的首个问卷 unary 胜出；同一 call id 的后续 unary 须被静默忽略。
 
     场景: 第二次作答忽略
-      假如 第二个客户端对已消费 call 再 POST /rpc 调用 approve_tool
+      假如 第二个客户端对已消费 call 再 POST /rpc 调用 answer_question
       当 server 收到该应答
       那么 应答被静默忽略（无状态变化、无错误）
 
@@ -604,7 +585,7 @@
 
   @req:r1902
   规则: 产品线协议 JSON-RPC 信封
-    产品线协议 必须以 JSON-RPC 2.0 文本承载：WS /rpc 的 text 帧与 POST /rpc 的 JSON body 为唯一产品路径。Host 不得以二进制 body 或 binary 帧承载 /rpc 业务。领域语义（方法表、journal、订阅、审批）必须在该唯一载体上保持。
+    产品线协议 必须以 JSON-RPC 2.0 文本承载：WS /rpc 的 text 帧与 POST /rpc 的 JSON body 为唯一产品路径。Host 不得以二进制 body 或 binary 帧承载 /rpc 业务。领域语义（方法表、journal、订阅、问卷）必须在该唯一载体上保持。
 
     场景: JSON-RPC 文本往返
       当 服务端在空闲端口上启动
@@ -618,7 +599,7 @@
 
   @req:r1905
   规则: 下行通知与 seq 语义平移
-    下行 必须为 JSON-RPC notification（method 为 session/event，params 含 seq 与 event）；每会话单调 seq、journal 环形重放、resync、订阅跨轮次存活、冷恢复快照投影的既有语义 必须原样保持（与载体格式无关）。transient 模型同步 必须以 session/model（无 seq、不写 journal）承载。固定区 session/resources 与审批/问卷告知在产品路径上 须保持：不消耗 journal seq、不写入 journal、不识别的端 须可忽略且其余行为不受影响。
+    下行 必须为 JSON-RPC notification（method 为 session/event，params 含 seq 与 event）；每会话单调 seq、journal 环形重放、resync、订阅跨轮次存活、冷恢复快照投影的既有语义 必须原样保持（与载体格式无关）。transient 模型同步 必须以 session/model（无 seq、不写 journal）承载。固定区 session/resources 与问卷告知在产品路径上 须保持：不消耗 journal seq、不写入 journal、不识别的端 须可忽略且其余行为不受影响。
 
     场景: 事件携带序号
       假如 产品客户端已订阅会话且 prompt 运行
@@ -712,7 +693,7 @@
 
   @req:r2895
   规则: 观景态订阅
-    会话轮次进行中时，主机向冷订阅（last_seq=0）的新到端提供观景态：不重放历史 tape，下行流式 tape 冻结，仅放行 AgentEnd 生命周期帧与队列、审批等非 tape 帧。订阅确立应答 须携带绑定时刻轮次状态标记 inflight。中段重连（last_seq>0）与空闲绑定不进入观景态；中段重连的当前轮次内容 须经订阅应答的 partial 字段补齐，不得依赖 tape 重放。观景端显式重挂（同会话再次订阅）后 须按彼时轮次状态重新决定订阅形态，主机不得自动升格。
+    会话轮次进行中时，主机向冷订阅（last_seq=0）的新到端提供观景态：不重放历史 tape，下行流式 tape 冻结，仅放行 AgentEnd 生命周期帧与队列、问卷等非 tape 帧。订阅确立应答 须携带绑定时刻轮次状态标记 inflight。中段重连（last_seq>0）与空闲绑定不进入观景态；中段重连的当前轮次内容 须经订阅应答的 partial 字段补齐，不得依赖 tape 重放。观景端显式重挂（同会话再次订阅）后 须按彼时轮次状态重新决定订阅形态，主机不得自动升格。
 
     场景: 在途冷订阅观察
       假如 会话轮次进行中且已有一路直播订阅
@@ -799,4 +780,4 @@
 
   @req:r3225
   规则: 会话工作区绑定
-    host 须按 subscribe 解析会话 primary workspace：新会话取 client primary，resume 取会话存储的 primary（header cwd）；`new_session` 须用 primary workspace，不得用 host 进程 cwd；primary 不可解析时 回退 host cwd 并诊断。additional workspace 暂不启用。由 host / driver 单测覆盖，不扩 BDD step。
+    host 须按 subscribe 解析会话 primary workspace：新会话取 client primary，resume 取会话存储的 primary（header cwd）；`new_session` 须用 primary workspace，不得用 host 进程 cwd；primary 不可解析时 回退 host cwd 并诊断。additional workspace 未交付：未来拟支持一个 workspace 关联多个受信任执行目录，需求形态待定；当前只启用 primary，additional 条目产生诊断且不启用。由 host / driver 单测覆盖，不扩 BDD step。

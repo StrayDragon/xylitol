@@ -104,7 +104,7 @@ impl UiRoot {
         match slot {
             EditorSlot::Editor => self.close_slot(),
             EditorSlot::Tree(_) => self.intents.request(UiIntent::TreeOpen),
-            EditorSlot::Plate | EditorSlot::Settings | EditorSlot::Choice(_) => {
+            EditorSlot::Choice(_) => {
                 self.slot = slot;
             }
             EditorSlot::Models(_)

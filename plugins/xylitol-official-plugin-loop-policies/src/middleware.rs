@@ -14,6 +14,7 @@ use crate::config::{
 };
 
 const STAGES: &[LoopStage] = &[LoopStage::BeforeTool, LoopStage::DecideContinue];
+const STAGES_WITHOUT_DECIDE: &[LoopStage] = &[LoopStage::BeforeTool];
 const TOOL_EXPOSURE_STAGES: &[LoopStage] = &[LoopStage::BeforeLlmRequest];
 const SELF_HEAL_STAGES: &[LoopStage] = &[
     LoopStage::BeforeStep,
@@ -85,7 +86,11 @@ impl LoopMiddleware for LoopPoliciesMiddleware {
     }
 
     fn stages(&self) -> &'static [LoopStage] {
-        STAGES
+        if self.config.max_settles.is_some() {
+            STAGES
+        } else {
+            STAGES_WITHOUT_DECIDE
+        }
     }
 
     async fn before_tool(&self, mut ctx: BeforeToolCtx) -> LoopStep<BeforeToolCtx> {
@@ -675,11 +680,30 @@ mod tests {
     }
 
     #[test]
+    fn max_settles_none_does_not_join_decide_continue() {
+        let mw = LoopPoliciesMiddleware::new(LoopPoliciesConfig {
+            enabled: true,
+            max_settles: None,
+            ..Default::default()
+        });
+        assert!(
+            !mw.stages().contains(&LoopStage::DecideContinue),
+            "no settle limit means the base middleware must not force another model call"
+        );
+        let mw = LoopPoliciesMiddleware::new(LoopPoliciesConfig {
+            enabled: true,
+            max_settles: Some(2),
+            ..Default::default()
+        });
+        assert!(mw.stages().contains(&LoopStage::DecideContinue));
+    }
+
+    #[test]
     fn stages_and_identity_are_stable() {
         let mw = LoopPoliciesMiddleware::new(LoopPoliciesConfig::default());
         assert_eq!(mw.id(), "loop-policies");
         assert_eq!(mw.order(), 100);
-        assert_eq!(mw.stages(), STAGES);
+        assert_eq!(mw.stages(), STAGES_WITHOUT_DECIDE);
     }
 
     fn schema(name: &str) -> XyToolSchema {

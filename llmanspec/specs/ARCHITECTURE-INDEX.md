@@ -16,11 +16,11 @@
 | agent-todo | `agent-todo` | 待办主体推进 | 待办 须按领域模型、latest-wins、工具语义、状态栏投影与压缩保留推进 |
 | agent-session | `agent-session` | 会话主体推进 | Agent 会话 须按会话生命周期、轮次事件、模型切换、thinking 级别、abort、上下文用量、prompt 构造与 store 端口推进 |
 | app-tui-fixed-zone | `app-tui-fixed-zone` | 固定区主体推进 | 固定区 须按停靠、状态栏、待办栏、折叠与输入条推进 |
-| server-core | `server-core` | Host主体推进 | Host 须按生命周期、RPC 入口、会话槽、审批、WS/journal、工作区绑定与信任推进 |
+| server-core | `server-core` | Host主体推进 | Host 须按生命周期、RPC 入口、会话槽、问卷、WS/journal、工作区绑定与信任推进 |
 | agent-hooks | `agent-hooks` | 钩子主体推进 | 钩子 须按分发器、配置、事件、匹配/动作与超时推进 |
 | agent-workflow | `agent-workflow` | 工作流主体推进 | 工作流 须按中间件、工具与嵌套推进 |
 | agent-session-store | `agent-session-store` | 会话存储主体推进 | 会话存储 须按追加日志、条目类型、CRUD、会话树、fork、导出/导入、写锁与分页推进 |
-| protocol-app | `protocol-app` | Protocol主体推进 | 线协议 须按信封、命令、事件、分发、订阅、队列与审批推进 |
+| protocol-app | `protocol-app` | Protocol主体推进 | 线协议 须按信封、命令、事件、分发、订阅、队列与问卷推进 |
 | agent-core | `agent-core` | 核心能力推进 | 编码代理核心能力 须按输入装配、轮次推进、模型投影、工具执行、待办投影、工作流推进、子代理委派、钩子、目标、收尾与会话持久化推进 |
 | app-tui-host | `app-tui-host` | Host连接主体推进 | 产品 TUI 的 Host 连接 须按 attach 握手、订阅寿命、重载合作取消、重连退避与连接宽限推进 |
 | cli-entry | `cli-entry` | CLI主体推进 | CLI 须按入口、配置、Host 确保、Print 与插件命令推进 |

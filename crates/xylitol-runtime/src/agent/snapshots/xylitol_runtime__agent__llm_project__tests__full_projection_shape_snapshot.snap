@@ -58,6 +58,22 @@ expression: pretty
     "toolName": "read"
   },
   {
+    "api": "",
+    "content": [
+      {
+        "arguments": {},
+        "id": "call_2",
+        "name": "read",
+        "type": "toolCall"
+      }
+    ],
+    "model": "",
+    "provider": "",
+    "role": "assistant",
+    "stopReason": "toolUse",
+    "timestamp": 0
+  },
+  {
     "content": [
       {
         "text": "boom",

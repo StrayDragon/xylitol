@@ -201,16 +201,6 @@ pub trait XySessionStore: Send + Sync {
         let _ = session_id;
     }
 
-    async fn read_recent(
-        &self,
-        session_id: &str,
-        limit: usize,
-    ) -> Result<Vec<SessionEntry>, XySessionStoreError> {
-        let all = self.load_entries(session_id).await?;
-        let skip = all.len().saturating_sub(limit);
-        Ok(all.into_iter().skip(skip).collect())
-    }
-
     async fn migrate_legacy_custom_types(
         &self,
         session_id: &str,
@@ -526,39 +516,6 @@ mod tests {
 
         assert_eq!(store.migrate_legacy_custom_types("s").await.unwrap(), 0);
         assert_eq!(store.load_entries("s").await.unwrap().len(), 2);
-    }
-
-    #[tokio::test(flavor = "current_thread")]
-    async fn read_recent_returns_last_n_in_append_order() {
-        let store = MemStore {
-            entries: Mutex::new(Vec::new()),
-        };
-        for i in 0..5 {
-            store
-                .append_session_entry("s", &text_entry(&format!("m{i}"), &format!("m{i}")))
-                .await
-                .unwrap();
-        }
-        let recent = store.read_recent("s", 2).await.unwrap();
-        assert_eq!(recent.len(), 2, "read_recent MUST 只返回最近 limit 条");
-        let last = recent.last().unwrap();
-        let text = last.as_agent_message().map(|m| m.text());
-        assert_eq!(text.as_deref(), Some("m4"), "返回条目 MUST 为最近");
-    }
-
-    #[tokio::test(flavor = "current_thread")]
-    async fn read_recent_over_limit_returns_all() {
-        let store = MemStore {
-            entries: Mutex::new(Vec::new()),
-        };
-        for i in 0..3 {
-            store
-                .append_session_entry("s", &text_entry(&format!("m{i}"), &format!("m{i}")))
-                .await
-                .unwrap();
-        }
-        let all = store.read_recent("s", 99).await.unwrap();
-        assert_eq!(all.len(), 3, "limit 超总量 MUST 返回全部");
     }
 }
 

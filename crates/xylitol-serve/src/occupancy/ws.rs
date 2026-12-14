@@ -105,8 +105,6 @@ pub struct ReverseRpcGateway {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ReverseRpcResult {
-    Approved,
-    Denied,
     Answered(String),
     Expired,
 }
@@ -125,21 +123,6 @@ impl ReverseRpcGateway {
         rx
     }
 
-    pub fn handle_approve(&self, call_id: &str, approved: bool) -> bool {
-        let mut map = self.pending.lock().expect("reverse rpc lock");
-        if let Some(tx) = map.remove(call_id) {
-            let result = if approved {
-                ReverseRpcResult::Approved
-            } else {
-                ReverseRpcResult::Denied
-            };
-            let _ = tx.send(result);
-            true
-        } else {
-            false
-        }
-    }
-
     pub fn handle_answer(&self, call_id: &str, answer: String) -> bool {
         let mut map = self.pending.lock().expect("reverse rpc lock");
         if let Some(tx) = map.remove(call_id) {
@@ -150,11 +133,8 @@ impl ReverseRpcGateway {
         }
     }
 
-    // @llmanspec:req:r1773#审批条目状态转换表
+    // @llmanspec:req:r1773#问卷条目状态转换表
     pub fn handle_respond(&self, rpc_id: &str, payload: &Value) -> bool {
-        if let Some(approved) = payload.get("approved").and_then(|v| v.as_bool()) {
-            return self.handle_approve(rpc_id, approved);
-        }
         if let Some(answer) = payload.get("answer").and_then(|v| v.as_str()) {
             return self.handle_answer(rpc_id, answer.to_string());
         }
@@ -284,17 +264,6 @@ mod tests {
     }
 
     #[test]
-    fn gateway_approve_first_wins() {
-        let gw = ReverseRpcGateway::new();
-        let mut rx = gw.register("call-1".into());
-
-        assert!(gw.handle_approve("call-1", true));
-        assert_eq!(rx.try_recv(), Ok(ReverseRpcResult::Approved));
-
-        assert!(!gw.handle_approve("call-1", false));
-    }
-
-    #[test]
     fn gateway_answer() {
         let gw = ReverseRpcGateway::new();
         let mut rx = gw.register("call-2".into());
@@ -319,7 +288,6 @@ mod tests {
     #[test]
     fn gateway_unknown_call_id() {
         let gw = ReverseRpcGateway::new();
-        assert!(!gw.handle_approve("nonexistent", true));
         assert!(!gw.handle_answer("nonexistent", "x".into()));
     }
 
@@ -331,7 +299,7 @@ mod tests {
         assert_eq!(gw.pending_count(), 1);
         gw.register("c2".into());
         assert_eq!(gw.pending_count(), 2);
-        gw.handle_approve("c1", true);
+        gw.handle_answer("c1", "a".into());
         assert_eq!(gw.pending_count(), 1);
         gw.remove("c2");
         assert_eq!(gw.pending_count(), 0);

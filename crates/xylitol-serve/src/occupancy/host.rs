@@ -919,8 +919,6 @@ impl AskUserGateway for SlotAskGateway {
         let rx = self.slot.request_question(rpc_id.clone(), questions).await;
         match timeout(crate::occupancy::ws::REVERSE_RPC_TIMEOUT, rx).await {
             Ok(Ok(ReverseRpcResult::Answered(s))) => Ok(s),
-            Ok(Ok(ReverseRpcResult::Approved)) => Ok("{}".into()),
-            Ok(Ok(ReverseRpcResult::Denied)) => Err(XyToolError::Aborted),
             Ok(Ok(ReverseRpcResult::Expired)) => Err(XyToolError::Timeout(
                 crate::occupancy::ws::REVERSE_RPC_TIMEOUT,
             )),
@@ -946,8 +944,6 @@ impl McpElicitationGateway for SlotAskGateway {
             .await;
         let json = match timeout(std::time::Duration::from_secs(300), rx).await {
             Ok(Ok(ReverseRpcResult::Answered(s))) => s,
-            Ok(Ok(ReverseRpcResult::Approved)) => "{}".into(),
-            Ok(Ok(ReverseRpcResult::Denied)) => String::new(),
             Ok(Ok(ReverseRpcResult::Expired)) => String::new(),
             Ok(Err(_)) | Err(_) => {
                 self.slot.gateway.remove(&rpc_id);
@@ -1148,8 +1144,8 @@ impl OccupiedHost for HostState {
         envelope::dispatch_text(&self, body, mux_id).await
     }
 
-    async fn prune_mux(self: Arc<Self>, clean_close: bool) {
-        prune_mux_and_maybe_release(&self, clean_close).await;
+    async fn prune_mux(self: Arc<Self>, mux_id: u64, clean_close: bool) {
+        prune_mux_and_maybe_release(&self, mux_id, clean_close).await;
     }
 }
 
@@ -1403,14 +1399,6 @@ fn project_trusted_for(host: &HostState, workspace: &Path) -> bool {
             .trusted
         }
     }
-}
-
-#[allow(dead_code)]
-pub async fn materialize_writer(
-    host: &Arc<HostState>,
-    slot: &Arc<SessionSlot>,
-) -> Result<(), XyDriverError> {
-    materialize_writer_at(host, slot, &host.reload.cwd).await
 }
 
 pub async fn materialize_writer_at(
@@ -1869,9 +1857,18 @@ pub fn is_tape_event(event: &XyEvent) -> bool {
     )
 }
 
-pub async fn prune_mux_and_maybe_release(host: &Arc<HostState>, clean: bool) {
+pub async fn prune_mux_and_maybe_release(host: &Arc<HostState>, mux_id: u64, clean: bool) {
+    host.unbound_mux
+        .lock()
+        .await
+        .retain(|(id, _)| *id != mux_id);
     let slots: Vec<Arc<SessionSlot>> = host.sessions.read().await.values().cloned().collect();
     for slot in slots {
+        let removed = slot.subscribers.lock().await.remove(&mux_id).is_some();
+        if !removed {
+            continue;
+        }
+        slot.observing.lock().await.remove(&mux_id);
         if HostState::live_subscriber_count(&slot).await == 0 {
             on_last_subscriber_gone(host, &slot, clean).await;
         }
@@ -4161,6 +4158,35 @@ mod tests {
             Some(true),
             "a running turn must be observable so clients can keep following: {:?}",
             busy.value
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn clean_prune_does_not_evict_other_slots_in_grace() {
+        let host = gate_host();
+        host.clone().arm_test_linger();
+        let slot_a = host.slot("s1").await;
+        let slot_b = host.slot("s2").await;
+        let (mux_a, _rx_a) = subscribe(&slot_a).await;
+        host.ports
+            .store
+            .try_acquire_write_lock("s1")
+            .expect("lock s1");
+        host.ports
+            .store
+            .try_acquire_write_lock("s2")
+            .expect("lock s2");
+
+        on_last_subscriber_gone(&host, &slot_b, false).await;
+        prune_mux_and_maybe_release(&host, mux_a, true).await;
+
+        assert!(
+            host.existing_slot("s1").await.is_none(),
+            "the cleanly closed mux must release its own slot"
+        );
+        assert!(
+            host.existing_slot("s2").await.is_some(),
+            "an unrelated slot in grace must not be evicted by another mux's clean close"
         );
     }
     #[tokio::test(start_paused = true)]

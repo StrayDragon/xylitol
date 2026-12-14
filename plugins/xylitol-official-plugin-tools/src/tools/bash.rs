@@ -1,4 +1,6 @@
+use std::future::Future;
 use std::path::Path;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -95,22 +97,25 @@ impl BashOperations for RealBashOperations {
             .args(&shell_cfg.args)
             .arg(command)
             .current_dir(cwd)
+            .kill_on_drop(true)
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());
+        #[cfg(unix)]
+        spawn.process_group(0);
         host_env::scrub_tokio_command(&mut spawn);
         let child = spawn
             .spawn()
             .map_err(|e| BashError::SpawnFailed(e.to_string()))?;
 
         let pid = child.id().unwrap_or(0);
-        let output_fut = child.wait_with_output();
+        let mut output_fut = Box::pin(child.wait_with_output());
 
         let output = tokio::select! {
             _ = cancel.cancelled() => {
-                sigterm_then_sigkill(pid).await;
+                terminate_and_reap(pid, &mut output_fut).await;
                 return Err(BashError::Aborted);
             }
-            r = graduated_timeout(output_fut, tool_timeout.duration(), pid) => r,
+            r = graduated_timeout(&mut output_fut, tool_timeout.duration(), pid) => r,
         };
 
         let output = match output {
@@ -152,18 +157,16 @@ impl BashOperations for RealBashOperations {
     }
 }
 
-async fn sigterm_then_sigkill(pid: u32) {
+fn send_sigterm(pid: u32) {
     if pid == 0 {
         return;
     }
 
     #[cfg(unix)]
     {
-        let _ = std::process::Command::new("kill")
-            .args(["-15", &pid.to_string()])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
+        let pid = pid as i32;
+        unsafe { libc::kill(-pid, libc::SIGTERM) };
+        unsafe { libc::kill(pid, libc::SIGTERM) };
     }
     #[cfg(windows)]
     {
@@ -173,14 +176,30 @@ async fn sigterm_then_sigkill(pid: u32) {
             .stderr(std::process::Stdio::null())
             .status();
     }
+}
 
-    tokio::time::sleep(Duration::from_secs(SIGTERM_GRACE_SECS)).await;
+async fn terminate_and_reap<F, T>(pid: u32, output_fut: &mut Pin<Box<F>>)
+where
+    F: Future<Output = Result<T, std::io::Error>>,
+{
+    if pid == 0 {
+        return;
+    }
+
+    send_sigterm(pid);
+    if tokio::time::timeout(Duration::from_secs(SIGTERM_GRACE_SECS), output_fut.as_mut())
+        .await
+        .is_ok()
+    {
+        return;
+    }
 
     crate::process::group::kill_process_tree(pid);
+    let _ = tokio::time::timeout(Duration::from_secs(2), output_fut.as_mut()).await;
 }
 
 async fn graduated_timeout<F, T>(
-    fut: F,
+    fut: &mut Pin<Box<F>>,
     dur: Option<Duration>,
     pid: u32,
 ) -> Result<Result<T, std::io::Error>, ()>
@@ -188,11 +207,11 @@ where
     F: std::future::Future<Output = Result<T, std::io::Error>>,
 {
     match dur {
-        None => Ok(fut.await),
-        Some(d) => match timeout(d, fut).await {
+        None => Ok(fut.as_mut().await),
+        Some(d) => match timeout(d, fut.as_mut()).await {
             Ok(result) => Ok(result),
             Err(_elapsed) => {
-                sigterm_then_sigkill(pid).await;
+                terminate_and_reap(pid, fut).await;
                 Err(())
             }
         },
@@ -538,6 +557,68 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, XyToolError::Timeout(_)), "got {err}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cancel_reaps_child_and_process_group() {
+        fn read_pid(path: &Path) -> i32 {
+            std::fs::read_to_string(path)
+                .expect("pid file")
+                .trim()
+                .parse()
+                .expect("pid")
+        }
+
+        async fn assert_process_gone(pid: i32) {
+            for _ in 0..100 {
+                let output = std::process::Command::new("ps")
+                    .args(["-o", "stat=", "-p", &pid.to_string()])
+                    .output()
+                    .expect("ps");
+                let stat = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                if stat.is_empty() {
+                    return;
+                }
+                assert!(
+                    !stat.starts_with('Z'),
+                    "pid {pid} must be reaped, not left as a zombie: {stat}"
+                );
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            panic!("pid {pid} survived cancellation");
+        }
+
+        let dir = tempfile::tempdir().expect("tmp");
+        let shell_pid_file = dir.path().join("shell.pid");
+        let child_pid_file = dir.path().join("child.pid");
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let ctx = XyToolCtx::with_cancel("cancel-reap", cancel.clone()).with_workspace(dir.path());
+        let command = format!(
+            "echo $$ > '{}'; sleep 30 & echo $! > '{}'; wait",
+            shell_pid_file.display(),
+            child_pid_file.display()
+        );
+        let tool = BashTool::default();
+        let handle =
+            tokio::spawn(async move { tool.execute(&ctx, json!({"command": command})).await });
+        for _ in 0..100 {
+            if shell_pid_file.exists() && child_pid_file.exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let shell_pid = read_pid(&shell_pid_file);
+        let child_pid = read_pid(&child_pid_file);
+
+        cancel.cancel();
+        let result = handle.await.expect("join");
+        assert!(
+            matches!(result, Err(XyToolError::Aborted)),
+            "got {result:?}"
+        );
+        assert_process_gone(shell_pid).await;
+        assert_process_gone(child_pid).await;
     }
 
     async fn assert_pwd_runs_in_workspace(with_output: bool) {

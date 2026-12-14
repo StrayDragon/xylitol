@@ -54,7 +54,7 @@ fn w_partition(storage_bdd: &StorageBdd) {
 fn t_partition(storage_bdd: &StorageBdd) {
     let a = storage_bdd.a.borrow().clone().expect("storage a");
     let b = storage_bdd.b.borrow().clone().expect("storage b");
-    a.record_editor_prompt("from-default");
+    a.record_editor_prompt("from-default").expect("record");
     assert_eq!(a.editor_history(), vec!["from-default".to_string()]);
     assert!(
         b.load::<Vec<String>>(KEY_EDITOR_HISTORY).is_none(),
@@ -138,8 +138,8 @@ fn g_dual(storage_bdd: &StorageBdd) {
 fn w_dual_write(storage_bdd: &StorageBdd) {
     let a = storage_bdd.a.borrow().clone().expect("a");
     let b = storage_bdd.b.borrow().clone().expect("b");
-    a.record_editor_prompt("from-a");
-    b.record_editor_prompt("from-b");
+    a.record_editor_prompt("from-a").expect("record");
+    b.record_editor_prompt("from-b").expect("record");
 }
 
 #[then("双方重读均见两实例条目")]

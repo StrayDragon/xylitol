@@ -107,12 +107,6 @@ fn test_ds_trust_recheck() {}
 
 #[scenario(
     path = "llmanspec/specs/domain-security/domain-security.feature",
-    name = "Xy工具审批"
-)]
-fn test_ds_xy_tool_approval(_agent: AgentState) {}
-
-#[scenario(
-    path = "llmanspec/specs/domain-security/domain-security.feature",
     name = "钩子杀死时超时"
 )]
 async fn test_ds_hook_kill_on_timeout(agent: AgentState) {}

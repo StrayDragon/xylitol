@@ -85,16 +85,6 @@
       假如 agent 流式响应中
       当 调用 abort()
       那么 agent 循环终止并返回 abort 错误
-  @req:r1070
-  规则: 上下文用量
-    System 须暴露上下文用量估计（get_context_usage 或等价），返回估计 token 数与上下文窗口百分比。
-
-    场景: 上下文用量
-      假如 会话包含 20000 个 token 的消息
-      并且 当前模型上下文窗口为 200000
-      当 调用 getContextUsage
-      那么 返回 tokens 约为 20000
-      并且 percent 约为 10
   @req:r1071
   规则: 会话条目落盘
     AgentCapabilities 或 ReAct 运行时 须在每条 user、assistant、toolResult 消息完成时（对齐 pi message_end）经 XySessionStore::append_session_entry 写入当前 session；tool 执行结束后 须持久化对应 toolResult；一轮结束后 session 文件或内存 backend 须含本轮消息。不得仅把对话留在 ReAct 本地 history 而不写入 store。
@@ -168,12 +158,7 @@
       那么 会话加载成功
   @req:r1076
   规则: 内聚分解
-    agent 编排层 须分解为聚焦协作者，覆盖模型管理、工具管理、compaction 编排、skill 激活，而非单一对象混杂无关职责。
-
-    场景: 职责分离
-      假如 AgentCapabilities 与 SessionExporter 已构造
-      当 分别调用 get_context_usage 与 export_to_html 入口
-      那么 各 API 可独立调用且不 panic
+    agent 编排层 须分解为聚焦协作者，覆盖模型管理、工具管理、compaction 编排、skill 激活，而非单一对象混杂无关职责。由 crate 图与单测覆盖，不单独扩 BDD step。
   @req:r1077
   规则: SessionStore 端口
     会话持久化必须经可替换的 SessionStore 端口，不得把文件系统细节写进对话循环。 由 crate 图与端口测试覆盖，不单独扩 BDD step。

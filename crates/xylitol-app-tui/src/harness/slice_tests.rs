@@ -3367,6 +3367,49 @@ async fn h33_slash_session_new() {
 }
 
 #[tokio::test]
+async fn h33b_session_new_get_messages_failure_clears_old_transcript() {
+    let mut session = HostSession::new_product_ui(TestTerminal::new(80, 24));
+    let root = session.ui_root().expect("ui").clone();
+    session.apply_resume_session("old", harness_sample_session_messages(), false);
+    assert!(
+        session
+            .ui_model()
+            .entries
+            .iter()
+            .any(|entry| matches!(entry, UiEntry::User { .. } | UiEntry::Assistant { .. })),
+        "fixture must start with an old transcript"
+    );
+
+    let mut driver = ScriptedDriver::new();
+    driver.set_session_messages(harness_sample_session_messages());
+    driver.set_get_messages_error(Some("boom".into()));
+    let mut stream = None;
+    root.borrow_mut().set_editor_text("/session-new");
+    session.step(HostEvent::Input(enter_event())).unwrap();
+    pump_host_driver(&mut session, &mut driver, &mut stream)
+        .await
+        .unwrap();
+
+    assert_eq!(driver.new_session_calls(), 1);
+    assert!(
+        system_notes(&session)
+            .iter()
+            .any(|text| text.contains("boom")),
+        "get_messages failure must surface: {:?}",
+        system_notes(&session)
+    );
+    assert!(
+        !session
+            .ui_model()
+            .entries
+            .iter()
+            .any(|entry| matches!(entry, UiEntry::User { .. } | UiEntry::Assistant { .. })),
+        "old transcript must be cleared after GetMessages failure: {:?}",
+        session.ui_model().entries
+    );
+}
+
+#[tokio::test]
 async fn h34_slash_session_clone_at_and_no_leaf() {
     use crate::commands::{PendingSlash, parse_slash_command};
     use xylitol_plugin_sdk::session::ForkPosition;
@@ -3598,7 +3641,7 @@ async fn h35c_fold_slash_cycles_display_levels() {
     assert!(
         system_notes(&session)
             .iter()
-            .any(|note| note.contains("display level")),
+            .any(|note| note.contains("显示级别")),
         "expected /fold view note: {:?}",
         system_notes(&session)
     );

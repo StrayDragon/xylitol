@@ -1,6 +1,6 @@
 use crate::bdd::steps_provider_openai_accounting_extra::{T2EstBdd, t2_est_bdd};
 use crate::bdd::steps_server::{
-    LifecycleBdd, ServerTest, approval_test, lifecycle_bdd, server_test,
+    LifecycleBdd, ServerTest, lifecycle_bdd, question_test, server_test,
 };
 use rstest_bdd_macros::scenario;
 
@@ -66,9 +66,9 @@ async fn test_sr4_replay(server_test: ServerTest) {}
 
 #[scenario(
     path = "llmanspec/specs/server-core/server-core.feature",
-    name = "布尔问卷往返"
+    name = "问卷往返"
 )]
-async fn test_sr5_approval(server_test: ServerTest) {}
+async fn test_sr5_question(server_test: ServerTest) {}
 
 #[scenario(
     path = "llmanspec/specs/server-core/server-core.feature",
@@ -204,39 +204,27 @@ async fn test_w8_replay_window(server_test: ServerTest) {}
 
 #[scenario(
     path = "llmanspec/specs/server-core/server-core.feature",
-    name = "批准往返"
-)]
-async fn test_approval_roundtrip(approval_test: ServerTest) {}
-
-#[scenario(
-    path = "llmanspec/specs/server-core/server-core.feature",
-    name = "问卷拒绝"
-)]
-async fn test_approval_denied(approval_test: ServerTest) {}
-
-#[scenario(
-    path = "llmanspec/specs/server-core/server-core.feature",
     name = "问卷广播"
 )]
-async fn test_rr1(approval_test: ServerTest) {}
+async fn test_rr1(question_test: ServerTest) {}
 
 #[scenario(
     path = "llmanspec/specs/server-core/server-core.feature",
     name = "首次胜出"
 )]
-async fn test_rr2(approval_test: ServerTest) {}
+async fn test_rr2(question_test: ServerTest) {}
 
 #[scenario(
     path = "llmanspec/specs/server-core/server-core.feature",
     name = "超时错误"
 )]
-async fn test_rr3(approval_test: ServerTest) {}
+async fn test_rr3(question_test: ServerTest) {}
 
 #[scenario(
     path = "llmanspec/specs/server-core/server-core.feature",
     name = "第二次作答忽略"
 )]
-async fn test_rr4(approval_test: ServerTest) {}
+async fn test_rr4(question_test: ServerTest) {}
 
 #[scenario(
     path = "llmanspec/specs/server-core/server-core.feature",

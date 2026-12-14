@@ -1,10 +1,11 @@
 use xylitol_tui::Terminal;
 
-use crate::activity_fold::VisibleItemKind;
+use crate::activity_fold::{DisplayLevel, VisibleItemKind};
 use crate::commands::{FoldAction, FoldItem, StageNameAction};
 use crate::dispatch::{DispatchOutcome, dispatch};
 use crate::driver::XyDriver;
 use crate::host::HostSession;
+use crate::widgets::ArgsMode;
 use xylitol_protocol::Command;
 
 use super::super::helpers::{format_session_stats_dump, note_driver_err};
@@ -149,12 +150,15 @@ pub(super) async fn new_session<T: Terminal>(
                             session.seed_editor_history_for_new_session(driver).await;
                         }
                     }
-                    Err(e) => note_driver_err(
-                        session,
-                        "tui.session_new.get_messages",
-                        &e,
-                        format!("new session: get_messages failed: {e}"),
-                    ),
+                    Err(e) => {
+                        session.apply_new_session(&sid, Vec::new(), false);
+                        note_driver_err(
+                            session,
+                            "tui.session_new.get_messages",
+                            &e,
+                            format!("new session: get_messages failed: {e}"),
+                        );
+                    }
                 }
             }
             Ok(other) => note_driver_err(
@@ -252,6 +256,18 @@ pub(super) async fn clone_session<T: Terminal>(
 }
 
 pub(super) fn fold<T: Terminal>(session: &mut HostSession<T>, action: FoldAction) {
+    fn level_label(level: DisplayLevel) -> &'static str {
+        match level {
+            DisplayLevel::Quiet => "安静",
+            DisplayLevel::Summary => "摘要",
+            DisplayLevel::Recent => "最近",
+            DisplayLevel::Full => "完整",
+        }
+    }
+    fn visibility_label(visible: bool) -> &'static str {
+        if visible { "显示" } else { "隐藏" }
+    }
+
     let mut notice = String::new();
     if let Some(root) = session.ui_root() {
         let mut root = root.borrow_mut();
@@ -260,32 +276,41 @@ pub(super) fn fold<T: Terminal>(session: &mut HostSession<T>, action: FoldAction
                 let level = root.activity().display_level();
                 let items = root.activity().visible_items();
                 notice = format!(
-                    "display level: {level:?}; thinking={} tools={} output={} diff={}",
-                    items.thinking, items.tool_header, items.tool_output, items.diff,
+                    "显示级别：{}；思维 {}，工具 {}，输出 {}，差异 {}",
+                    level_label(level),
+                    visibility_label(items.thinking),
+                    visibility_label(items.tool_header),
+                    visibility_label(items.tool_output),
+                    visibility_label(items.diff),
                 );
             }
             FoldAction::Set(level) => {
                 let mut settings = root.activity().settings().clone();
                 settings.apply_display_level(level);
                 root.set_activity_settings(settings);
-                notice = format!("display level: {level:?}");
+                notice = format!("显示级别：{}", level_label(level));
             }
             FoldAction::Reset => {
                 root.reset_fold_overrides();
-                notice = "fold reset: display level Summary, overrides cleared".into();
+                notice = "已重置折叠：显示级别 摘要，覆盖已清除".into();
             }
             FoldAction::Toggle(FoldItem::Args) => {
                 root.toggle_args_default();
                 let mode = root.fold_view().defaults.args_expanded;
-                notice = format!("fold args: {mode:?}");
+                let mode_label = match mode {
+                    ArgsMode::Hidden => "隐藏",
+                    ArgsMode::Preview => "预览",
+                    ArgsMode::Full => "展开",
+                };
+                notice = format!("参数折叠：{mode_label}");
             }
             FoldAction::Toggle(item) => {
                 let mut settings = root.activity().settings().clone();
                 let (kind, label) = match item {
-                    FoldItem::Thinking => (VisibleItemKind::Thinking, "thinking"),
-                    FoldItem::Tools => (VisibleItemKind::ToolHeader, "tools"),
-                    FoldItem::Output => (VisibleItemKind::ToolOutput, "output"),
-                    FoldItem::Diff => (VisibleItemKind::Diff, "diff"),
+                    FoldItem::Thinking => (VisibleItemKind::Thinking, "思维"),
+                    FoldItem::Tools => (VisibleItemKind::ToolHeader, "工具"),
+                    FoldItem::Output => (VisibleItemKind::ToolOutput, "输出"),
+                    FoldItem::Diff => (VisibleItemKind::Diff, "差异"),
                     FoldItem::Args => unreachable!("args handled above"),
                 };
                 let current = settings.visible_items();
@@ -296,7 +321,7 @@ pub(super) fn fold<T: Terminal>(session: &mut HostSession<T>, action: FoldAction
                     VisibleItemKind::Diff => !current.diff,
                 };
                 settings.set_visible_item(kind, value);
-                notice = format!("fold {label}: {}", if value { "on" } else { "off" });
+                notice = format!("{label}：{}", visibility_label(value));
                 root.set_activity_settings(settings);
             }
         }

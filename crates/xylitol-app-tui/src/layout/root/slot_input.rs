@@ -2,8 +2,8 @@ use crossterm::event::KeyEvent;
 use xylitol_tui::{Component, InputEvent};
 
 use super::super::slots::{
-    CapabilitiesAction, EditorSlot, ImportAction, McpAction, McpPromptAction, McpResourceAction,
-    ModelsAction, ScenesAction, ThemesAction, TreeAction,
+    AskChip, CapabilitiesAction, EditorSlot, ImportAction, McpAction, McpPromptAction,
+    McpResourceAction, ModelsAction, ScenesAction, ThemesAction, TreeAction,
 };
 use super::UiRoot;
 use super::intent::UiIntent;
@@ -57,7 +57,6 @@ impl UiRoot {
                 }
                 false
             }
-            EditorSlot::Plate | EditorSlot::Settings => false,
             EditorSlot::Choice(ask) => {
                 ask.handle_input(event);
                 false
@@ -204,6 +203,17 @@ impl UiRoot {
             }
             return true;
         }
+        let choice_local = self.slot_list_row(row);
+        if let EditorSlot::Choice(ask) = &mut self.slot {
+            let Some(local) = choice_local else {
+                return false;
+            };
+            let Some(index) = ask.option_index_at_local_row(local as usize) else {
+                return false;
+            };
+            ask.click_option(index);
+            return true;
+        }
         match &mut self.slot {
             EditorSlot::Models(models) => {
                 let previous = models.selected_id();
@@ -328,7 +338,42 @@ impl UiRoot {
             self.close_slot();
             return true;
         }
+        if self.handle_slot_chip(mouse) {
+            return true;
+        }
         self.handle_slot_row_click(mouse.row)
+    }
+
+    fn handle_slot_chip(&mut self, mouse: &crossterm::event::MouseEvent) -> bool {
+        let Some(top) = self.last_slot_top_row else {
+            return false;
+        };
+        let Some(local) = (mouse.row as usize).checked_sub(top) else {
+            return false;
+        };
+        let col = mouse.column as usize;
+        match &mut self.slot {
+            EditorSlot::Choice(ask) => {
+                let Some(chip) = ask.chip_at(local, col) else {
+                    return false;
+                };
+                match chip {
+                    AskChip::Submit => ask.submit(),
+                    AskChip::Skip => ask.skip(),
+                }
+                self.slot_pointer_dirty = true;
+                true
+            }
+            EditorSlot::ImportConfirm(imp) => {
+                let Some(decision) = imp.chip_at(local, col) else {
+                    return false;
+                };
+                self.intents.request(UiIntent::ImportDecision(decision));
+                self.slot_pointer_dirty = true;
+                true
+            }
+            _ => false,
+        }
     }
 
     fn pointer_hits_slot_close_chip(&self, mouse: &crossterm::event::MouseEvent) -> bool {

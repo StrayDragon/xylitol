@@ -155,9 +155,9 @@ async fn test_pa_subscribe_jsonrpc(server_test: ServerTest) {}
 
 #[scenario(
     path = "llmanspec/specs/protocol-app/protocol-app.feature",
-    name = "批准工具为产品一元"
+    name = "问卷为产品一元"
 )]
-async fn test_pa_approve_unary(server_test: ServerTest) {}
+async fn test_pa_question_unary(server_test: ServerTest) {}
 
 #[scenario(
     path = "llmanspec/specs/protocol-app/protocol-app.feature",

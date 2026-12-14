@@ -856,32 +856,6 @@ pub(crate) fn t_sess_resume_ok(sess: &XySessionStore) {
     );
 }
 
-#[given("AgentCapabilities 与 SessionExporter 已构造")]
-pub(crate) fn g_sess_resp_separated(agent: &AgentState) {
-    let dir = tempfile::tempdir().unwrap();
-    let mgr = LogSessionStore::new(dir.keep());
-    let store: Arc<dyn xylitol_plugin_sdk::XySessionStore> = Arc::new(mgr);
-    let _caps = make_test_capabilities(agent, store);
-    agent.last_result.replace(Some(Ok("constructed".into())));
-}
-
-#[when("分别调用 get_context_usage 与 export_to_html 入口")]
-pub(crate) fn w_sess_resp_apis(agent: &AgentState) {
-    let settings = xylitol_official_plugin_compaction::CompactionSettings::default();
-    let usage = get_context_usage(1000, 100_000, &settings);
-    let tokens = usage.tokens;
-    agent.context_usage.replace(Some(usage));
-    agent
-        .last_result
-        .replace(Some(Ok(format!("usage:{tokens}"))));
-}
-
-#[then("各 API 可独立调用且不 panic")]
-pub(crate) fn t_sess_resp_ok(agent: &AgentState) {
-    assert!(agent.context_usage.borrow().is_some());
-    assert!(result_ok_str(&agent.last_result).starts_with("usage:"));
-}
-
 struct MockExportIo {
     writes: std::sync::Mutex<Vec<String>>,
 }

@@ -6,7 +6,7 @@ use xylitol::XyDriverError;
 use xylitol_official_plugin_hooks::DispatchResult;
 use xylitol_official_plugin_hooks::HookEntry;
 use xylitol_official_plugin_session::{LogSessionStore, SessionEntry};
-use xylitol_runtime::agent::capabilities::{ContextUsage, ModelRegistry};
+use xylitol_runtime::agent::capabilities::ModelRegistry;
 use xylitol_runtime::agent::runtime::XyEvent;
 
 pub struct Workspace {
@@ -139,7 +139,6 @@ pub struct AgentState {
     pub obs_gate: xylitol_plugin_sdk::ObsGate,
     pub events: RefCell<Vec<XyEvent>>,
     pub last_result: RefCell<Option<Result<String, XyDriverError>>>,
-    pub context_usage: RefCell<Option<ContextUsage>>,
     pub compaction_result: RefCell<Option<bool>>,
     pub context_window: Cell<u64>,
     pub compaction_reserve_tokens: Cell<u64>,
@@ -166,7 +165,6 @@ impl AgentState {
             obs_gate: xylitol_plugin_sdk::ObsGate::new(),
             events: RefCell::new(Vec::new()),
             last_result: RefCell::new(None),
-            context_usage: RefCell::new(None),
             compaction_result: RefCell::new(None),
             context_window: Cell::new(100_000),
             compaction_reserve_tokens: Cell::new(16_384),

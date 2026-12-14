@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use crate::occupancy::host::{HostState, handle_unary};
 use xylitol_protocol::codec;
 use xylitol_protocol::message::{INVALID_PARAMS, METHOD_NOT_FOUND};
-use xylitol_protocol::method::{ANSWER_QUESTION, APPROVE_TOOL, RESERVED_PLUGIN_PREFIX};
+use xylitol_protocol::method::{ANSWER_QUESTION, RESERVED_PLUGIN_PREFIX};
 use xylitol_protocol::registry::{self, METHOD_HOST_DESCRIBE, METHOD_SET_MODEL};
 use xylitol_protocol::{
     ErrorObject, HostDescribeValue, Outcome, PROTOCOL_VERSION, RequestId, Response,
@@ -49,7 +49,7 @@ pub fn describe_value() -> Value {
 }
 
 fn route(method: &str, params: &Value) -> Result<Route, ErrorObject> {
-    let reverse = matches!(method, APPROVE_TOOL | ANSWER_QUESTION);
+    let reverse = method == ANSWER_QUESTION;
     if method.starts_with(RESERVED_PLUGIN_PREFIX)
         || (!reverse && registry::lookup(method).is_none())
     {
@@ -59,7 +59,7 @@ fn route(method: &str, params: &Value) -> Result<Route, ErrorObject> {
         return Err(invalid_input("params must be an object"));
     }
     if reverse {
-        return reverse_route(method, params);
+        return reverse_route(params);
     }
     if method == METHOD_HOST_DESCRIBE {
         return Ok(Route::Describe);
@@ -70,24 +70,14 @@ fn route(method: &str, params: &Value) -> Result<Route, ErrorObject> {
     Ok(Route::Product)
 }
 
-fn reverse_route(method: &str, params: &Value) -> Result<Route, ErrorObject> {
+fn reverse_route(params: &Value) -> Result<Route, ErrorObject> {
     let call_id = params
         .get("call_id")
         .and_then(Value::as_str)
         .filter(|id| !id.is_empty())
         .ok_or_else(|| invalid_input("call_id must be a non-empty string"))?;
-    let shaped = if method == APPROVE_TOOL {
-        params.get("approved").is_some_and(Value::is_boolean)
-    } else {
-        params.get("answer").is_some_and(Value::is_string)
-    };
-    if !shaped {
-        let field = if method == APPROVE_TOOL {
-            "approved must be a boolean"
-        } else {
-            "answer must be a string"
-        };
-        return Err(invalid_input(field));
+    if !params.get("answer").is_some_and(Value::is_string) {
+        return Err(invalid_input("answer must be a string"));
     }
     Ok(Route::Reverse {
         call_id: call_id.to_string(),
@@ -150,7 +140,7 @@ mod tests {
 
     #[test]
     fn array_params_are_invalid_params_for_every_routed_method() {
-        for method in ["prompt", "host.describe", APPROVE_TOOL, ANSWER_QUESTION] {
+        for method in ["prompt", "host.describe", ANSWER_QUESTION] {
             let error = route_error(method, json!([]));
             assert_eq!(error.code, -32602, "{method}");
             assert_eq!(error.data_code.as_deref(), Some("invalid_input"));
@@ -181,13 +171,7 @@ mod tests {
 
     #[test]
     fn reverse_methods_are_not_registry_entries_but_route_by_call_id() {
-        assert!(registry::lookup(APPROVE_TOOL).is_none());
         assert!(registry::lookup(ANSWER_QUESTION).is_none());
-        assert!(is_reverse(
-            APPROVE_TOOL,
-            json!({"call_id": "call-1", "approved": true}),
-            "call-1"
-        ));
         assert!(is_reverse(
             ANSWER_QUESTION,
             json!({"call_id": "call-2", "answer": "42"}),
@@ -197,16 +181,6 @@ mod tests {
 
     #[test]
     fn reverse_methods_require_a_call_id_and_their_payload_shape() {
-        for params in [
-            json!({"approved": true}),
-            json!({"call_id": "", "approved": true}),
-            json!({"call_id": 9, "approved": true}),
-            json!({"call_id": "c", "approved": "yes"}),
-        ] {
-            let error = route_error(APPROVE_TOOL, params.clone());
-            assert_eq!(error.code, -32602, "{params}");
-            assert_eq!(error.data_code.as_deref(), Some("invalid_input"));
-        }
         for params in [
             json!({"call_id": "c"}),
             json!({"call_id": "c", "answer": 3}),

@@ -47,6 +47,25 @@ mod tests {
         }
     }
 
+    fn assistant_tool_call(id: &str, name: &str) -> AgentMessage {
+        AgentMessage::Llm(XyLlmMessage::AssistantMessage {
+            content: vec![AgentPart::ToolCall {
+                id: id.into(),
+                name: name.into(),
+                arguments: serde_json::json!({}),
+            }],
+            stop_reason: Some(xylitol_plugin_sdk::message::XyStopReason::ToolUse),
+            usage: None,
+            api: String::new(),
+            provider: String::new(),
+            model: String::new(),
+            response_id: None,
+            error_message: None,
+            timestamp: 0,
+            diagnostics: Vec::new(),
+        })
+    }
+
     #[test]
     fn full_projection_shape_snapshot() {
         let history = vec![
@@ -74,6 +93,7 @@ mod tests {
                 vec![AgentPart::text("fn main() {}")],
                 false,
             ),
+            assistant_tool_call("call_2", "read"),
             AgentMessage::tool_result("call_2", "read", vec![AgentPart::text("boom")], true),
             AgentMessage::bash("ls", "a.txt", Some(0)),
             AgentMessage::Env(EnvMessage::BashExecutionMessage {
@@ -221,15 +241,27 @@ mod tests {
 
     #[test]
     fn tool_result_passthrough_as_llm() {
+        let history = vec![
+            assistant_tool_call("c1", "read"),
+            AgentMessage::tool_result("c1", "read", vec![AgentPart::text("ok")], false),
+        ];
+        let projected = project_for_llm(&history);
+        assert_eq!(projected.len(), 2);
+        assert_eq!(projected[1].text(), "ok");
+    }
+
+    #[test]
+    fn orphan_tool_result_is_dropped() {
         let history = vec![AgentMessage::tool_result(
             "c1",
             "read",
             vec![AgentPart::text("ok")],
             false,
         )];
-        let projected = project_for_llm(&history);
-        assert_eq!(projected.len(), 1);
-        assert_eq!(projected[0].text(), "ok");
+        assert!(
+            project_for_llm(&history).is_empty(),
+            "a tool result without a live tool call must not reach the model"
+        );
     }
 
     #[test]
@@ -275,22 +307,25 @@ mod tests {
 
     #[test]
     fn edit_tool_result_content_short_details_not_in_text() {
-        let history = vec![AgentMessage::tool_result_with_details(
-            "e1",
-            "edit",
-            vec![AgentPart::text("Successfully replaced 1 block(s) in a.rs.")],
-            Some(serde_json::json!({
-                "success": true,
-                "display_diff": "big-diff-wall",
-            })),
-            false,
-        )];
+        let history = vec![
+            assistant_tool_call("e1", "edit"),
+            AgentMessage::tool_result_with_details(
+                "e1",
+                "edit",
+                vec![AgentPart::text("Successfully replaced 1 block(s) in a.rs.")],
+                Some(serde_json::json!({
+                    "success": true,
+                    "display_diff": "big-diff-wall",
+                })),
+                false,
+            ),
+        ];
         let projected = project_for_llm(&history);
-        assert_eq!(projected.len(), 1);
-        assert_eq!(projected[0].role_name(), "toolResult");
-        assert!(projected[0].text().contains("Successfully replaced"));
-        assert!(!projected[0].text().contains("display_diff"));
-        assert!(!projected[0].text().contains("big-diff-wall"));
+        assert_eq!(projected.len(), 2);
+        assert_eq!(projected[1].role_name(), "toolResult");
+        assert!(projected[1].text().contains("Successfully replaced"));
+        assert!(!projected[1].text().contains("display_diff"));
+        assert!(!projected[1].text().contains("big-diff-wall"));
     }
 
     #[test]

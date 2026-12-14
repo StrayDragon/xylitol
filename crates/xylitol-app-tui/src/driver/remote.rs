@@ -1856,7 +1856,6 @@ where
             Command::Prompt { .. }
             | Command::Quit { .. }
             | Command::Subscribe { .. }
-            | Command::ApproveTool { .. }
             | Command::AnswerQuestion { .. }
             | Command::McpCatalog { .. }
             | Command::McpResourceRead { .. }

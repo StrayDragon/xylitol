@@ -2,7 +2,7 @@ use std::pin::Pin;
 
 use futures::Stream;
 
-use xylitol_plugin_sdk::session::{SessionEntry, SessionTreeKind};
+use xylitol_plugin_sdk::session::SessionEntry;
 
 pub use xylitol_plugin_sdk::driver::{
     CommandInfo, LoadedResourcesSnapshot, McpServerPhase, McpServerSnapshot, ModelInfo,
@@ -35,55 +35,6 @@ pub struct ClipboardCopyOutcome {
 
 pub const MCP_PENDING_CUE: &str = "mcp pending (see /mcp)";
 pub const CAPABILITY_PENDING_CUE: &str = "Next turn: capability overlay";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
-pub enum McpReadyState {
-    NotConfigured,
-    Connecting,
-    BootstrapPending,
-    Frozen,
-    Arming,
-    Ready,
-}
-
-#[allow(dead_code)]
-pub trait McpReadyStateView {
-    fn mcp_ready_state(&self) -> McpReadyState;
-}
-
-impl McpReadyStateView for LoadedResourcesSnapshot {
-    fn mcp_ready_state(&self) -> McpReadyState {
-        if self.mcp_configured == 0 {
-            return McpReadyState::NotConfigured;
-        }
-        if self.mcp_bootstrap_complete && self.tools_table_frozen {
-            return McpReadyState::Frozen;
-        }
-        if self.mcp_connecting_label.is_some()
-            || self
-                .mcp_servers
-                .iter()
-                .any(|s| s.phase == McpServerPhase::Connecting)
-        {
-            return McpReadyState::Connecting;
-        }
-        if self.tools_table_frozen {
-            return McpReadyState::Frozen;
-        }
-        if !self.mcp_bootstrap_complete {
-            return McpReadyState::BootstrapPending;
-        }
-        if self
-            .mcp_servers
-            .iter()
-            .any(|s| s.phase == McpServerPhase::Connected && !s.tools_armed)
-        {
-            return McpReadyState::Arming;
-        }
-        McpReadyState::Ready
-    }
-}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct QueueStats {
@@ -127,15 +78,6 @@ pub struct DebugSceneLoad {
     pub entries: Vec<SessionEntry>,
     pub note: String,
     pub model: Option<ModelInfo>,
-}
-
-#[allow(dead_code)]
-pub(crate) fn session_tree_kind_unimplemented(kind: SessionTreeKind) -> String {
-    let name = match kind {
-        SessionTreeKind::MessageHistory => "message_history",
-        SessionTreeKind::FileBrowser => "file_browser",
-    };
-    format!("session tree kind '{name}' is not implemented")
 }
 
 #[cfg(test)]
@@ -232,53 +174,5 @@ mod mcp_ready_state_tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn ready_state_decomposition_covers_all_states() {
-        let base = Case {
-            configured: 2,
-            bootstrap: true,
-            frozen: false,
-            label: None,
-            any_connecting: false,
-            any_connected_unarmed: false,
-        };
-        assert_eq!(base.snapshot().mcp_ready_state(), McpReadyState::Ready);
-        let not_configured = Case {
-            configured: 0,
-            ..base.clone()
-        };
-        assert_eq!(
-            not_configured.snapshot().mcp_ready_state(),
-            McpReadyState::NotConfigured
-        );
-        let connecting = Case {
-            any_connecting: true,
-            ..base.clone()
-        };
-        assert_eq!(
-            connecting.snapshot().mcp_ready_state(),
-            McpReadyState::Connecting
-        );
-        let bootstrap_pending = Case {
-            bootstrap: false,
-            ..base.clone()
-        };
-        assert_eq!(
-            bootstrap_pending.snapshot().mcp_ready_state(),
-            McpReadyState::BootstrapPending
-        );
-        let frozen = Case {
-            bootstrap: false,
-            frozen: true,
-            ..base.clone()
-        };
-        assert_eq!(frozen.snapshot().mcp_ready_state(), McpReadyState::Frozen);
-        let arming = Case {
-            any_connected_unarmed: true,
-            ..base.clone()
-        };
-        assert_eq!(arming.snapshot().mcp_ready_state(), McpReadyState::Arming);
     }
 }

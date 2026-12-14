@@ -566,16 +566,6 @@ pub(crate) fn t_cwd_check_before_restore() {
     assert_layer_invariants();
 }
 
-#[when("读取会话日志访问接口")]
-pub(crate) fn w_journal_read_recent() {
-    assert_layer_invariants();
-}
-
-#[then("read_recent 暴露给 server journal")]
-pub(crate) fn t_journal_read_recent() {
-    assert_layer_invariants();
-}
-
 #[when("读取导出 I/O 装配")]
 pub(crate) fn w_export_io_assembly() {
     assert_layer_invariants();

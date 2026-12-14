@@ -46,7 +46,7 @@
       例子:
         | 节点 | 类型 | 引用 | 执行方 | 人类说明 | 完成标准 |
         | 客户端 | 判断 | @req:r1265#订阅寿命推进 | client | 客户端：TUI 面与键/画/TTY | 已渲染 |
-        | Host | 判断 | @req:r1808#再同步恢复推进 | host | Host：RPC/WS、会话槽、审批 | 已应答 |
+        | Host | 判断 | @req:r1808#再同步恢复推进 | host | Host：RPC/WS、会话槽、问卷 | 已应答 |
         | Agent | 判断 | @req:r3382#单轮次主流程 | host | Agent：单轮次主干与能力下钻 | 轮次结束 |
         | Infra | 判断 | @req:r3388#Infra启动装配推进 | host | Infra：provider/MCP/LSP/DAP 等外设 | 已装配 |
         | Protocol | 判断 | @req:r3370#信封往返推进 | client/host | 协议：JSON-RPC 2.0 信封 | 信封往返 |

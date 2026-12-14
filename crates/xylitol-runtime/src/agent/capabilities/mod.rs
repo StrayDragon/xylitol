@@ -20,7 +20,6 @@ pub use self::session_ops::{
     StageNameCommit, StageNameModelJob, StageNamePrep, execute_stage_name_job,
 };
 pub use self::stats::SessionStats;
-pub use self::stats::{ContextUsage, get_context_usage};
 pub use self::tools_ops::ToolsWriteOutcome;
 
 use crate::agent::compaction::{

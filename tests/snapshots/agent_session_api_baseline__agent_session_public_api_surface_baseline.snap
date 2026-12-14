@@ -42,7 +42,6 @@ pub fn freeze_tools(&mut self, tools: ToolSet)
 pub fn freeze_tools_defer_prompt(&mut self, tools: ToolSet) -> SystemPromptOpts
 pub fn frozen_fingerprint_matches_set(&self, candidate: &ToolSet) -> bool
 pub fn frozen_tool_fingerprint(&self) -> Option<&ToolTableFingerprint>
-pub fn get_context_usage( token_estimate: u64, context_window: u64, settings: &crate::agent::compaction::CompactionSettings, ) -> ContextUsage
 pub fn get_permission(&self) -> std::sync::Arc<dyn XyPermission>
 pub fn has_active_turn(&self) -> bool
 pub fn install_compaction(&mut self, factory: XyCompactionFactory)
@@ -105,18 +104,15 @@ pub steer_count: usize, pub follow_up_count: usize, } #[derive(Debug, Clone)] pu
 pub struct ActiveTurnBinding
 pub struct AgentCapabilities
 pub struct AsyncQueueRuntime
-pub struct ContextUsage
 pub struct HookBlockedError(pub String)
 pub struct PendingMessageQueue
 pub struct QueueStats
 pub struct RevokeOutcome
 pub struct SessionStats
 pub struct StageNameModelJob
-pub tokens: u64, pub context_window: u64, pub percent: u64, pub should_compact: bool, } pub use crate::agent::compaction::should_compact
 pub use crate::agent::model::registry::ModelRegistry
 pub use self::hook_bus::HookBlockedError
 pub use self::queue::
 pub use self::session_ops::
 pub use self::stats::SessionStats
-pub use self::stats::{ContextUsage, get_context_usage}
 pub use self::tools_ops::ToolsWriteOutcome

@@ -33,7 +33,7 @@
 | 命中 / 探针管线以 `package-tui-pointer` 合约为 SSOT | 产品路径读/设 lab env（`XYLITOL_TUI_*`）或用 `HitPriorityFn` |
 | 固定区可点元素（editor 上边框视图 chip、槽 `[关闭]`、槽行、队列条）必须能只靠指针到达；chip 命中以屏上实际绘制行为准（`app-tui-mouse-actions`） | 只在键位上暴露能力；按上次渲染宽度反推 chip 列 |
 | Agent 只经产品线协议客户端（JSON-RPC 文本，端侧）或 Host 内 `XyDriver`（依赖纪律同 `src/AGENTS.md`） | 产品 TUI 默认同进程直握操作器 |
-| Trust 在 CLI 门禁（见 `llmanspec/specs/app-tui-trust/`、`domain-security/`）；本端 `EditorSlot::Choice` 供内置 `ask` 使用 | Plate / Settings stub 冻结期间扩展其功能或抢先落对应 spec |
+| Trust 在 CLI 门禁（见 `llmanspec/specs/app-tui-trust/`、`domain-security/`）；本端 `EditorSlot::Choice` 供内置 `ask` 使用 | 在 `EditorSlot` 内另立第二套槽语义 |
 | 颜色走本端 theme token；已确认需求须先有 harness / BDD 护栏 | 另立 hex；没有护栏就先写实现 |
 | UiEntry：tool/bash/diff = status 左边轨 + gutter；user / assistant / thinking = flush | 给 user / assistant 加轨或洗底 |
 | steer / follow-up 走 `src/AGENTS.md` 的 `XyDriver` 队列边界 | 本端持有 ReAct 内部队列 |
@@ -68,4 +68,4 @@ Esc 行为分场景收敛：
 
 历史按窗口加载：首屏最新一页、窗口有上限（常量以代码为准），超出后最旧部分回落为顶部可点击 `ScrollNotice`；短会话不出现分页提示（`history_window`）。
 
-live 只进 scrollback；历史/分叉以会话树为准。不做 Codex TranscriptView；不做运行时 Settings/Plate 改配置，不绑定 Ctrl+P 打开 Command Plate stub。
+live 只进 scrollback；历史/分叉以会话树为准。不做 Codex TranscriptView；不做运行时改配置 UX。

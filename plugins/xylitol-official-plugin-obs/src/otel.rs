@@ -269,20 +269,30 @@ pub mod install {
     ) -> OTelSdkResult {
         match tokio::runtime::Handle::try_current() {
             Ok(handle) => tokio::task::block_in_place(|| handle.block_on(future)),
-            Err(_) => otel_runtime().block_on(future),
+            Err(_) => match otel_runtime() {
+                Some(runtime) => runtime.block_on(future),
+                None => Err(opentelemetry_sdk::error::OTelSdkError::InternalFailure(
+                    "failed to build OTLP tokio runtime".into(),
+                )),
+            },
         }
     }
 
-    fn otel_runtime() -> &'static tokio::runtime::Runtime {
-        static RT: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+    fn otel_runtime() -> Option<&'static tokio::runtime::Runtime> {
+        static RT: std::sync::OnceLock<Option<tokio::runtime::Runtime>> =
+            std::sync::OnceLock::new();
         RT.get_or_init(|| {
             tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(1)
                 .enable_all()
                 .thread_name("xylitol-otel")
                 .build()
-                .expect("xylitol OTLP tokio runtime")
+                .map_err(|error| {
+                    log::error!("build OTLP tokio runtime failed: {error}");
+                })
+                .ok()
         })
+        .as_ref()
     }
 }
 

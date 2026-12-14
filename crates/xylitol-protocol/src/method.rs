@@ -8,7 +8,6 @@ pub const SESSION_MODEL: &str = "session/model";
 pub const QUESTION_REQUESTED: &str = "question/requested";
 pub const BASH_OUTPUT: &str = "bash/output";
 
-pub const APPROVE_TOOL: &str = "approve_tool";
 pub const ANSWER_QUESTION: &str = "answer_question";
 
 pub const RESERVED_PLUGIN_PREFIX: &str = "plugin/";
@@ -38,7 +37,6 @@ mod tests {
     #[test]
     fn quit_is_not_unary() {
         assert!(!is_unary_method("quit"));
-        assert!(!is_unary_method(APPROVE_TOOL));
         assert!(is_unary_method("prompt"));
         assert!(is_unary_method("host.describe"));
         assert!(is_unary_method("arm_tool_freeze"));

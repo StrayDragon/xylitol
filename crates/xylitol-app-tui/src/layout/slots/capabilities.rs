@@ -34,6 +34,7 @@ impl CapabilitiesSlot {
     }
 
     pub fn apply_snapshot(&mut self, snap: &CapabilitySnapshot) {
+        let selected_id = self.selected_id();
         self.entries = snap.entries.clone();
         self.pending = snap.pending;
         let enabled = self
@@ -71,6 +72,11 @@ impl CapabilitiesSlot {
                 .collect()
         };
         self.list = self.theme.select_list(items, DEFAULT_MAX_VISIBLE, (24, 72));
+        if let Some(id) = selected_id
+            && let Some(index) = self.entries.iter().position(|entry| entry.id == id)
+        {
+            self.list.set_selected_index(index);
+        }
     }
 
     pub fn set_max_visible(&mut self, max_visible: usize) {
@@ -152,5 +158,42 @@ impl CapabilitiesSlot {
 
     pub fn selected_index(&self) -> usize {
         self.list.selected_index
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn snapshot(entries: &[(&str, bool)]) -> CapabilitySnapshot {
+        CapabilitySnapshot {
+            entries: entries
+                .iter()
+                .map(|(id, enabled)| {
+                    CapabilityEntry::new(
+                        (*id).to_string(),
+                        CapabilityKind::Tool,
+                        (*id).to_string(),
+                        !*enabled,
+                        *enabled,
+                    )
+                })
+                .collect(),
+            pending: false,
+        }
+    }
+
+    #[test]
+    fn snapshot_refresh_keeps_selected_row() {
+        let mut slot = CapabilitiesSlot::mount(
+            LayoutTheme::default(),
+            &snapshot(&[("a", true), ("b", true), ("c", true)]),
+        );
+        slot.list.set_selected_index(2);
+        assert_eq!(slot.selected_id().as_deref(), Some("c"));
+
+        slot.apply_snapshot(&snapshot(&[("a", false), ("b", true), ("c", true)]));
+        assert_eq!(slot.selected_index(), 2);
+        assert_eq!(slot.selected_id().as_deref(), Some("c"));
     }
 }

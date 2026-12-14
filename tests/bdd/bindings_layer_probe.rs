@@ -70,11 +70,6 @@ fn test_t3_compaction_trigger() {}
 fn test_t3_cwd_check() {}
 #[scenario(
     path = "llmanspec/specs/agent-session-store/agent-session-store.feature",
-    name = "日志读取最近边界"
-)]
-fn test_t3_journal_recent() {}
-#[scenario(
-    path = "llmanspec/specs/agent-session-store/agent-session-store.feature",
     name = "导出IO端口注入"
 )]
 fn test_t3_export_io() {}

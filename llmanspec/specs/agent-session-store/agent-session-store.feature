@@ -350,14 +350,6 @@
   规则: SessionStore 端口实现
     SessionStore 端口必须覆盖 append、load、load_context、exists；完整会话面（fork、navigate、export）可留在具体结构体。 由 SessionStore 端口契约单测覆盖，不单独扩 BDD step。
 
-  @req:r1117
-  规则: 日志访问
-    会话 store 须暴露 read_recent(session_id, limit) -> Vec<Event> 供 server journal；journal 容量 须可配置（默认 10000）。
-
-    场景: 日志读取最近边界
-      当 读取会话日志访问接口
-      那么 read_recent 暴露给 server journal
-
   @req:r1116
   规则: ExportIo 实现
     System 须提供导出 I/O 端口实现（StdExportIo 或等价，tokio::fs 读写）；组合根 须将导出协作器经该端口注入。

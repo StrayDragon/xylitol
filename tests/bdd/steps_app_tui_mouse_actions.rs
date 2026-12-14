@@ -1,7 +1,7 @@
 use crate::bdd::prelude::*;
 use crate::bdd::steps_app_tui_host::{
-    HostPump, HostPumpBdd, c2826_slot, c2911_click, click_input_marker, editor_text, fresh_pump,
-    open_busy, open_tree_ready, pump_once, put_pump, set_editor, stats, step_key, take_pump,
+    HostPump, HostPumpBdd, c2826_slot, c2911_click, editor_text, fresh_pump, open_busy,
+    open_tree_ready, pump_once, put_pump, set_editor, stats, step_key, take_pump,
 };
 use crate::bdd::steps_app_tui_interaction::TuiInteraction;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
@@ -9,7 +9,7 @@ use rstest_bdd_macros::{given, then, when};
 use xylitol_app_tui::TuiHostEvent as HostEvent;
 use xylitol_app_tui::TuiHostSession as HostSession;
 use xylitol_app_tui::harness::{ScriptedDriver, TestTerminal, alt_enter_event};
-use xylitol_app_tui::{FoldTarget, InteractionBdd, LayoutTheme, SceneBuilder};
+use xylitol_app_tui::{FoldTarget, InteractionBdd, SceneBuilder};
 
 fn key(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
     KeyEvent {
@@ -39,7 +39,6 @@ fn mount_pointer_scene(tui_interaction: &TuiInteraction) -> String {
 }
 
 thread_local! {
-    static SAW_SIDEBAR_OPEN: RefCell<bool> = const { RefCell::new(false) };
     static TREE_THIRD_ROW: RefCell<Option<(u16, u16, String)>> = const { RefCell::new(None) };
 }
 
@@ -71,6 +70,7 @@ fn g_mat31_ready(tui_interaction: &TuiInteraction, host_pump_bdd: &HostPumpBdd) 
 
 #[when("不按任何组合键而仅用左键与滚轮操作")]
 async fn w_mat31_pointer_only(tui_interaction: &TuiInteraction, host_pump_bdd: &HostPumpBdd) {
+    let _ = host_pump_bdd;
     {
         let mut fx = tui_interaction.fx.borrow_mut();
         let fx = fx.as_mut().expect("fixture mounted");
@@ -101,12 +101,9 @@ async fn w_mat31_pointer_only(tui_interaction: &TuiInteraction, host_pump_bdd: &
             .expect("思维块三角命中");
         assert!(fx.left_click(thinking.0, thinking.1), "思维块点击须被消费");
     }
-    assert!(click_input_marker(host_pump_bdd).await, "◨ marker");
-    SAW_SIDEBAR_OPEN.with(|s| *s.borrow_mut() = host_root_sidebar_on(host_pump_bdd));
-    assert!(click_input_marker(host_pump_bdd).await, "◨ marker 复点");
 }
 
-#[then("思维块与工具块可展开可收纳且侧栏可开关")]
+#[then("思维块与工具块可展开可收纳")]
 fn t_mat31_pointer_reaches_all(tui_interaction: &TuiInteraction, host_pump_bdd: &HostPumpBdd) {
     let frame = {
         let mut slot = tui_interaction.fx.borrow_mut();
@@ -128,10 +125,9 @@ fn t_mat31_pointer_reaches_all(tui_interaction: &TuiInteraction, host_pump_bdd: 
         "mat31: 收纳块保留摘要行: {frame}"
     );
     assert!(
-        SAW_SIDEBAR_OPEN.with(|s| *s.borrow()),
-        "mat31: 侧栏须可经 chip 开启"
+        !host_root_sidebar_on(host_pump_bdd),
+        "mat31: 侧栏不得自行开启"
     );
-    assert!(!host_root_sidebar_on(host_pump_bdd), "侧栏须可再关");
 }
 
 #[given("产品绑定目录使用默认配置")]
@@ -249,49 +245,6 @@ fn t_mat32_sidebar_on_screen(host_pump_bdd: &HostPumpBdd) {
         .join("\n");
     put_pump(host_pump_bdd, pump);
     assert!(frame.contains("会话侧栏"), "侧栏须上屏:\n{frame}");
-}
-
-#[given("产品 TUI 就绪于 120 列终端")]
-fn g_mat33_wide_host(host_pump_bdd: &HostPumpBdd) {
-    if host_pump_bdd.pump.borrow().is_none() {
-        put_pump(host_pump_bdd, fresh_pump());
-    }
-}
-
-#[then("右侧栏上屏且内容区让宽且 ◨ 反色")]
-fn t_mat33_sidebar_chip_active(host_pump_bdd: &HostPumpBdd) {
-    assert!(host_root_sidebar_on(host_pump_bdd), "侧栏须上屏");
-    let lines = painted_lines(host_pump_bdd);
-    let plain: Vec<String> = lines
-        .iter()
-        .map(|l| xylitol_tui::utils::strip_ansi_codes(l))
-        .collect();
-    let marker_row = plain
-        .iter()
-        .position(|l| l.contains('◨'))
-        .expect("◨ marker row");
-    assert!(
-        !plain[marker_row].contains("[侧栏]"),
-        "standard tier must not paint [侧栏]: {}",
-        plain[marker_row]
-    );
-    let raw = &lines[marker_row];
-    let palette = LayoutTheme::product_dark().palette();
-    let active = xylitol_tui::bold(&xylitol_tui::fg_rgb(palette.accent, "◨"));
-    assert!(
-        raw.contains(&active),
-        "mat33: 开启态 ◨ 须反色（accent+bold）: {raw:?}"
-    );
-    let pump = take_pump(host_pump_bdd);
-    let frame = pump
-        .session
-        .ui_root()
-        .expect("ui")
-        .borrow_mut()
-        .render_with_viewport_overlay(120)
-        .join("\n");
-    put_pump(host_pump_bdd, pump);
-    assert!(frame.contains("会话侧栏"), "侧栏带须上屏:\n{frame}");
 }
 
 #[given("产品 TUI 就绪于 70 列终端")]

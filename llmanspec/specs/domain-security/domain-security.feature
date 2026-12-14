@@ -1,16 +1,11 @@
 # language: zh-CN
-# purpose: 安全策略 — 含工具级门控的 permission 系统、trust store 与审批工作流。
+# purpose: 安全策略 — 含工具级门控的 permission 系统与 trust store。
 
 功能: domain-security
 
   @req:r35
-  规则: Security 包装器
-    SecurityToolWrapper 须包装 XyTool（非 adk_core::Tool），并在工具执行前强制审批策略。
-
-    场景: Xy工具审批
-      假如 需审批的工具被 SecurityToolWrapper 包装
-      当 调用工具
-      那么 审批检查在 XyTool::execute 前运行且拒绝时阻止
+  规则: 工具审批不交付
+    产品 不得内置交互式工具审批；工具执行 须默认 allow-all（yolo）。需要收紧的用户 须经 permission 配置或 hooks 自行拒绝；真实隔离 须来自沙盒或 OS 边界。由单测覆盖，不扩 BDD step。
   @req:r44
   规则: 仅收紧
     System 须仅允许三层配置覆盖收紧规则，不得放宽。

@@ -418,11 +418,14 @@ pub(crate) async fn try_turn_end_compaction(
                         }
                     }
                 }
+                bypass.complete();
                 return true;
             }
+            bypass.complete();
             return false;
         }
         Ok(OverflowCompactOutcome::FailedOnce) => {
+            bypass.complete();
             return false;
         }
         Ok(OverflowCompactOutcome::Skipped) => {}

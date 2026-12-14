@@ -161,11 +161,15 @@ impl TreeSlot {
             return TreeAction::None;
         }
         if matches_binding(key, "tui.select.confirm") {
-            let id = self.tree.selected_id().unwrap_or("?").to_string();
+            let Some(id) = self.tree.selected_id().map(str::to_string) else {
+                return TreeAction::None;
+            };
             return TreeAction::Travel(id);
         }
         if matches_binding(key, "app.session.fork") {
-            let id = self.tree.selected_id().unwrap_or("?").to_string();
+            let Some(id) = self.tree.selected_id().map(str::to_string) else {
+                return TreeAction::None;
+            };
             return TreeAction::Fork(id);
         }
         if matches_binding(key, "app.tree.editLabel") {
@@ -229,5 +233,29 @@ impl TreeSlot {
 
     pub fn panel_text(&mut self, width: usize) -> String {
         self.tree.render(width).join("\n")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layout::theme::LayoutTheme;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    fn press(code: KeyCode) -> InputEvent {
+        InputEvent::Key(KeyEvent::new(code, KeyModifiers::NONE))
+    }
+
+    #[test]
+    fn empty_tree_confirm_does_not_emit_placeholder_id() {
+        let mut slot = TreeSlot::mount(LayoutTheme::default(), Vec::new(), None);
+        assert!(matches!(
+            slot.handle_input(press(KeyCode::Enter)),
+            TreeAction::None
+        ));
+        assert!(matches!(
+            slot.handle_input(press(KeyCode::Char('f'))),
+            TreeAction::None
+        ));
     }
 }

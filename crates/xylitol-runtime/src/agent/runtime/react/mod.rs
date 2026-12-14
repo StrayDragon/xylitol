@@ -1317,128 +1317,7 @@ fn run_react_loop(cfg: ReActConfig) -> impl Stream<Item = XyEvent> + Send {
                     ));
                     break 'outer;
                 }
-                let mut stream_result: Option<Result<XyStream, XyError>> = None;
                 let retry_state = RetryState::new(3, 1000);
-                loop {
-                    let result = tokio::select! {
-                        biased;
-                        _ = cancel.cancelled() => break,
-                        result = attempt_model_stream(
-                            &model, llm_messages.clone(), &turn_tool_schemas, &generate_options,
-                        ) => result,
-                    };
-                    match result {
-                        Ok(stream) => {
-                            if retry_state.attempt() > 0 {
-                                yield XyEvent::AutoRetryEnd {
-                                    success: true,
-                                    attempt: retry_state.attempt(),
-                                };
-                            }
-                            stream_result = Some(Ok(stream));
-                            break;
-                        }
-                        Err(e) => {
-                            if is_retryable_xy_error(&e) && retry_state.can_retry() {
-                                log::warn!(
-                                    target: "xylitol::react",
-                                    "model.generate_stream retrying error.kind={} turn_id={} error={e}",
-                                    e.kind(),
-                                    obs_turn_id.as_deref().unwrap_or("")
-                                );
-                                let delay = retry_state
-                                    .next_delay_with_hint(e.provider_detail().and_then(|d| d.retry_after));
-                                yield XyEvent::AutoRetryStart {
-                                    attempt: retry_state.attempt(),
-                                    max_retries: retry_state.max_retries(),
-                                    delay_ms: delay.as_millis() as u64,
-                                };
-                                tokio::select! {
-                                    biased;
-                                    _ = cancel.cancelled() => break,
-                                    _ = retry_state.backoff(delay) => continue,
-                                }
-                            }
-                            super::obs::record_xy_error(
-                                "model.generate_stream",
-                                &e,
-                                obs_turn_id.as_deref(),
-                                generate_options.obs_parent,
-                                &obs_session, &obs_gate,
-                            );
-                            if retry_state.attempt() > 0 {
-                                yield XyEvent::AutoRetryEnd {
-                                    success: false,
-                                    attempt: retry_state.attempt(),
-                                };
-                            }
-                            stream_result = Some(Err(e));
-                            break;
-                        }
-                    }
-                }
-
-                let mut chunk_stream: Pin<Box<dyn Stream<Item = Result<XyChunk, XyError>> + Send>>;
-                match stream_result {
-                    None => {
-                        note_abort(AgentEndReason::UserCancel, &mut abort_reason);
-                        yield XyEvent::aborted();
-                        break 'steps;
-                    }
-                    Some(Ok(s)) => {
-                        chunk_stream = s;
-                    }
-                    Some(Err(e)) => {
-                        let err_text = e.to_string();
-                        let (provider, model_id) = current_provider_model(&model_manager);
-                        let err_asst = build_assistant_message(
-                            vec![AgentPart::text("")],
-                            Some(xylitol_plugin_sdk::message::XyStopReason::Error),
-                            None,
-                            provider,
-                            model_id,
-                            Some(err_text.clone()),
-                        );
-                        persist_agent_message(&store, &session_id, &err_asst).await;
-                        turn_persisted_assistant = true;
-                        history.push(err_asst);
-                        yield XyEvent::error_msg(err_text);
-                        let will_continue = try_turn_end_compaction(
-                            &store,
-                            &session_id,
-                            &model_manager,
-                            &event_sink,
-                            &sampler,
-                            &compaction_settings,
-                            compaction.as_ref(),
-                            &fixed_context,
-                            &mut history,
-                            &mut overflow_recovery_attempted,
-                            &mut compaction_floor_notice_emitted,
-                            None,
-                            turn_obs_parent,
-                            &obs_session, &obs_gate,
-                            &cwd,
-                            pending_prepare.as_ref(),
-                        )
-                        .await;
-                        if will_continue {
-                            continue 'outer;
-                        }
-                        note_abort(AgentEndReason::ModelError, &mut abort_reason);
-                        break 'outer;
-                    }
-                }
-
-                yield XyEvent::MessageStart {
-                    role: "assistant".to_string(),
-                    message: None,
-                };
-                if let Some(bus) = &hook_bus {
-                    let (ty, phase, ctx) = super::script_hook_ctx::message_start("assistant");
-                    observe_script_hook(bus, ty, phase, ctx).await;
-                }
-
                 let mut text_acc = String::new();
                 let mut thinking_acc = String::new();
                 let mut thinking_signature: Option<String> = None;
@@ -1452,183 +1331,368 @@ fn run_react_loop(cfg: ReActConfig) -> impl Stream<Item = XyEvent> + Send {
                 let mut debug_stream_error = false;
                 #[cfg(debug_assertions)]
                 let mut debug_stream_complete = false;
+                let mut message_started = false;
 
-                loop {
-                    let chunk_result = tokio::select! {
-                        biased;
-                        _ = cancel.cancelled() => {
-                            drop(chunk_stream);
-                            let assistant_parts = streaming_assistant_parts(
-                                &text_acc,
-                                &thinking_acc,
-                                thinking_signature.as_deref(),
-                                &tool_calls,
-                            );
-                            if !assistant_parts.is_empty() {
-                                let assistant_msg = build_assistant_message(
-                                    assistant_parts,
-                                    Some(xylitol_plugin_sdk::message::XyStopReason::Aborted),
-                                    done_usage.take(),
-                                    String::new(),
-                                    String::new(),
-                                    None,
-                                );
-                                stream_clock.finish_message();
-                                persist_agent_message_with_thought_elapsed(
-                                    &store,
-                                    &session_id,
-                                    &assistant_msg,
-                                    Some(&stream_clock),
-                                )
-                                .await;
-                                turn_persisted_assistant = true;
-                                yield XyEvent::MessageEnd {
-                                    role: "assistant".to_string(),
-                                    message: Some(assistant_msg.clone()),
-                                };
-                                history.push(assistant_msg);
+                'stream_attempt: loop {
+                    let mut stream_result: Option<Result<XyStream, XyError>> = None;
+                    loop {
+                        let result = tokio::select! {
+                            biased;
+                            _ = cancel.cancelled() => break,
+                            result = attempt_model_stream(
+                                &model, llm_messages.clone(), &turn_tool_schemas, &generate_options,
+                            ) => result,
+                        };
+                        match result {
+                            Ok(stream) => {
+                                if retry_state.attempt() > 0 {
+                                    yield XyEvent::AutoRetryEnd {
+                                        success: true,
+                                        attempt: retry_state.attempt(),
+                                    };
+                                }
+                                stream_result = Some(Ok(stream));
+                                break;
                             }
+                            Err(e) => {
+                                if is_retryable_xy_error(&e) && retry_state.can_retry() {
+                                    log::warn!(
+                                        target: "xylitol::react",
+                                        "model.generate_stream retrying error.kind={} turn_id={} error={e}",
+                                        e.kind(),
+                                        obs_turn_id.as_deref().unwrap_or("")
+                                    );
+                                    let delay = retry_state
+                                        .next_delay_with_hint(e.provider_detail().and_then(|d| d.retry_after));
+                                    yield XyEvent::AutoRetryStart {
+                                        attempt: retry_state.attempt(),
+                                        max_retries: retry_state.max_retries(),
+                                        delay_ms: delay.as_millis() as u64,
+                                    };
+                                    tokio::select! {
+                                        biased;
+                                        _ = cancel.cancelled() => break,
+                                        _ = retry_state.backoff(delay) => continue,
+                                    }
+                                }
+                                super::obs::record_xy_error(
+                                    "model.generate_stream",
+                                    &e,
+                                    obs_turn_id.as_deref(),
+                                    generate_options.obs_parent,
+                                    &obs_session, &obs_gate,
+                                );
+                                if retry_state.attempt() > 0 {
+                                    yield XyEvent::AutoRetryEnd {
+                                        success: false,
+                                        attempt: retry_state.attempt(),
+                                    };
+                                }
+                                stream_result = Some(Err(e));
+                                break;
+                            }
+                        }
+                    }
+
+                    let mut chunk_stream: Pin<Box<dyn Stream<Item = Result<XyChunk, XyError>> + Send>>;
+                    match stream_result {
+                        None => {
                             note_abort(AgentEndReason::UserCancel, &mut abort_reason);
                             yield XyEvent::aborted();
                             break 'steps;
                         }
-                        next = chunk_stream.next() => next,
-                    };
-                    match chunk_result {
-                        None => {
-                            #[cfg(debug_assertions)]
-                            {
-                                debug_stream_complete = true;
-                            }
-                            break;
-                        }
-                        Some(Ok(chunk)) => {
-                            #[cfg(debug_assertions)]
-                            debug_chunks.push(chunk.clone());
-                            match chunk {
-                            XyChunk::TextDelta(text) => {
-                                stream_clock.on_text_delta();
-                                text_acc.push_str(&text);
-                                yield XyEvent::TextDelta(text.clone());
-                                yield streaming_message_update(
-                                    &text_acc,
-                                    &thinking_acc,
-                                    thinking_signature.as_deref(),
-                                    &tool_calls,
-                                );
-                            }
-                            XyChunk::ThinkingDelta(text) => {
-                                stream_clock.on_thinking_delta();
-                                thinking_acc.push_str(&text);
-                                yield XyEvent::ThinkingDelta(text);
-                                yield streaming_message_update(
-                                    &text_acc,
-                                    &thinking_acc,
-                                    thinking_signature.as_deref(),
-                                    &tool_calls,
-                                );
-                            }
-                            XyChunk::ThinkingEnd {
-                                thinking,
-                                thinking_signature: sig,
-                            } => {
-                                stream_clock.on_thinking_end_chunk();
-                                if !thinking.is_empty() {
-                                    thinking_acc = thinking;
-                                }
-                                if sig.is_some() {
-                                    thinking_signature = sig;
-                                }
-                                yield streaming_message_update(
-                                    &text_acc,
-                                    &thinking_acc,
-                                    thinking_signature.as_deref(),
-                                    &tool_calls,
-                                );
-                            }
-                            XyChunk::ToolCallStart { id, name } => {
-                                stream_clock.on_tool_intent();
-                                upsert_streaming_tool(
-                                    &mut tool_calls,
-                                    id,
-                                    name,
-                                    Value::Object(Default::default()),
-                                );
-                                yield streaming_message_update(
-                                    &text_acc,
-                                    &thinking_acc,
-                                    thinking_signature.as_deref(),
-                                    &tool_calls,
-                                );
-                            }
-                            XyChunk::ToolCallDelta {
-                                id,
-                                name,
-                                args,
-                                ..
-                            } => {
-                                stream_clock.on_tool_intent();
-                                upsert_streaming_tool(&mut tool_calls, id, name, args);
-                                yield streaming_message_update(
-                                    &text_acc,
-                                    &thinking_acc,
-                                    thinking_signature.as_deref(),
-                                    &tool_calls,
-                                );
-                            }
-                            XyChunk::ToolCallEnd { name, args, id } => {
-                                stream_clock.on_tool_intent();
-                                upsert_streaming_tool(&mut tool_calls, id, name, args);
-                                yield streaming_message_update(
-                                    &text_acc,
-                                    &thinking_acc,
-                                    thinking_signature.as_deref(),
-                                    &tool_calls,
-                                );
-                            }
-                            XyChunk::Done {
-                                finish_reason,
-                                usage,
-                            } => {
-                                done_stop_reason = Some(finish_reason);
-                                if usage.is_some() {
-                                    done_usage = usage;
-                                }
-                            }
-                            }
+                        Some(Ok(s)) => {
+                            chunk_stream = s;
                         }
                         Some(Err(e)) => {
-                            #[cfg(debug_assertions)]
-                            {
-                                debug_stream_error = true;
-                            }
-                            super::obs::record_xy_error(
-                                "model.stream",
-                                &e,
-                                obs_turn_id.as_deref(),
-                                iteration_parent,
-                                &obs_session, &obs_gate,
+                            let err_text = e.to_string();
+                            let (provider, model_id) = current_provider_model(&model_manager);
+                            let err_asst = build_assistant_message(
+                                vec![AgentPart::text("")],
+                                Some(xylitol_plugin_sdk::message::XyStopReason::Error),
+                                None,
+                                provider,
+                                model_id,
+                                Some(err_text.clone()),
                             );
-                            let err_text = format!("stream error: {e}");
-                            done_stop_reason =
-                                Some(xylitol_plugin_sdk::message::XyStopReason::Error);
-                            done_error_message = Some(err_text.clone());
-                            yield XyEvent::error_msg(err_text);
-                            break;
+                            persist_agent_message(&store, &session_id, &err_asst).await;
+                            turn_persisted_assistant = true;
+                            history.push(err_asst);
+                            yield XyEvent::Error(
+                                xylitol_plugin_sdk::lifecycle::XyEventError::new(
+                                    e.kind(),
+                                    err_text,
+                                ),
+                            );
+                            let will_continue = try_turn_end_compaction(
+                                &store,
+                                &session_id,
+                                &model_manager,
+                                &event_sink,
+                                &sampler,
+                                &compaction_settings,
+                                compaction.as_ref(),
+                                &fixed_context,
+                                &mut history,
+                                &mut overflow_recovery_attempted,
+                                &mut compaction_floor_notice_emitted,
+                                None,
+                                turn_obs_parent,
+                                &obs_session, &obs_gate,
+                                &cwd,
+                                pending_prepare.as_ref(),
+                            )
+                            .await;
+                            if will_continue {
+                                continue 'outer;
+                            }
+                            note_abort(AgentEndReason::ModelError, &mut abort_reason);
+                            break 'outer;
                         }
                     }
-                }
 
-                #[cfg(debug_assertions)]
-                if debug_stream_complete && !debug_stream_error && !debug_chunks.is_empty() {
-                    let outcome = xylitol_plugin_sdk::StreamOutcome::new(debug_chunks);
-                    if let Err(err) = outcome.validate() {
-                        debug_assert!(
-                            false,
-                            "provider chunk stream violated terminal contract: {err}"
-                        );
+                    if !message_started {
+                        yield XyEvent::MessageStart {
+                            role: "assistant".to_string(),
+                            message: None,
+                        };
+                        if let Some(bus) = &hook_bus {
+                            let (ty, phase, ctx) = super::script_hook_ctx::message_start("assistant");
+                            observe_script_hook(bus, ty, phase, ctx).await;
+                        }
+                        message_started = true;
                     }
+
+                    loop {
+                        let chunk_result = tokio::select! {
+                            biased;
+                            _ = cancel.cancelled() => {
+                                drop(chunk_stream);
+                                let assistant_parts = streaming_assistant_parts(
+                                    &text_acc,
+                                    &thinking_acc,
+                                    thinking_signature.as_deref(),
+                                    &tool_calls,
+                                );
+                                if !assistant_parts.is_empty() {
+                                    let assistant_msg = build_assistant_message(
+                                        assistant_parts,
+                                        Some(xylitol_plugin_sdk::message::XyStopReason::Aborted),
+                                        done_usage.take(),
+                                        String::new(),
+                                        String::new(),
+                                        None,
+                                    );
+                                    stream_clock.finish_message();
+                                    persist_agent_message_with_thought_elapsed(
+                                        &store,
+                                        &session_id,
+                                        &assistant_msg,
+                                        Some(&stream_clock),
+                                    )
+                                    .await;
+                                    turn_persisted_assistant = true;
+                                    yield XyEvent::MessageEnd {
+                                        role: "assistant".to_string(),
+                                        message: Some(assistant_msg.clone()),
+                                    };
+                                    history.push(assistant_msg);
+                                }
+                                note_abort(AgentEndReason::UserCancel, &mut abort_reason);
+                                yield XyEvent::aborted();
+                                break 'steps;
+                            }
+                            next = chunk_stream.next() => next,
+                        };
+                        match chunk_result {
+                            None => {
+                                #[cfg(debug_assertions)]
+                                {
+                                    debug_stream_complete = true;
+                                }
+                                break;
+                            }
+                            Some(Ok(chunk)) => {
+                                #[cfg(debug_assertions)]
+                                debug_chunks.push(chunk.clone());
+                                match chunk {
+                                XyChunk::TextDelta(text) => {
+                                    stream_clock.on_text_delta();
+                                    text_acc.push_str(&text);
+                                    yield XyEvent::TextDelta(text.clone());
+                                    yield streaming_message_update(
+                                        &text_acc,
+                                        &thinking_acc,
+                                        thinking_signature.as_deref(),
+                                        &tool_calls,
+                                    );
+                                }
+                                XyChunk::ThinkingDelta(text) => {
+                                    stream_clock.on_thinking_delta();
+                                    thinking_acc.push_str(&text);
+                                    yield XyEvent::ThinkingDelta(text);
+                                    yield streaming_message_update(
+                                        &text_acc,
+                                        &thinking_acc,
+                                        thinking_signature.as_deref(),
+                                        &tool_calls,
+                                    );
+                                }
+                                XyChunk::ThinkingEnd {
+                                    thinking,
+                                    thinking_signature: sig,
+                                } => {
+                                    stream_clock.on_thinking_end_chunk();
+                                    if !thinking.is_empty() {
+                                        thinking_acc = thinking;
+                                    }
+                                    if sig.is_some() {
+                                        thinking_signature = sig;
+                                    }
+                                    yield streaming_message_update(
+                                        &text_acc,
+                                        &thinking_acc,
+                                        thinking_signature.as_deref(),
+                                        &tool_calls,
+                                    );
+                                }
+                                XyChunk::ToolCallStart { id, name } => {
+                                    stream_clock.on_tool_intent();
+                                    upsert_streaming_tool(
+                                        &mut tool_calls,
+                                        id,
+                                        name,
+                                        Value::Object(Default::default()),
+                                    );
+                                    yield streaming_message_update(
+                                        &text_acc,
+                                        &thinking_acc,
+                                        thinking_signature.as_deref(),
+                                        &tool_calls,
+                                    );
+                                }
+                                XyChunk::ToolCallDelta {
+                                    id,
+                                    name,
+                                    args,
+                                    ..
+                                } => {
+                                    stream_clock.on_tool_intent();
+                                    upsert_streaming_tool(&mut tool_calls, id, name, args);
+                                    yield streaming_message_update(
+                                        &text_acc,
+                                        &thinking_acc,
+                                        thinking_signature.as_deref(),
+                                        &tool_calls,
+                                    );
+                                }
+                                XyChunk::ToolCallEnd { name, args, id } => {
+                                    stream_clock.on_tool_intent();
+                                    upsert_streaming_tool(&mut tool_calls, id, name, args);
+                                    yield streaming_message_update(
+                                        &text_acc,
+                                        &thinking_acc,
+                                        thinking_signature.as_deref(),
+                                        &tool_calls,
+                                    );
+                                }
+                                XyChunk::Done {
+                                    finish_reason,
+                                    usage,
+                                } => {
+                                    done_stop_reason = Some(finish_reason);
+                                    if usage.is_some() {
+                                        done_usage = usage;
+                                    }
+                                }
+                                }
+                            }
+                            Some(Err(e)) => {
+                                #[cfg(debug_assertions)]
+                                {
+                                    debug_stream_error = true;
+                                }
+                                super::obs::record_xy_error(
+                                    "model.stream",
+                                    &e,
+                                    obs_turn_id.as_deref(),
+                                    iteration_parent,
+                                    &obs_session, &obs_gate,
+                                );
+                                let no_output = text_acc.is_empty()
+                                    && thinking_acc.is_empty()
+                                    && tool_calls.is_empty();
+                                if no_output
+                                    && is_retryable_xy_error(&e)
+                                    && retry_state.can_retry()
+                                {
+                                    log::warn!(
+                                        target: "xylitol::react",
+                                        "model.stream retrying error.kind={} turn_id={} error={e}",
+                                        e.kind(),
+                                        obs_turn_id.as_deref().unwrap_or("")
+                                    );
+                                    let delay = retry_state.next_delay_with_hint(
+                                        e.provider_detail().and_then(|d| d.retry_after),
+                                    );
+                                    yield XyEvent::AutoRetryStart {
+                                        attempt: retry_state.attempt(),
+                                        max_retries: retry_state.max_retries(),
+                                        delay_ms: delay.as_millis() as u64,
+                                    };
+                                    text_acc.clear();
+                                    thinking_acc.clear();
+                                    thinking_signature = None;
+                                    tool_calls.clear();
+                                    done_usage = None;
+                                    done_stop_reason = None;
+                                    done_error_message = None;
+                                    #[cfg(debug_assertions)]
+                                    {
+                                        debug_chunks.clear();
+                                        debug_stream_error = false;
+                                        debug_stream_complete = false;
+                                    }
+                                    tokio::select! {
+                                        biased;
+                                        _ = cancel.cancelled() => break 'steps,
+                                        _ = retry_state.backoff(delay) => continue 'stream_attempt,
+                                    }
+                                }
+                                if retry_state.attempt() > 0 {
+                                    yield XyEvent::AutoRetryEnd {
+                                        success: false,
+                                        attempt: retry_state.attempt(),
+                                    };
+                                }
+                                tool_calls.clear();
+                                let err_text = format!("stream error: {e}");
+                                done_stop_reason =
+                                    Some(xylitol_plugin_sdk::message::XyStopReason::Error);
+                                done_error_message = Some(err_text.clone());
+                                yield XyEvent::Error(
+                                    xylitol_plugin_sdk::lifecycle::XyEventError::new(
+                                        e.kind(),
+                                        err_text,
+                                    ),
+                                );
+                                break;
+                            }
+                        }
+                    }
+                    break 'stream_attempt;
+            }
+
+            #[cfg(debug_assertions)]
+            if debug_stream_complete && !debug_stream_error && !debug_chunks.is_empty() {
+                let outcome = xylitol_plugin_sdk::StreamOutcome::new(debug_chunks);
+                if let Err(err) = outcome.validate() {
+                    debug_assert!(
+                        false,
+                        "provider chunk stream violated terminal contract: {err}"
+                    );
                 }
+            }
 
                 let mut assistant_parts = streaming_assistant_parts(
                     &text_acc,
@@ -1751,7 +1815,14 @@ fn run_react_loop(cfg: ReActConfig) -> impl Stream<Item = XyEvent> + Send {
                     observe_script_hook(bus, ty, phase, ctx).await;
                 }
 
-                continue_after_tools = !tool_calls.is_empty();
+                let error_turn = matches!(
+                    done_stop_reason,
+                    Some(xylitol_plugin_sdk::message::XyStopReason::Error)
+                );
+                if error_turn {
+                    tool_calls.clear();
+                }
+                continue_after_tools = !tool_calls.is_empty() && !error_turn;
 
                 if tool_calls.is_empty() {
                     let assistant = history
@@ -1817,6 +1888,9 @@ fn run_react_loop(cfg: ReActConfig) -> impl Stream<Item = XyEvent> + Send {
                             }
                             FinishTurnOutcome::Advanced { .. } => unreachable!(),
                         }
+                    }
+                    if error_turn {
+                        break 'outer;
                     }
                     let FinishTurnOutcome::Advanced {
                         pending: next_pending,
@@ -2541,6 +2615,249 @@ mod loop_middleware_tests {
                 }),
             ])))
         }
+    }
+
+    struct RetryOnceStreamError {
+        calls: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl xylitol_plugin_sdk::XyModel for RetryOnceStreamError {
+        fn name(&self) -> &str {
+            "retry-once-stream-error"
+        }
+
+        async fn generate_stream(
+            &self,
+            _messages: Vec<xylitol_plugin_sdk::message::XyLlmMessage>,
+            _tools: &[xylitol_plugin_sdk::model::XyToolSchema],
+            _stream: bool,
+            _options: xylitol_plugin_sdk::generate::XyGenerateOptions,
+        ) -> Result<xylitol_plugin_sdk::XyStream, xylitol_plugin_sdk::error::XyError> {
+            use std::sync::atomic::Ordering;
+            if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                return Ok(Box::pin(futures::stream::iter(vec![Err(
+                    xylitol_plugin_sdk::error::XyError::provider(
+                        xylitol_plugin_sdk::error::XyProviderError {
+                            message: "connection reset by peer".into(),
+                            ..Default::default()
+                        },
+                    ),
+                )])));
+            }
+            Ok(Box::pin(futures::stream::iter(vec![
+                Ok(xylitol_plugin_sdk::model::XyChunk::TextDelta("ok".into())),
+                Ok(xylitol_plugin_sdk::model::XyChunk::Done {
+                    finish_reason: xylitol_plugin_sdk::message::XyStopReason::Stop,
+                    usage: None,
+                }),
+            ])))
+        }
+    }
+
+    struct PartialThenStreamError {
+        calls: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl xylitol_plugin_sdk::XyModel for PartialThenStreamError {
+        fn name(&self) -> &str {
+            "partial-then-stream-error"
+        }
+
+        async fn generate_stream(
+            &self,
+            _messages: Vec<xylitol_plugin_sdk::message::XyLlmMessage>,
+            _tools: &[xylitol_plugin_sdk::model::XyToolSchema],
+            _stream: bool,
+            _options: xylitol_plugin_sdk::generate::XyGenerateOptions,
+        ) -> Result<xylitol_plugin_sdk::XyStream, xylitol_plugin_sdk::error::XyError> {
+            use std::sync::atomic::Ordering;
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(Box::pin(futures::stream::iter(vec![
+                Ok(xylitol_plugin_sdk::model::XyChunk::TextDelta(
+                    "partial".into(),
+                )),
+                Err(xylitol_plugin_sdk::error::XyError::provider(
+                    xylitol_plugin_sdk::error::XyProviderError {
+                        message: "connection reset by peer".into(),
+                        ..Default::default()
+                    },
+                )),
+            ])))
+        }
+    }
+
+    struct ToolCallThenStreamError;
+
+    #[async_trait::async_trait]
+    impl xylitol_plugin_sdk::XyModel for ToolCallThenStreamError {
+        fn name(&self) -> &str {
+            "tool-call-then-stream-error"
+        }
+
+        async fn generate_stream(
+            &self,
+            _messages: Vec<xylitol_plugin_sdk::message::XyLlmMessage>,
+            _tools: &[xylitol_plugin_sdk::model::XyToolSchema],
+            _stream: bool,
+            _options: xylitol_plugin_sdk::generate::XyGenerateOptions,
+        ) -> Result<xylitol_plugin_sdk::XyStream, xylitol_plugin_sdk::error::XyError> {
+            Ok(Box::pin(futures::stream::iter(vec![
+                Ok(xylitol_plugin_sdk::model::XyChunk::ToolCallStart {
+                    id: "t1".into(),
+                    name: "read".into(),
+                }),
+                Ok(xylitol_plugin_sdk::model::XyChunk::ToolCallEnd {
+                    id: "t1".into(),
+                    name: "read".into(),
+                    args: serde_json::json!({"path": "a.txt"}),
+                }),
+                Err(xylitol_plugin_sdk::error::XyError::provider(
+                    xylitol_plugin_sdk::error::XyProviderError {
+                        message: "connection reset by peer".into(),
+                        ..Default::default()
+                    },
+                )),
+            ])))
+        }
+    }
+
+    #[tokio::test]
+    async fn mid_stream_retryable_error_retries_before_any_output() {
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let calls_for_builder = calls.clone();
+        let mut base = baseline();
+        base.model_builder = Arc::new(move |_| {
+            Arc::new(RetryOnceStreamError {
+                calls: calls_for_builder.clone(),
+            }) as Arc<dyn xylitol_plugin_sdk::XyModel>
+        });
+        let mut runtime = base.materialize_runtime();
+        runtime.select_model("mock").await.expect("select");
+        runtime.bind_session("sess-stream-retry").expect("bind");
+
+        let mut events = Vec::new();
+        let mut stream = runtime.submit_root("go").await;
+        while let Some(ev) = stream.next().await {
+            events.push(ev);
+        }
+
+        let starts = events
+            .iter()
+            .filter(|e| matches!(e, crate::agent::runtime::XyEvent::AutoRetryStart { .. }))
+            .count();
+        assert_eq!(starts, 1, "one mid-stream retry expected: {events:?}");
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, crate::agent::runtime::XyEvent::Error(_))),
+            "retried stream must not surface the first error: {events:?}"
+        );
+        let assistant_texts: Vec<String> = events
+            .iter()
+            .filter_map(|e| match e {
+                crate::agent::runtime::XyEvent::MessageEnd {
+                    role,
+                    message: Some(message),
+                } if role == "assistant" => Some(message.text()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(assistant_texts, vec!["ok"]);
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn mid_stream_error_after_output_does_not_retry_and_skips_tools() {
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let calls_for_builder = calls.clone();
+        let mut base = baseline();
+        base.model_builder = Arc::new(move |_| {
+            Arc::new(PartialThenStreamError {
+                calls: calls_for_builder.clone(),
+            }) as Arc<dyn xylitol_plugin_sdk::XyModel>
+        });
+        let mut runtime = base.materialize_runtime();
+        runtime.select_model("mock").await.expect("select");
+        runtime.bind_session("sess-partial-error").expect("bind");
+
+        let mut events = Vec::new();
+        let mut stream = runtime.submit_root("go").await;
+        while let Some(ev) = stream.next().await {
+            events.push(ev);
+        }
+
+        let starts = events
+            .iter()
+            .filter(|e| matches!(e, crate::agent::runtime::XyEvent::AutoRetryStart { .. }))
+            .count();
+        assert_eq!(starts, 0, "partial output must not be retried: {events:?}");
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, crate::agent::runtime::XyEvent::Error(_))),
+            "stream error must surface: {events:?}"
+        );
+        let error_kind = events.iter().find_map(|e| match e {
+            crate::agent::runtime::XyEvent::Error(err) => Some(err.kind.as_str()),
+            _ => None,
+        });
+        assert_eq!(
+            error_kind,
+            Some("Provider"),
+            "stream errors must preserve the XyError kind: {events:?}"
+        );
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, crate::agent::runtime::XyEvent::ToolExecutionStart { .. })),
+            "error turns must not run tools: {events:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn error_after_tool_call_does_not_execute_tools_or_keep_orphan_results() {
+        let mut base = baseline();
+        base.model_builder =
+            Arc::new(|_| Arc::new(ToolCallThenStreamError) as Arc<dyn xylitol_plugin_sdk::XyModel>);
+        let mut runtime = base.materialize_runtime();
+        runtime.select_model("mock").await.expect("select");
+        runtime.bind_session("sess-tool-error").expect("bind");
+
+        let mut events = Vec::new();
+        let mut stream = runtime.submit_root("go").await;
+        while let Some(ev) = stream.next().await {
+            events.push(ev);
+        }
+
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, crate::agent::runtime::XyEvent::Error(_))),
+            "stream error must surface: {events:?}"
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, crate::agent::runtime::XyEvent::ToolExecutionStart { .. })),
+            "error turns must not execute a partial tool batch: {events:?}"
+        );
+        let agent_end = events.iter().find_map(|e| match e {
+            crate::agent::runtime::XyEvent::AgentEnd { messages, .. } => Some(messages),
+            _ => None,
+        });
+        let messages = agent_end.expect("AgentEnd");
+        assert!(
+            !messages.iter().any(|m| matches!(
+                m,
+                xylitol_plugin_sdk::message::AgentMessage::Llm(
+                    xylitol_plugin_sdk::message::XyLlmMessage::ToolResultMessage { .. }
+                )
+            )),
+            "error turns must not persist orphan tool results: {messages:?}"
+        );
     }
 
     #[tokio::test]

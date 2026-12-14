@@ -1741,6 +1741,11 @@ impl UiRoot {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn slot_top_row_for_test(&self) -> Option<usize> {
+        self.last_slot_top_row
+    }
+
     pub(crate) fn slot_is_tree(&self) -> bool {
         matches!(&self.slot, EditorSlot::Tree(_))
     }
@@ -1886,13 +1891,16 @@ mod tests {
     }
 
     #[test]
-    fn footer_chips_render_marker_and_fold_summary_at_standard_tier() {
+    fn footer_chips_render_fold_summary_at_standard_tier() {
         let mut root = UiRoot::new();
         root.set_term_cols(120);
         let frame = root.render(120);
         let joined: String = frame.iter().map(|l| plain(l)).collect();
         assert!(!joined.contains("[侧栏]"), "{joined}");
-        assert!(joined.contains("◨"), "{joined}");
+        assert!(
+            !joined.contains('◨'),
+            "sidebar entry must stay hidden: {joined}"
+        );
         assert!(joined.contains("[步骤显示级别: 完整]"), "{joined}");
         assert!(!joined.contains("[详情]"), "{joined}");
         let expected_screen_row = root
@@ -1924,26 +1932,6 @@ mod tests {
         assert_eq!(root.activity().settings.display_level, DisplayLevel::Full);
         assert!(root.click_footer_action(super::footer_chips::FooterAction::FoldSummary));
         assert_eq!(root.activity().settings.display_level, DisplayLevel::Quiet);
-    }
-
-    #[test]
-    fn marker_click_toggles_sidebar() {
-        let mut root = UiRoot::new();
-        root.set_term_cols(120);
-        let lines = root.render(120);
-        let line = lines
-            .iter()
-            .find(|line| plain(line).contains('◨'))
-            .expect("marker row");
-        let width = xylitol_tui::visible_width(&plain(line));
-        assert!(
-            root.try_click_painted_chip(width.saturating_sub(2), line),
-            "marker must consume"
-        );
-        assert!(
-            matches!(root.pop_intent(), Some(UiIntent::SessionSidebar)),
-            "request queued"
-        );
     }
 
     #[test]
@@ -2542,15 +2530,6 @@ mod tests {
             joined.contains('│'),
             "content rows must have vertical sides:\n{joined}"
         );
-        let marker_line = lines
-            .iter()
-            .find(|line| plain(line).contains('◨'))
-            .expect("marker line");
-        assert!(
-            !plain(marker_line).starts_with('╰'),
-            "marker must sit above the bottom border:\n{}",
-            plain(marker_line)
-        );
         let bottom_line = lines
             .iter()
             .find(|line| plain(line).contains('╰') && plain(line).contains("[步骤显示级别: 完整]"))
@@ -2588,7 +2567,7 @@ mod tests {
     }
 
     #[test]
-    fn prompt_and_marker_use_button_colours() {
+    fn prompt_uses_user_colour() {
         let mut root = UiRoot::new();
         root.set_term_cols(80);
         root.set_thinking_level_ui("high".into());
@@ -2598,10 +2577,6 @@ mod tests {
         assert!(
             raw.contains(&xylitol_tui::fg_rgb(palette.user, "❯")),
             "prompt must use the user colour"
-        );
-        assert!(
-            raw.contains(&xylitol_tui::fg_rgb(palette.muted, "◨")),
-            "inactive marker must use the muted default"
         );
     }
 
@@ -2638,28 +2613,6 @@ mod tests {
                 .iter()
                 .any(|notice| notice.body.contains("显示等级")),
             "in-place chip must not push a notice"
-        );
-    }
-
-    #[test]
-    fn marker_click_closes_open_sidebar() {
-        let mut root = UiRoot::new();
-        root.set_term_cols(120);
-        root.show_session_sidebar("s1");
-        let lines = root.render(120);
-        let line = lines
-            .iter()
-            .find(|line| plain(line).contains('◨'))
-            .expect("marker line");
-        let plain_line = plain(line);
-        let col = xylitol_tui::visible_width(&plain_line[..plain_line.find('◨').expect("marker")]);
-        assert!(
-            root.try_click_painted_chip(col, line),
-            "marker must consume"
-        );
-        assert!(
-            !root.session_sidebar_on(),
-            "second click must close sidebar"
         );
     }
 
@@ -2825,26 +2778,6 @@ mod tests {
                 .iter()
                 .any(|line| strip_ansi_codes(line).contains("快捷键")),
             "help panel title must be painted"
-        );
-    }
-
-    #[test]
-    fn input_marker_hit_covers_two_columns() {
-        use xylitol_tui::utils::strip_ansi_codes;
-        let mut root = UiRoot::new();
-        let lines = root.render(80);
-        let line = lines
-            .iter()
-            .find(|line| strip_ansi_codes(line).contains('◨'))
-            .expect("input marker row");
-        let width = xylitol_tui::visible_width(&strip_ansi_codes(line));
-        assert!(
-            root.try_click_painted_chip(width.saturating_sub(2), line),
-            "marker reserves two columns"
-        );
-        assert!(
-            !root.try_click_painted_chip(width / 2, line),
-            "border dashes must not be a chip"
         );
     }
 

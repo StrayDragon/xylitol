@@ -84,6 +84,7 @@ pub struct ScriptedDriver {
     loaded_resources_snapshot_calls: AtomicUsize,
     capability_snapshot: Mutex<xylitol_plugin_sdk::session::CapabilitySnapshot>,
     capability_calls: Mutex<Vec<(String, bool)>>,
+    force_capability_unexpected: bool,
     clear_capabilities_calls: AtomicUsize,
     thinking_level: String,
     thinking_levels: Vec<String>,
@@ -213,6 +214,7 @@ impl ScriptedDriver {
                 xylitol_plugin_sdk::session::CapabilitySnapshot::default(),
             ),
             capability_calls: Mutex::new(Vec::new()),
+            force_capability_unexpected: false,
             clear_capabilities_calls: AtomicUsize::new(0),
             thinking_level: THINKING_OFF.into(),
             thinking_levels: vec![
@@ -361,6 +363,10 @@ impl ScriptedDriver {
             .lock()
             .expect("capability_calls")
             .clone()
+    }
+
+    pub fn force_capability_unexpected(&mut self, on: bool) {
+        self.force_capability_unexpected = on;
     }
 
     pub fn clear_capabilities_calls(&self) -> usize {
@@ -1386,9 +1392,13 @@ impl crate::dispatch::SessionCommandExecutor for ScriptedDriver {
                 crate::driver::XyDriver::capability_snapshot(self),
             )),
             Command::SetCapability { id, enabled } => {
-                crate::driver::XyDriver::set_capability(self, &id, enabled)
-                    .await
-                    .map(DispatchOutcome::Capabilities)
+                if self.force_capability_unexpected {
+                    Ok(DispatchOutcome::Empty)
+                } else {
+                    crate::driver::XyDriver::set_capability(self, &id, enabled)
+                        .await
+                        .map(DispatchOutcome::Capabilities)
+                }
             }
             Command::ClearCapabilities { .. } => crate::driver::XyDriver::clear_capabilities(self)
                 .await
@@ -1456,7 +1466,6 @@ impl crate::dispatch::SessionCommandExecutor for ScriptedDriver {
             Command::Prompt { .. }
             | Command::Quit { .. }
             | Command::Subscribe { .. }
-            | Command::ApproveTool { .. }
             | Command::AnswerQuestion { .. }
             | Command::McpCatalog { .. }
             | Command::McpResourceRead { .. }

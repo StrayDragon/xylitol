@@ -304,6 +304,58 @@ impl ChoicePrompt {
         self.theme.rail = rail;
     }
 
+    pub fn click_option(&mut self, index: usize) -> bool {
+        if self.finished || self.on_submit_tab() {
+            return false;
+        }
+        let Some(question) = self.current_question().cloned() else {
+            return false;
+        };
+        if index >= question.options.len() {
+            return false;
+        }
+        self.cursor = index;
+        self.skip_confirm_pending = false;
+        let Some(question_index) = self.tab.question_index() else {
+            return false;
+        };
+        if question.mode == ChoiceMode::Multi {
+            if let Some(state) = self.states.get_mut(question_index)
+                && let Some(checked) = state.checked.get_mut(index)
+            {
+                *checked = !*checked;
+            }
+            return true;
+        }
+        if let Some(state) = self.states.get_mut(question_index) {
+            state.single_idx = index;
+        }
+        if self.save_current_answer() {
+            self.advance_after_answer();
+        }
+        true
+    }
+
+    pub fn submit(&mut self) -> bool {
+        if self.finished {
+            return false;
+        }
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        self.handle_input(InputEvent::Key(KeyEvent::new(
+            KeyCode::Enter,
+            KeyModifiers::NONE,
+        )));
+        true
+    }
+
+    pub fn skip(&mut self) -> bool {
+        if self.finished {
+            return false;
+        }
+        self.finish(true);
+        true
+    }
+
     fn is_multi_questionnaire(&self) -> bool {
         self.questions.len() > 1
     }

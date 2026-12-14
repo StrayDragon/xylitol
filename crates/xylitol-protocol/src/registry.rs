@@ -217,7 +217,6 @@ pub fn exec_class(cmd: &Command) -> Exec {
         | Command::GenerateSessionName { .. }
         | Command::DeleteSession { .. }
         | Command::Subscribe { .. }
-        | Command::ApproveTool { .. }
         | Command::AnswerQuestion { .. }
         | Command::Quit { .. } => Exec::Queued,
     }
@@ -339,7 +338,7 @@ mod tests {
 
     #[test]
     fn every_wire_command_variant_has_registry_row() {
-        const NON_WIRE: &[&str] = &["ApproveTool", "AnswerQuestion", "Quit"];
+        const NON_WIRE: &[&str] = &["AnswerQuestion", "Quit"];
         let mut wired = 0;
         for variant in Command::VARIANTS {
             if NON_WIRE.contains(variant) {
@@ -701,13 +700,6 @@ mod tests {
             .collect();
         assert_eq!(backed_rows.len(), cases.len(), "row/variant count drift");
         assert_eq!(exec_class(&Command::Quit {}), Exec::Queued);
-        assert_eq!(
-            exec_class(&Command::ApproveTool {
-                call_id: String::new(),
-                approved: true,
-            }),
-            Exec::Queued
-        );
         assert_eq!(
             exec_class(&Command::AnswerQuestion {
                 call_id: String::new(),

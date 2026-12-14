@@ -567,51 +567,6 @@ fn t_ds_access_denied() {
     });
 }
 
-#[given("需审批的工具被 SecurityToolWrapper 包装")]
-fn g_xy_tool_approval_given(_agent: &AgentState) {
-    use xylitol_kernel::config::types::{
-        PermissionBackend, PermissionConfig, PermissionFilesystemConfig,
-    };
-
-    let config = PermissionConfig {
-        enabled: true,
-        backend: PermissionBackend::Glob,
-        filesystem: PermissionFilesystemConfig {
-            read_allowed: vec!["/project/**".into()],
-            write_allowed: vec!["/project/**".into()],
-            write_denied: vec!["**/.env".into()],
-        },
-        ..Default::default()
-    };
-    xs_sec::SEC.with(|e| {
-        e.replace(Some(
-            xylitol_kernel::bootstrap::build_permission_from_config(&config),
-        ))
-    });
-}
-
-#[when("调用工具")]
-fn w_xy_tool_approval_call(_agent: &AgentState) {
-    xs_sec::SEC.with(|e| {
-        let engine = e.borrow();
-        let verdict = engine
-            .as_ref()
-            .expect("permission engine")
-            .check_write("/project/.env");
-        xs_sec::V.with(|v| *v.borrow_mut() = Some(verdict));
-    });
-}
-
-#[then("审批检查在 XyTool::execute 前运行且拒绝时阻止")]
-fn t_xy_tool_approval_blocks(_agent: &AgentState) {
-    use xylitol_plugin_sdk::XyPermissionVerdict;
-
-    xs_sec::V.with(|v| match v.borrow().as_ref() {
-        Some(XyPermissionVerdict::Deny { .. }) => {}
-        other => panic!("expected write check to Deny before tool execute, got {other:?}"),
-    });
-}
-
 #[given("hook 配置 timeout=100ms")]
 fn g_hook_timeout_100ms(agent: &AgentState) {
     agent.hook_entries.borrow_mut().push(HookEntry {

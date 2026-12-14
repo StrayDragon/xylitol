@@ -155,10 +155,6 @@ pub enum Command {
         #[serde(default)]
         workspaces: Vec<String>,
     },
-    ApproveTool {
-        call_id: String,
-        approved: bool,
-    },
     AnswerQuestion {
         call_id: String,
         answer: String,

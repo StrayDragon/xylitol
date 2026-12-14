@@ -10,7 +10,7 @@ mod tree;
 use super::theme::LayoutTheme;
 use crate::keybindings::matches_binding;
 
-pub use ask::AskSlot;
+pub use ask::{AskChip, AskSlot};
 pub use capabilities::CapabilitiesSlot;
 pub use import::{ImportConfirmDecision, ImportSlot};
 pub use mcp::{McpDetailViewport, McpPromptSlot, McpResourceSlot, McpSlot};
@@ -44,10 +44,6 @@ pub enum EditorSlot {
     Editor,
     #[strum_discriminants(strum(message = "Session tree"))]
     Tree(Box<TreeSlot>),
-    #[strum_discriminants(strum(message = "Command Plate"))]
-    Plate,
-    #[strum_discriminants(strum(message = "Settings"))]
-    Settings,
     #[strum_discriminants(strum(message = "Choice"))]
     Choice(AskSlot),
     #[strum_discriminants(strum(message = "Models"))]
@@ -129,11 +125,7 @@ impl EditorSlot {
             Self::McpResources(resources) => resources.retheme(theme),
             Self::Capabilities(caps) => caps.retheme(theme),
             Self::ImportConfirm(imp) => imp.retheme(theme),
-            Self::Editor
-            | Self::Plate
-            | Self::Settings
-            | Self::Choice(_)
-            | Self::SessionResume(_) => {}
+            Self::Editor | Self::Choice(_) | Self::SessionResume(_) => {}
         }
     }
 
@@ -150,7 +142,7 @@ impl EditorSlot {
             Self::McpResources(s) => s.invalidate(),
             Self::Capabilities(s) => s.invalidate(),
             Self::Choice(s) => s.invalidate(),
-            Self::Editor | Self::Plate | Self::Settings => {}
+            Self::Editor => {}
         }
     }
 }
@@ -164,8 +156,6 @@ mod tests {
     fn invalidate_handles_non_tree_slots() {
         let mut editor = EditorSlot::Editor;
         editor.invalidate();
-        let mut plate = EditorSlot::Plate;
-        plate.invalidate();
         let mut choice = EditorSlot::Choice(AskSlot::empty());
         choice.invalidate();
         let mut caps = EditorSlot::Capabilities(CapabilitiesSlot::mount(

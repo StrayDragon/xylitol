@@ -56,10 +56,10 @@ where
     while let Some(event) = stream.next().await {
         match event {
             XyEvent::StepStart { step_index } => {
-                eprintln!("\n[Turn {step_index}]");
+                eprintln!("\n[Step {step_index}]");
             }
             XyEvent::StepEnd { step_index } => {
-                eprintln!("\n[Turn {step_index} end]");
+                eprintln!("\n[Step {step_index} end]");
             }
             XyEvent::MessageStart { .. } => {
                 close_thinking_block(err, &mut thinking);

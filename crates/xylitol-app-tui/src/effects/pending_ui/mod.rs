@@ -443,4 +443,19 @@ mod tests {
         assert_eq!(session.theme_preference(), Some("light"));
         assert!(scroll_notices(&session).is_empty());
     }
+
+    #[tokio::test]
+    async fn set_capability_unexpected_outcome_notices_scroll() {
+        let mut session = product_session();
+        let mut driver = ScriptedDriver::new();
+        driver.force_capability_unexpected(true);
+        super::capabilities::apply(&mut session, &mut driver, "demo".into(), true).await;
+        assert!(
+            scroll_notices(&session)
+                .iter()
+                .any(|notice| notice.contains("unexpected outcome")),
+            "unexpected SetCapability outcome must surface: {:?}",
+            scroll_notices(&session)
+        );
+    }
 }

@@ -37,13 +37,11 @@ pub struct ServerTest {
     pub occupied: RefCell<Option<std::net::TcpListener>>,
     pub journal: RefCell<Option<EventJournal>>,
     pub last_seq: Cell<u64>,
-    pub approval_rx: RefCell<Option<tokio::sync::oneshot::Receiver<ReverseRpcResult>>>,
+    pub prune_mux_id: Cell<u64>,
+    pub question_rx: RefCell<Option<tokio::sync::oneshot::Receiver<ReverseRpcResult>>>,
     pub last_rpc: RefCell<Option<ReverseRpcResult>>,
     pub ask_task: RefCell<Option<tokio::task::JoinHandle<Result<String, XyToolError>>>>,
     pub ask_call_id: RefCell<Option<String>>,
-    pub ask_answer: RefCell<Option<String>>,
-    pub ask_error_kind: RefCell<Option<String>>,
-    pub mux_acc: Arc<std::sync::Mutex<Vec<Notification>>>,
     pub mux_rx: RefCell<Option<MuxStream>>,
     pub idem_first: Arc<std::sync::Mutex<Option<String>>>,
     pub idem_second: RefCell<Option<String>>,
@@ -95,13 +93,11 @@ impl ServerTest {
             occupied: RefCell::new(None),
             journal: RefCell::new(None),
             last_seq: Cell::new(0),
-            approval_rx: RefCell::new(None),
+            prune_mux_id: Cell::new(0),
+            question_rx: RefCell::new(None),
             last_rpc: RefCell::new(None),
             ask_task: RefCell::new(None),
             ask_call_id: RefCell::new(None),
-            ask_answer: RefCell::new(None),
-            ask_error_kind: RefCell::new(None),
-            mux_acc: Arc::new(std::sync::Mutex::new(Vec::new())),
             mux_rx: RefCell::new(None),
             idem_first: Arc::new(std::sync::Mutex::new(None)),
             idem_second: RefCell::new(None),
@@ -144,7 +140,7 @@ pub fn server_test() -> ServerTest {
 }
 
 #[fixture]
-pub fn approval_test() -> ServerTest {
+pub fn question_test() -> ServerTest {
     ServerTest::new()
 }
 
@@ -474,13 +470,13 @@ fn t_describe_protocol(server_test: &ServerTest) {
     assert_eq!(protocol, u64::from(PROTOCOL_VERSION), "{body}");
 }
 
-#[when("POST /rpc 调用 approve_tool")]
-async fn w_rpc_approve_tool(server_test: &ServerTest) {
+#[when("POST /rpc 调用 answer_question")]
+async fn w_rpc_answer_question(server_test: &ServerTest) {
     let (st, body) = post_rpc(
         server_test.port.get(),
         "A",
-        "approve_tool",
-        serde_json::json!({"call_id": "none", "approved": true}),
+        "answer_question",
+        serde_json::json!({"call_id": "none", "answer": "a"}),
     )
     .await;
     server_test.unary_status.set(st);
@@ -645,10 +641,10 @@ async fn t_replay(server_test: &ServerTest) {
     );
 }
 
-fn boolean_ask_args() -> AskArgs {
+fn question_ask_args() -> AskArgs {
     AskArgs {
         questions: vec![AskQuestionArg {
-            id: "approved".into(),
+            id: "continue".into(),
             prompt: "是否继续？".into(),
             label: None,
             mode: AskModeArg::Single,
@@ -671,7 +667,7 @@ fn boolean_ask_args() -> AskArgs {
     }
 }
 
-async fn spawn_boolean_ask(
+async fn spawn_question_ask(
     host: &Arc<HostState>,
 ) -> (String, tokio::task::JoinHandle<Result<String, XyToolError>>) {
     let slot = host.slot(&host.fallback_session).await;
@@ -679,7 +675,7 @@ async fn spawn_boolean_ask(
     slot.add_subscriber(tx).await;
     let tool = AskTool::new(ask_gateway(slot.clone()));
     let task = tokio::spawn(async move {
-        tool.execute_typed(&XyToolCtx::new("ask-spec"), boolean_ask_args())
+        tool.execute_typed(&XyToolCtx::new("ask-spec"), question_ask_args())
             .await
     });
     let note = rx.recv().await.expect("question notification");
@@ -692,56 +688,27 @@ async fn spawn_boolean_ask(
     (call_id, task)
 }
 
-async fn spawn_boolean_ask_observed(
-    host: &Arc<HostState>,
-    mux_acc: &Arc<std::sync::Mutex<Vec<Notification>>>,
-) -> (String, tokio::task::JoinHandle<Result<String, XyToolError>>) {
-    let slot = host.slot(&host.fallback_session).await;
-    let tool = AskTool::new(ask_gateway(slot.clone()));
-    let task = tokio::spawn(async move {
-        tool.execute_typed(&XyToolCtx::new("ask-spec"), boolean_ask_args())
-            .await
-    });
-    for _ in 0..80 {
-        {
-            let acc = mux_acc.lock().unwrap();
-            let found = acc.iter().find_map(|frame| match frame {
-                Notification { method, params } if method == "question/requested" => params
-                    .get("call_id")
-                    .and_then(|v| v.as_str())
-                    .map(str::to_string),
-                _ => None,
-            });
-            if let Some(call_id) = found {
-                return (call_id, task);
-            }
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
-    panic!("mux client never saw question/requested");
-}
-
-#[given("工具发起布尔问卷")]
-async fn g_tool_needs_approval(server_test: &ServerTest) {
+#[given("工具发起问卷")]
+async fn g_tool_question(server_test: &ServerTest) {
     start_host(server_test).await;
 }
 
 #[when("推送问卷请求")]
-async fn w_push_approval(server_test: &ServerTest) {
+async fn w_push_question(server_test: &ServerTest) {
     let host = server_test.host.borrow().as_ref().expect("host").clone();
-    let (call_id, task) = spawn_boolean_ask(&host).await;
+    let (call_id, task) = spawn_question_ask(&host).await;
     server_test.ask_call_id.replace(Some(call_id));
     server_test.ask_task.replace(Some(task));
 }
 
-#[then("客户端经 POST /rpc 调用 approve_tool 且问卷恢复")]
+#[then("客户端经 POST /rpc 调用 answer_question 且问卷恢复")]
 async fn t_sr5_respond(server_test: &ServerTest) {
     let call_id = server_test.ask_call_id.borrow().clone().expect("call id");
     let (st, body) = post_rpc(
         server_test.port.get(),
         "A1",
-        "approve_tool",
-        serde_json::json!({"call_id": call_id, "approved": true}),
+        "answer_question",
+        serde_json::json!({"call_id": call_id, "answer": "yes"}),
     )
     .await;
     assert_eq!(st, 200, "{body}");
@@ -749,8 +716,8 @@ async fn t_sr5_respond(server_test: &ServerTest) {
     let answer = task
         .await
         .expect("ask task")
-        .expect("approved ask must succeed");
-    assert_eq!(answer, "{}", "accepted ask returns the acceptance body");
+        .expect("answered ask must succeed");
+    assert_eq!(answer, "yes");
 }
 
 #[given("server 已启动")]
@@ -1502,122 +1469,11 @@ async fn t_w8_sr4_intact(server_test: &ServerTest) {
     );
 }
 
-#[given("服务端和已连接的 mux 客户端")]
-async fn g_rr_mux(approval_test: &ServerTest) {
-    start_host(approval_test).await;
-    let client = HttpWsClient::new(approval_test.base_url());
-    let mut mux = client.mux().await.expect("mux");
-    let host = approval_test.host.borrow().as_ref().expect("host").clone();
-    wait_unbound(&host, 1).await;
-    let acc = approval_test.mux_acc.clone();
-    tokio::spawn(async move {
-        while let Some(Ok(frame)) = mux.next().await {
-            acc.lock().unwrap().push(frame);
-        }
-    });
-    let _ = client
-        .unary(
-            "subscribe",
-            serde_json::json!({"session_id": host.fallback_session, "last_seq": 0}),
-        )
-        .await;
-}
-
-#[when("agent 发起布尔问卷")]
-async fn w_rr_tool(approval_test: &ServerTest) {
-    let host = approval_test.host.borrow().as_ref().expect("host").clone();
-    let (call_id, task) = spawn_boolean_ask_observed(&host, &approval_test.mux_acc).await;
-    approval_test.ask_call_id.replace(Some(call_id));
-    approval_test.ask_task.replace(Some(task));
-}
-
-#[then("客户端收到 question/requested notification")]
-fn t_rr_got_request(approval_test: &ServerTest) {
-    let call_id = approval_test.ask_call_id.borrow().clone().expect("call id");
-    let acc = approval_test.mux_acc.lock().unwrap();
-    let hit = acc.iter().any(|f| match f {
-        Notification { method, params } if method == "question/requested" => {
-            params.get("call_id").and_then(|v| v.as_str()) == Some(call_id.as_str())
-        }
-        _ => false,
-    });
-    assert!(
-        hit,
-        "expected question/requested for {call_id}, got {acc:?}"
-    );
-}
-
-#[when("客户端 POST /rpc 调用 approve_tool 且 approved=true")]
-async fn w_rr_approve(approval_test: &ServerTest) {
-    let call_id = approval_test.ask_call_id.borrow().clone().expect("call id");
-    let (st, body) = post_rpc(
-        approval_test.port.get(),
-        "A1",
-        "approve_tool",
-        serde_json::json!({"call_id": call_id, "approved": true}),
-    )
-    .await;
-    assert_eq!(st, 200, "{body}");
-    let task = approval_test
-        .ask_task
-        .borrow_mut()
-        .take()
-        .expect("ask task");
-    let answer = task
-        .await
-        .expect("ask task")
-        .expect("approved ask must succeed");
-    approval_test.ask_answer.replace(Some(answer));
-}
-
-#[then("问卷以接受收口")]
-fn t_tool_continues(approval_test: &ServerTest) {
-    assert_eq!(
-        approval_test.ask_answer.borrow().as_deref(),
-        Some("{}"),
-        "accepted ask returns the acceptance body"
-    );
-}
-
-#[when("客户端 POST /rpc 调用 approve_tool 且 approved=false")]
-async fn w_rr_deny(approval_test: &ServerTest) {
-    let call_id = approval_test.ask_call_id.borrow().clone().expect("call id");
-    let (st, body) = post_rpc(
-        approval_test.port.get(),
-        "A1",
-        "approve_tool",
-        serde_json::json!({"call_id": call_id, "approved": false}),
-    )
-    .await;
-    assert_eq!(st, 200, "{body}");
-    let task = approval_test
-        .ask_task
-        .borrow_mut()
-        .take()
-        .expect("ask task");
-    let err = task
-        .await
-        .expect("ask task")
-        .expect_err("denied ask must fail");
-    approval_test
-        .ask_error_kind
-        .replace(Some(err.kind().to_string()));
-}
-
-#[then("问卷以中止收口")]
-fn t_tool_denied(approval_test: &ServerTest) {
-    assert_eq!(
-        approval_test.ask_error_kind.borrow().as_deref(),
-        Some("Aborted"),
-        "denied ask aborts the tool"
-    );
-}
-
 #[given("agent 发出问卷请求，call_id 为 xyz")]
-async fn g_rr1(approval_test: &ServerTest) {
-    start_host(approval_test).await;
-    let host = approval_test.host.borrow().as_ref().expect("host").clone();
-    let client = HttpWsClient::new(approval_test.base_url());
+async fn g_rr1(question_test: &ServerTest) {
+    start_host(question_test).await;
+    let host = question_test.host.borrow().as_ref().expect("host").clone();
+    let client = HttpWsClient::new(question_test.base_url());
     let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     for _ in 0..3 {
         let mut mux = client.mux().await.expect("mux");
@@ -1652,72 +1508,74 @@ async fn g_rr1(approval_test: &ServerTest) {
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
-    approval_test
+    question_test
         .last_seq
         .set(hits.load(std::sync::atomic::Ordering::SeqCst) as u64);
 }
 
 #[when("server 检查 session 的 mux 连接")]
-fn w_rr1_check(_approval_test: &ServerTest) {}
+fn w_rr1_check(_question_test: &ServerTest) {}
 
 #[then("3 个已连接客户端均收到 question/requested")]
-fn t_rr1(approval_test: &ServerTest) {
+fn t_rr1(question_test: &ServerTest) {
     assert_eq!(
-        approval_test.last_seq.get(),
+        question_test.last_seq.get(),
         3,
         "each of 3 mux clients must see question/requested"
     );
 }
 
-#[given("2 个客户端 POST /rpc 调用 approve_tool，call_id xyz（首个 true，50ms 后 false）")]
-async fn g_rr2(approval_test: &ServerTest) {
-    start_host(approval_test).await;
-    let host = approval_test.host.borrow().as_ref().expect("host").clone();
+#[given(
+    "2 个客户端 POST /rpc 调用 answer_question，call_id xyz（首个 answer=\"a\"，50ms 后 \"b\"）"
+)]
+async fn g_rr2(question_test: &ServerTest) {
+    start_host(question_test).await;
+    let host = question_test.host.borrow().as_ref().expect("host").clone();
     let slot = host.slot(&host.fallback_session).await;
     let rx = slot
         .request_question("xyz".into(), serde_json::json!([]))
         .await;
-    approval_test.approval_rx.replace(Some(rx));
-    let port = approval_test.port.get();
+    question_test.question_rx.replace(Some(rx));
+    let port = question_test.port.get();
     let _ = post_rpc(
         port,
         "A1",
-        "approve_tool",
-        serde_json::json!({"call_id": "xyz", "approved": true}),
+        "answer_question",
+        serde_json::json!({"call_id": "xyz", "answer": "a"}),
     )
     .await;
     tokio::time::sleep(Duration::from_millis(50)).await;
     let _ = post_rpc(
         port,
         "A2",
-        "approve_tool",
-        serde_json::json!({"call_id": "xyz", "approved": false}),
+        "answer_question",
+        serde_json::json!({"call_id": "xyz", "answer": "b"}),
     )
     .await;
 }
 
 #[when("server 处理首个应答")]
-async fn w_rr2_first(approval_test: &ServerTest) {
-    let mut rx = approval_test.approval_rx.borrow_mut().take().expect("rx");
+async fn w_rr2_first(question_test: &ServerTest) {
+    let mut rx = question_test.question_rx.borrow_mut().take().expect("rx");
     let got = tokio::time::timeout(Duration::from_secs(1), &mut rx)
         .await
         .expect("timeout")
         .expect("dropped");
-    approval_test.last_rpc.replace(Some(got));
+    question_test.last_rpc.replace(Some(got));
 }
 
-#[then("agent 以 approved=true 恢复；第二个应答被忽略")]
-fn t_rr2(approval_test: &ServerTest) {
+#[then("agent 以 answer=\"a\" 恢复；第二个应答被忽略")]
+fn t_rr2(question_test: &ServerTest) {
     assert_eq!(
-        *approval_test.last_rpc.borrow(),
-        Some(ReverseRpcResult::Approved)
+        *question_test.last_rpc.borrow(),
+        Some(ReverseRpcResult::Answered("a".into()))
     );
 }
 
-#[given("60s 内无客户端 POST /rpc 调用 approve_tool")]
-async fn g_rr3(approval_test: &ServerTest) {
-    start_host(approval_test).await;
-    let host = approval_test.host.borrow().as_ref().expect("host").clone();
+#[given("60s 内无客户端 POST /rpc 调用 answer_question")]
+async fn g_rr3(question_test: &ServerTest) {
+    start_host(question_test).await;
+    let host = question_test.host.borrow().as_ref().expect("host").clone();
     let slot = host.slot(&host.fallback_session).await;
     let (tx, mut rx) = tokio::sync::mpsc::channel(8);
     slot.add_subscriber(tx).await;
@@ -1748,26 +1606,26 @@ async fn g_rr3(approval_test: &ServerTest) {
         .as_str()
         .expect("call id in params")
         .to_string();
-    approval_test.ask_task.replace(Some(task));
-    approval_test.ask_call_id.replace(Some(call_id));
+    question_test.ask_task.replace(Some(task));
+    question_test.ask_call_id.replace(Some(call_id));
 }
 
 #[when("server 将 call_id 标记为 expired")]
-async fn w_rr3_expire(approval_test: &ServerTest) {
-    let host = approval_test.host.borrow().as_ref().expect("host").clone();
+async fn w_rr3_expire(question_test: &ServerTest) {
+    let host = question_test.host.borrow().as_ref().expect("host").clone();
     let fallback = host.fallback_session.clone();
     let slot = host.slot(&fallback).await;
-    let call_id = approval_test
+    let call_id = question_test
         .ask_call_id
         .borrow()
         .clone()
         .expect("ask call id");
-    assert!(slot.gateway.expire(&call_id), "过期须命中待审批条目");
+    assert!(slot.gateway.expire(&call_id), "过期须命中待答问卷条目");
 }
 
-#[then("agent 收到 ApprovalTimeout 错误")]
-async fn t_rr3(approval_test: &ServerTest) {
-    let task = approval_test
+#[then("agent 收到超时错误")]
+async fn t_rr3(question_test: &ServerTest) {
+    let task = question_test
         .ask_task
         .borrow_mut()
         .take()
@@ -1778,52 +1636,52 @@ async fn t_rr3(approval_test: &ServerTest) {
         .expect_err("过期须让 ask 工具失败");
     assert!(
         matches!(err, XyToolError::Timeout(_)),
-        "expected ApprovalTimeout, got {err:?}"
+        "expected timeout, got {err:?}"
     );
-    let host = approval_test.host.borrow().as_ref().expect("host").clone();
+    let host = question_test.host.borrow().as_ref().expect("host").clone();
     let slot = host.slot(&host.fallback_session).await;
     assert_eq!(slot.gateway.pending_count(), 0, "过期后条目须移除");
 }
 
-#[given("第二个客户端对已消费 call 再 POST /rpc 调用 approve_tool")]
-async fn g_rr4(approval_test: &ServerTest) {
-    start_host(approval_test).await;
-    let host = approval_test.host.borrow().as_ref().expect("host").clone();
+#[given("第二个客户端对已消费 call 再 POST /rpc 调用 answer_question")]
+async fn g_rr4(question_test: &ServerTest) {
+    start_host(question_test).await;
+    let host = question_test.host.borrow().as_ref().expect("host").clone();
     let slot = host.slot(&host.fallback_session).await;
     let rx = slot
         .request_question("xyz".into(), serde_json::json!([]))
         .await;
     let (st, body) = post_rpc(
-        approval_test.port.get(),
+        question_test.port.get(),
         "A1",
-        "approve_tool",
-        serde_json::json!({"call_id": "xyz", "approved": true}),
+        "answer_question",
+        serde_json::json!({"call_id": "xyz", "answer": "first"}),
     )
     .await;
     assert_eq!(st, 200, "{body}");
     let _ = rx.await;
-    approval_test
+    question_test
         .last_rpc
-        .replace(Some(ReverseRpcResult::Approved));
+        .replace(Some(ReverseRpcResult::Answered("first".into())));
 }
 
 #[when("server 收到该应答")]
-async fn w_rr4_second(approval_test: &ServerTest) {
+async fn w_rr4_second(question_test: &ServerTest) {
     let (st, body) = post_rpc(
-        approval_test.port.get(),
+        question_test.port.get(),
         "A2",
-        "approve_tool",
-        serde_json::json!({"call_id": "xyz", "approved": false}),
+        "answer_question",
+        serde_json::json!({"call_id": "xyz", "answer": "second"}),
     )
     .await;
     assert_eq!(st, 200, "{body}");
 }
 
 #[then("应答被静默忽略（无状态变化、无错误）")]
-fn t_rr4(approval_test: &ServerTest) {
+fn t_rr4(question_test: &ServerTest) {
     assert_eq!(
-        *approval_test.last_rpc.borrow(),
-        Some(ReverseRpcResult::Approved)
+        *question_test.last_rpc.borrow(),
+        Some(ReverseRpcResult::Answered("first".into()))
     );
 }
 
@@ -1929,14 +1787,20 @@ async fn g_sr_w1_one_sub_holds(server_test: &ServerTest) {
     materialize_occupancy(&host).await;
     let slot = host.slot(OCCUPANCY_SID).await;
     let (tx, rx) = tokio::sync::mpsc::channel(8);
-    slot.add_subscriber(tx).await;
+    let id = slot.add_subscriber(tx).await;
+    server_test.prune_mux_id.set(id);
     drop(rx);
 }
 
 #[when("该连接干净关闭")]
 async fn w_sr_w1_clean_close(server_test: &ServerTest) {
     let host = server_test.host.borrow().as_ref().expect("host").clone();
-    xylitol_kernel::occupancy::host::prune_mux_and_maybe_release(&host, true).await;
+    xylitol_kernel::occupancy::host::prune_mux_and_maybe_release(
+        &host,
+        server_test.prune_mux_id.get(),
+        true,
+    )
+    .await;
 }
 
 #[then("写占用已释放且后续同机进程可取得")]
@@ -1955,9 +1819,15 @@ async fn g_sr_w1_linger_window(server_test: &ServerTest) {
     materialize_occupancy(&host).await;
     let slot = host.slot(OCCUPANCY_SID).await;
     let (tx, rx) = tokio::sync::mpsc::channel(8);
-    slot.add_subscriber(tx).await;
+    let id = slot.add_subscriber(tx).await;
+    server_test.prune_mux_id.set(id);
     drop(rx);
-    xylitol_kernel::occupancy::host::prune_mux_and_maybe_release(&host, false).await;
+    xylitol_kernel::occupancy::host::prune_mux_and_maybe_release(
+        &host,
+        server_test.prune_mux_id.get(),
+        false,
+    )
+    .await;
 }
 
 #[when("同一进程再次订阅该会话")]
@@ -3032,7 +2902,7 @@ async fn g_c2841_writer_with_default_model(server_test: &ServerTest) {
     start_host_with_default_model(server_test, "fake-model").await;
     let host = server_test.host.borrow().as_ref().expect("host").clone();
     let slot = host.slot(SESSION_C2841).await;
-    xylitol_kernel::occupancy::host::materialize_writer(&host, &slot)
+    xylitol_kernel::occupancy::host::materialize_writer_at(&host, &slot, &host.reload.cwd)
         .await
         .expect("materialize writer");
     let mut g = slot.driver.lock().await;
@@ -3211,7 +3081,7 @@ async fn g_c2842_subscribe_default_model(server_test: &ServerTest) {
     start_host_with_default_model(server_test, "fake-model").await;
     let host = server_test.host.borrow().as_ref().expect("host").clone();
     let slot = host.slot(SESSION_RPC).await;
-    xylitol_kernel::occupancy::host::materialize_writer(&host, &slot)
+    xylitol_kernel::occupancy::host::materialize_writer_at(&host, &slot, &host.reload.cwd)
         .await
         .expect("materialize writer");
     let client = HttpWsClient::new(server_test.base_url());
@@ -3360,7 +3230,7 @@ async fn g_arm_freeze_hang_mcp(server_test: &ServerTest) {
     };
     let host = xylitol_kernel::occupancy::host_state_for_test_with_mcp(vec![hang]).expect("host");
     let slot = host.slot("freeze-gate-hang").await;
-    xylitol_kernel::occupancy::host::materialize_writer(&host, &slot)
+    xylitol_kernel::occupancy::host::materialize_writer_at(&host, &slot, &host.reload.cwd)
         .await
         .expect("materialize writer");
     *server_test.host.borrow_mut() = Some(host);
@@ -3375,7 +3245,7 @@ async fn g_arm_freeze_lease_held(server_test: &ServerTest) {
         )])
         .expect("host");
     let slot = host.slot("freeze-gate-conflict").await;
-    xylitol_kernel::occupancy::host::materialize_writer(&host, &slot)
+    xylitol_kernel::occupancy::host::materialize_writer_at(&host, &slot, &host.reload.cwd)
         .await
         .expect("materialize writer");
     let first = xylitol_kernel::occupancy::host::handle_unary(

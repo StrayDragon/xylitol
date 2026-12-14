@@ -157,14 +157,6 @@ impl UiRoot {
     }
 
     pub(crate) fn try_click_painted_chip(&mut self, col: usize, line: &str) -> bool {
-        let plain = xylitol_tui::utils::strip_ansi_codes(line);
-        if let Some(pos) = plain.find('◨') {
-            let start = xylitol_tui::visible_width(&plain[..pos]);
-            if col >= start.saturating_sub(1) && col <= start + 1 {
-                self.click_footer_action(FooterAction::Sidebar);
-                return true;
-            }
-        }
         let action = self
             .chip_hits_for_painted(line)
             .into_iter()

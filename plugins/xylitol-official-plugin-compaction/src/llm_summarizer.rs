@@ -93,6 +93,17 @@ Summarize the prefix to provide context for the retained suffix:
 
 Be concise. Focus on what's needed to understand the kept suffix."#;
 
+#[derive(Debug)]
+pub struct EmptySummaryError;
+
+impl std::fmt::Display for EmptySummaryError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("summarization returned empty response")
+    }
+}
+
+impl std::error::Error for EmptySummaryError {}
+
 pub(super) async fn generate_complete(
     model: &dyn XyModel,
     messages: Vec<XyLlmMessage>,
@@ -125,7 +136,7 @@ pub(super) async fn generate_complete(
     if text.trim().is_empty() {
         let thinking = thinking.trim();
         if thinking.is_empty() {
-            return Err(anyhow::anyhow!("summarization returned empty response"));
+            return Err(anyhow::Error::new(EmptySummaryError));
         }
         return Ok(thinking.to_string());
     }

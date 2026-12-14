@@ -79,13 +79,15 @@ async fn load_and_bind_scene(
     let canonical = crate::debug_fixtures::seed_scene(store, &session_id, scene).await?;
     let entries = store.load_entries(&session_id).await?;
     if bound.is_some() {
-        let _ = crate::dispatch::dispatch(
-            driver,
-            xylitol_protocol::Command::SwitchSession {
-                session_path: session_id.clone(),
-            },
-        )
-        .await;
+        require_switched(
+            crate::dispatch::dispatch(
+                driver,
+                xylitol_protocol::Command::SwitchSession {
+                    session_path: session_id.clone(),
+                },
+            )
+            .await,
+        )?;
     }
     Ok(DebugSceneLoad {
         note: format!("designing preview `{canonical}` → local in-memory session {session_id}"),
@@ -93,6 +95,20 @@ async fn load_and_bind_scene(
         entries,
         model: None,
     })
+}
+
+fn require_switched(
+    outcome: Result<crate::dispatch::DispatchOutcome, crate::driver_error::XyDriverError>,
+) -> Result<(), crate::driver_error::XyDriverError> {
+    use crate::driver_error::XyDriverError;
+
+    match outcome {
+        Ok(crate::dispatch::DispatchOutcome::SwitchedSession(_)) => Ok(()),
+        Ok(other) => Err(XyDriverError::message(format!(
+            "designing preview switch session returned unexpected outcome: {other:?}"
+        ))),
+        Err(error) => Err(error),
+    }
 }
 
 fn note_load_err<T: Terminal>(
@@ -253,5 +269,25 @@ fn stamp_entry_ids(
             label: l.label.clone(),
         }),
         other => other.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dispatch::DispatchOutcome;
+    use crate::driver_error::XyDriverError;
+
+    #[test]
+    fn require_switched_accepts_only_switched_session() {
+        assert!(require_switched(Ok(DispatchOutcome::SwitchedSession("s".into()))).is_ok());
+        assert!(
+            require_switched(Ok(DispatchOutcome::Empty)).is_err(),
+            "an unexpected outcome must not be treated as a successful switch"
+        );
+        assert!(
+            require_switched(Err(XyDriverError::message("switch denied"))).is_err(),
+            "driver errors must propagate"
+        );
     }
 }

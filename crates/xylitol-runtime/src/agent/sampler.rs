@@ -194,6 +194,7 @@ impl SamplerActor {
         ExternalSample {
             id,
             shared: Arc::clone(&self.shared),
+            done: false,
         }
     }
 
@@ -314,6 +315,7 @@ pub async fn aggregate(handles: Vec<SampleHandle>) -> Vec<Result<XyStream, XyErr
 pub struct ExternalSample {
     id: u64,
     shared: Arc<Shared>,
+    done: bool,
 }
 
 impl ExternalSample {
@@ -321,12 +323,22 @@ impl ExternalSample {
         self.id
     }
 
-    pub fn complete(self) {
+    pub fn complete(mut self) {
+        self.done = true;
         self.shared.transition(self.id, LedgerState::Completed);
     }
 
-    pub fn fail(self) {
+    pub fn fail(mut self) {
+        self.done = true;
         self.shared.transition(self.id, LedgerState::Failed);
+    }
+}
+
+impl Drop for ExternalSample {
+    fn drop(&mut self) {
+        if !self.done {
+            self.shared.transition(self.id, LedgerState::Failed);
+        }
     }
 }
 
@@ -530,6 +542,16 @@ mod tests {
                 ("turn", LedgerState::Completed),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn dropped_external_sample_does_not_stay_in_flight() {
+        let sampler = SamplerActor::new();
+        let bypass = sampler.register_external(SampleKind::CompactionSummary);
+        assert!(sampler.is_active(bypass.id()));
+        drop(bypass);
+        assert_eq!(sampler.active_count(), 0);
+        assert_eq!(sampler.ledger()[0].state, LedgerState::Failed);
     }
 
     #[tokio::test]

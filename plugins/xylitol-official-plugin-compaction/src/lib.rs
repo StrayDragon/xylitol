@@ -16,7 +16,7 @@ pub use cut_detector::estimate_tokens_entry_for_cut;
 pub use cut_detector::{estimate_tokens_entry, find_cut_point};
 pub use file_ops::FileOps;
 pub use file_ops::{compute_file_lists, extract_file_ops_from_messages, format_file_ops_xml};
-pub use llm_summarizer::{generate_summary, generate_turn_prefix_summary};
+pub use llm_summarizer::{EmptySummaryError, generate_summary, generate_turn_prefix_summary};
 pub use orchestrator::should_compact;
 pub use xylitol_plugin_sdk::compaction_settings::CompactionSettings;
 pub use xylitol_plugin_sdk::overflow::error_message_is_context_overflow;
@@ -257,12 +257,15 @@ pub async fn compact_session(
             .await
             {
                 Ok(s) => s,
-                Err(e) => {
-                    log::warn!("LLM history summarization failed, using fallback: {e}");
+                Err(e) if e.downcast_ref::<EmptySummaryError>().is_some() => {
+                    log::warn!("LLM history summarization returned empty response, using fallback");
                     format!(
                         "[Compacted: {} entries, ~{tokens_before} tokens]",
                         messages_to_summarize.len()
                     )
+                }
+                Err(e) => {
+                    return Err(format!("summarization failed: {e}").into());
                 }
             }
         };
@@ -276,9 +279,12 @@ pub async fn compact_session(
         .await
         {
             Ok(s) => s,
-            Err(e) => {
-                log::warn!("LLM turn-prefix summarization failed, using fallback: {e}");
+            Err(e) if e.downcast_ref::<EmptySummaryError>().is_some() => {
+                log::warn!("LLM turn-prefix summarization returned empty response, using fallback");
                 format!("[Turn prefix: {} entries]", turn_prefix_messages.len())
+            }
+            Err(e) => {
+                return Err(format!("turn-prefix summarization failed: {e}").into());
             }
         };
         format!("{history_text}\n\n---\n\n**Turn Context (split turn):**\n\n{turn_prefix_text}")
@@ -295,12 +301,15 @@ pub async fn compact_session(
         .await
         {
             Ok(s) => s,
-            Err(e) => {
-                log::warn!("LLM summarization failed, using fallback: {e}");
+            Err(e) if e.downcast_ref::<EmptySummaryError>().is_some() => {
+                log::warn!("LLM summarization returned empty response, using fallback");
                 format!(
                     "[Compacted: {} entries, ~{tokens_before} tokens]",
                     messages_to_summarize.len()
                 )
+            }
+            Err(e) => {
+                return Err(format!("summarization failed: {e}").into());
             }
         }
     };
@@ -754,8 +763,77 @@ mod tests {
                 parent_id: None,
                 timestamp: 0,
             },
-            message: serde_json::json!({"role": role, "content": "hi"}),
+            message: serde_json::json!({
+                "role": role,
+                "content": [{
+                    "type": "text",
+                    "text": "history payload long enough to sit beyond the keep window"
+                }]
+            }),
         })
+    }
+
+    struct FailingSummaryModel;
+
+    #[async_trait]
+    impl xylitol_plugin_sdk::XyModel for FailingSummaryModel {
+        fn name(&self) -> &str {
+            "failing-summary"
+        }
+
+        async fn generate_stream(
+            &self,
+            _messages: Vec<xylitol_plugin_sdk::message::XyLlmMessage>,
+            _tools: &[xylitol_plugin_sdk::model::XyToolSchema],
+            _stream: bool,
+            _options: xylitol_plugin_sdk::generate::XyGenerateOptions,
+        ) -> Result<xylitol_plugin_sdk::XyStream, xylitol_plugin_sdk::error::XyError> {
+            Err(xylitol_plugin_sdk::error::XyError::provider(
+                xylitol_plugin_sdk::error::XyProviderError {
+                    message: "summary provider exploded".into(),
+                    ..Default::default()
+                },
+            ))
+        }
+    }
+
+    #[tokio::test]
+    async fn compact_session_aborts_when_summary_model_errors() {
+        let store = Arc::new(MemStore::default());
+        store.branch.lock().unwrap().extend([
+            message_entry("m1", "user"),
+            message_entry("m2", "assistant"),
+            message_entry("m3", "user"),
+            message_entry("m4", "assistant"),
+        ]);
+        let summary =
+            CompactionSummaryBinding::for_test(Arc::new(FailingSummaryModel), "failing-summary");
+        let settings = CompactionSettings {
+            enabled: true,
+            reserve_tokens: 100,
+            keep_recent_tokens: 10,
+            ..Default::default()
+        };
+        let err = compact_session(
+            store.as_ref(),
+            "s1",
+            &summary,
+            &settings,
+            None,
+            128_000,
+            None,
+            None,
+        )
+        .await
+        .expect_err("summary model error must abort compaction");
+        assert!(
+            err.to_string().contains("summarization failed"),
+            "unexpected error: {err}"
+        );
+        assert!(
+            store.appended.lock().unwrap().is_empty(),
+            "failed compaction must not commit a placeholder summary"
+        );
     }
 
     #[test]

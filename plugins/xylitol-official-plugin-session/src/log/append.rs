@@ -12,7 +12,7 @@ use xylitol_plugin_sdk::error::XySessionStoreError;
 use xylitol_plugin_sdk::message::now_ms;
 
 pub(crate) const COMPAT_MESSAGE: &str =
-    "session 格式已升级且不兼容，请开新 session；旧数据可用导出工具抢救（后续提供）";
+    "session 格式已升级且不兼容，请开新 session；旧格式会话不受当前版本支持";
 
 fn now_secs() -> u64 {
     now_ms() / 1000

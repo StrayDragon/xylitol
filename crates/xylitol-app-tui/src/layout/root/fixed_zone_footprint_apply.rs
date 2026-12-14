@@ -72,6 +72,6 @@ fn apply_slot_footprint(slot: &mut EditorSlot, rows: usize, reserved: usize) {
         EditorSlot::Capabilities(caps) => {
             caps.set_max_visible(slot_body_budget(rows, reserved, CAPABILITIES_SLOT));
         }
-        EditorSlot::Editor | EditorSlot::Plate | EditorSlot::Settings | EditorSlot::Choice(_) => {}
+        EditorSlot::Editor | EditorSlot::Choice(_) => {}
     }
 }

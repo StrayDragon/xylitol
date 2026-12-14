@@ -3,7 +3,6 @@
 
 功能: cli-entry
 
-  # c2827 复核：SlashCommandInfo 类型全仓无实现（pt3 已删除 prompts 源）；本条与 r68 为移除候选，待用户裁决。
   @req:r67
   @req:r69
   规则: builtin-table
@@ -97,7 +96,7 @@
       那么 错误退出且无 Hello!
   @req:r1378
   规则: session-tree-kind-api
-    Command 执行器（SessionTree / TravelSessionTree）须支持 SessionTreeKind 区分；至少 MessageHistory；未实现 kind 须明确错误。
+    Command 执行器（SessionTree / TravelSessionTree）须支持 SessionTreeKind 区分；MessageHistory 已交付，FileBrowser 未交付并保留为不支持 kind；未实现 kind 须明确错误。
 
     场景: 不支持树种类显式错误
       当 对接好会话的驱动请求 file_browser 会话树

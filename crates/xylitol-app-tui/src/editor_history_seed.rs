@@ -54,7 +54,7 @@ where
         match load_entries(entry.id.clone()).await {
             Some(entries) => texts.extend(user_prompt_texts_from_entries(&entries)),
             None => {
-                log::debug!(
+                log::warn!(
                     target: "xylitol::tui",
                     "editor history seed skip session {}",
                     entry.id
@@ -74,12 +74,21 @@ pub async fn collect_new_session_seed_from_store(
     if n == 0 {
         return Vec::new();
     }
-    let listed = store.list_sessions().await.unwrap_or_default();
+    let listed = match store.list_sessions().await {
+        Ok(listed) => listed,
+        Err(error) => {
+            log::warn!(
+                target: "xylitol::tui",
+                "editor history seed list sessions failed: {error}"
+            );
+            return Vec::new();
+        }
+    };
     seed_texts_from_listed(listed, current_cwd, current_id, n, |id| async move {
         match store.load_entries(&id).await {
             Ok(entries) => Some(entries),
             Err(e) => {
-                log::debug!(
+                log::warn!(
                     target: "xylitol::tui",
                     "editor history seed skip session {id}: {e}"
                 );
@@ -107,7 +116,20 @@ pub async fn collect_new_session_seed(
     let listed =
         match crate::dispatch::dispatch(driver, xylitol_protocol::Command::ListSessions {}).await {
             Ok(crate::dispatch::DispatchOutcome::Sessions(sessions)) => sessions,
-            _ => Vec::new(),
+            Ok(other) => {
+                log::warn!(
+                    target: "xylitol::tui",
+                    "editor history seed list sessions returned unexpected outcome: {other:?}"
+                );
+                Vec::new()
+            }
+            Err(error) => {
+                log::warn!(
+                    target: "xylitol::tui",
+                    "editor history seed list sessions failed: {error}"
+                );
+                Vec::new()
+            }
         };
     let mut matched: Vec<_> = listed
         .into_iter()
@@ -135,14 +157,14 @@ pub async fn collect_new_session_seed(
                 texts.extend(user_prompt_texts_from_entries(&entries));
             }
             Ok(_) => {
-                log::debug!(
+                log::warn!(
                     target: "xylitol::tui",
                     "editor history seed skip session {}: unexpected outcome",
                     entry.id
                 );
             }
             Err(e) => {
-                log::debug!(
+                log::warn!(
                     target: "xylitol::tui",
                     "editor history seed skip session {}: {e}",
                     entry.id

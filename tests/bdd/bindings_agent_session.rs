@@ -28,11 +28,6 @@ async fn test_agent_thinking_switch(agent: AgentState, ws: Workspace) {}
 async fn test_agent_thinking_limit(agent: AgentState, ws: Workspace) {}
 #[scenario(
     path = "llmanspec/specs/agent-session/agent-session.feature",
-    name = "上下文用量"
-)]
-async fn test_agent_context_usage(agent: AgentState, ws: Workspace) {}
-#[scenario(
-    path = "llmanspec/specs/agent-session/agent-session.feature",
     name = "自动持久化"
 )]
 async fn test_agent_auto_save(agent: AgentState, sess: XySessionStore, ws: Workspace) {}
@@ -146,12 +141,6 @@ async fn test_sess_auto_persist_on_end(agent: AgentState, sess: XySessionStore, 
     name = "续跑校验工作目录"
 )]
 async fn test_sess_resume_validates_cwd(agent: AgentState, ws: Workspace, sess: XySessionStore) {}
-
-#[scenario(
-    path = "llmanspec/specs/agent-session/agent-session.feature",
-    name = "职责分离"
-)]
-fn test_sess_responsibilities(agent: AgentState, ws: Workspace) {}
 
 #[scenario(
     path = "llmanspec/specs/agent-session/agent-session.feature",

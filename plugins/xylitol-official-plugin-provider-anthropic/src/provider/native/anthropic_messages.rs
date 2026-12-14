@@ -58,11 +58,11 @@ impl AnthropicMessagesAdapter {
             .user_agent(crate::provider::native::default_user_agent())
             .connect_timeout(crate::provider::native::wait_bounds::CONNECT)
             .build()
-            .unwrap_or_else(|_| {
-                reqwest::Client::builder()
-                    .connect_timeout(crate::provider::native::wait_bounds::CONNECT)
-                    .build()
-                    .expect("default reqwest client with connect timeout")
+            .unwrap_or_else(|error| {
+                log::error!(
+                    "build Anthropic HTTP client failed: {error}; falling back to default client"
+                );
+                reqwest::Client::new()
             });
         Self {
             client,

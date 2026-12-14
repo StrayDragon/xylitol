@@ -235,6 +235,16 @@ pub fn matches_binding(event: &crossterm::event::KeyEvent, id: &'static str) -> 
     with_keybindings(|kb| kb.matches_event(event, id))
 }
 
+pub fn key_chord(id: &'static str) -> String {
+    ensure_product_catalog();
+    with_keybindings(|kb| {
+        kb.get_keys(id)
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "unbound".into())
+    })
+}
+
 pub(crate) fn ensure_product_catalog() {
     let missing = with_keybindings(|kb| kb.get_definition("app.interrupt").is_none());
     if missing {

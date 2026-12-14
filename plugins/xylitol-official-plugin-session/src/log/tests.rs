@@ -723,6 +723,48 @@ async fn cross_process_write_lock_is_exclusive() {
     assert_eq!(status.code(), Some(0), "lock must be released");
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn append_path_acquires_cross_process_write_lock() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let seeder = LogSessionStore::new(dir.path().join("sessions"));
+    seeder.create("s", Some("."), None).await.expect("create");
+    seeder.release_write_lock("s");
+
+    let writer = LogSessionStore::new(dir.path().join("sessions"));
+    let other = LogSessionStore::new(dir.path().join("sessions"));
+    let entry = SessionEntry::Custom(crate::types::CustomEntry {
+        base: EntryBase {
+            entry_type: "custom".into(),
+            id: String::new(),
+            parent_id: None,
+            timestamp: 0,
+        },
+        custom_type: "probe".into(),
+        data: serde_json::json!({"ok": true}),
+    });
+    writer
+        .append_session_entry("s", &entry)
+        .await
+        .expect("first append");
+    let err = other
+        .append_session_entry("s", &entry)
+        .await
+        .expect_err("second store must be blocked");
+    assert!(
+        matches!(
+            err,
+            xylitol_plugin_sdk::XySessionStoreError::WriteHeld { .. }
+        ),
+        "append must take the cross-process write lock: {err:?}"
+    );
+    writer.release_write_lock("s");
+    other
+        .append_session_entry("s", &entry)
+        .await
+        .expect("append after release");
+}
+
 #[tokio::test]
 async fn session_name_round_trip() {
     let dir = tempfile::tempdir().expect("tempdir");

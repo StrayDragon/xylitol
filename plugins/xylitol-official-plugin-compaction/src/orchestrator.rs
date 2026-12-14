@@ -169,9 +169,6 @@ impl CompactionOrchestrator {
         fallback_notice_emitted: &mut bool,
         floor_notice_emitted: Option<&mut bool>,
     ) -> Result<OverflowCompactOutcome, CompactionError> {
-        if !self.settings.enabled {
-            return Ok(OverflowCompactOutcome::Skipped);
-        }
         if assistant_is_aborted(Some(last_assistant)) {
             return Ok(OverflowCompactOutcome::Skipped);
         }
@@ -361,7 +358,11 @@ impl CompactionOrchestrator {
     ) -> Result<bool, CompactionError> {
         let obs_session = &summary_binding.generate_options.obs_session;
         let overhead = fixed_context.map_or(0, FixedRequestContext::overhead_tokens);
-        if let Err(err) = prepare_compaction(entries, &self.settings, context_window, overhead) {
+        let mut settings = self.settings.clone();
+        if reason.starts_with("overflow") {
+            settings.enabled = true;
+        }
+        if let Err(err) = prepare_compaction(entries, &settings, context_window, overhead) {
             export_skipped(
                 &err.to_string(),
                 turn_obs_parent,
@@ -388,7 +389,7 @@ impl CompactionOrchestrator {
             store,
             sid,
             summary_binding,
-            &self.settings,
+            &settings,
             None,
             context_window,
             fixed_context,
@@ -741,7 +742,7 @@ mod manual_pairing_tests {
     use std::sync::{Arc, Mutex};
     use xylitol_plugin_sdk::XySessionStore;
     use xylitol_plugin_sdk::message::XyLlmMessage;
-    use xylitol_plugin_sdk::session::{CustomEntry, EntryBase, SessionContext};
+    use xylitol_plugin_sdk::session::{CustomEntry, EntryBase, MessageEntry, SessionContext};
     use xylitol_plugin_sdk::{XySessionError, XySessionStoreError};
 
     #[derive(Default)]
@@ -842,6 +843,116 @@ mod manual_pairing_tests {
             custom_type: "audit_note".into(),
             data: serde_json::json!({ "note": "history payload long enough to sit beyond the keep window" }),
         })
+    }
+
+    fn message_entry(id: &str, role: &str) -> SessionEntry {
+        SessionEntry::Message(MessageEntry {
+            base: EntryBase {
+                entry_type: "message".into(),
+                id: id.into(),
+                parent_id: None,
+                timestamp: 0,
+            },
+            message: serde_json::json!({
+                "role": role,
+                "content": [{
+                    "type": "text",
+                    "text": "history payload long enough to sit beyond the keep window"
+                }]
+            }),
+        })
+    }
+
+    struct SummaryModel;
+
+    #[async_trait::async_trait]
+    impl xylitol_plugin_sdk::XyModel for SummaryModel {
+        fn name(&self) -> &str {
+            "summary-model"
+        }
+
+        async fn generate_stream(
+            &self,
+            _messages: Vec<XyLlmMessage>,
+            _tools: &[xylitol_plugin_sdk::model::XyToolSchema],
+            _stream: bool,
+            _options: xylitol_plugin_sdk::generate::XyGenerateOptions,
+        ) -> Result<xylitol_plugin_sdk::XyStream, xylitol_plugin_sdk::error::XyError> {
+            Ok(Box::pin(futures::stream::iter(vec![
+                Ok(xylitol_plugin_sdk::model::XyChunk::TextDelta(
+                    "summary".into(),
+                )),
+                Ok(xylitol_plugin_sdk::model::XyChunk::Done {
+                    finish_reason: XyStopReason::Stop,
+                    usage: None,
+                }),
+            ])))
+        }
+    }
+
+    #[tokio::test]
+    async fn overflow_compacts_even_when_threshold_auto_is_disabled() {
+        let store = MemStore {
+            branch: Mutex::new(vec![
+                message_entry("m1", "user"),
+                message_entry("m2", "assistant"),
+                message_entry("m3", "user"),
+                message_entry("m4", "assistant"),
+            ]),
+        };
+        let sink = Arc::new(RecordingSink::default());
+        let orchestrator = CompactionOrchestrator::new(CompactionSettings {
+            enabled: false,
+            reserve_tokens: 100,
+            keep_recent_tokens: 10,
+            ..Default::default()
+        });
+        let summary = CompactionSummaryBinding::for_test(Arc::new(SummaryModel), "summary-model");
+        let last_assistant = AgentMessage::Llm(XyLlmMessage::AssistantMessage {
+            content: Vec::new(),
+            stop_reason: Some(XyStopReason::Error),
+            usage: None,
+            api: String::new(),
+            provider: "fake".into(),
+            model: "summary-model".into(),
+            response_id: None,
+            error_message: Some("context length exceeded".into()),
+            timestamp: 0,
+            diagnostics: Vec::new(),
+        });
+        let mut fallback_notice_emitted = false;
+
+        let outcome = orchestrator
+            .maybe_overflow_compact(
+                &store,
+                "sess-overflow-disabled",
+                &summary,
+                sink.as_ref(),
+                128_000,
+                &last_assistant,
+                "fake",
+                "summary-model",
+                false,
+                None,
+                None,
+                &mut fallback_notice_emitted,
+                None,
+            )
+            .await
+            .expect("overflow compaction");
+
+        assert!(
+            matches!(outcome, OverflowCompactOutcome::Ran { will_retry: true }),
+            "overflow must compact even with threshold auto disabled: {outcome:?}"
+        );
+        let events = sink.events.lock().unwrap().clone();
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                XyEvent::CompactionStart { reason } if reason == "overflow"
+            )),
+            "overflow CompactionStart must be emitted: {events:?}"
+        );
     }
 
     fn compaction_reasons(events: &[XyEvent]) -> Vec<(String, String)> {

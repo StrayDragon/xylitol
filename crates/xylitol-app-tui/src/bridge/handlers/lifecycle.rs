@@ -2,6 +2,45 @@ use crate::bridge::{CompactionBlockStatus, UiEntry, UiModel, UiPhase, trailing_a
 use crate::driver::XyEvent;
 use xylitol_plugin_sdk::CompactionOutcome;
 
+fn error_kind_label(kind: &str, message: &str) -> &'static str {
+    match kind {
+        "Provider" | "ProviderError" => "模型服务出错",
+        "Tool" | "ToolError" => "工具出错",
+        "Session" | "SessionError" => "会话出错",
+        "Config" => "配置出错",
+        _ if message.contains("provider error:") => "模型服务出错",
+        _ if message.contains("tool error:") => "工具出错",
+        _ if message.contains("session error:") => "会话出错",
+        _ if message.contains("agent config error:") => "配置出错",
+        _ => "出错",
+    }
+}
+
+fn error_body(mut message: &str) -> &str {
+    loop {
+        let stripped = message
+            .strip_prefix("stream error: ")
+            .or_else(|| message.strip_prefix("provider error: "))
+            .or_else(|| message.strip_prefix("tool error: "))
+            .or_else(|| message.strip_prefix("session error: "))
+            .or_else(|| message.strip_prefix("agent config error: "));
+        match stripped {
+            Some(rest) => message = rest,
+            None => return message,
+        }
+    }
+}
+
+fn error_notice(kind: &str, message: &str, truncated: bool) -> String {
+    let label = error_kind_label(kind, message);
+    let body = error_body(message);
+    if truncated {
+        format!("{label}：{body}（回复已截断）")
+    } else {
+        format!("{label}：{body}")
+    }
+}
+
 pub fn apply_lifecycle_family(model: &mut UiModel, event: &XyEvent) -> bool {
     match event {
         XyEvent::QueueUpdate { items } => {
@@ -101,9 +140,11 @@ pub fn apply_lifecycle_family(model: &mut UiModel, event: &XyEvent) -> bool {
                     err.kind,
                     err.message
                 );
-                model.entries.push(UiEntry::Error {
-                    text: err.message.clone(),
-                });
+                let truncated = model.has_streaming_content();
+                model.flush_streaming();
+                model.clear_streaming_buffers();
+                let text = error_notice(&err.kind, &err.message, truncated);
+                model.entries.push(UiEntry::Error { text });
                 if model.phase == UiPhase::Busy && model.queue.follow_up_count == 0 {
                     model.mark_idle();
                 }
@@ -198,4 +239,29 @@ fn finish_compaction(
         tokens_after,
         detail,
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::error_notice;
+
+    #[test]
+    fn provider_error_is_labelled_without_double_prefix() {
+        assert_eq!(
+            error_notice("Provider", "provider error: 503", false),
+            "模型服务出错：503"
+        );
+        assert_eq!(
+            error_notice("Message", "provider error: 503", false),
+            "模型服务出错：503"
+        );
+    }
+
+    #[test]
+    fn truncated_reply_keeps_marker_after_body() {
+        assert_eq!(
+            error_notice("Provider", "stream error: reset", true),
+            "模型服务出错：reset（回复已截断）"
+        );
+    }
 }

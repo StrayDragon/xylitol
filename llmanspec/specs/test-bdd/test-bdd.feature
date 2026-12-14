@@ -11,7 +11,7 @@
       那么 全量通过且无孤儿 feature
   @req:r1811
   规则: server-integration-scenarios
-    BDD 测试套件 须含 server.feature（server 启动、health check、prompt 提交、event streaming、shutdown）与 approval.feature（经 reverse RPC 的工具审批往返）的步骤定义。
+    BDD 测试套件 须含 server.feature（server 启动、health check、prompt 提交、event streaming、shutdown）与问卷 reverse RPC 往返的步骤定义。
 
     场景: 服务端集成场景已绑
       当 读取 server 集成场景清单

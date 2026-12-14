@@ -880,7 +880,8 @@ fn t_atb14_sticky_error(bridge_bdd: &BridgeBdd) {
     assert!(
         model.entries.iter().any(|e| matches!(
             e,
-            UiEntry::Error { text } if text == "gateway 502"
+            UiEntry::Error { text } if text.contains("gateway 502")
+                && text.contains("模型服务出错")
         )),
         "non-abort kinds stay sticky: {:?}",
         model.entries

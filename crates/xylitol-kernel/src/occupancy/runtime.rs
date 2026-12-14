@@ -209,6 +209,7 @@ async fn assemble(config: &ServerConfig) -> Result<Arc<HostState>, Box<dyn std::
     ))
 }
 
+// ~keep 集成/嵌入测试入口；产品 CLI 走 start。
 #[allow(dead_code)]
 pub async fn serve(
     config: ServerConfig,
@@ -220,7 +221,6 @@ pub async fn serve(
     Ok((running, port))
 }
 
-#[allow(dead_code)]
 pub async fn serve_registered(
     config: ServerConfig,
     host: Arc<HostState>,

@@ -63,7 +63,6 @@ impl HookDispatcher {
         finish(modified_args)
     }
 
-    #[allow(dead_code)]
     pub fn hook_count(&self) -> usize {
         self.hooks.len()
     }

@@ -22,7 +22,12 @@ pub(super) async fn apply<T: Terminal>(
             session.apply_capabilities_snapshot(&snap);
             session.sync_fixed_zone(driver);
         }
-        Ok(_) => {}
+        Ok(other) => note_driver_err(
+            session,
+            "tui.set_capability",
+            &super::super::helpers::outcome_error("tui.set_capability", &other),
+            format!("/capabilities failed: unexpected outcome {other:?}"),
+        ),
         Err(e) => note_driver_err(
             session,
             "tui.set_capability",

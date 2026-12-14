@@ -204,7 +204,7 @@
       那么 系统提示写入且草稿保留且未 spawn 真实编辑器
   @req:r1292
   规则: editor-slot-machine-live-tree
-    产品 TUI 须以显式 EditorSlot（至少含 Editor 与 Tree；MAY 含 Plate/Settings/Choice）互斥替换 editor 槽；打开任一非 Editor 槽时 须替换贴底 editor 区而非画到 scrollback 顶部；Esc 须优先关闭当前槽并还原 Editor；忙碌时 Esc 须仍 abort（ati10）且 不得打开 Tree；Tree 槽 须由 Driver MessageHistory 活树驱动（见 app-tui-session-tree），不得再冻结为仅假树 stub。
+    产品 TUI 须以显式 EditorSlot（至少含 Editor 与 Tree；MAY 含 Choice）互斥替换 editor 槽；打开任一非 Editor 槽时 须替换贴底 editor 区而非画到 scrollback 顶部；Esc 须优先关闭当前槽并还原 Editor；忙碌时 Esc 须仍 abort（ati10）且 不得打开 Tree；Tree 槽 须由 Driver MessageHistory 活树驱动（见 app-tui-session-tree），不得再冻结为仅假树 stub。
 
     场景: 树槽驱动按在线Driver树
       当 以主机泵挂载样例树数据后空编辑器双 Esc

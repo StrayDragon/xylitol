@@ -40,33 +40,3 @@ pub async fn compute(
         model: ctx.model,
     })
 }
-
-#[derive(Debug, Clone)]
-#[allow(dead_code)]
-pub struct ContextUsage {
-    pub tokens: u64,
-    pub context_window: u64,
-    pub percent: u64,
-    pub should_compact: bool,
-}
-
-pub use crate::agent::compaction::should_compact;
-
-#[allow(dead_code)]
-pub fn get_context_usage(
-    token_estimate: u64,
-    context_window: u64,
-    settings: &crate::agent::compaction::CompactionSettings,
-) -> ContextUsage {
-    let percent = if context_window > 0 {
-        ((token_estimate as f64 / context_window as f64) * 100.0) as u64
-    } else {
-        0
-    };
-    ContextUsage {
-        tokens: token_estimate,
-        context_window,
-        percent,
-        should_compact: should_compact(token_estimate, context_window, settings, 0),
-    }
-}

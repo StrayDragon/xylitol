@@ -287,50 +287,6 @@ pub(crate) fn _t_agent_thinking_off_or_rejected(agent: &AgentState, level: Strin
     );
 }
 
-#[given("会话包含 {tokens:u32} 个 token 的消息")]
-pub(crate) fn _g_agent_tokens(agent: &AgentState, tokens: u32) {
-    agent
-        .last_result
-        .replace(Some(Ok(format!("tokens:{tokens}"))));
-}
-
-#[given("当前模型上下文窗口为 200000")]
-pub(crate) fn _g_agent_window_200k(agent: &AgentState) {
-    agent.context_window.set(200_000);
-}
-
-#[when("调用 getContextUsage")]
-pub(crate) fn _w_agent_context_usage(agent: &AgentState) {
-    let tokens: u64 = agent
-        .last_result
-        .borrow()
-        .as_ref()
-        .and_then(|r| r.as_ref().ok())
-        .and_then(|s| s.strip_prefix("tokens:").and_then(|n| n.parse().ok()))
-        .unwrap_or(0);
-    let window = agent.context_window.get().max(1);
-    let settings = xylitol_official_plugin_compaction::CompactionSettings::default();
-    agent
-        .context_usage
-        .replace(Some(get_context_usage(tokens, window, &settings)));
-}
-
-#[then("返回 tokens 约为 {val:u32}")]
-pub(crate) fn _t_agent_tokens_approx(agent: &AgentState, val: u32) {
-    assert_eq!(
-        agent.context_usage.borrow().as_ref().unwrap().tokens,
-        val as u64
-    );
-}
-
-#[then("percent 约为 {val:u32}")]
-pub(crate) fn _t_agent_percent(agent: &AgentState, val: u32) {
-    assert_eq!(
-        agent.context_usage.borrow().as_ref().unwrap().percent,
-        val as u64
-    );
-}
-
 #[given("一个 turn 完成")]
 pub(crate) async fn _g_agent_turn_done(sess: &XySessionStore) {
     sess.ensure_mgr();
