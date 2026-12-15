@@ -10,6 +10,8 @@ pub mod occupancy;
 pub mod registration;
 #[cfg(feature = "listen")]
 pub mod wire;
+#[cfg(feature = "listen")]
+pub mod workspaces;
 
 #[cfg(feature = "listen")]
 pub use credential::{CREDENTIAL_FILE_NAME, default_credential_path, load_or_create_credential};

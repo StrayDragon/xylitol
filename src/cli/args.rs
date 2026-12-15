@@ -122,6 +122,27 @@ pub enum ConfigAction {
     },
 }
 
+#[cfg(feature = "server")]
+#[derive(Subcommand, Debug, Clone, PartialEq, Eq)]
+pub enum WorkspaceAction {
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    Add {
+        #[arg(value_name = "PATH")]
+        path: String,
+    },
+    Remove {
+        #[arg(value_name = "PATH")]
+        path: String,
+    },
+    Set {
+        #[arg(value_name = "PATH", required = true)]
+        paths: Vec<String>,
+    },
+}
+
 #[derive(Subcommand, Debug)]
 pub enum SessionsAction {
     Maintain {
@@ -158,6 +179,11 @@ pub enum CliCommand {
     Config {
         #[command(subcommand)]
         action: ConfigAction,
+    },
+    #[cfg(feature = "server")]
+    Workspace {
+        #[command(subcommand)]
+        action: WorkspaceAction,
     },
     Sessions {
         #[command(subcommand)]

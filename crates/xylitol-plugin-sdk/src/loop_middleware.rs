@@ -92,6 +92,7 @@ pub struct BeforeStepCtx {
     pub system_prompt: Option<String>,
     pub system_fragments: Vec<String>,
     pub skills: Vec<crate::resource::SkillInfo>,
+    pub workspaces: Vec<String>,
     pub tools_fingerprint: Option<ToolFingerprint>,
     pub prepare_fingerprint: Option<String>,
     pub session_id: Option<String>,

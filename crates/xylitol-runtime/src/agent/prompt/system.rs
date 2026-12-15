@@ -10,6 +10,7 @@ pub struct SystemPromptOpts {
     pub prompt_guidelines: Vec<String>,
     pub append_prompt: Option<String>,
     pub context_files: Vec<(String, String)>,
+    pub workspace_context_files: Vec<(String, String)>,
     pub skills: Vec<xylitol_plugin_sdk::resource::SkillInfo>,
     pub system_prompt: Option<String>,
     pub append_system_prompt: Vec<String>,
@@ -36,10 +37,17 @@ pub fn build_system_prompt(opts: &SystemPromptOpts) -> String {
         prompt.push_str(append);
     }
 
-    if !opts.context_files.is_empty() {
+    let mut seen_paths = std::collections::HashSet::new();
+    let context_files: Vec<_> = opts
+        .context_files
+        .iter()
+        .chain(opts.workspace_context_files.iter())
+        .filter(|(path, _)| seen_paths.insert(path.clone()))
+        .collect();
+    if !context_files.is_empty() {
         prompt.push_str("\n\n<project_context>\n\n");
         prompt.push_str("Project-specific instructions and guidelines:\n\n");
-        for (path, content) in &opts.context_files {
+        for (path, content) in context_files {
             prompt.push_str(&format!(
                 "<project_instructions path=\"{path}\">\n{content}\n</project_instructions>\n\n"
             ));

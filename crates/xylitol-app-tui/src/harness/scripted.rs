@@ -1469,7 +1469,9 @@ impl crate::dispatch::SessionCommandExecutor for ScriptedDriver {
             | Command::McpPromptGet { .. }
             | Command::McpOAuthStart { .. }
             | Command::McpOAuthCancel { .. }
-            | Command::McpOAuthStatus { .. } => {
+            | Command::McpOAuthStatus { .. }
+            | Command::SetWorkspaces { .. }
+            | Command::ConfigWorkspaces { .. } => {
                 Err(crate::dispatch::transport_variant_error(&cmd).into())
             }
         };

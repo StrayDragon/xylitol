@@ -780,4 +780,4 @@
 
   @req:r3225
   规则: 会话工作区绑定
-    host 须按 subscribe 解析会话 primary workspace：新会话取 client primary，resume 取会话存储的 primary（header cwd）；`new_session` 须用 primary workspace，不得用 host 进程 cwd；primary 不可解析时 回退 host cwd 并诊断。additional workspace 未交付：未来拟支持一个 workspace 关联多个受信任执行目录，需求形态待定；当前只启用 primary，additional 条目产生诊断且不启用。由 host / driver 单测覆盖，不扩 BDD step。
+    host 须按 subscribe 解析会话 primary workspace：新会话取 client primary，resume 取会话存储的 primary（header cwd）；`new_session` 须用 primary workspace，不得用 host 进程 cwd；primary 不可解析时 回退 host cwd 并诊断。additional workspace 已交付：附加生效集合 = profile 根 + 会话运行态覆盖（primary 另计）；附加根须经 trust 门禁，未信任条目告警并跳过。由 host / driver 单测覆盖，不扩 BDD step。

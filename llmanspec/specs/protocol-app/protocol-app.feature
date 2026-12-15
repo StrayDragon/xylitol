@@ -420,7 +420,15 @@
 
   @req:r3224
   规则: subscribe-workspaces
-    subscribe 载荷 须正式化 `workspaces` 列表（primary = 首项）；缺省回退既有 `cwd`；additional 条目未交付：未来拟支持一个 workspace 关联多个受信任执行目录，需求形态待定；当前产生可读诊断且不启用。`Command::Subscribe` 须含 `workspaces: Vec<String>`（serde 缺省空）。由 host / 协议单测覆盖，不扩 BDD step。
+    subscribe 载荷 须正式化 `workspaces` 列表（primary = 首项）；缺省回退既有 `cwd`；additional 条目 须 交付给 session workspace set（host 绑定 primary + additional 并传入 driver）；未信任的 additional 须 告警并跳过，不得 阻断 primary。`Command::Subscribe` 须含 `workspaces: Vec<String>`（serde 缺省空）。由 host / 协议单测覆盖，不扩 BDD step。
+
+  @req:r3417
+  规则: set-workspaces
+    协议 须 提供 `SetWorkspaces` unary 命令，参数为 `workspaces: Vec<String>`；语义为会话运行态覆盖：host 须 以 primary cwd + profile 根 + 运行态覆盖计算生效集合，profile 不得 被改写；未信任条目 须 告警并跳过，返回只含已生效条目；生效集合 须 同步到 driver 与沙箱可写根；命令 不得 改变 primary cwd。由 host / 协议单测覆盖，不扩 BDD step。
+
+  @req:r3418
+  规则: config-workspaces
+    产品 须 提供配置读写命令（如 `ConfigWorkspaces` get/set），读取与写入 agent 配置 profile 的 `workspaces` 段，并保留既有文件格式与注释；host 为配置 SSOT；CLI 的增删改查 须 复用同一份配置读写逻辑，不得 各自实现 YAML 读写；TUI 操作面暂不交付。写入后 须 返回规范化列表（canonicalize、去重、目录校验）。由 host / 配置单测覆盖，不扩 BDD step。
 
   @req:r3296
   规则: session-detach

@@ -670,6 +670,24 @@ mod tests {
     }
 
     #[test]
+    fn append_context_files_merges_and_dedupes() {
+        let mut session = make_session();
+        session.apply_prompt_resources(
+            vec![("AGENTS.md".into(), "PRIMARY_RULE".into())],
+            Some("system-base".into()),
+            Vec::new(),
+        );
+        session.append_context_files(vec![
+            ("AGENTS.md".into(), "PRIMARY_RULE".into()),
+            ("/ws/AGENTS.md".into(), "WS_RULE".into()),
+        ]);
+        let prompt = session.system_prompt().unwrap_or("").to_string();
+        assert!(prompt.contains("PRIMARY_RULE"));
+        assert!(prompt.contains("WS_RULE"));
+        assert_eq!(prompt.matches("PRIMARY_RULE").count(), 1);
+    }
+
+    #[test]
     fn apply_skills_updates_system_keeps_queues_untouched() {
         use xylitol_plugin_sdk::resource::SkillInfo;
         use xylitol_plugin_sdk::source_info::{SourceInfo, SourceOrigin, SourceScope};

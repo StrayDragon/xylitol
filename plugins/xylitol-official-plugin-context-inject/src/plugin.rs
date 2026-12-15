@@ -8,6 +8,7 @@ use crate::config::{ContextInjectConfig, DedupMode, InjectorPoint, Placement};
 use crate::coordinator::ContextInjectMiddleware;
 use crate::drift::DriftInjector;
 use crate::registry::{ContextInjector, ContextInjectorRegistry, InjectorSource};
+use crate::workspace::WorkspaceContextInjector;
 
 pub struct ContextInjectPlugin {
     config: ContextInjectConfig,
@@ -50,6 +51,28 @@ impl Plugin for ContextInjectPlugin {
                     error,
                 )))
             })?;
+        if !self
+            .config
+            .merged()
+            .iter()
+            .any(|injector| injector.id == "workspace-context")
+        {
+            registry
+                .register(ContextInjector {
+                    id: "workspace-context".into(),
+                    point: InjectorPoint::StepStart,
+                    priority: 0,
+                    placement: Placement::Ephemeral,
+                    dedup: DedupMode::None,
+                    group: Some("system-reminder".into()),
+                    source: InjectorSource::Native(Arc::new(WorkspaceContextInjector::default())),
+                })
+                .map_err(|error| {
+                    xylitol_plugin_sdk::rt::ErrorKind::PluginFailed(Box::new(
+                        std::io::Error::other(error),
+                    ))
+                })?;
+        }
         for injector in &self.config.merged() {
             registry
                 .register(ContextInjector {

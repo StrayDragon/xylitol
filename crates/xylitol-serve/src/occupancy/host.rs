@@ -21,6 +21,12 @@ use crate::occupancy::ws::{
     EventJournal, ReverseRpcGateway, ReverseRpcResult, downlink_notification,
 };
 use crate::wire::Reply;
+#[cfg(test)]
+use crate::workspaces::replace_workspaces_block;
+use crate::workspaces::{
+    config_file_in, global_config_dir, normalize_workspaces, read_profile_workspaces_at,
+    read_workspaces_file, write_project_workspaces_at,
+};
 use crate::{MUX_CHAN_CAP, MuxSink, OccupiedHost};
 use xylitol_plugin_sdk::ask::{AskArgs, AskModeArg, AskOptionArg, AskQuestionArg, AskUserGateway};
 use xylitol_plugin_sdk::error::{XySessionStoreError, XyToolError};
@@ -30,17 +36,20 @@ use xylitol_plugin_sdk::mcp::{
     McpElicitationAction, McpElicitationGateway, McpElicitationRequest, McpElicitationResponse,
 };
 use xylitol_plugin_sdk::session::{RunOutcome, SessionEntry};
+use xylitol_protocol::Command;
 use xylitol_protocol::method::{
     BASH_OUTPUT, QUESTION_REQUESTED, SESSION_EVENT, SESSION_MODEL, SESSION_RESOURCES,
     SESSION_RESYNC_REQUIRED, SESSION_SUBSCRIBED, is_unary_method,
 };
 use xylitol_protocol::registry::parse_command;
 use xylitol_protocol::registry::{
-    METHOD_ABORT, METHOD_ARM_TOOL_FREEZE, METHOD_EXPORT_JSONL, METHOD_GENERATE_SESSION_NAME,
-    METHOD_GET_AVAILABLE_MODELS, METHOD_GET_STATE, METHOD_HOST_DESCRIBE, METHOD_IMPORT_JSONL,
-    METHOD_LOADED_RESOURCES, METHOD_MCP_CATALOG, METHOD_MCP_OAUTH_CANCEL, METHOD_MCP_OAUTH_START,
-    METHOD_MCP_OAUTH_STATUS, METHOD_MCP_PROMPT_GET, METHOD_MCP_RESOURCE_READ, METHOD_PERSIST_TRUST,
-    METHOD_PROMPT, METHOD_RELOAD, METHOD_SESSION_DETACH, METHOD_SESSION_TREE, METHOD_SUBSCRIBE,
+    METHOD_ABORT, METHOD_ARM_TOOL_FREEZE, METHOD_CONFIG_WORKSPACES, METHOD_EXPORT_JSONL,
+    METHOD_GENERATE_SESSION_NAME, METHOD_GET_AVAILABLE_MODELS, METHOD_GET_STATE,
+    METHOD_HOST_DESCRIBE, METHOD_IMPORT_JSONL, METHOD_LOADED_RESOURCES, METHOD_MCP_CATALOG,
+    METHOD_MCP_OAUTH_CANCEL, METHOD_MCP_OAUTH_START, METHOD_MCP_OAUTH_STATUS,
+    METHOD_MCP_PROMPT_GET, METHOD_MCP_RESOURCE_READ, METHOD_PERSIST_TRUST, METHOD_PROMPT,
+    METHOD_RELOAD, METHOD_SESSION_DETACH, METHOD_SESSION_TREE, METHOD_SET_WORKSPACES,
+    METHOD_SUBSCRIBE,
 };
 use xylitol_protocol::{
     BashOutputPayload, Notification, QuestionRequestedPayload, RpcResult, SessionEventPayload,
@@ -1348,21 +1357,159 @@ async fn resolve_workspace_set(
     session_id: &str,
     payload: &Value,
 ) -> WorkspaceSet {
-    let (client_primary, additional) = parse_workspaces(payload);
+    let (client_primary, client_additional) = parse_workspaces(payload);
     let primary = session_primary_workspace(host, session_id)
         .await
         .or(client_primary)
         .unwrap_or_else(|| host.reload.cwd.clone());
-    if !additional.is_empty() {
-        log::warn!(
-            target: "xylitol::host",
-            "additional workspace set is not supported yet; binding primary {}",
-            primary.display()
-        );
-    }
+    let mut raw = read_profile_workspaces_at(&primary);
+    raw.extend(
+        client_additional
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned()),
+    );
+    let mut seen = HashSet::new();
+    let additional: Vec<PathBuf> = normalize_workspaces(raw, &primary)
+        .into_iter()
+        .filter(|value| {
+            if !seen.insert(value.clone()) {
+                return false;
+            }
+            if project_trusted_for(host, Path::new(value)) {
+                true
+            } else {
+                log::warn!(
+                    target: "xylitol::host",
+                    "additional workspace skipped (untrusted): {}",
+                    value
+                );
+                false
+            }
+        })
+        .map(PathBuf::from)
+        .collect();
     WorkspaceSet {
         primary,
         additional,
+    }
+}
+
+fn workspace_set_strings(slot: &SessionSlot, primary: &Path) -> Vec<String> {
+    let mut out = vec![primary.to_string_lossy().into_owned()];
+    let set = slot
+        .workspaces
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    for path in &set.additional {
+        let value = path.to_string_lossy().into_owned();
+        if !out.contains(&value) {
+            out.push(value);
+        }
+    }
+    out
+}
+
+async fn dispatch_set_workspaces(
+    host: &Arc<HostState>,
+    slot: &Arc<SessionSlot>,
+    payload: &Value,
+) -> RpcResult {
+    let cmd = match parse_command(METHOD_SET_WORKSPACES, payload) {
+        Ok(cmd) => cmd,
+        Err(e) => return RpcResult::error("invalid_input", e),
+    };
+    let Command::SetWorkspaces { workspaces } = cmd else {
+        return RpcResult::error("invalid_input", "expected set_workspaces");
+    };
+    let primary = {
+        let set = slot
+            .workspaces
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if set.primary.as_os_str().is_empty() {
+            host.reload.cwd.clone()
+        } else {
+            set.primary.clone()
+        }
+    };
+    let mut effective = read_profile_workspaces_at(&primary);
+    effective.extend(normalize_workspaces(workspaces, &primary));
+    let mut seen = HashSet::new();
+    effective.retain(|value| seen.insert(value.clone()));
+    let mut accepted = Vec::new();
+    for value in effective {
+        if project_trusted_for(host, Path::new(&value)) {
+            accepted.push(value);
+        } else {
+            log::warn!(
+                target: "xylitol::host",
+                "set_workspaces skipped (untrusted): {value}"
+            );
+        }
+    }
+    {
+        let mut set = slot
+            .workspaces
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        set.primary = primary.clone();
+        set.additional = accepted.iter().map(PathBuf::from).collect();
+    }
+    let mut all = vec![primary.to_string_lossy().into_owned()];
+    all.extend(accepted);
+    let mut guard = slot.driver.lock().await;
+    if let Some(driver) = guard.as_mut() {
+        driver.set_workspaces(all.clone()).await;
+    }
+    RpcResult::ok_value(json!({ "workspaces": all }))
+}
+
+async fn dispatch_config_workspaces(
+    host: &Arc<HostState>,
+    slot: &Arc<SessionSlot>,
+    payload: &Value,
+) -> RpcResult {
+    let cmd = match parse_command(METHOD_CONFIG_WORKSPACES, payload) {
+        Ok(cmd) => cmd,
+        Err(e) => return RpcResult::error("invalid_input", e),
+    };
+    let Command::ConfigWorkspaces { workspaces } = cmd else {
+        return RpcResult::error("invalid_input", "expected config_workspaces");
+    };
+    let primary = {
+        let set = slot
+            .workspaces
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if set.primary.as_os_str().is_empty() {
+            host.reload.cwd.clone()
+        } else {
+            set.primary.clone()
+        }
+    };
+    match workspaces {
+        None => RpcResult::ok_value(json!({
+            "workspaces": read_profile_workspaces_at(&primary)
+        })),
+        Some(raw) => {
+            let normalized = normalize_workspaces(raw, &primary);
+            let global: Vec<String> = global_config_dir()
+                .map(|dir| {
+                    let base = dirs::home_dir().unwrap_or_else(|| dir.clone());
+                    read_workspaces_file(&config_file_in(&dir), &base)
+                })
+                .unwrap_or_default();
+            let project: Vec<String> = normalized
+                .into_iter()
+                .filter(|value| !global.contains(value))
+                .collect();
+            if let Err(e) = write_project_workspaces_at(&primary, &host.reload.cwd, &project) {
+                return RpcResult::error("invalid_input", e);
+            }
+            RpcResult::ok_value(json!({
+                "workspaces": read_profile_workspaces_at(&primary)
+            }))
+        }
     }
 }
 
@@ -1407,19 +1554,16 @@ pub async fn materialize_writer_at(
     workspace: &Path,
 ) -> Result<(), XyDriverError> {
     let mut guard = slot.driver.lock().await;
+    let workspaces = workspace_set_strings(slot, workspace);
     if let Some(driver) = guard.as_mut() {
-        driver
-            .set_workspaces(vec![workspace.to_string_lossy().into_owned()])
-            .await;
+        driver.set_workspaces(workspaces).await;
         drop(guard);
         slot.ensure_mcp_resources_watch();
         start_automation_if_needed(host, slot).await;
         return Ok(());
     }
     let mut driver = host.factory.new_driver_at(workspace);
-    driver
-        .set_workspaces(vec![workspace.to_string_lossy().into_owned()])
-        .await;
+    driver.set_workspaces(workspaces).await;
     if let Some(registry) = slot.loop_registry.clone() {
         driver.set_loop_middleware_scoped(Some(registry), xylitol_plugin_sdk::LoopScope::Session);
     }
@@ -2394,8 +2538,14 @@ async fn dispatch_writer_unary(
     if method == METHOD_GENERATE_SESSION_NAME {
         return dispatch_generate_session_name(host, slot, &payload, workspace).await;
     }
+    if method == METHOD_CONFIG_WORKSPACES {
+        return dispatch_config_workspaces(host, slot, &payload).await;
+    }
     if let Err(e) = ensure_write_occupancy(host, slot, workspace).await {
         return *e;
+    }
+    if method == METHOD_SET_WORKSPACES {
+        return dispatch_set_workspaces(host, slot, &payload).await;
     }
     if slot.turn_inflight_active()
         && matches!(method, "set_model" | "cycle_model" | "set_thinking_level")
@@ -2682,6 +2832,79 @@ mod tests {
     fn test_slot(id: &str) -> Arc<SessionSlot> {
         let (tx, _rx) = broadcast::channel(8);
         SessionSlot::with_seq(id, tx, None, 0)
+    }
+
+    #[test]
+    fn replace_workspaces_block_preserves_other_sections() {
+        let text = "models:\n  default: x\n\nworkspaces:\n  - \"/old\"\n\ntrust:\n  audit: true\n";
+        let updated = replace_workspaces_block(text, &["/new/a".into(), "/new/b".into()]);
+        assert!(updated.contains("models:"));
+        assert!(updated.contains("trust:"));
+        assert!(updated.contains("/new/a"));
+        assert!(updated.contains("/new/b"));
+        assert!(!updated.contains("/old"));
+    }
+
+    #[test]
+    fn replace_workspaces_block_appends_when_missing() {
+        let updated = replace_workspaces_block("trust:\n  audit: true\n", &["/a".into()]);
+        assert!(updated.contains("workspaces:"));
+        assert!(updated.contains("/a"));
+        assert!(updated.contains("trust:"));
+    }
+
+    #[test]
+    fn replace_workspaces_block_preserves_trailing_comment() {
+        let text = "workspaces:\n  - \"/old\"\n\n# trusted projects\ntrust:\n  audit: true\n";
+        let updated = replace_workspaces_block(text, &["/new".into()]);
+        assert!(updated.contains("# trusted projects"), "{updated}");
+        assert!(updated.contains("/new"));
+        assert!(!updated.contains("/old"));
+    }
+
+    #[test]
+    fn replace_workspaces_block_preserves_crlf() {
+        let text = "workspaces:\r\n  - \"/old\"\r\ntrust:\r\n  audit: true\r\n";
+        let updated = replace_workspaces_block(text, &["/new".into()]);
+        assert!(updated.contains("\r\n"), "{updated:?}");
+        assert!(!updated.contains("\n\n"), "{updated:?}");
+        assert!(updated.contains("/new"));
+    }
+
+    #[test]
+    fn replace_workspaces_block_handles_blank_line_before_entries() {
+        let text = "workspaces:\n\n  - \"/a\"\ntrust:\n  audit: true\n";
+        let updated = replace_workspaces_block(text, &["/new".into()]);
+        assert!(!updated.contains("/a"), "{updated}");
+        assert!(updated.contains("/new"));
+        assert!(updated.contains("trust:"));
+    }
+
+    #[test]
+    fn replace_workspaces_block_handles_top_comment_before_entries() {
+        let text = "workspaces:\n# roots\n  - \"/a\"\ntrust:\n  audit: true\n";
+        let updated = replace_workspaces_block(text, &["/new".into()]);
+        assert!(!updated.contains("/a"), "{updated}");
+        assert!(updated.contains("/new"));
+        assert!(updated.contains("# roots"), "{updated}");
+    }
+
+    #[test]
+    fn normalize_workspaces_skips_empty_and_missing() {
+        let dir = std::env::temp_dir().join(format!("xylitol-ws-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let valid = dir.to_string_lossy().into_owned();
+        let missing = dir.join("missing").to_string_lossy().into_owned();
+        let normalized = normalize_workspaces(vec![String::new(), valid.clone(), missing], &dir);
+        assert_eq!(normalized.len(), 1);
+        assert_eq!(
+            normalized[0],
+            dir.canonicalize()
+                .expect("canonical")
+                .to_string_lossy()
+                .into_owned()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

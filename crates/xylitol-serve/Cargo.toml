@@ -29,6 +29,7 @@ tokio = { workspace = true, optional = true, features = ["macros", "net", "rt", 
 tokio-util = { workspace = true, optional = true }
 url = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true, features = ["v4"] }
+yaml_serde = { workspace = true, optional = true }
 
 [features]
 default = ["listen"]
@@ -46,6 +47,7 @@ listen = [
     "dep:tokio-util",
     "dep:url",
     "dep:uuid",
+    "dep:yaml_serde",
     "dep:xylitol-plugin-sdk",
     "dep:xylitol-protocol",
     "dep:xylitol-runtime",

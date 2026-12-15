@@ -104,7 +104,9 @@ impl crate::dispatch::SessionCommandExecutor for CommandExecutorView<'_> {
             | Command::McpPromptGet { .. }
             | Command::McpOAuthStart { .. }
             | Command::McpOAuthCancel { .. }
-            | Command::McpOAuthStatus { .. } => Err(transport_variant_error(&cmd).into()),
+            | Command::McpOAuthStatus { .. }
+            | Command::SetWorkspaces { .. }
+            | Command::ConfigWorkspaces { .. } => Err(transport_variant_error(&cmd).into()),
         };
         outcome.map_err(DispatchRejection::from)
     }

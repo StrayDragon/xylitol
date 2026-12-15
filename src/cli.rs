@@ -3,6 +3,8 @@ mod config_cmd;
 mod intent;
 mod plugins_cmd;
 mod sessions_cmd;
+#[cfg(feature = "server")]
+mod workspaces_cmd;
 pub use xylitol_official_plugin_obs as logging;
 mod print;
 pub use args::*;
@@ -90,6 +92,11 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         Some(CliCommand::Config { action }) => {
             crate::cli::config_cmd::run(action)?;
+            return Ok(());
+        }
+        #[cfg(feature = "server")]
+        Some(CliCommand::Workspace { action }) => {
+            crate::cli::workspaces_cmd::run(action)?;
             return Ok(());
         }
         Some(CliCommand::Sessions { action }) => {
@@ -1048,5 +1055,17 @@ mod plugin_cli_tests {
     fn builtin_subcommand_is_not_shadowed() {
         let args = CliArgs::try_parse_from(["xylitol", "tui"]).expect("parse");
         assert!(matches!(args.command, Some(CliCommand::Tui { .. })));
+    }
+
+    #[test]
+    fn parses_workspace_add() {
+        let args =
+            CliArgs::try_parse_from(["xylitol", "workspace", "add", "/tmp/ws"]).expect("parse");
+        assert!(matches!(
+            args.command,
+            Some(CliCommand::Workspace {
+                action: WorkspaceAction::Add { .. }
+            })
+        ));
     }
 }

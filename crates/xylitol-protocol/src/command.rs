@@ -155,6 +155,13 @@ pub enum Command {
         #[serde(default)]
         workspaces: Vec<String>,
     },
+    SetWorkspaces {
+        workspaces: Vec<String>,
+    },
+    ConfigWorkspaces {
+        #[serde(default)]
+        workspaces: Option<Vec<String>>,
+    },
     AnswerQuestion {
         call_id: String,
         answer: String,

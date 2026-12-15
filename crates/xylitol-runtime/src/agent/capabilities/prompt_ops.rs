@@ -43,6 +43,11 @@ impl AgentCapabilities {
         self.rebuild_system_prompt();
     }
 
+    pub fn append_context_files(&mut self, files: Vec<(String, String)>) {
+        self.prompt_opts.workspace_context_files = files;
+        self.rebuild_system_prompt();
+    }
+
     pub fn loaded_skill_names(&self) -> Vec<String> {
         self.prompt_opts
             .skills

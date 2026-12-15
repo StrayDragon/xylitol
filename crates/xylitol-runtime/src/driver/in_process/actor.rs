@@ -897,7 +897,9 @@ async fn dispatch(state: &mut ActorState, command: DriverCommand) -> Box<dyn FnO
             workspaces,
             reply: tx,
         } => {
+            let files = workspace_root_context_files(workspaces.get(1..).unwrap_or_default());
             state.runtime.set_workspaces(workspaces);
+            state.runtime.append_context_files(files);
             defer(tx, ())
         }
         DriverCommand::FreezeTools { tools, reply: tx } => {
@@ -1205,6 +1207,34 @@ fn error_stream(error: XyDriverError) -> EventStream {
     ))
 }
 
+fn workspace_root_context_files(workspaces: &[String]) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for workspace in workspaces {
+        let root = std::path::Path::new(workspace);
+        for name in ["AGENTS.md", "CLAUDE.md"] {
+            let path = root.join(name);
+            match std::fs::read_to_string(&path) {
+                Ok(content) => {
+                    let content = content.trim().to_string();
+                    if !content.is_empty() {
+                        out.push((path.to_string_lossy().into_owned(), content));
+                    }
+                    break;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => {
+                    log::warn!(
+                        target: "xylitol::runtime",
+                        "workspace context read failed path={}: {e}",
+                        path.display()
+                    );
+                }
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -1257,5 +1287,16 @@ mod tests {
         send();
         rx.await.expect("the deferred send must fire the reply");
         assert_eq!(state.runtime.workspaces(), ["/tmp/ws".to_string()]);
+    }
+
+    #[test]
+    fn workspace_root_context_files_reads_root_agents() {
+        let dir = std::env::temp_dir().join(format!("xylitol-ctx-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        std::fs::write(dir.join("AGENTS.md"), "WS_ROOT_RULE\n").expect("write agents");
+        let files = workspace_root_context_files(&[dir.to_string_lossy().into_owned()]);
+        assert_eq!(files.len(), 1);
+        assert!(files[0].1.contains("WS_ROOT_RULE"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

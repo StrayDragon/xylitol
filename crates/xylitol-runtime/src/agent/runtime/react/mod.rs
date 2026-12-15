@@ -303,6 +303,10 @@ impl AgentRuntime {
         self.inner.apply_skills(skills);
     }
 
+    pub fn append_context_files(&mut self, files: Vec<(String, String)>) {
+        self.inner.append_context_files(files);
+    }
+
     pub fn loaded_skill_names(&self) -> Vec<String> {
         self.inner.loaded_skill_names()
     }
@@ -1057,6 +1061,7 @@ fn run_react_loop(cfg: ReActConfig) -> impl Stream<Item = XyEvent> + Send {
                 system_prompt: system_prompt.clone(),
                 system_fragments: Vec::new(),
                 skills: skills.clone(),
+                workspaces: workspaces.clone(),
                 tools_fingerprint: Some(tools_fingerprint.clone()),
                 prepare_fingerprint: pending_prepare
                     .as_ref()
@@ -1145,6 +1150,7 @@ fn run_react_loop(cfg: ReActConfig) -> impl Stream<Item = XyEvent> + Send {
                         system_prompt: system_prompt.clone(),
                         system_fragments: Vec::new(),
                         skills: skills.clone(),
+                        workspaces: workspaces.clone(),
                         tools_fingerprint: Some(tools_fingerprint.clone()),
                         prepare_fingerprint: pending_prepare
                             .as_ref()
@@ -2397,6 +2403,7 @@ fn run_react_loop(cfg: ReActConfig) -> impl Stream<Item = XyEvent> + Send {
                     system_prompt: system_prompt.clone(),
                     system_fragments: Vec::new(),
                     skills: skills.clone(),
+                    workspaces: workspaces.clone(),
                     tools_fingerprint: Some(tools_fingerprint.clone()),
                     prepare_fingerprint: pending_prepare
                         .as_ref()

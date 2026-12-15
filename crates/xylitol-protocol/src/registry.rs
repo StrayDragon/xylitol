@@ -94,6 +94,8 @@ pub const METHOD_FOLLOW_UP: &str = "follow_up";
 pub const METHOD_CLEAR_QUEUE: &str = "clear_queue";
 pub const METHOD_REVOKE_QUEUE_ITEM: &str = "revoke_queue_item";
 pub const METHOD_SUBSCRIBE: &str = "subscribe";
+pub const METHOD_SET_WORKSPACES: &str = "set_workspaces";
+pub const METHOD_CONFIG_WORKSPACES: &str = "config_workspaces";
 pub const METHOD_HOST_DESCRIBE: &str = "host.describe";
 
 pub const REGISTRY: &[MethodEntry] = &[
@@ -162,6 +164,8 @@ pub const REGISTRY: &[MethodEntry] = &[
     mx(METHOD_CLEAR_QUEUE, Auth::Writer, true, Exec::Inline),
     mx(METHOD_REVOKE_QUEUE_ITEM, Auth::Writer, CMD, Exec::Inline),
     m(METHOD_SUBSCRIBE, Auth::Readonly, true),
+    mx(METHOD_SET_WORKSPACES, Auth::Writer, CMD, Exec::Inline),
+    mx(METHOD_CONFIG_WORKSPACES, Auth::Writer, CMD, Exec::Inline),
     m(METHOD_HOST_DESCRIBE, Auth::Readonly, RAW),
 ];
 
@@ -183,6 +187,8 @@ pub fn exec_class(cmd: &Command) -> Exec {
         | Command::GetCapabilities { .. }
         | Command::SetCapability { .. }
         | Command::ClearCapabilities { .. }
+        | Command::SetWorkspaces { .. }
+        | Command::ConfigWorkspaces { .. }
         | Command::LoadedResources { .. }
         | Command::McpCatalog { .. }
         | Command::McpResourceRead { .. }
@@ -332,6 +338,8 @@ mod tests {
                 "follow_up",
                 "clear_queue",
                 "revoke_queue_item",
+                "set_workspaces",
+                "config_workspaces",
             ]
         );
     }
@@ -444,6 +452,7 @@ mod tests {
                 "append_entry_label",
                 "clear_capabilities",
                 "clear_queue",
+                "config_workspaces",
                 "cycle_model",
                 "follow_up",
                 "get_available_models",
@@ -466,6 +475,7 @@ mod tests {
                 "set_session_name",
                 "set_session_name_for",
                 "set_thinking_level",
+                "set_workspaces",
                 "steer",
             ]
             .as_slice()
@@ -682,8 +692,18 @@ mod tests {
                     workspaces: Vec::new(),
                 },
             ),
+            (
+                "set_workspaces",
+                Command::SetWorkspaces {
+                    workspaces: Vec::new(),
+                },
+            ),
+            (
+                "config_workspaces",
+                Command::ConfigWorkspaces { workspaces: None },
+            ),
         ];
-        assert_eq!(cases.len(), 48, "all command_backed rows must be covered");
+        assert_eq!(cases.len(), 50, "all command_backed rows must be covered");
         for (method, cmd) in &cases {
             let row = lookup(method).expect("row exists for command_backed method");
             assert!(row.command_backed, "row {method} must be command_backed");

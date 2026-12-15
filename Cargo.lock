@@ -8436,6 +8436,7 @@ dependencies = [
  "xylitol-protocol",
  "xylitol-runtime",
  "xylitol-wire",
+ "yaml_serde",
 ]
 
 [[package]]
