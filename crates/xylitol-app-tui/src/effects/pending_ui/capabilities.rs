@@ -37,3 +37,29 @@ pub(super) async fn apply<T: Terminal>(
     }
     let _ = session.render_now();
 }
+
+pub(super) async fn clear<T: Terminal>(session: &mut HostSession<T>, driver: &mut dyn XyDriver) {
+    log::info!(
+        target: "xylitol::tui",
+        "ClearCapabilities from capabilities slot"
+    );
+    match dispatch(driver, Command::ClearCapabilities {}).await {
+        Ok(DispatchOutcome::Capabilities(snap)) => {
+            session.apply_capabilities_snapshot(&snap);
+            session.sync_fixed_zone(driver);
+        }
+        Ok(other) => note_driver_err(
+            session,
+            "tui.clear_capabilities",
+            &super::super::helpers::outcome_error("tui.clear_capabilities", &other),
+            format!("/capabilities clear failed: unexpected outcome {other:?}"),
+        ),
+        Err(e) => note_driver_err(
+            session,
+            "tui.clear_capabilities",
+            &e,
+            format!("/capabilities clear failed: {e}"),
+        ),
+    }
+    let _ = session.render_now();
+}

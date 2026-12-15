@@ -111,10 +111,10 @@ pub fn apply_lifecycle_family(model: &mut UiModel, event: &XyEvent) -> bool {
             true
         }
         XyEvent::AutoRetryEnd { success, attempt } => {
-            if !*success {
-                model.entries.push(UiEntry::ScrollNotice {
-                    text: format!("retry failed (attempt {attempt})"),
-                });
+            if *success {
+                model.note_retry_success();
+            } else {
+                model.note_retry_failure(*attempt);
             }
             if model.phase == UiPhase::Busy {
                 model.set_busy_status("Working");

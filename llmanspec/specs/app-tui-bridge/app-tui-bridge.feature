@@ -97,13 +97,20 @@
       那么 块变为短失败态
   @req:r1184
   规则: auto-retry-status-scrollback
-    产品 bridge 收到 AutoRetryStart 时 须将 busy status 设为单行 Retry attempt/max_retries；收到 AutoRetryEnd 时若 success=false 须向 scrollback 追加失败说明，且若仍处于 Busy 须将 status 恢复为 Working；成功结束时若仍 Busy 亦 须恢复 Working；不得在 status 行堆叠多行重试详情。
+    产品 bridge 收到 AutoRetryStart 时 须将 busy status 设为单行 Retry attempt/max_retries；收到 AutoRetryEnd 时若 success=false 须将连续失败聚合为 scrollback 单行说明（带 `×n` 次数；新一轮用户提交或重试成功后重置，轮次边界 AgentStart 不得重置），不得每次失败新增一行；且若仍处于 Busy 须将 status 恢复为 Working；成功结束时若仍 Busy 亦 须恢复 Working；不得在 status 行堆叠多行重试详情。
 
     场景: 自动重试状态生命周期无头
       当 以桥缝注入 AutoRetryStart attempt=2 max=5
       那么 busy status 为 Retry 2/5
       当 注入失败 AutoRetryEnd
       那么 滚动提示说明失败且 status 恢复 Working
+
+    场景: 连续重试失败聚合为一行
+      当 以桥缝注入 AutoRetryStart attempt=2 max=5
+      那么 busy status 为 Retry 2/5
+      当 注入失败 AutoRetryEnd
+      当 再注入失败 AutoRetryEnd attempt=3
+      那么 仅一行重试失败提示且带 ×2
   @req:r1185
   规则: abort-feedback-aborted-note
     用户 Esc abort agent 流后，产品 bridge/host 须向 live scrollback 追加至多一行 muted/ScrollNotice 文案 Aborted，清除 streaming_thinking 与 streaming_assistant，并将 status 置为 idle；若随后收到同轮已丢弃策略外的 XyEvent::Error aborted，不得再追加重复 Aborted 行（仅与末行去重）；bang Esc 取消 须走块内 (cancelled)，不得冒充 agent Aborted。

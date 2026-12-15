@@ -1343,6 +1343,116 @@ fn auto_retry_end_success_restores_without_fail_note() {
 }
 
 #[test]
+fn auto_retry_failures_aggregate_into_one_line() {
+    use xylitol_plugin_sdk::lifecycle::XyEventError;
+
+    let mut model = UiModel::new();
+    model.begin_run("hi");
+    for attempt in 1..=3 {
+        apply_xy_event(
+            &mut model,
+            &XyEvent::AutoRetryEnd {
+                success: false,
+                attempt,
+            },
+        );
+        apply_xy_event(
+            &mut model,
+            &XyEvent::Error(XyEventError::new("ProviderError", "boom")),
+        );
+        apply_xy_event(
+            &mut model,
+            &XyEvent::AgentStart {
+                session_id: "s".into(),
+                model: "fake".into(),
+            },
+        );
+    }
+    let notices: Vec<&str> = model
+        .entries
+        .iter()
+        .filter_map(|e| match e {
+            UiEntry::ScrollNotice { text } if text.contains("retry failed") => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(notices.len(), 1, "{:?}", model.entries);
+    assert!(notices[0].contains("×3"), "{}", notices[0]);
+    assert!(notices[0].contains("attempt 3"), "{}", notices[0]);
+
+    apply_xy_event(
+        &mut model,
+        &XyEvent::AutoRetryEnd {
+            success: true,
+            attempt: 4,
+        },
+    );
+    apply_xy_event(
+        &mut model,
+        &XyEvent::AutoRetryEnd {
+            success: false,
+            attempt: 5,
+        },
+    );
+    let notices: Vec<&str> = model
+        .entries
+        .iter()
+        .filter_map(|e| match e {
+            UiEntry::ScrollNotice { text } if text.contains("retry failed") => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(notices.len(), 2, "{:?}", model.entries);
+    assert!(notices[1].contains("attempt 5"), "{}", notices[1]);
+
+    model.begin_run("next");
+    apply_xy_event(
+        &mut model,
+        &XyEvent::AutoRetryEnd {
+            success: false,
+            attempt: 6,
+        },
+    );
+    let notices: Vec<&str> = model
+        .entries
+        .iter()
+        .filter_map(|e| match e {
+            UiEntry::ScrollNotice { text } if text.contains("retry failed") => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(notices.len(), 3, "{:?}", model.entries);
+    assert!(notices[2].contains("attempt 6"), "{}", notices[2]);
+    assert!(!notices[2].contains('×'), "{}", notices[2]);
+
+    apply_xy_event(
+        &mut model,
+        &XyEvent::AgentStart {
+            session_id: "s".into(),
+            model: "fake".into(),
+        },
+    );
+    apply_xy_event(
+        &mut model,
+        &XyEvent::AutoRetryEnd {
+            success: false,
+            attempt: 7,
+        },
+    );
+    let notices: Vec<&str> = model
+        .entries
+        .iter()
+        .filter_map(|e| match e {
+            UiEntry::ScrollNotice { text } if text.contains("retry failed") => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(notices.len(), 3, "{:?}", model.entries);
+    assert!(notices[2].contains("attempt 7"), "{}", notices[2]);
+    assert!(notices[2].contains("×2"), "{}", notices[2]);
+}
+
+#[test]
 fn mcp_tool_shows_pretty_args_and_result() {
     let mut model = UiModel::new();
     model.begin_run("hi");

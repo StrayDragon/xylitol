@@ -445,6 +445,10 @@ impl UiRoot {
                     .request(UiIntent::CapabilityToggle(id, enabled));
                 false
             }
+            CapabilitiesAction::Clear => {
+                self.intents.request(UiIntent::CapabilityClear);
+                false
+            }
             CapabilitiesAction::Close => true,
             CapabilitiesAction::None => false,
         }
@@ -455,6 +459,10 @@ impl UiRoot {
             CapabilitiesAction::Toggle { id, enabled } => {
                 self.intents
                     .request(UiIntent::CapabilityToggle(id, enabled));
+                false
+            }
+            CapabilitiesAction::Clear => {
+                self.intents.request(UiIntent::CapabilityClear);
                 false
             }
             CapabilitiesAction::Close => true,

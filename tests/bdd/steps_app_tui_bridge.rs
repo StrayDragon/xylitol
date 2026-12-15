@@ -397,6 +397,46 @@ fn t_atb6_failed_note(bridge_bdd: &BridgeBdd) {
     );
 }
 
+#[when("再注入失败 AutoRetryEnd attempt=3")]
+fn w_c3335_retry_failed_again(bridge_bdd: &BridgeBdd) {
+    apply(
+        bridge_bdd,
+        XyEvent::Error(xylitol_plugin_sdk::lifecycle::XyEventError::new(
+            "ProviderError",
+            "boom",
+        )),
+    );
+    apply(
+        bridge_bdd,
+        XyEvent::AgentStart {
+            session_id: "s".into(),
+            model: "fake".into(),
+        },
+    );
+    apply(
+        bridge_bdd,
+        XyEvent::AutoRetryEnd {
+            success: false,
+            attempt: 3,
+        },
+    );
+}
+
+#[then("仅一行重试失败提示且带 ×2")]
+fn t_c3335_retry_aggregated(bridge_bdd: &BridgeBdd) {
+    let model = bridge_bdd.model.borrow();
+    let notices: Vec<&str> = model
+        .entries
+        .iter()
+        .filter_map(|e| match e {
+            UiEntry::ScrollNotice { text } if text.contains("retry failed") => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(notices.len(), 1, "{:?}", model.entries);
+    assert!(notices[0].contains("×2"), "{}", notices[0]);
+}
+
 #[when("以桥缝注入流式正文与 aborted 错误")]
 fn w_atb7_abort(bridge_bdd: &BridgeBdd) {
     apply(

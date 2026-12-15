@@ -22,4 +22,12 @@ impl UiRoot {
             self.close_slot();
         }
     }
+
+    #[cfg(test)]
+    pub fn capabilities_panel_text_for_test(&self) -> Option<String> {
+        match &self.slot {
+            EditorSlot::Capabilities(caps) => Some(caps.panel_text()),
+            _ => None,
+        }
+    }
 }

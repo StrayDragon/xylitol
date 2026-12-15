@@ -1820,7 +1820,6 @@ where
                 crate::driver::XyDriver::available_models(self),
             )),
             Command::SetModel { model_id, .. } => self.exec_set_model(model_id).await,
-            Command::CycleModel { .. } => self.exec_cycle_model().await,
             Command::SetThinkingLevel { level, .. } => self.exec_set_thinking_level(level).await,
             Command::Bash {
                 command,
@@ -1889,7 +1888,8 @@ where
             | Command::McpPromptGet { .. }
             | Command::McpOAuthStart { .. }
             | Command::McpOAuthCancel { .. }
-            | Command::McpOAuthStatus { .. } => {
+            | Command::McpOAuthStatus { .. }
+            | Command::CycleModel { .. } => {
                 Err(crate::dispatch::transport_variant_error(&cmd).into())
             }
         };
@@ -1986,13 +1986,6 @@ where
             })
             .await?;
         let selected = Self::decode_model_selection(&data, &model_id)?;
-        self.apply_model_selection(selected.clone());
-        Ok(DispatchOutcome::Model(selected))
-    }
-
-    async fn exec_cycle_model(&mut self) -> Result<DispatchOutcome, XyDriverError> {
-        let data = self.unary_cmd(Command::CycleModel {}).await?;
-        let selected = Self::model_from_value(&data)?;
         self.apply_model_selection(selected.clone());
         Ok(DispatchOutcome::Model(selected))
     }

@@ -39,6 +39,12 @@ fn test_atb6_auto_retry(bridge_bdd: BridgeBdd) {}
 
 #[scenario(
     path = "llmanspec/specs/app-tui-bridge/app-tui-bridge.feature",
+    name = "连续重试失败聚合为一行"
+)]
+fn test_c3335_retry_aggregate(bridge_bdd: BridgeBdd) {}
+
+#[scenario(
+    path = "llmanspec/specs/app-tui-bridge/app-tui-bridge.feature",
     name = "已中止错误注释去重无头"
 )]
 fn test_atb7_abort_note_dedupe(bridge_bdd: BridgeBdd) {}

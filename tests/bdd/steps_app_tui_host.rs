@@ -3288,6 +3288,42 @@ pub(crate) fn t_c2998_capabilities_closed(host_pump_bdd: &HostPumpBdd) {
     assert_eq!(stats(host_pump_bdd).aborts, 0);
 }
 
+#[when("以主机泵在能力覆盖盘上按 c")]
+pub(crate) async fn w_c3335_capabilities_clear(host_pump_bdd: &HostPumpBdd) {
+    step_key(
+        host_pump_bdd,
+        key_event(
+            crossterm::event::KeyCode::Char('c'),
+            crossterm::event::KeyModifiers::NONE,
+        ),
+    );
+    pump_once(host_pump_bdd).await;
+}
+
+#[then("能力清空经共享分发提交且槽保持打开")]
+pub(crate) fn t_c3335_capabilities_cleared(host_pump_bdd: &HostPumpBdd) {
+    let pump = take_pump(host_pump_bdd);
+    let root = pump.session.ui_root().expect("ui").clone();
+    let slot = root.borrow().slot();
+    let calls = pump.driver.clear_capabilities_calls();
+    let frame = root.borrow_mut().render(100).join("\n");
+    put_pump(host_pump_bdd, pump);
+    assert_eq!(
+        format!("{slot:?}"),
+        "Capabilities",
+        "c3335: clear 后覆盖盘应保持打开"
+    );
+    assert_eq!(calls, 1, "c3335: clear 应经共享分发提交 ClearCapabilities");
+    assert!(
+        frame.contains("2/2 enabled"),
+        "c3335: 清空后应全部启用：\n{frame}"
+    );
+    assert!(
+        frame.contains("Next turn: capability overlay"),
+        "c3335: 清空后应显示待生效提示：\n{frame}"
+    );
+}
+
 #[when("以主机泵忙碌连续插队两条 steer 后渲染队列条")]
 pub(crate) async fn w_c2999_two_steer(host_pump_bdd: &HostPumpBdd) {
     open_busy(host_pump_bdd);

@@ -239,6 +239,8 @@ pub struct UiModel {
     pub stage_name: Option<String>,
     pub has_earlier: bool,
     pub(crate) history_notice: bool,
+    pub(crate) retry_failure_streak: u32,
+    pub(crate) retry_notice_index: Option<usize>,
 }
 
 impl Default for UiModel {
@@ -269,6 +271,8 @@ impl UiModel {
             stage_name: None,
             has_earlier: false,
             history_notice: false,
+            retry_failure_streak: 0,
+            retry_notice_index: None,
         }
     }
 
@@ -412,6 +416,8 @@ impl UiModel {
     }
 
     pub fn begin_run(&mut self, user_text: &str) {
+        self.retry_failure_streak = 0;
+        self.retry_notice_index = None;
         let trimmed = user_text.trim();
         if !trimmed.is_empty() {
             self.entries.push(UiEntry::User {
@@ -419,6 +425,32 @@ impl UiModel {
             });
         }
         self.set_busy_placeholder("Working");
+    }
+
+    pub(crate) fn note_retry_failure(&mut self, attempt: u32) {
+        self.retry_failure_streak = self.retry_failure_streak.saturating_add(1);
+        let text = if self.retry_failure_streak == 1 {
+            format!("retry failed (attempt {attempt})")
+        } else {
+            format!(
+                "retry failed ×{} (attempt {attempt})",
+                self.retry_failure_streak
+            )
+        };
+        if let Some(index) = self.retry_notice_index
+            && let Some(UiEntry::ScrollNotice { text: last }) = self.entries.get_mut(index)
+            && last.starts_with("retry failed")
+        {
+            *last = text;
+            return;
+        }
+        self.entries.push(UiEntry::ScrollNotice { text });
+        self.retry_notice_index = Some(self.entries.len() - 1);
+    }
+
+    pub(crate) fn note_retry_success(&mut self) {
+        self.retry_failure_streak = 0;
+        self.retry_notice_index = None;
     }
 
     pub fn scrollback_lines(&self) -> Vec<String> {

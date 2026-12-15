@@ -13,6 +13,7 @@ pub(crate) enum UiIntent {
     SceneSelect(String),
     ThemeSelect(String),
     CapabilityToggle(String, bool),
+    CapabilityClear,
     ImportDecision(ImportConfirmDecision),
     SessionResumeSelect(String),
     SessionResumeRename(String, String),
@@ -31,6 +32,7 @@ impl UiIntent {
                 | UiIntent::SceneSelect(_)
                 | UiIntent::ThemeSelect(_)
                 | UiIntent::CapabilityToggle(..)
+                | UiIntent::CapabilityClear
                 | UiIntent::SessionResumeRename(..)
                 | UiIntent::SessionResumeDelete(_)
                 | UiIntent::McpPromptSelect(..)

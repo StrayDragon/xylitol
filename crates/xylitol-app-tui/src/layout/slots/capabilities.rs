@@ -9,6 +9,7 @@ use crate::layout::DEFAULT_MAX_VISIBLE;
 pub enum CapabilitiesAction {
     None,
     Toggle { id: String, enabled: bool },
+    Clear,
     Close,
 }
 
@@ -103,6 +104,9 @@ impl CapabilitiesSlot {
         if matches_binding(key, "app.interrupt") {
             return CapabilitiesAction::Close;
         }
+        if matches_binding(key, "app.capabilities.clear") {
+            return CapabilitiesAction::Clear;
+        }
         if matches_binding(key, "tui.select.confirm") {
             let Some(id) = self.selected_id() else {
                 return CapabilitiesAction::None;
@@ -136,7 +140,7 @@ impl CapabilitiesSlot {
         let mut lines = Vec::new();
         lines.push(theme.paint_muted(&format!(" Capabilities · {}", self.summary)));
         lines.extend(self.list.render(width.max(1)));
-        lines.push(theme.paint_muted(" Enter toggle · Esc close"));
+        lines.push(theme.paint_muted(" Enter toggle · c clear all · Esc close"));
         lines
     }
 
@@ -145,7 +149,7 @@ impl CapabilitiesSlot {
         for item in &self.list.filtered_items {
             lines.push(format!(" {}", item.label));
         }
-        lines.push(" Enter toggle · Esc close".into());
+        lines.push(" Enter toggle · c clear all · Esc close".into());
         lines.join("\n")
     }
 
@@ -195,5 +199,19 @@ mod tests {
         slot.apply_snapshot(&snapshot(&[("a", false), ("b", true), ("c", true)]));
         assert_eq!(slot.selected_index(), 2);
         assert_eq!(slot.selected_id().as_deref(), Some("c"));
+    }
+
+    #[test]
+    fn clear_key_reports_clear_and_footer_hints() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let mut slot = CapabilitiesSlot::mount(
+            LayoutTheme::default(),
+            &snapshot(&[("a", true), ("b", true)]),
+        );
+        let key = InputEvent::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE));
+        assert!(matches!(slot.handle_input(key), CapabilitiesAction::Clear));
+        let text = slot.panel_text();
+        assert!(text.contains("c clear all"), "{text}");
     }
 }

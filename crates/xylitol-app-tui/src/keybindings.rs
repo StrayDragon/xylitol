@@ -11,6 +11,11 @@ use xylitol_tui::{
 static APP_KEYBINDINGS: &[(&str, &[&str], Option<&str>)] = &[
     ("app.interrupt", &["escape"], Some("Cancel or abort")),
     (
+        "app.capabilities.clear",
+        &["c"],
+        Some("Capabilities: clear all"),
+    ),
+    (
         "app.slot.pageUp",
         &["pageUp"],
         Some("Scroll slot detail up"),

@@ -158,7 +158,7 @@
 
   @req:r2984
   规则: slash-capabilities
-    产品 TUI 须解析无参 `/capabilities`（别名 `/caps`）：打开替换 editor 槽的能力覆盖盘 SelectList（对齐 /mcp），汇总 须含 enabled/total 与待生效状态；行 须含能力 id、类型（tool/mcp）与开关态。Enter 须 toggle 当前项并经共享 dispatch 提交 `SetCapability`，槽 须保持打开并刷新；Esc 关槽 不得 abort agent。存在待生效覆盖时 status 区 须显示 `Next turn: capability overlay`。带参 须 usage 错误；busy 时 须为 BusySlashPolicy Allow 且 Exec=Inline。SlashCommandSource 须列出 capabilities。
+    产品 TUI 须解析无参 `/capabilities`（别名 `/caps`）：打开替换 editor 槽的能力覆盖盘 SelectList（对齐 /mcp），汇总 须含 enabled/total 与待生效状态；行 须含能力 id、类型（tool/mcp）与开关态。Enter 须 toggle 当前项并经共享 dispatch 提交 `SetCapability`，槽 须保持打开并刷新；`c`（`app.capabilities.clear`）须清空全部覆盖并经共享 dispatch 提交 `ClearCapabilities`，槽 须保持打开并刷新，footer 须提示 `c clear all`；Esc 关槽 不得 abort agent。存在待生效覆盖时 status 区 须显示 `Next turn: capability overlay`。带参 须 usage 错误；busy 时 须为 BusySlashPolicy Allow 且 Exec=Inline。SlashCommandSource 须列出 capabilities。
 
     场景: 能力覆盖盘打开并列出条目
       当 以主机泵注入能力快照后提交 "/capabilities"
@@ -171,6 +171,12 @@
       那么 能力覆盖盘打开且列出能力 id 与汇总
       当 以主机泵在能力覆盖盘上按 Esc
       那么 能力覆盖盘关闭且未 abort agent
+
+    场景: 能力覆盖盘清空全部
+      当 以主机泵注入能力快照后提交 "/capabilities"
+      那么 能力覆盖盘打开且列出能力 id 与汇总
+      当 以主机泵在能力覆盖盘上按 c
+      那么 能力清空经共享分发提交且槽保持打开
   @req:r3029
   规则: plugin-slash-commands
     产品 TUI idle 时 必须 解析 `/plugin:<name> [args]` 并派发插件命令；busy 时 必须 拒绝；结果（含失败）必须 以滚动提示呈现，不得 写入模型上下文；`SlashCommandSource` 必须 合并宿主返回的 `plugin:` 前缀命令。由 harness 覆盖。

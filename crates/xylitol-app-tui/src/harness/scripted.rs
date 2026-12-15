@@ -799,10 +799,7 @@ impl XyDriver for ScriptedDriver {
     }
 
     fn capability_pending(&self) -> bool {
-        self.capability_snapshot()
-            .entries
-            .iter()
-            .any(|entry| entry.pending())
+        self.capability_snapshot().pending
     }
 
     async fn set_capability(
@@ -852,7 +849,7 @@ impl XyDriver for ScriptedDriver {
                     false,
                 ));
         }
-        snap.pending = false;
+        snap.pending = true;
         *self
             .capability_snapshot
             .lock()

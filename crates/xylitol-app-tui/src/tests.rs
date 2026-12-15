@@ -196,6 +196,16 @@ fn arrow_up_event() -> InputEvent {
     })
 }
 
+fn char_key_event(ch: char) -> InputEvent {
+    use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
+    InputEvent::Key(KeyEvent {
+        code: KeyCode::Char(ch),
+        modifiers: KeyModifiers::NONE,
+        kind: KeyEventKind::Press,
+        state: KeyEventState::NONE,
+    })
+}
+
 fn activity_turn(user: &str, tool_id: &str, path: &str, asst: &str) -> Vec<super::bridge::UiEntry> {
     vec![
         super::bridge::UiEntry::User { text: user.into() },
@@ -2114,6 +2124,42 @@ fn harness_idle_up_recalls_submit_history() {
     assert!(root.borrow().editor_text().is_empty());
     session.step(HostEvent::Input(arrow_up_event())).unwrap();
     assert_eq!(root.borrow().editor_text(), "run me");
+}
+
+#[tokio::test]
+async fn capabilities_clear_all_key_clears_overlay() {
+    use super::harness::{ScriptedDriver, pump_host_driver};
+    use xylitol_plugin_sdk::session::{CapabilityEntry, CapabilityKind};
+
+    let mut session = HostSession::new_product_ui(TestTerminal::new(80, 24));
+    let root = session.ui_root().expect("ui").clone();
+    let mut driver = ScriptedDriver::new();
+    driver.seed_capabilities(vec![
+        CapabilityEntry::new("a".into(), CapabilityKind::Tool, "a".into(), false, true),
+        CapabilityEntry::new("b".into(), CapabilityKind::Tool, "b".into(), false, true),
+    ]);
+    let mut stream = None;
+
+    root.borrow_mut().set_editor_text("/capabilities");
+    session.step(HostEvent::Input(enter_event())).unwrap();
+    pump_host_driver(&mut session, &mut driver, &mut stream)
+        .await
+        .expect("open pump");
+    assert!(root.borrow().capabilities_open(), "capabilities slot opens");
+
+    session.step(HostEvent::Input(char_key_event('c'))).unwrap();
+    pump_host_driver(&mut session, &mut driver, &mut stream)
+        .await
+        .expect("clear pump");
+
+    assert_eq!(driver.clear_capabilities_calls(), 1);
+    assert!(root.borrow().capabilities_open(), "slot stays open");
+    let text = root
+        .borrow()
+        .capabilities_panel_text_for_test()
+        .expect("capabilities panel");
+    assert!(text.contains("2/2 enabled"), "{text}");
+    assert!(text.contains("pending next turn"), "{text}");
 }
 
 #[tokio::test]

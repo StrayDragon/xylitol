@@ -48,6 +48,7 @@ async fn drain_intents<T: Terminal>(session: &mut HostSession<T>, driver: &mut d
             | UiIntent::SceneSelect(_)
             | UiIntent::ThemeSelect(_)
             | UiIntent::CapabilityToggle(_, _)
+            | UiIntent::CapabilityClear
             | UiIntent::ImportDecision(_) => {
                 apply_picker_intent(session, driver, intent).await;
             }
@@ -79,6 +80,7 @@ async fn apply_picker_intent<T: Terminal>(
         UiIntent::CapabilityToggle(id, enabled) => {
             capabilities::apply(session, driver, id, enabled).await;
         }
+        UiIntent::CapabilityClear => capabilities::clear(session, driver).await,
         UiIntent::ImportDecision(decision) => import::decide(session, driver, decision).await,
         _ => {}
     }
