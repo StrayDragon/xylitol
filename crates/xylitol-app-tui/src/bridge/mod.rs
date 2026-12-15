@@ -14,7 +14,9 @@ pub use model::{
     AskOutcome, AskPhase, BashBlockStatus, CompactionBlockStatus, QueueBadge, STREAMING_THINK_ID,
     StreamingTailKind, UiEntry, UiModel, UiPhase, allocate_thinking_id,
 };
-pub(crate) use model::{CUSTOM_TYPE_CONTEXT_REMINDER, system_reminder_body, user_entry};
+pub(crate) use model::{
+    CUSTOM_TYPE_CONTEXT_REMINDER, CUSTOM_TYPE_MCP_RESOURCE, system_reminder_body, user_entry,
+};
 pub use preview::TODO_EMPTY_BODY_HINT;
 pub use preview::human_tool_args_preview;
 pub(crate) use preview::{display_tool_title, extract_tool_path, humanize_ask_result};

@@ -7876,6 +7876,167 @@ fn set_submit_refuses_when_a_prompt_is_already_pending() {
 }
 
 #[test]
+fn last_submit_attachments_only_match_the_same_prompt() {
+    let mut session = HostSession::new_product_ui(TestTerminal::new(80, 24));
+    session.set_last_submit(
+        "first".into(),
+        crate::mcp_attach::PendingMcpAttachments {
+            tray: vec![xylitol_plugin_sdk::mcp::McpResourceRef {
+                server: "fs".into(),
+                uri: "file:///a".into(),
+            }],
+            tokens: Vec::new(),
+        },
+    );
+    assert!(session.last_submit_attachments_for("first").is_some());
+    assert!(
+        session.last_submit_attachments_for("steer").is_none(),
+        "steer must not inherit the previous idle submit's attachments"
+    );
+    session.clear_last_submit();
+    assert!(session.last_submit_attachments_for("first").is_none());
+}
+
+#[test]
+fn session_switch_and_fork_clear_last_submit_attachments() {
+    let mut session = HostSession::new_product_ui(TestTerminal::new(80, 24));
+    let snapshot = || crate::mcp_attach::PendingMcpAttachments {
+        tray: vec![xylitol_plugin_sdk::mcp::McpResourceRef {
+            server: "fs".into(),
+            uri: "file:///a".into(),
+        }],
+        tokens: Vec::new(),
+    };
+
+    session.set_last_submit("first".into(), snapshot());
+    session.apply_new_session("s2", Vec::new(), false);
+    assert!(
+        session.last_submit_attachments_for("first").is_none(),
+        "new session must clear the previous submit attachments"
+    );
+
+    session.set_last_submit("first".into(), snapshot());
+    session.apply_session_tree_fork("child", Vec::new(), None);
+    assert!(
+        session.last_submit_attachments_for("first").is_none(),
+        "fork must clear the parent submit attachments"
+    );
+}
+
+#[tokio::test]
+async fn retry_reuses_last_submit_mcp_attachments_and_history_tokens() {
+    use super::harness::{ScriptedDriver, pump_host_driver};
+
+    let mut session = HostSession::new_product_ui(TestTerminal::new(80, 24));
+    let root = session.ui_root().expect("ui").clone();
+    let mut driver = ScriptedDriver::new();
+    driver.set_mcp_catalog_for_driver(xylitol_plugin_sdk::mcp::McpCatalog {
+        prompts: Vec::new(),
+        resources: vec![xylitol_plugin_sdk::mcp::McpCatalogEntry {
+            server: "fs".into(),
+            kind: "resource".into(),
+            name: "a".into(),
+            description: String::new(),
+            uri: Some("file:///a".into()),
+            schema: None,
+        }],
+    });
+    let mut stream = None;
+
+    root.borrow_mut().mcp_tray_add("fs", "file:///a");
+    root.borrow_mut().set_editor_text("summarize");
+    session.step(HostEvent::Input(enter_event())).unwrap();
+    pump_host_driver(&mut session, &mut driver, &mut stream)
+        .await
+        .expect("first pump");
+    assert_eq!(driver.run_with_context_calls_snapshot().len(), 1);
+
+    let history = root.borrow().editor_history_texts();
+    assert!(
+        history.iter().any(|h| h.contains("@mcp:\"fs/file:///a\"")),
+        "history must keep the attachment token: {history:?}"
+    );
+
+    session.step(HostEvent::Input(arrow_up_event())).unwrap();
+    assert!(
+        root.borrow()
+            .editor_text()
+            .contains("@mcp:\"fs/file:///a\""),
+        "up recall must restore the attachment token"
+    );
+    session.step(HostEvent::Input(enter_event())).unwrap();
+    pump_host_driver(&mut session, &mut driver, &mut stream)
+        .await
+        .expect("recall pump");
+    let calls = driver.run_with_context_calls_snapshot();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[1].1.len(), 1);
+    assert_eq!(calls[1].1[0].uri, "file:///a");
+
+    root.borrow_mut().set_editor_text("/retry");
+    session.step(HostEvent::Input(enter_event())).unwrap();
+    pump_host_driver(&mut session, &mut driver, &mut stream)
+        .await
+        .expect("retry pump");
+    let calls = driver.run_with_context_calls_snapshot();
+    assert_eq!(calls.len(), 3);
+    assert_eq!(calls[2].0, "summarize");
+    assert_eq!(calls[2].1.len(), 1);
+    assert_eq!(calls[2].1[0].uri, "file:///a");
+}
+
+#[tokio::test]
+async fn retry_read_failure_restores_tray_refs_as_tokens() {
+    use super::harness::{ScriptedDriver, pump_host_driver};
+
+    let mut session = HostSession::new_product_ui(TestTerminal::new(80, 24));
+    let root = session.ui_root().expect("ui").clone();
+    let mut driver = ScriptedDriver::new();
+    driver.set_mcp_catalog_for_driver(xylitol_plugin_sdk::mcp::McpCatalog {
+        prompts: Vec::new(),
+        resources: vec![xylitol_plugin_sdk::mcp::McpCatalogEntry {
+            server: "fs".into(),
+            kind: "resource".into(),
+            name: "a".into(),
+            description: String::new(),
+            uri: Some("file:///a".into()),
+            schema: None,
+        }],
+    });
+    let mut stream = None;
+
+    root.borrow_mut().mcp_tray_add("fs", "file:///a");
+    root.borrow_mut().set_editor_text("summarize");
+    session.step(HostEvent::Input(enter_event())).unwrap();
+    pump_host_driver(&mut session, &mut driver, &mut stream)
+        .await
+        .expect("first pump");
+    assert_eq!(driver.run_with_context_calls_snapshot().len(), 1);
+    assert!(
+        root.borrow().mcp_tray_refs().is_empty(),
+        "tray is cleared after the run starts"
+    );
+
+    driver.set_mcp_resource_failure_for_driver("fs", "file:///a");
+    root.borrow_mut().set_editor_text("/retry");
+    session.step(HostEvent::Input(enter_event())).unwrap();
+    pump_host_driver(&mut session, &mut driver, &mut stream)
+        .await
+        .expect("retry pump");
+
+    assert_eq!(
+        driver.run_with_context_calls_snapshot().len(),
+        1,
+        "read failure must block the retried run"
+    );
+    let text = root.borrow().editor_text();
+    assert!(
+        text.contains("@mcp:\"fs/file:///a\"") && text.contains("summarize"),
+        "retry failure must restore the tray ref as a token: {text:?}"
+    );
+}
+
+#[test]
 fn settlement_reason_enum_gates_applied_flag() {
     use xylitol_plugin_sdk::settlement::ContextTokenSettlementReason;
     let mut session = HostSession::new_product_ui(TestTerminal::new(80, 24));

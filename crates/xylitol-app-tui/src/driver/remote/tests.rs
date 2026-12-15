@@ -10,7 +10,6 @@ use xylitol_protocol::method;
 use xylitol_protocol::{PROTOCOL_VERSION, RpcResult, WIRE_FORMAT_JSONRPC};
 
 use super::*;
-use crate::dispatch::SessionCommandExecutor;
 use crate::host_client::{HostClientError, MuxStream};
 
 #[derive(Clone)]
@@ -658,28 +657,6 @@ async fn remote_tui_mcp_oauth_cancel_and_status_forward_flow_id() {
     );
 }
 
-#[tokio::test]
-async fn remote_tui_dispatch_forwards_mcp_oauth_start() {
-    use xylitol_protocol::Command;
-
-    let host = OAuthHost::default();
-    let calls = host.calls.clone();
-    let mut driver = XyRemoteDriver::with_host(host, "s-test");
-    driver.set_oauth_local_host(true);
-    let outcome = driver
-        .execute_session_command(Command::McpOAuthStart {
-            server: "srv".into(),
-        })
-        .await
-        .expect("dispatch oauth start");
-    assert!(matches!(outcome, DispatchOutcome::Empty));
-    let calls = calls.lock().expect("calls lock");
-    assert_eq!(calls[0].0, "mcp_oauth_start");
-    assert_eq!(
-        calls[0].1.get("server").and_then(Value::as_str),
-        Some("srv")
-    );
-}
 #[derive(Clone, Default)]
 struct DetachHost {
     calls: Arc<Mutex<Vec<(String, Value)>>>,

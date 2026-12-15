@@ -1880,28 +1880,16 @@ where
                 ..
             } => self.exec_clear_queue(clear_steer, clear_follow_up).await,
             Command::RevokeQueueItem { id } => self.exec_revoke_queue_item(id).await,
-            Command::McpOAuthStart { server } => {
-                crate::driver::XyDriver::mcp_oauth_start(self, &server)
-                    .await
-                    .map(|_| DispatchOutcome::Empty)
-            }
-            Command::McpOAuthCancel { flow_id } => {
-                crate::driver::XyDriver::mcp_oauth_cancel(self, &flow_id)
-                    .await
-                    .map(|_| DispatchOutcome::Empty)
-            }
-            Command::McpOAuthStatus { flow_id } => {
-                crate::driver::XyDriver::mcp_oauth_status(self, &flow_id)
-                    .await
-                    .map(|_| DispatchOutcome::Empty)
-            }
             Command::Prompt { .. }
             | Command::Quit { .. }
             | Command::Subscribe { .. }
             | Command::AnswerQuestion { .. }
             | Command::McpCatalog { .. }
             | Command::McpResourceRead { .. }
-            | Command::McpPromptGet { .. } => {
+            | Command::McpPromptGet { .. }
+            | Command::McpOAuthStart { .. }
+            | Command::McpOAuthCancel { .. }
+            | Command::McpOAuthStatus { .. } => {
                 Err(crate::dispatch::transport_variant_error(&cmd).into())
             }
         };

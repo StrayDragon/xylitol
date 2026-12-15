@@ -11,6 +11,8 @@ mod todo;
 mod tree;
 mod workflow;
 
+pub const CUSTOM_TYPE_MCP_RESOURCE: &str = "mcpResource";
+
 pub use automation::{
     AutomationError, AutomationFact, CUSTOM_TYPE_AUTOMATION, Cadence, DEFAULT_MAX_ITERATIONS,
     DEFAULT_MAX_TICKS, GoalProjection, GoalState, GoalVerdict, RunOutcome, ScheduleProjection,

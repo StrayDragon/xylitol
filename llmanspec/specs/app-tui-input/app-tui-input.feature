@@ -155,7 +155,7 @@
       那么 transcript 出现两条独立用户气泡
   @req:r1287
   规则: product-editor-send-history
-    产品 Host 在 idle 提交、busy steer、busy follow-up 发送用户文本时 须调用 Editor::add_to_history（跳过空串与连续重复）；同一 TUI session 内 须能在 editor 空或已在浏览态时用 ↑/↓ 召回这些文本（委托包 ed05）；启动与切 session 时 MAY 从 session store 只读装载用户发送历史种子（见 ati41），不得要求把 editor 浏览态本身做成独立持久化文件。
+    产品 Host 在 idle 提交、busy steer、busy follow-up 发送用户文本时 须调用 Editor::add_to_history（跳过空串与连续重复）；idle 提交带 MCP tray 附件时，写入发送历史的文本 须 前置 `@mcp:"server/uri"` 引用 token（内联 token 原样保留），使 ↑ 召回后重新提交 须 由 token 还原附件；同一 TUI session 内 须能在 editor 空或已在浏览态时用 ↑/↓ 召回这些文本（委托包 ed05）；启动与切 session 时 MAY 从 session store 只读装载用户发送历史种子（见 ati41），不得要求把 editor 浏览态本身做成独立持久化文件。
 
     场景: 发送历史召回带方向键向上
       当 以主机泵提交两条不同文本后按上方向键

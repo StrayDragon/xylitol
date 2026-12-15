@@ -222,4 +222,4 @@
 
   @req:r3410
   规则: slash-retry
-    产品 TUI 必须 解析 `/retry`（无参）：复用当前会话上一条 user prompt 重新提交；无上一条 prompt 必须 提示 `no previous prompt to retry`；busy 时 必须 拒绝并提示；结果 必须 以滚动提示呈现，不得写入模型上下文；`SlashCommandSource` 必须 列出 `retry`。由 harness 覆盖，不扩 BDD step。
+    产品 TUI 必须 解析 `/retry`（无参）：复用当前会话上一条 user prompt 重新提交；无上一条 prompt 必须 提示 `no previous prompt to retry`；重提 必须 复用上一条提交的 MCP 附件（若有）；会话切换或新建后 不得 复用旧会话附件；busy 时 必须 拒绝并提示；结果 必须 以滚动提示呈现，不得写入模型上下文；`SlashCommandSource` 必须 列出 `retry`。由 harness 覆盖，不扩 BDD step。

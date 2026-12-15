@@ -103,6 +103,37 @@ pub fn parse_quoted_mcp_tokens(text: &str) -> ParsedMcpTokens {
     ParsedMcpTokens { refs, cleaned }
 }
 
+fn escape_token(text: &str) -> String {
+    text.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+pub fn ref_token(r: &McpResourceRef) -> String {
+    format!(
+        "@mcp:\"{}/{}\"",
+        escape_token(&r.server),
+        escape_token(&r.uri)
+    )
+}
+
+pub fn append_tray_tokens(text: &str, refs: &[McpResourceRef]) -> String {
+    let parsed = parse_quoted_mcp_tokens(text);
+    let missing: Vec<String> = refs
+        .iter()
+        .filter(|r| !parsed.refs.contains(r))
+        .map(ref_token)
+        .collect();
+    if missing.is_empty() {
+        return text.trim_end().to_string();
+    }
+    let body = text.trim_end();
+    let mut out = missing.join(" ");
+    if !body.is_empty() {
+        out.push('\n');
+        out.push_str(body);
+    }
+    out
+}
+
 fn parse_line(line: &str, refs: &mut Vec<McpResourceRef>, cleaned: &mut String) {
     let chars: Vec<char> = line.chars().collect();
     let mut i = 0usize;
@@ -462,5 +493,45 @@ mod tests {
         });
         assert_eq!(prompt_result_text(&value), "line one\n\nline two");
         assert_eq!(prompt_result_text(&Value::String("raw".into())), "raw");
+    }
+
+    #[test]
+    fn append_tray_tokens_round_trips_and_dedupes() {
+        let refs = vec![
+            McpResourceRef {
+                server: "fs".into(),
+                uri: "file:///a b\"c".into(),
+            },
+            McpResourceRef {
+                server: "fs".into(),
+                uri: "file:///d".into(),
+            },
+        ];
+        let text = append_tray_tokens("summarize", &refs);
+        let parsed = parse_quoted_mcp_tokens(&text);
+        assert_eq!(parsed.cleaned.trim(), "summarize");
+        assert_eq!(parsed.refs, refs);
+        assert_eq!(append_tray_tokens(&text, &refs), text);
+    }
+
+    #[test]
+    fn append_tray_tokens_survives_fences_and_ignores_fenced_tokens() {
+        let r = McpResourceRef {
+            server: "fs".into(),
+            uri: "file:///a".into(),
+        };
+        let closed = append_tray_tokens("```\ncode\n```", std::slice::from_ref(&r));
+        let parsed = parse_quoted_mcp_tokens(&closed);
+        assert_eq!(parsed.refs, vec![r.clone()]);
+        assert_eq!(parsed.cleaned.trim(), "```\ncode\n```");
+
+        let unclosed = append_tray_tokens("```\ncode", std::slice::from_ref(&r));
+        let parsed = parse_quoted_mcp_tokens(&unclosed);
+        assert_eq!(parsed.refs, vec![r.clone()]);
+        assert_eq!(parsed.cleaned.trim(), "```\ncode");
+
+        let fenced_token = "```\n@mcp:\"fs/file:///a\"\n```";
+        let out = append_tray_tokens(fenced_token, std::slice::from_ref(&r));
+        assert_eq!(parse_quoted_mcp_tokens(&out).refs, vec![r]);
     }
 }

@@ -482,6 +482,7 @@ impl<T: Terminal> HostSession<T> {
         entries: Vec<SessionEntry>,
         editor_prefill: Option<String>,
     ) {
+        self.clear_last_submit();
         let leaf_id = xylitol_plugin_sdk::session::transcript_leaf_anchor(&entries, None);
         let travel = SessionTreeTravel {
             kind: xylitol_plugin_sdk::session::SessionTreeKind::MessageHistory,
@@ -605,6 +606,7 @@ impl<T: Terminal> HostSession<T> {
         close_overlays: impl FnOnce(&mut super::super::layout::UiRoot),
         seed_as_new: bool,
     ) {
+        self.clear_last_submit();
         let leaf_id = xylitol_plugin_sdk::session::transcript_leaf_anchor(&entries, None);
         let travel = SessionTreeTravel {
             kind: xylitol_plugin_sdk::session::SessionTreeKind::MessageHistory,

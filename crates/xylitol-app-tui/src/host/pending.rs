@@ -4,6 +4,7 @@ use super::super::mcp_attach::{McpPromptTarget, PendingMcpAttachments};
 #[derive(Debug)]
 pub struct PendingSubmit {
     pub prompt: String,
+    pub raw: String,
     pub attachments: PendingMcpAttachments,
     pub gated: bool,
 }
@@ -37,9 +38,11 @@ impl PendingOps {
             }
         }
     }
-    pub fn take_submit_with_attachments(&mut self) -> Option<(String, PendingMcpAttachments)> {
+    pub fn take_submit_with_attachments(
+        &mut self,
+    ) -> Option<(String, PendingMcpAttachments, String)> {
         match self.submit.take() {
-            Some(entry) if !entry.gated => Some((entry.prompt, entry.attachments)),
+            Some(entry) if !entry.gated => Some((entry.prompt, entry.attachments, entry.raw)),
             other => {
                 self.submit = other;
                 None
@@ -57,9 +60,9 @@ impl PendingOps {
     }
     pub fn take_gated_submit_with_attachments(
         &mut self,
-    ) -> Option<(String, PendingMcpAttachments)> {
+    ) -> Option<(String, PendingMcpAttachments, String)> {
         match self.submit.take() {
-            Some(entry) if entry.gated => Some((entry.prompt, entry.attachments)),
+            Some(entry) if entry.gated => Some((entry.prompt, entry.attachments, entry.raw)),
             other => {
                 self.submit = other;
                 None

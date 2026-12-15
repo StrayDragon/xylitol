@@ -110,6 +110,7 @@ pub struct HostSession<T: Terminal> {
     editor_history_seed_job: Option<(std::time::Instant, tokio::task::JoinHandle<Vec<String>>)>,
     mcp_blocks_agent: bool,
     mcp_prompt_target: Option<crate::mcp_attach::McpPromptTarget>,
+    last_submit: Option<(String, crate::mcp_attach::PendingMcpAttachments)>,
     ask_gateway: Option<Arc<crate::ask_host::AskHostGateway>>,
     debug_live_ask_close: bool,
     designing: bool,
@@ -266,6 +267,7 @@ impl<T: Terminal> HostSession<T> {
             editor_history_seed_job: None,
             mcp_blocks_agent: false,
             mcp_prompt_target: None,
+            last_submit: None,
             ask_gateway: None,
             debug_live_ask_close: false,
             designing: false,
@@ -730,7 +732,7 @@ impl<T: Terminal> HostSession<T> {
 
     pub fn take_gated_submit_with_attachments(
         &mut self,
-    ) -> Option<(String, crate::mcp_attach::PendingMcpAttachments)> {
+    ) -> Option<(String, crate::mcp_attach::PendingMcpAttachments, String)> {
         self.pending.take_gated_submit_with_attachments()
     }
 
@@ -738,29 +740,63 @@ impl<T: Terminal> HostSession<T> {
         &mut self,
         prompt: String,
         attachments: crate::mcp_attach::PendingMcpAttachments,
+        raw: String,
     ) {
         self.pending.submit = Some(crate::host::pending::PendingSubmit {
             prompt,
+            raw,
             attachments,
             gated: true,
         });
     }
 
-    pub fn set_submit(&mut self, prompt: String) -> bool {
+    pub fn set_submit_with_attachments(
+        &mut self,
+        prompt: String,
+        attachments: crate::mcp_attach::PendingMcpAttachments,
+    ) -> bool {
         if self.pending.peek_submit() {
             return false;
         }
+        let raw = crate::mcp_attach::append_tray_tokens(&prompt, &attachments.combined());
         self.pending.submit = Some(crate::host::pending::PendingSubmit {
             prompt,
-            attachments: Default::default(),
+            raw,
+            attachments,
             gated: false,
         });
         true
     }
 
+    pub fn set_submit(&mut self, prompt: String) -> bool {
+        self.set_submit_with_attachments(prompt, Default::default())
+    }
+
+    pub fn set_last_submit(
+        &mut self,
+        prompt: String,
+        attachments: crate::mcp_attach::PendingMcpAttachments,
+    ) {
+        self.last_submit = Some((prompt, attachments));
+    }
+
+    pub fn last_submit_attachments_for(
+        &self,
+        prompt: &str,
+    ) -> Option<&crate::mcp_attach::PendingMcpAttachments> {
+        self.last_submit
+            .as_ref()
+            .filter(|(p, _)| p == prompt)
+            .map(|(_, attachments)| attachments)
+    }
+
+    pub fn clear_last_submit(&mut self) {
+        self.last_submit = None;
+    }
+
     pub fn take_submit_with_attachments(
         &mut self,
-    ) -> Option<(String, crate::mcp_attach::PendingMcpAttachments)> {
+    ) -> Option<(String, crate::mcp_attach::PendingMcpAttachments, String)> {
         self.pending.take_submit_with_attachments()
     }
 

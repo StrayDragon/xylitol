@@ -856,7 +856,7 @@ impl XyDriver for XyInProcessDriver {
                             parent_id: None,
                             timestamp: 0,
                         },
-                        custom_type: "mcpResource".into(),
+                        custom_type: xylitol_plugin_sdk::session::CUSTOM_TYPE_MCP_RESOURCE.into(),
                         content: serde_json::Value::String(context.text),
                         display: true,
                         details: Some(serde_json::json!({

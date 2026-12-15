@@ -6356,11 +6356,46 @@ async fn c3213_unknown_quoted_token_blocks_send() {
     );
     assert!(
         root.borrow().editor_text().contains("check"),
-        "blocked prompt returns to the editor without the token"
+        "blocked prompt returns to the editor"
     );
     assert!(
-        !root.borrow().editor_text().contains("@mcp:"),
-        "token must be stripped from the restored prompt"
+        root.borrow()
+            .editor_text()
+            .contains("@mcp:\"fs/file:///missing\""),
+        "raw input must be restored with the token so the user can fix it"
+    );
+}
+
+#[tokio::test]
+async fn c3213_read_failure_restores_raw_prompt_and_keeps_tray() {
+    let mut session = HostSession::new_product_ui(TestTerminal::new(80, 24));
+    let root = session.ui_root().expect("ui").clone();
+    let mut driver = ScriptedDriver::new();
+    let mut stream = None;
+    driver.set_mcp_catalog_for_driver(harness_catalog());
+    driver.set_mcp_resource_failure_for_driver("fs", "file:///notes");
+
+    root.borrow_mut().mcp_tray_add("fs", "file:///notes");
+    root.borrow_mut()
+        .set_editor_text("check @mcp:\"fs/file:///notes\" plz");
+    session.step(HostEvent::Input(enter_event())).unwrap();
+    pump_host_driver(&mut session, &mut driver, &mut stream)
+        .await
+        .unwrap();
+
+    assert!(
+        driver.run_with_context_calls_snapshot().is_empty(),
+        "read failure must block the send"
+    );
+    assert_eq!(
+        root.borrow().editor_text(),
+        "check @mcp:\"fs/file:///notes\" plz",
+        "raw input must be restored verbatim"
+    );
+    assert_eq!(
+        root.borrow().mcp_tray_refs().len(),
+        1,
+        "tray attachment must survive the failed send"
     );
 }
 

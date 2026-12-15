@@ -122,7 +122,11 @@ pub(super) async fn retry<T: Terminal>(session: &mut HostSession<T>) {
         None => session.push_scroll_notice("no previous prompt to retry"),
         Some(prompt) => {
             let prompt = prompt.to_string();
-            if session.set_submit(prompt) {
+            let attachments = session
+                .last_submit_attachments_for(&prompt)
+                .cloned()
+                .unwrap_or_default();
+            if session.set_submit_with_attachments(prompt, attachments) {
                 session.push_scroll_notice("retrying last prompt");
             } else {
                 session.push_scroll_notice("another prompt is already queued");

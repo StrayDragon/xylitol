@@ -168,6 +168,7 @@ pub const STREAMING_THINK_ID: &str = "live:streaming";
 pub const SYSTEM_REMINDER_OPEN: &str = "<system-reminder>";
 pub const SYSTEM_REMINDER_CLOSE: &str = "</system-reminder>";
 pub const CUSTOM_TYPE_CONTEXT_REMINDER: &str = "context_reminder";
+pub use xylitol_plugin_sdk::session::CUSTOM_TYPE_MCP_RESOURCE;
 
 pub fn system_reminder_body(text: &str) -> Option<&str> {
     let trimmed = text.trim();

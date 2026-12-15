@@ -133,7 +133,7 @@ mod tests {
     fn mcp_resource_custom_projects_as_user_text() {
         let history = vec![
             AgentMessage::Env(EnvMessage::CustomMessage {
-                custom_type: "mcpResource".into(),
+                custom_type: xylitol_plugin_sdk::session::CUSTOM_TYPE_MCP_RESOURCE.into(),
                 content: serde_json::Value::String("resource body".into()),
                 display: serde_json::Value::Bool(true),
                 details: serde_json::json!({"server": "docs", "uri": "file:///a.md"}),

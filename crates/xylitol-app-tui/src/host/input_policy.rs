@@ -342,10 +342,11 @@ impl<T: Terminal> HostSession<T> {
         if cleaned.is_empty() {
             return false;
         }
-        root.remember_editor_send(cleaned.clone());
+        let history_text = crate::mcp_attach::append_tray_tokens(&text, &tray_refs);
+        root.remember_editor_send(history_text.clone());
         root.set_editor_text(String::new());
         drop(root);
-        self.persist_client_history(&cleaned);
+        self.persist_client_history(&history_text);
         let attachments = crate::mcp_attach::PendingMcpAttachments {
             tray: tray_refs,
             tokens: parsed.refs.clone(),
@@ -365,6 +366,7 @@ impl<T: Terminal> HostSession<T> {
         }
         self.pending.submit = Some(crate::host::pending::PendingSubmit {
             prompt: cleaned,
+            raw: text,
             attachments,
             gated: false,
         });

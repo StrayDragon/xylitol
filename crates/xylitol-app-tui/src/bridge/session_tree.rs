@@ -7,9 +7,9 @@ use xylitol_plugin_sdk::session::{
 };
 
 use super::{
-    BashBlockStatus, CUSTOM_TYPE_CONTEXT_REMINDER, CompactionBlockStatus, UiEntry, UiModel,
-    allocate_thinking_id, apply_tool_result_to_entries, find_tool_mut, system_reminder_body,
-    user_entry,
+    BashBlockStatus, CUSTOM_TYPE_CONTEXT_REMINDER, CUSTOM_TYPE_MCP_RESOURCE, CompactionBlockStatus,
+    UiEntry, UiModel, allocate_thinking_id, apply_tool_result_to_entries, find_tool_mut,
+    system_reminder_body, user_entry,
 };
 
 pub fn rebuild_scrollback_from_travel(
@@ -211,6 +211,29 @@ fn session_entry_to_ui_entries_with_thought_elapsed(
             } else {
                 vec![UiEntry::SystemMessage {
                     text: body.to_string(),
+                }]
+            }
+        }
+        SessionEntry::CustomMessage(c)
+            if c.custom_type == CUSTOM_TYPE_MCP_RESOURCE && c.display =>
+        {
+            let server = c
+                .details
+                .as_ref()
+                .and_then(|d| d.get("server"))
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            let uri = c
+                .details
+                .as_ref()
+                .and_then(|d| d.get("uri"))
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            if server.is_empty() && uri.is_empty() {
+                Vec::new()
+            } else {
+                vec![UiEntry::ScrollNotice {
+                    text: format!("MCP context attached: {server}/{uri}"),
                 }]
             }
         }
@@ -1114,6 +1137,94 @@ mod tests {
         assert!(
             matches!(ui.as_slice(), [UiEntry::SystemMessage { text }] if text == "[skills] a"),
             "got: {ui:?}"
+        );
+    }
+
+    #[test]
+    fn mcp_resource_custom_message_renders_as_attachment_notice() {
+        let entry = SessionEntry::CustomMessage(CustomMessageEntry {
+            base: EntryBase {
+                entry_type: "customMessage".into(),
+                id: String::new(),
+                parent_id: None,
+                timestamp: 0,
+            },
+            custom_type: CUSTOM_TYPE_MCP_RESOURCE.into(),
+            content: json!("file body"),
+            display: true,
+            details: Some(json!({
+                "server": "fs",
+                "uri": "file:///a",
+                "mime": "text/plain",
+                "truncated": false,
+            })),
+        });
+        let ui = session_entry_to_ui_entries(&entry);
+        assert!(
+            matches!(
+                ui.as_slice(),
+                [UiEntry::ScrollNotice { text }] if text == "MCP context attached: fs/file:///a"
+            ),
+            "got: {ui:?}"
+        );
+
+        let hidden = SessionEntry::CustomMessage(CustomMessageEntry {
+            base: EntryBase {
+                entry_type: "customMessage".into(),
+                id: String::new(),
+                parent_id: None,
+                timestamp: 0,
+            },
+            custom_type: CUSTOM_TYPE_MCP_RESOURCE.into(),
+            content: json!("file body"),
+            display: false,
+            details: Some(json!({"server": "fs", "uri": "file:///a"})),
+        });
+        assert!(session_entry_to_ui_entries(&hidden).is_empty());
+    }
+
+    #[test]
+    fn rebuild_renders_each_mcp_resource_on_its_own_line() {
+        let entry = |id: &str, parent: Option<&str>, uri: &str| {
+            SessionEntry::CustomMessage(CustomMessageEntry {
+                base: EntryBase {
+                    entry_type: "customMessage".into(),
+                    id: id.into(),
+                    parent_id: parent.map(str::to_string),
+                    timestamp: 0,
+                },
+                custom_type: CUSTOM_TYPE_MCP_RESOURCE.into(),
+                content: json!("body"),
+                display: true,
+                details: Some(json!({"server": "fs", "uri": uri})),
+            })
+        };
+        let entries = vec![
+            entry("m1", None, "file:///a"),
+            entry("m2", Some("m1"), "file:///b"),
+        ];
+        let travel = SessionTreeTravel {
+            kind: xylitol_plugin_sdk::session::SessionTreeKind::MessageHistory,
+            selected_id: "s".into(),
+            leaf_id: Some("m2".into()),
+            editor_text: None,
+        };
+        let mut model = UiModel::new();
+        rebuild_scrollback_from_travel(&mut model, &entries, &travel);
+        let notices: Vec<&str> = model
+            .entries
+            .iter()
+            .filter_map(|e| match e {
+                UiEntry::ScrollNotice { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            notices,
+            vec![
+                "MCP context attached: fs/file:///a",
+                "MCP context attached: fs/file:///b"
+            ]
         );
     }
 

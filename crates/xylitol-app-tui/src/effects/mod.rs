@@ -324,7 +324,7 @@ pub async fn drain_pending<T: Terminal>(
 
     let next_submit = session.take_submit_with_attachments();
     if agent_stream.is_none()
-        && let Some((prompt, attachments)) = next_submit
+        && let Some((prompt, attachments, raw)) = next_submit
     {
         if gate_holds_submit(session, driver) && attachments.is_empty() {
             session.latch_assembly_gate();
@@ -333,9 +333,9 @@ pub async fn drain_pending<T: Terminal>(
             session.sync_ui_root_from_model();
             flush_outbox(session, driver, vec![prompt], true).await;
         } else if gate_holds_submit(session, driver) {
-            hold_submit_for_gate(session, driver, prompt, attachments).await;
+            hold_submit_for_gate(session, driver, prompt, attachments, raw).await;
         } else {
-            start_agent_run(session, driver, agent_stream, prompt, attachments).await;
+            start_agent_run(session, driver, agent_stream, prompt, attachments, raw).await;
         }
     }
 
@@ -371,13 +371,14 @@ async fn hold_submit_for_gate<T: Terminal>(
     driver: &mut dyn XyDriver,
     prompt: String,
     attachments: crate::mcp_attach::PendingMcpAttachments,
+    raw: String,
 ) {
     if driver.assembly_gate_open() {
         session.latch_assembly_gate_for_mcp();
     } else {
         session.latch_assembly_gate();
     }
-    session.set_gated_submit(prompt.clone(), attachments);
+    session.set_gated_submit(prompt.clone(), attachments, raw);
     session
         .ui_model_mut()
         .enqueue_follow_up_strip_first(prompt.clone());
@@ -415,10 +416,10 @@ async fn release_gate_if_settled<T: Terminal>(
         "assembly gate released gated_submit={}",
         session.has_gated_submit()
     );
-    if let Some((prompt, attachments)) = session.take_gated_submit_with_attachments() {
+    if let Some((prompt, attachments, raw)) = session.take_gated_submit_with_attachments() {
         session.ui_model_mut().pop_follow_up_strip_matching(&prompt);
         session.end_gated_assemble_idle();
-        start_run_after_tool_gate(session, driver, agent_stream, prompt, attachments).await;
+        start_run_after_tool_gate(session, driver, agent_stream, prompt, attachments, raw).await;
         return;
     }
     let queued = session.ui_model().has_pending_queue();
@@ -433,6 +434,7 @@ async fn start_run_after_tool_gate<T: Terminal>(
     agent_stream: &mut Option<EventStream>,
     prompt: String,
     attachments: crate::mcp_attach::PendingMcpAttachments,
+    raw: String,
 ) {
     session.ui_model_mut().pop_follow_up_strip_matching(&prompt);
     session.sync_ui_root_from_model();
@@ -442,7 +444,7 @@ async fn start_run_after_tool_gate<T: Terminal>(
         prompt.len(),
         !attachments.is_empty()
     );
-    start_agent_run(session, driver, agent_stream, prompt, attachments).await;
+    start_agent_run(session, driver, agent_stream, prompt, attachments, raw).await;
 }
 
 async fn start_agent_run<T: Terminal>(
@@ -451,16 +453,18 @@ async fn start_agent_run<T: Terminal>(
     agent_stream: &mut Option<EventStream>,
     prompt: String,
     attachments: crate::mcp_attach::PendingMcpAttachments,
+    raw: String,
 ) {
     let contexts = match mcp::resolve_contexts(session, driver, &attachments).await {
         Some(contexts) => contexts,
         None => {
-            session.restore_blocked_prompt(&prompt);
+            session.restore_blocked_prompt(&raw);
             session.end_gated_assemble_idle();
             let _ = session.render_now();
             return;
         }
     };
+    session.set_last_submit(prompt.clone(), attachments.clone());
     log::info!(
         target: "xylitol::tui",
         "XyDriver::run starting prompt_len={} contexts={}",
