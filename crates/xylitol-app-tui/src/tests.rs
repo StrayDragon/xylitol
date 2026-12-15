@@ -2082,13 +2082,13 @@ fn harness_error_after_streaming_flushes_partial_before_error() {
     let entries = &model.entries;
     let assistant_idx = entries
         .iter()
-        .position(|e| matches!(e, UiEntry::Assistant { text } if text == "half"));
+        .position(|e| matches!(e, UiEntry::TruncatedAssistant { text } if text == "half"));
     let error_idx = entries
         .iter()
         .position(|e| matches!(e, UiEntry::Error { .. }));
     assert!(
         assistant_idx.is_some(),
-        "partial assistant must be flushed: {entries:?}"
+        "partial reply must be flushed as TruncatedAssistant: {entries:?}"
     );
     assert!(error_idx.is_some(), "error must be pushed: {entries:?}");
     assert!(
@@ -7781,18 +7781,98 @@ async fn host_busy_reload_end_with_agent_run_stays_busy() {
 }
 
 #[tokio::test]
-async fn ask_gateway_queues_remote_and_rejects_overflow() {
+async fn ask_gateway_queues_remote_in_order() {
     let gw = crate::AskHostGateway::new();
     gw.push_from_server("c1".into(), "ask", serde_json::json!({ "questions": [] }));
     gw.push_from_server("c2".into(), "ask", serde_json::json!({ "questions": [] }));
     gw.push_from_server("c3".into(), "ask", serde_json::json!({ "questions": [] }));
     let notices = gw.take_notices();
-    assert_eq!(notices.len(), 1, "overflow MUST notify: {notices:?}");
+    assert_eq!(
+        notices.len(),
+        2,
+        "each request beyond the first MUST notify: {notices:?}"
+    );
     let first = gw.take_pending().expect("first pending");
     let second = gw.take_pending().expect("queued remote promoted");
-    assert!(gw.take_pending().is_none(), "queue capacity MUST be 1");
-    drop(first);
-    drop(second);
+    let third = gw
+        .take_pending()
+        .expect("third remote queued, not rejected");
+    assert!(gw.take_pending().is_none(), "queue MUST drain");
+    drop((first, second, third));
+}
+
+#[tokio::test]
+async fn retry_resubmits_last_user_prompt() {
+    use super::harness::{ScriptedDriver, pump_host_driver};
+
+    let mut session = HostSession::new_product_ui(TestTerminal::new(80, 24));
+    let root = session.ui_root().expect("ui").clone();
+    let mut driver = ScriptedDriver::new();
+    let mut stream = None;
+
+    root.borrow_mut().set_editor_text("first prompt");
+    session.step(HostEvent::Input(enter_event())).unwrap();
+    pump_host_driver(&mut session, &mut driver, &mut stream)
+        .await
+        .expect("first pump");
+    assert_eq!(driver.runs, vec!["first prompt".to_string()]);
+
+    root.borrow_mut().set_editor_text("/retry");
+    session.step(HostEvent::Input(enter_event())).unwrap();
+    pump_host_driver(&mut session, &mut driver, &mut stream)
+        .await
+        .expect("retry pump");
+
+    assert_eq!(
+        driver.runs,
+        vec!["first prompt".to_string(), "first prompt".to_string()],
+        "/retry must resubmit the last user prompt in the same drain tick"
+    );
+    assert!(
+        session.ui_model().entries.iter().any(|e| matches!(
+            e,
+            super::bridge::UiEntry::ScrollNotice { text } if text == "retrying last prompt"
+        )),
+        "retry must announce the resubmit: {:?}",
+        session.ui_model().entries
+    );
+}
+
+#[tokio::test]
+async fn retry_without_history_notifies_and_starts_no_run() {
+    use super::harness::{ScriptedDriver, pump_host_driver};
+
+    let mut session = HostSession::new_product_ui(TestTerminal::new(80, 24));
+    let root = session.ui_root().expect("ui").clone();
+    let mut driver = ScriptedDriver::new();
+    let mut stream = None;
+
+    root.borrow_mut().set_editor_text("/retry");
+    session.step(HostEvent::Input(enter_event())).unwrap();
+    pump_host_driver(&mut session, &mut driver, &mut stream)
+        .await
+        .expect("retry pump");
+
+    assert!(driver.runs.is_empty(), "no prompt means no run");
+    assert!(
+        session.ui_model().entries.iter().any(|e| matches!(
+            e,
+            super::bridge::UiEntry::ScrollNotice { text }
+                if text == "no previous prompt to retry"
+        )),
+        "retry without history must notify: {:?}",
+        session.ui_model().entries
+    );
+}
+
+#[test]
+fn set_submit_refuses_when_a_prompt_is_already_pending() {
+    let mut session = HostSession::new_product_ui(TestTerminal::new(80, 24));
+    assert!(session.set_submit("first".into()));
+    assert!(
+        !session.set_submit("second".into()),
+        "a pending submit must not be silently overwritten"
+    );
 }
 
 #[test]

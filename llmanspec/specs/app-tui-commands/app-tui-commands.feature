@@ -219,3 +219,7 @@
       | 否   | /session-tree                  | 打开会话树     |
       | 否   | /session-fork                  | 分叉并切换     |
       | 否   | /nope                          | 系统错误行     |
+
+  @req:r3410
+  规则: slash-retry
+    产品 TUI 必须 解析 `/retry`（无参）：复用当前会话上一条 user prompt 重新提交；无上一条 prompt 必须 提示 `no previous prompt to retry`；busy 时 必须 拒绝并提示；结果 必须 以滚动提示呈现，不得写入模型上下文；`SlashCommandSource` 必须 列出 `retry`。由 harness 覆盖，不扩 BDD step。

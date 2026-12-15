@@ -4,11 +4,13 @@ use std::time::Duration;
 
 use serde_json::json;
 use tokio::sync::mpsc;
+use xylitol_plugin_sdk::mcp::McpOAuthStatus;
 use xylitol_plugin_sdk::{BashChunk, BashOutputSink};
 use xylitol_protocol::method;
 use xylitol_protocol::{PROTOCOL_VERSION, RpcResult, WIRE_FORMAT_JSONRPC};
 
 use super::*;
+use crate::dispatch::SessionCommandExecutor;
 use crate::host_client::{HostClientError, MuxStream};
 
 #[derive(Clone)]
@@ -558,12 +560,125 @@ async fn export_jsonl_writes_inline_content() {
     );
 }
 
+#[derive(Clone, Default)]
+struct OAuthHost {
+    calls: Arc<Mutex<Vec<(String, Value)>>>,
+}
+
+#[async_trait]
+impl HostClient for OAuthHost {
+    async fn unary(&self, method: &str, payload: Value) -> Result<RpcResult, HostClientError> {
+        self.calls
+            .lock()
+            .expect("calls lock")
+            .push((method.to_string(), payload));
+        match method {
+            "mcp_oauth_start" => Ok(RpcResult::ok_value(json!({
+                "flow_id": "f1",
+                "server": "srv",
+                "auth_url": "https://auth.example/authorize",
+                "redirect_uri": "http://127.0.0.1:9/callback",
+                "scopes": ["read"],
+                "expires_at_ms": 1_700_000_000_000u64,
+            }))),
+            "mcp_oauth_cancel" => Ok(RpcResult::ok_value(Value::Null)),
+            "mcp_oauth_status" => Ok(RpcResult::ok_value(json!("completed"))),
+            _ => Ok(RpcResult::ok_value(json!({}))),
+        }
+    }
+
+    async fn respond(&self, _call_id: &str, _payload: Value) -> Result<(), HostClientError> {
+        Ok(())
+    }
+
+    async fn mux(&self) -> Result<MuxStream, HostClientError> {
+        Err(HostClientError::transport("oauth test does not need mux"))
+    }
+}
+
 #[tokio::test]
-async fn remote_tui_oauth_is_unsupported() {
-    let mut driver = XyRemoteDriver::with_host(MuxOkHost::new(false), "s-test");
-    assert!(driver.mcp_oauth_start("server").await.is_err());
-    assert!(driver.mcp_oauth_cancel("flow").await.is_err());
-    assert!(driver.mcp_oauth_status("flow").await.is_err());
+async fn remote_tui_mcp_oauth_start_returns_flow_when_host_is_local() {
+    let host = OAuthHost::default();
+    let calls = host.calls.clone();
+    let mut driver = XyRemoteDriver::with_host(host, "s-test");
+    driver.set_oauth_local_host(true);
+    let flow = driver.mcp_oauth_start("srv").await.expect("oauth start");
+    assert_eq!(flow.flow_id, "f1");
+    assert_eq!(flow.server, "srv");
+    assert_eq!(flow.scopes, vec!["read".to_string()]);
+    let calls = calls.lock().expect("calls lock");
+    assert_eq!(calls[0].0, "mcp_oauth_start");
+    assert_eq!(
+        calls[0].1.get("server").and_then(Value::as_str),
+        Some("srv")
+    );
+}
+
+#[tokio::test]
+async fn remote_tui_mcp_oauth_is_unsupported_when_host_is_remote() {
+    let host = OAuthHost::default();
+    let calls = host.calls.clone();
+    let mut driver = XyRemoteDriver::with_host(host, "s-test");
+    driver.set_oauth_local_host(false);
+    let err = driver
+        .mcp_oauth_start("srv")
+        .await
+        .expect_err("remote host must not promise oauth");
+    assert!(matches!(err, XyDriverError::Unsupported { .. }));
+    assert!(matches!(
+        driver.mcp_oauth_cancel("f1").await,
+        Err(XyDriverError::Unsupported { .. })
+    ));
+    assert!(matches!(
+        driver.mcp_oauth_status("f1").await,
+        Err(XyDriverError::Unsupported { .. })
+    ));
+    assert!(calls.lock().expect("calls lock").is_empty());
+}
+
+#[tokio::test]
+async fn remote_tui_mcp_oauth_cancel_and_status_forward_flow_id() {
+    let host = OAuthHost::default();
+    let calls = host.calls.clone();
+    let mut driver = XyRemoteDriver::with_host(host, "s-test");
+    driver.set_oauth_local_host(true);
+    driver.mcp_oauth_cancel("f1").await.expect("oauth cancel");
+    let status = driver.mcp_oauth_status("f1").await.expect("oauth status");
+    assert_eq!(status, McpOAuthStatus::Completed);
+    let calls = calls.lock().expect("calls lock");
+    assert_eq!(calls[0].0, "mcp_oauth_cancel");
+    assert_eq!(
+        calls[0].1.get("flow_id").and_then(Value::as_str),
+        Some("f1")
+    );
+    assert_eq!(calls[1].0, "mcp_oauth_status");
+    assert_eq!(
+        calls[1].1.get("flow_id").and_then(Value::as_str),
+        Some("f1")
+    );
+}
+
+#[tokio::test]
+async fn remote_tui_dispatch_forwards_mcp_oauth_start() {
+    use xylitol_protocol::Command;
+
+    let host = OAuthHost::default();
+    let calls = host.calls.clone();
+    let mut driver = XyRemoteDriver::with_host(host, "s-test");
+    driver.set_oauth_local_host(true);
+    let outcome = driver
+        .execute_session_command(Command::McpOAuthStart {
+            server: "srv".into(),
+        })
+        .await
+        .expect("dispatch oauth start");
+    assert!(matches!(outcome, DispatchOutcome::Empty));
+    let calls = calls.lock().expect("calls lock");
+    assert_eq!(calls[0].0, "mcp_oauth_start");
+    assert_eq!(
+        calls[0].1.get("server").and_then(Value::as_str),
+        Some("srv")
+    );
 }
 #[derive(Clone, Default)]
 struct DetachHost {

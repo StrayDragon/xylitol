@@ -39,6 +39,7 @@ pub(super) async fn handle_slash<T: Terminal>(
         slash @ (PendingSlash::Reload
         | PendingSlash::Trust { .. }
         | PendingSlash::HistoryCopyLast
+        | PendingSlash::Retry
         | PendingSlash::Theme { .. }
         | PendingSlash::OpenMcp { .. }
         | PendingSlash::McpOAuthCancel { .. }
@@ -57,6 +58,7 @@ async fn handle_misc_slash<T: Terminal>(
         PendingSlash::Reload => misc::reload(session).await,
         PendingSlash::Trust { mode } => misc::trust(session, driver, mode).await,
         PendingSlash::HistoryCopyLast => misc::history_copy_last(session, driver).await,
+        PendingSlash::Retry => misc::retry(session).await,
         PendingSlash::Theme { arg } => misc::theme(session, arg).await,
         PendingSlash::OpenMcp { panel } => misc::open_mcp(session, driver, panel).await,
         PendingSlash::McpOAuthCancel { flow_id } => {

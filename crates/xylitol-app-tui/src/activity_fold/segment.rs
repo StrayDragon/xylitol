@@ -124,7 +124,9 @@ pub fn partition_segments(entries: &[UiEntry]) -> Vec<ActivitySegment> {
                     seal_open(&mut clusters, &mut open_mids, &mut cluster_ord, None);
                 }
                 e if is_foldable_middle(e) => open_mids.push(j),
-                UiEntry::Assistant { text } if assistant_displayable(text) => {
+                UiEntry::Assistant { text } | UiEntry::TruncatedAssistant { text }
+                    if assistant_displayable(text) =>
+                {
                     assistants.push(j);
                     seal_open(&mut clusters, &mut open_mids, &mut cluster_ord, Some(j));
                 }

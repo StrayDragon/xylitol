@@ -37,6 +37,7 @@ pub enum PendingSlash {
         mode: crate::driver::ProjectTrustMode,
     },
     HistoryCopyLast,
+    Retry,
     Theme {
         arg: Option<String>,
     },
@@ -128,6 +129,10 @@ pub fn slash_allowances(slash: &PendingSlash) -> SlashAllowances {
         PendingSlash::HistoryCopyLast => SlashAllowances {
             when_agent_busy: Allow,
             exec: Exec::Inline,
+        },
+        PendingSlash::Retry => SlashAllowances {
+            when_agent_busy: Reject,
+            exec: Exec::Queued,
         },
         PendingSlash::Export { .. } => SlashAllowances {
             when_agent_busy: Allow,
@@ -232,6 +237,7 @@ pub fn busy_slash_refuse_label(slash: &PendingSlash) -> &'static str {
         PendingSlash::Fold { .. } => "/fold",
         PendingSlash::Perf => "/perf",
         PendingSlash::HistoryCopyLast => "/history-copy-last",
+        PendingSlash::Retry => "/retry",
         PendingSlash::OpenMcp { .. } => "/mcp",
         PendingSlash::McpOAuthCancel { .. } => "/mcp cancel",
         PendingSlash::OpenCapabilities => "/capabilities",
@@ -392,6 +398,8 @@ pub fn parse_slash_command(text: &str) -> Option<PendingSlash> {
         ("history-copy-last", Some(_)) => Some(PendingSlash::Usage(
             "usage: /history-copy-last (no arguments)",
         )),
+        ("retry", None) => Some(PendingSlash::Retry),
+        ("retry", Some(_)) => Some(PendingSlash::Usage("usage: /retry (no arguments)")),
         ("theme", arg) => Some(PendingSlash::Theme { arg }),
         ("mcp" | "mcps", arg) => Some(parse_mcp_arg(arg)),
         ("capabilities" | "caps", arg) => Some(parse_capabilities_arg(arg)),
@@ -856,6 +864,28 @@ mod parse_tests {
     }
 
     #[test]
+    fn parse_retry_bare_and_usage() {
+        assert_eq!(parse_slash_command("/retry"), Some(PendingSlash::Retry));
+        assert_eq!(parse_slash_command("  /retry  "), Some(PendingSlash::Retry));
+        assert_eq!(
+            parse_slash_command("/retry now"),
+            Some(PendingSlash::Usage("usage: /retry (no arguments)"))
+        );
+        assert_eq!(parse_slash_command("/retries"), None);
+    }
+
+    #[test]
+    fn retry_rejects_while_busy_and_runs_queued() {
+        use xylitol_protocol::registry::Exec;
+
+        let allowances = slash_allowances(&PendingSlash::Retry);
+        assert_eq!(allowances.when_agent_busy, SlashPermit::Reject);
+        assert_eq!(allowances.exec, Exec::Queued);
+        assert_eq!(busy_slash_policy(&PendingSlash::Retry), SlashPermit::Reject);
+        assert_eq!(busy_slash_refuse_label(&PendingSlash::Retry), "/retry");
+    }
+
+    #[test]
     fn parse_theme() {
         assert_eq!(
             parse_slash_command("/theme"),
@@ -925,6 +955,7 @@ mod parse_tests {
                 "/session-name",
             ),
             (PendingSlash::HistoryCopyLast, "/history-copy-last"),
+            (PendingSlash::Retry, "/retry"),
             (
                 PendingSlash::OpenMcp {
                     panel: McpPanel::Servers,

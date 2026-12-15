@@ -87,11 +87,12 @@ pub fn should_ensure_host(attach: Option<&str>, port: Option<u16>, no_ensure: bo
     same_url(&url, &implied) && is_loopback_url(&url)
 }
 
-fn is_loopback_url(url: &str) -> bool {
+pub fn is_loopback_url(url: &str) -> bool {
     let Ok(parsed) = url::Url::parse(url) else {
         return false;
     };
-    matches!(normalize_host(parsed.host_str()), "127.0.0.1")
+    let host = parsed.host_str();
+    matches!(host, Some("::1" | "[::1]")) || matches!(normalize_host(host), "127.0.0.1")
 }
 
 #[cfg(test)]
@@ -144,6 +145,18 @@ mod tests {
             false
         ));
         assert!(!should_ensure_host(None, None, true));
+    }
+
+    #[test]
+    fn is_loopback_url_accepts_ipv6_loopback() {
+        assert!(is_loopback_url("http://[::1]:18790"));
+        assert!(is_loopback_url("http://localhost:18790"));
+        assert!(is_loopback_url("http://127.0.0.1:18790"));
+        assert!(!is_loopback_url("http://example.com:18790"));
+        assert!(
+            !should_ensure_host(Some("http://[::1]:18790"), None, false),
+            "IPv6 loopback must not spawn the default IPv4 Host"
+        );
     }
 
     #[test]

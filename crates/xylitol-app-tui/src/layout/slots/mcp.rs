@@ -174,7 +174,7 @@ impl McpSlot {
             lines.extend(detail.render(width));
         }
         lines.push(truncate_to_width(
-            &theme.paint_muted(" Esc · Enter closes"),
+            &theme.paint_muted(" a authorize · Esc · Enter closes"),
             width,
             "…",
             false,
@@ -203,7 +203,7 @@ impl McpSlot {
             lines.push(format!(" {}", item.label));
         }
         lines.extend(self.diag_lines.iter().cloned());
-        lines.push(" Esc · Enter closes".into());
+        lines.push(" a authorize · Esc · Enter closes".into());
         lines.join("\n")
     }
 
@@ -508,5 +508,15 @@ mod tests {
         };
         assert!(slot.pointer_event(&top, 0));
         assert_eq!(slot.detail_scroll_top(), 0);
+    }
+
+    #[test]
+    fn footer_hints_authorize_key() {
+        let theme = LayoutTheme::product_dark();
+        let mut slot = McpSlot::mount(theme, &snapshot());
+        let lines = slot.render(80, theme);
+        let plain = xylitol_tui::utils::strip_ansi_codes(&lines.join("\n"));
+        assert!(plain.contains("a authorize"), "{plain}");
+        assert!(plain.contains("Esc · Enter closes"), "{plain}");
     }
 }

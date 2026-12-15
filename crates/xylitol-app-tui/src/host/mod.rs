@@ -746,6 +746,18 @@ impl<T: Terminal> HostSession<T> {
         });
     }
 
+    pub fn set_submit(&mut self, prompt: String) -> bool {
+        if self.pending.peek_submit() {
+            return false;
+        }
+        self.pending.submit = Some(crate::host::pending::PendingSubmit {
+            prompt,
+            attachments: Default::default(),
+            gated: false,
+        });
+        true
+    }
+
     pub fn take_submit_with_attachments(
         &mut self,
     ) -> Option<(String, crate::mcp_attach::PendingMcpAttachments)> {

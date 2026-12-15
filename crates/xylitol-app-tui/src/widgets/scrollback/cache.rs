@@ -60,6 +60,7 @@ pub(super) fn entry_fingerprint(entry: &UiEntry, fold: &ScrollbackFold) -> u64 {
             fold.user_effective(text).hash(&mut h);
         }
         UiEntry::Assistant { text }
+        | UiEntry::TruncatedAssistant { text }
         | UiEntry::ScrollNotice { text }
         | UiEntry::SystemMessage { text }
         | UiEntry::Error { text } => text.hash(&mut h),

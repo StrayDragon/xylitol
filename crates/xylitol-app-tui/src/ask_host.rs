@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::sync::Mutex;
 
 use async_trait::async_trait;
@@ -13,8 +14,7 @@ pub struct PendingAsk {
 }
 
 pub struct AskHostGateway {
-    pending: Mutex<Option<PendingAsk>>,
-    pending_remote: Mutex<Option<PendingAsk>>,
+    pending: Mutex<VecDeque<PendingAsk>>,
     notices: Mutex<Vec<String>>,
     host: Mutex<Option<std::sync::Arc<dyn crate::host_client::HostClient>>>,
 }
@@ -22,8 +22,7 @@ pub struct AskHostGateway {
 impl AskHostGateway {
     pub fn new() -> Self {
         Self {
-            pending: Mutex::new(None),
-            pending_remote: Mutex::new(None),
+            pending: Mutex::new(VecDeque::new()),
             notices: Mutex::new(Vec::new()),
             host: Mutex::new(None),
         }
@@ -36,11 +35,7 @@ impl AskHostGateway {
     }
 
     pub fn take_pending(&self) -> Option<PendingAsk> {
-        let current = self.pending.lock().ok()?.take();
-        if current.is_some() {
-            return current;
-        }
-        self.pending_remote.lock().ok()?.take()
+        self.pending.lock().ok()?.pop_front()
     }
 
     pub fn take_notices(&self) -> Vec<String> {
@@ -80,44 +75,23 @@ impl AskHostGateway {
             .unwrap_or_default();
         let (tx, rx) = oneshot::channel();
         let host = self.host.lock().ok().and_then(|g| g.clone());
-        {
-            let Ok(mut slot) = self.pending.lock() else {
+        let depth = {
+            let Ok(mut queue) = self.pending.lock() else {
                 return;
             };
-            if slot.is_none() {
-                *slot = Some(PendingAsk {
-                    questions,
-                    reply: tx,
-                });
-                drop(slot);
-                self.spawn_responder(host, call_id, rx);
-                return;
-            }
-        }
-        {
-            let Ok(mut remote) = self.pending_remote.lock() else {
-                return;
-            };
-            if remote.is_none() {
-                *remote = Some(PendingAsk {
-                    questions,
-                    reply: tx,
-                });
-                drop(remote);
-                self.spawn_responder(host, call_id, rx);
-                return;
-            }
-        }
-        log::warn!(
-            target: "xylitol::tui",
-            "ask slot busy; rejected remote request call_id={call_id} method={method}"
-        );
-        self.push_notice("ask slot busy — remote request rejected");
-        if let Some(host) = host {
-            let payload = rejection_payload();
-            tokio::spawn(async move {
-                let _ = host.respond(&call_id, payload).await;
+            queue.push_back(PendingAsk {
+                questions,
+                reply: tx,
             });
+            queue.len()
+        };
+        self.spawn_responder(host, call_id, rx);
+        if depth > 1 {
+            log::info!(
+                target: "xylitol::tui",
+                "ask queued method={method} depth={depth}"
+            );
+            self.push_notice("ask queued — waiting for current question");
         }
     }
 }
@@ -146,15 +120,10 @@ impl AskUserGateway for AskHostGateway {
     async fn prompt(&self, args: AskArgs) -> Result<String, XyToolError> {
         let (tx, rx) = oneshot::channel();
         {
-            let mut slot = self.pending.lock().map_err(|_| {
+            let mut queue = self.pending.lock().map_err(|_| {
                 XyToolError::ExecutionFailed(anyhow::anyhow!("ask gateway poisoned"))
             })?;
-            if slot.is_some() {
-                return Err(XyToolError::ExecutionFailed(anyhow::anyhow!(
-                    "ask already waiting for user"
-                )));
-            }
-            *slot = Some(PendingAsk {
+            queue.push_back(PendingAsk {
                 questions: args.questions,
                 reply: tx,
             });
@@ -223,6 +192,81 @@ mod tests {
         assert_eq!(
             answer_payload(Ok(Err(XyToolError::Aborted))),
             serde_json::json!({"answer": ""})
+        );
+    }
+
+    fn question_payload(id: &str) -> serde_json::Value {
+        serde_json::json!({
+            "questions": [{
+                "id": id,
+                "prompt": "pick one",
+                "mode": "single",
+                "options": []
+            }]
+        })
+    }
+
+    #[tokio::test]
+    async fn remote_asks_queue_in_arrival_order() {
+        let gw = AskHostGateway::new();
+        gw.push_from_server("c1".into(), "ask", question_payload("q1"));
+        gw.push_from_server("c2".into(), "ask", question_payload("q2"));
+        gw.push_from_server("c3".into(), "ask", question_payload("q3"));
+
+        let notices = gw.take_notices();
+        assert_eq!(
+            notices.len(),
+            2,
+            "each request beyond the first queues with a notice: {notices:?}"
+        );
+        assert!(
+            notices
+                .iter()
+                .all(|n| n == "ask queued — waiting for current question"),
+            "{notices:?}"
+        );
+
+        let ids: Vec<String> = std::iter::from_fn(|| gw.take_pending())
+            .map(|pending| pending.questions[0].id.clone())
+            .collect();
+        assert_eq!(ids, vec!["q1", "q2", "q3"], "asks must be FIFO");
+        assert!(gw.take_pending().is_none(), "queue must be drained");
+    }
+
+    #[tokio::test]
+    async fn local_prompt_queues_behind_pending_remote() {
+        use std::sync::Arc;
+        use xylitol_plugin_sdk::ask::AskArgs;
+
+        let gw = Arc::new(AskHostGateway::new());
+        gw.push_from_server("c1".into(), "ask", question_payload("remote"));
+        let asking = {
+            let gw = gw.clone();
+            tokio::spawn(async move {
+                let questions = serde_json::from_value(serde_json::json!([{
+                    "id": "local",
+                    "prompt": "pick one",
+                    "mode": "single",
+                    "options": []
+                }]))
+                .expect("local questions");
+                gw.prompt(AskArgs { questions }).await
+            })
+        };
+        tokio::task::yield_now().await;
+
+        let first = gw.take_pending().expect("remote ask first");
+        assert_eq!(first.questions[0].id, "remote");
+        let second = gw.take_pending().expect("local ask queued behind remote");
+        assert_eq!(second.questions[0].id, "local");
+        assert!(
+            gw.take_pending().is_none(),
+            "taking one ask MUST leave the rest queued"
+        );
+        drop(second);
+        assert!(
+            asking.await.expect("join").is_err(),
+            "dropped reply aborts the local ask"
         );
     }
 }

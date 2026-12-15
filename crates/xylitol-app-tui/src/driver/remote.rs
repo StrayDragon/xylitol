@@ -177,6 +177,7 @@ pub struct XyRemoteDriver<C = HttpWsClient> {
     mcp_catalog_cache: Arc<std::sync::Mutex<Option<xylitol_plugin_sdk::mcp::McpCatalog>>>,
     mcp_catalog_fetch: McpCatalogFetch,
     bash_run_sink: Arc<std::sync::Mutex<Option<xylitol_plugin_sdk::BashOutputSink>>>,
+    oauth_local_host: Arc<AtomicBool>,
 }
 
 impl XyRemoteDriver<HttpWsClient> {
@@ -677,6 +678,7 @@ where
             mcp_catalog_cache: Arc::new(std::sync::Mutex::new(None)),
             mcp_catalog_fetch: McpCatalogFetch::new(),
             bash_run_sink: Arc::new(std::sync::Mutex::new(None)),
+            oauth_local_host: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -684,6 +686,21 @@ where
         self.downlink.set_window(tunings.coalesce_window);
         self.tunings = Arc::new(tunings);
         self
+    }
+
+    pub fn set_oauth_local_host(&mut self, local: bool) {
+        self.oauth_local_host.store(local, Ordering::SeqCst);
+    }
+
+    fn require_local_oauth_host(&self) -> Result<(), XyDriverError> {
+        if self.oauth_local_host.load(Ordering::SeqCst) {
+            Ok(())
+        } else {
+            Err(XyDriverError::unsupported(
+                "remote TUI MCP OAuth requires Host on this machine (localhost callback); \
+                 authorize from the Host machine or attach to a local Host",
+            ))
+        }
     }
 
     pub fn set_reverse_rpc_notify(&mut self, notify: ReverseRpcNotify) {
@@ -1226,27 +1243,37 @@ where
         &mut self,
         server: &str,
     ) -> Result<xylitol_plugin_sdk::mcp::McpOAuthFlow, XyDriverError> {
-        let _ = server;
-        Err(XyDriverError::unsupported(
-            "remote TUI MCP OAuth is not supported",
-        ))
+        self.require_local_oauth_host()?;
+        let data = self
+            .unary_cmd(Command::McpOAuthStart {
+                server: server.to_string(),
+            })
+            .await?;
+        serde_json::from_value(data)
+            .map_err(|e| XyDriverError::remote(format!("mcp_oauth_start decode: {e}")))
     }
 
     async fn mcp_oauth_cancel(&mut self, flow_id: &str) -> Result<(), XyDriverError> {
-        let _ = flow_id;
-        Err(XyDriverError::unsupported(
-            "remote TUI MCP OAuth is not supported",
-        ))
+        self.require_local_oauth_host()?;
+        self.unary_cmd(Command::McpOAuthCancel {
+            flow_id: flow_id.to_string(),
+        })
+        .await?;
+        Ok(())
     }
 
     async fn mcp_oauth_status(
         &mut self,
         flow_id: &str,
     ) -> Result<xylitol_plugin_sdk::mcp::McpOAuthStatus, XyDriverError> {
-        let _ = flow_id;
-        Err(XyDriverError::unsupported(
-            "remote TUI MCP OAuth is not supported",
-        ))
+        self.require_local_oauth_host()?;
+        let data = self
+            .unary_cmd(Command::McpOAuthStatus {
+                flow_id: flow_id.to_string(),
+            })
+            .await?;
+        serde_json::from_value(data)
+            .map_err(|e| XyDriverError::remote(format!("mcp_oauth_status decode: {e}")))
     }
 
     async fn run_with_context_impl(
@@ -1853,16 +1880,28 @@ where
                 ..
             } => self.exec_clear_queue(clear_steer, clear_follow_up).await,
             Command::RevokeQueueItem { id } => self.exec_revoke_queue_item(id).await,
+            Command::McpOAuthStart { server } => {
+                crate::driver::XyDriver::mcp_oauth_start(self, &server)
+                    .await
+                    .map(|_| DispatchOutcome::Empty)
+            }
+            Command::McpOAuthCancel { flow_id } => {
+                crate::driver::XyDriver::mcp_oauth_cancel(self, &flow_id)
+                    .await
+                    .map(|_| DispatchOutcome::Empty)
+            }
+            Command::McpOAuthStatus { flow_id } => {
+                crate::driver::XyDriver::mcp_oauth_status(self, &flow_id)
+                    .await
+                    .map(|_| DispatchOutcome::Empty)
+            }
             Command::Prompt { .. }
             | Command::Quit { .. }
             | Command::Subscribe { .. }
             | Command::AnswerQuestion { .. }
             | Command::McpCatalog { .. }
             | Command::McpResourceRead { .. }
-            | Command::McpPromptGet { .. }
-            | Command::McpOAuthStart { .. }
-            | Command::McpOAuthCancel { .. }
-            | Command::McpOAuthStatus { .. } => {
+            | Command::McpPromptGet { .. } => {
                 Err(crate::dispatch::transport_variant_error(&cmd).into())
             }
         };

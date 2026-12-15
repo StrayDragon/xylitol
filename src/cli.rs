@@ -311,12 +311,14 @@ async fn run_product_tui_attached(
         eprintln!("{reason}");
         return Err(reason.into());
     }
+    let oauth_local_host = xylitol_kernel::attach::is_loopback_url(&attach_url);
     let token = xylitol_kernel::attach::registration_token(&attach_url);
     let host = xylitol_app_tui::host_client::HttpWsClient::new(attach_url).with_token(token);
     let mut driver = xylitol_app_tui::XyRemoteDriver::with_host(
         host,
         surface.session.clone().unwrap_or_default(),
     );
+    driver.set_oauth_local_host(oauth_local_host);
     if let Some(model_id) = surface.model.as_deref() {
         xylitol_app_tui::dispatch::dispatch(
             &mut driver,

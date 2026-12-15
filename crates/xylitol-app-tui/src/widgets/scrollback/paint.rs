@@ -418,6 +418,16 @@ pub(super) fn paint_assistant_block(
     (lines, Vec::new())
 }
 
+pub(super) fn paint_truncated_assistant_block(
+    text: &str,
+    ctx: PaintCtx,
+) -> (Vec<String>, Vec<CachedFoldHit>) {
+    let PaintCtx { theme, width, .. } = ctx;
+    let (mut lines, hits) = paint_assistant_block(text, ctx);
+    lines.push(fit(&theme.paint_muted("（已截断）"), width));
+    (lines, hits)
+}
+
 pub(super) fn paint_thinking_block(
     id: &str,
     text: &str,

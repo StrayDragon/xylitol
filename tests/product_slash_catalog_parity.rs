@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use xylitol_app_tui::product_commands as tui;
 use xylitol_kernel::product_commands as kernel;
 
-const TUI_ONLY: &[&str] = &["stage-name", "fold", "perf", "capabilities"];
+const TUI_ONLY: &[&str] = &["stage-name", "fold", "perf", "capabilities", "retry"];
 
 #[test]
 fn kernel_catalog_is_tui_catalog_without_tui_only_commands() {

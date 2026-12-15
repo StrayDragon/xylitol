@@ -117,6 +117,21 @@ pub(super) async fn history_copy_last<T: Terminal>(
     let _ = session.render_now();
 }
 
+pub(super) async fn retry<T: Terminal>(session: &mut HostSession<T>) {
+    match last_user_prompt(&session.ui_model().entries) {
+        None => session.push_scroll_notice("no previous prompt to retry"),
+        Some(prompt) => {
+            let prompt = prompt.to_string();
+            if session.set_submit(prompt) {
+                session.push_scroll_notice("retrying last prompt");
+            } else {
+                session.push_scroll_notice("another prompt is already queued");
+            }
+        }
+    }
+    let _ = session.render_now();
+}
+
 pub(super) async fn theme<T: Terminal>(session: &mut HostSession<T>, arg: Option<String>) {
     match arg.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         None => session.mount_themes_picker(),
@@ -213,7 +228,18 @@ pub(super) async fn open_designing_scenes<T: Terminal>(session: &mut HostSession
 
 fn last_assistant_text(entries: &[UiEntry]) -> Option<&str> {
     entries.iter().rev().find_map(|e| match e {
-        UiEntry::Assistant { text } if !text.trim().is_empty() => Some(text.as_str()),
+        UiEntry::Assistant { text } | UiEntry::TruncatedAssistant { text }
+            if !text.trim().is_empty() =>
+        {
+            Some(text.as_str())
+        }
+        _ => None,
+    })
+}
+
+fn last_user_prompt(entries: &[UiEntry]) -> Option<&str> {
+    entries.iter().rev().find_map(|e| match e {
+        UiEntry::User { text } if !text.trim().is_empty() => Some(text.as_str()),
         _ => None,
     })
 }

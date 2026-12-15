@@ -287,6 +287,7 @@ impl<T: Terminal> HostSession<T> {
                 | PendingSlash::Reload
                 | PendingSlash::Trust { .. }
                 | PendingSlash::HistoryCopyLast
+                | PendingSlash::Retry
                 | PendingSlash::Theme { .. }
                 | PendingSlash::OpenMcp { .. }
                 | PendingSlash::McpOAuthCancel { .. }

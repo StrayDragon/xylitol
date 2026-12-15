@@ -104,6 +104,9 @@ pub enum UiEntry {
     Assistant {
         text: String,
     },
+    TruncatedAssistant {
+        text: String,
+    },
     Thinking {
         id: String,
         text: String,
@@ -424,6 +427,9 @@ impl UiModel {
                 UiEntry::User { text } => lines.push(format!("user: {text}")),
                 UiEntry::SystemMessage { text } => lines.push(format!("system: {text}")),
                 UiEntry::Assistant { text } => lines.push(format!("assistant: {text}")),
+                UiEntry::TruncatedAssistant { text } => {
+                    lines.push(format!("assistant (truncated): {text}"))
+                }
                 UiEntry::Thinking { text, .. } => lines.push(format!("thinking: {text}")),
                 UiEntry::Tool {
                     name,
@@ -695,6 +701,17 @@ impl UiModel {
 
     pub(crate) fn flush_streaming(&mut self) {
         self.flush_streaming_elapsed(None);
+    }
+
+    pub(crate) fn flush_streaming_truncated(&mut self) {
+        self.flush_thinking_elapsed(None);
+        if !self.streaming_assistant.is_empty() {
+            self.entries.push(UiEntry::TruncatedAssistant {
+                text: std::mem::take(&mut self.streaming_assistant),
+            });
+        } else {
+            self.flush_streaming();
+        }
     }
 
     pub(crate) fn flush_streaming_elapsed(&mut self, elapsed_override: Option<u64>) {

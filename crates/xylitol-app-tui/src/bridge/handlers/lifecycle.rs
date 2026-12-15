@@ -141,7 +141,7 @@ pub fn apply_lifecycle_family(model: &mut UiModel, event: &XyEvent) -> bool {
                     err.message
                 );
                 let truncated = model.has_streaming_content();
-                model.flush_streaming();
+                model.flush_streaming_truncated();
                 model.clear_streaming_buffers();
                 let text = error_notice(&err.kind, &err.message, truncated);
                 model.entries.push(UiEntry::Error { text });

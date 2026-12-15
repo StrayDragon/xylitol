@@ -800,6 +800,46 @@ fn provider_error_is_sticky_error_row() {
 }
 
 #[test]
+fn provider_error_after_streaming_marks_truncated_assistant() {
+    use xylitol_plugin_sdk::lifecycle::XyEventError;
+
+    let mut model = UiModel::new();
+    model.begin_run("hi");
+    apply_xy_event(&mut model, &XyEvent::TextDelta("partial answer".into()));
+    apply_xy_event(
+        &mut model,
+        &XyEvent::Error(XyEventError::new("Provider", "stream error: reset")),
+    );
+
+    assert!(
+        matches!(
+            model.entries.as_slice(),
+            [.., UiEntry::TruncatedAssistant { text }, UiEntry::Error { text: notice }]
+                if text == "partial answer" && notice.contains("回复已截断")
+        ),
+        "streamed text must land as TruncatedAssistant before the error row: {:?}",
+        model.entries
+    );
+
+    let mut activity = crate::activity_fold::ActivityFoldState::default();
+    let lines = crate::widgets::render_scrollback(
+        &model,
+        crate::widgets::GlyphSet::from_env(),
+        crate::layout::LayoutTheme::product_dark(),
+        &crate::widgets::ScrollbackFold::default(),
+        &mut activity,
+        80,
+        &mut crate::widgets::ScrollbackPaintCache::default(),
+        &mut crate::widgets::FoldHitTable::default(),
+    );
+    let plain = xylitol_tui::utils::strip_ansi_codes(&lines.join("\n"));
+    assert!(
+        plain.contains("（已截断）"),
+        "render frame must mark the truncated reply: {plain}"
+    );
+}
+
+#[test]
 fn metadata_events_do_not_panic() {
     let mut model = UiModel::new();
     apply_xy_event(

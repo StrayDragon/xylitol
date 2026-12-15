@@ -45,6 +45,10 @@
   规则: mcp-panel-authorize-slot-lifecycle
     `/mcp` 面板的授权动作 须 请求 MCP 授权意图并保留面板打开；同一事件的关槽 不得 取消刚请求的授权意图。授权流程成功 须 关闭面板并以滚动提示暴露授权 URL 与过期时间；失败 须 保持面板并以滚动提示暴露失败原因供重试。由组件测试覆盖（harness 单测），不扩 BDD step。
 
+  @req:r3409
+  规则: mcp-authorize-remote-passthrough
+    产品 TUI 远端驱动 必须 经协议透传 MCP OAuth 的 start / cancel / status；同机 attach（Host 在 loopback）必须 可发起授权并以滚动提示暴露授权 URL 与过期时间；跨机 attach 必须 明确不支持并给可操作提示，不得承诺 localhost callback 可达；MCP 槽 footer 必须 提示 `a` 授权键。由 harness 单测覆盖，不扩 BDD step。
+
   @req:r3338
   规则: overlay焦点单一状态
     overlay 焦点无独立转移函数

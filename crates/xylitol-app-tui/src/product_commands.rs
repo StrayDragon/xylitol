@@ -25,6 +25,11 @@ pub fn product_slash_commands() -> Vec<ProductSlashCommand> {
             description: "Toggle session tools and MCP servers",
             argument_hint: None,
         },
+        ProductSlashCommand {
+            name: "retry",
+            description: "Retry the last user prompt",
+            argument_hint: None,
+        },
     ]);
     commands
 }

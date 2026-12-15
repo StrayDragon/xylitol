@@ -88,6 +88,7 @@ pub fn activity_atom(entry: &UiEntry) -> ActivityAtom {
         UiEntry::Bash { .. }
         | UiEntry::User { .. }
         | UiEntry::Assistant { .. }
+        | UiEntry::TruncatedAssistant { .. }
         | UiEntry::ScrollNotice { .. }
         | UiEntry::SystemMessage { .. }
         | UiEntry::Error { .. } => ActivityAtom::Noise,

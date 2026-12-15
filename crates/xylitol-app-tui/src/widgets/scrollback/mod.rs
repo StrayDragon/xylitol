@@ -32,7 +32,7 @@ use paint::{
     PaintCtx, inter_block_spacer, paint_ask_block, paint_assistant_block, paint_bash_block,
     paint_compaction_block, paint_diff_block, paint_error_block, paint_scroll_notice_block,
     paint_streaming_assistant, paint_system_message_block, paint_thinking_block, paint_tool_block,
-    paint_user_block, push_wrapped,
+    paint_truncated_assistant_block, paint_user_block, push_wrapped,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -420,6 +420,9 @@ pub fn render_scrollback(
         let (block_lines, block_hits) = match entry {
             UiEntry::User { text } => paint_user_block(text, text, paint_ctx),
             UiEntry::Assistant { text } => paint_assistant_block(text, paint_ctx),
+            UiEntry::TruncatedAssistant { text } => {
+                paint_truncated_assistant_block(text, paint_ctx)
+            }
             UiEntry::Thinking {
                 id,
                 text,
