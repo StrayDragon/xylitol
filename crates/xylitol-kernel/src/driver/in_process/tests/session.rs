@@ -187,36 +187,6 @@ async fn in_process_travel_non_user_sets_leaf_without_editor_text() {
 
 #[tokio::test]
 
-async fn unsupported_tree_kind_returns_err_without_changing_leaf() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = Arc::new(LogSessionStore::new(dir.path().join("sessions")));
-    let (mut driver, _obs) = build_test_driver(store.clone()).await;
-    let sid = driver.session_id().expect("session");
-    XySessionStore::set_leaf(store.as_ref(), &sid, Some("keep"));
-
-    let err = driver
-        .session_tree(SessionTreeKind::FileBrowser)
-        .await
-        .expect_err("file_browser");
-    assert!(err.to_string().contains("file_browser"));
-    assert_eq!(
-        XySessionStore::leaf_id(store.as_ref(), &sid).as_deref(),
-        Some("keep")
-    );
-
-    let err = driver
-        .travel_session_tree(SessionTreeKind::FileBrowser, "x")
-        .await
-        .expect_err("travel file_browser");
-    assert!(err.to_string().contains("file_browser"));
-    assert_eq!(
-        XySessionStore::leaf_id(store.as_ref(), &sid).as_deref(),
-        Some("keep")
-    );
-}
-
-#[tokio::test]
-
 async fn after_run_session_tree_reflects_persisted_turn() {
     use std::pin::Pin;
 

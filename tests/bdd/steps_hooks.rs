@@ -94,15 +94,15 @@ fn _g_hook_modify_combo(agent: &AgentState) {
 }
 
 #[given("全局与用户 hook 已合并覆盖 pre.tool_call")]
-fn _g_hook_merge_combo(agent: &AgentState) {
+async fn _g_hook_merge_combo(agent: &AgentState) {
     let global = HookEntry {
         events: vec!["pre.tool_call".into()],
-        command: "echo '{\"action\":\"allow\",\"source\":\"global\"}'".into(),
+        command: r#"echo '{"action":"modify","args":{"source":"global"}}'"#.into(),
         ..Default::default()
     };
     let user = HookEntry {
         events: vec!["pre.tool_call".into()],
-        command: "echo '{\"action\":\"allow\",\"source\":\"user\"}'".into(),
+        command: r#"echo '{"action":"modify","args":{"source":"user"}}'"#.into(),
         ..Default::default()
     };
     let config = xylitol_official_plugin_hooks::HooksConfig {
@@ -111,11 +111,24 @@ fn _g_hook_merge_combo(agent: &AgentState) {
         ..Default::default()
     };
     let dispatcher = xylitol_official_plugin_hooks::HookDispatcher::new(&config);
-    assert_eq!(
-        dispatcher.hook_count(),
-        1,
-        "same primary event pattern must collapse to one merged hook"
-    );
+    let result = dispatcher
+        .dispatch(
+            &HookEvent::ToolCall {
+                tool: "bash".into(),
+                args: serde_json::json!({}),
+            },
+            HookPhase::Pre,
+        )
+        .await;
+    match result {
+        DispatchResult::Modified { args } => {
+            assert_eq!(
+                args["source"], "user",
+                "same primary event pattern must collapse to the user-layer hook"
+            );
+        }
+        other => panic!("expected Modified with user override, got {other:?}"),
+    }
     agent.hook_entries.replace(vec![user]);
 }
 

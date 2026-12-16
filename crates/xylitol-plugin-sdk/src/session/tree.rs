@@ -8,7 +8,6 @@ use crate::error::XySessionError;
 #[serde(rename_all = "snake_case")]
 pub enum SessionTreeKind {
     MessageHistory,
-    FileBrowser,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

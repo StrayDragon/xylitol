@@ -48,7 +48,6 @@ pub const METHOD_PROMPT: &str = "prompt";
 pub const METHOD_ABORT: &str = "abort";
 pub const METHOD_GET_STATE: &str = "get_state";
 pub const METHOD_SET_MODEL: &str = "set_model";
-pub const METHOD_CYCLE_MODEL: &str = "cycle_model";
 pub const METHOD_GET_AVAILABLE_MODELS: &str = "get_available_models";
 pub const METHOD_SET_THINKING_LEVEL: &str = "set_thinking_level";
 pub const METHOD_BASH: &str = "bash";
@@ -103,7 +102,6 @@ pub const REGISTRY: &[MethodEntry] = &[
     m(METHOD_ABORT, Auth::Writer, CMD),
     mx(METHOD_GET_STATE, Auth::Readonly, true, Exec::Inline),
     mx(METHOD_SET_MODEL, Auth::Writer, CMD, Exec::Inline),
-    mx(METHOD_CYCLE_MODEL, Auth::Writer, true, Exec::Inline),
     mx(
         METHOD_GET_AVAILABLE_MODELS,
         Auth::Readonly,
@@ -178,7 +176,6 @@ pub fn exec_class(cmd: &Command) -> Exec {
         Command::Prompt { .. } | Command::Bash { .. } | Command::Reload { .. } => Exec::Exclusive,
         Command::GetState { .. }
         | Command::SetModel { .. }
-        | Command::CycleModel { .. }
         | Command::GetAvailableModels { .. }
         | Command::SetThinkingLevel { .. }
         | Command::GetQueueStats { .. }
@@ -310,7 +307,6 @@ mod tests {
                 "prompt",
                 "abort",
                 "set_model",
-                "cycle_model",
                 "set_thinking_level",
                 "bash",
                 "compact",
@@ -453,7 +449,6 @@ mod tests {
                 "clear_capabilities",
                 "clear_queue",
                 "config_workspaces",
-                "cycle_model",
                 "follow_up",
                 "get_available_models",
                 "get_capabilities",
@@ -503,7 +498,6 @@ mod tests {
                     model_id: String::new(),
                 },
             ),
-            ("cycle_model", Command::CycleModel {}),
             ("get_available_models", Command::GetAvailableModels {}),
             (
                 "set_thinking_level",
@@ -703,7 +697,7 @@ mod tests {
                 Command::ConfigWorkspaces { workspaces: None },
             ),
         ];
-        assert_eq!(cases.len(), 50, "all command_backed rows must be covered");
+        assert_eq!(cases.len(), 49, "all command_backed rows must be covered");
         for (method, cmd) in &cases {
             let row = lookup(method).expect("row exists for command_backed method");
             assert!(row.command_backed, "row {method} must be command_backed");

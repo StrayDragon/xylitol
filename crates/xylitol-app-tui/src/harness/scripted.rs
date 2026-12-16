@@ -1136,7 +1136,6 @@ impl crate::dispatch::SessionCommandExecutor for ScriptedDriver {
                 };
                 Ok(DispatchOutcome::Model(self.model.clone()))
             }
-            Command::CycleModel { .. } => Ok(DispatchOutcome::Model(self.model.clone())),
             Command::PluginCommand { plugin, args } => Ok(DispatchOutcome::PluginCommandOutput {
                 plugin,
                 text: format!("plugin command ran: {args}"),
@@ -1261,9 +1260,6 @@ impl crate::dispatch::SessionCommandExecutor for ScriptedDriver {
                         self.message_history_tree.clone(),
                     ))
                 }
-                xylitol_protocol::SessionTreeKind::FileBrowser => {
-                    Err("scripted: file_browser tree not implemented".into())
-                }
             },
             Command::TravelSessionTree { kind, entry_id, .. } => match kind {
                 xylitol_protocol::SessionTreeKind::MessageHistory => {
@@ -1277,9 +1273,6 @@ impl crate::dispatch::SessionCommandExecutor for ScriptedDriver {
                     let travel = plan_message_history_travel(&self.session_messages, &entry_id)
                         .map_err(XyDriverError::from)?;
                     Ok(DispatchOutcome::SessionTreeTravel(travel))
-                }
-                xylitol_protocol::SessionTreeKind::FileBrowser => {
-                    Err("scripted: file_browser travel not implemented".into())
                 }
             },
             Command::AppendEntryLabel {

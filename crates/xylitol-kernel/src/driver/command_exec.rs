@@ -23,7 +23,6 @@ impl crate::dispatch::SessionCommandExecutor for CommandExecutorView<'_> {
             Command::Abort { .. } => Ok(exec_abort(driver)),
             Command::GetState { .. } => Ok(DispatchOutcome::State(XyDriver::get_state(driver))),
             Command::SetModel { model_id, .. } => exec_set_model(driver, &model_id).await,
-            Command::CycleModel { .. } => exec_cycle_model(driver).await,
             Command::GetAvailableModels { .. } => {
                 Ok(DispatchOutcome::Models(XyDriver::available_models(driver)))
             }
@@ -182,13 +181,6 @@ async fn exec_set_model(
     model_id: &str,
 ) -> Result<DispatchOutcome, XyDriverError> {
     let model = driver.select_model(model_id).await?;
-    Ok(DispatchOutcome::Model(model))
-}
-
-async fn exec_cycle_model(
-    driver: &mut XyInProcessDriver,
-) -> Result<DispatchOutcome, XyDriverError> {
-    let model = driver.cycle_model().await?;
     Ok(DispatchOutcome::Model(model))
 }
 
@@ -480,14 +472,7 @@ fn session_stats_json(stats: crate::driver::SessionStats) -> serde_json::Value {
 }
 
 fn sdk_session_tree_kind(
-    kind: xylitol_protocol::SessionTreeKind,
+    _kind: xylitol_protocol::SessionTreeKind,
 ) -> xylitol_plugin_sdk::session::SessionTreeKind {
-    match kind {
-        xylitol_protocol::SessionTreeKind::MessageHistory => {
-            xylitol_plugin_sdk::session::SessionTreeKind::MessageHistory
-        }
-        xylitol_protocol::SessionTreeKind::FileBrowser => {
-            xylitol_plugin_sdk::session::SessionTreeKind::FileBrowser
-        }
-    }
+    xylitol_plugin_sdk::session::SessionTreeKind::MessageHistory
 }

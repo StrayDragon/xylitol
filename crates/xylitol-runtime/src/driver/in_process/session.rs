@@ -6,9 +6,7 @@ use xylitol_plugin_sdk::session::{
 
 use super::XyDriver;
 use super::XyDriverError;
-use super::types::{
-    SessionListEntry, SessionStats, estimate_from_session_entries, session_tree_kind_unimplemented,
-};
+use super::types::{SessionListEntry, SessionStats, estimate_from_session_entries};
 
 #[async_trait]
 pub trait XySessionOps: Send + Sync {
@@ -163,11 +161,6 @@ impl XySessionOps for super::XyInProcessDriver {
         self.ensure_runtime_session(&sid).await?;
         let tree = match kind {
             SessionTreeKind::MessageHistory => self.store.message_history_tree(&sid).await?,
-            SessionTreeKind::FileBrowser => {
-                return Err(XyDriverError::unsupported(session_tree_kind_unimplemented(
-                    kind,
-                )));
-            }
         };
         let kind_s = format!("{kind:?}");
         let (ty, phase, ctx) = crate::agent::runtime::script_hook_ctx::session_tree(&kind_s);
@@ -194,11 +187,6 @@ impl XySessionOps for super::XyInProcessDriver {
                 let travel = plan_message_history_travel(&entries, entry_id)?;
                 self.store.set_leaf(&sid, travel.leaf_id.as_deref());
                 travel
-            }
-            SessionTreeKind::FileBrowser => {
-                return Err(XyDriverError::unsupported(session_tree_kind_unimplemented(
-                    kind,
-                )));
             }
         };
         let (ty, phase, ctx) = crate::agent::runtime::script_hook_ctx::session_tree_travel(

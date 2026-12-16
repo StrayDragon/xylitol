@@ -520,9 +520,6 @@ pub enum DriverCommand {
         model_id: String,
         reply: tokio::sync::oneshot::Sender<Result<ModelInfo, XyDriverError>>,
     },
-    CycleModel {
-        reply: tokio::sync::oneshot::Sender<Result<ModelInfo, XyDriverError>>,
-    },
     SetThinkingLevel {
         level: String,
         reply: tokio::sync::oneshot::Sender<Result<(), XyDriverError>>,
@@ -840,7 +837,6 @@ async fn dispatch(state: &mut ActorState, command: DriverCommand) -> Box<dyn FnO
             model_id,
             reply: tx,
         } => defer(tx, select_model(state, &model_id).await),
-        DriverCommand::CycleModel { reply: tx } => defer(tx, cycle_model(state).await),
         DriverCommand::SetThinkingLevel { level, reply: tx } => defer(
             tx,
             state
@@ -1018,26 +1014,6 @@ async fn select_model(state: &mut ActorState, model_id: &str) -> Result<ModelInf
             thinking_levels: Vec::new(),
             context_window: 0,
         }))
-}
-
-async fn cycle_model(state: &mut ActorState) -> Result<ModelInfo, XyDriverError> {
-    let list = state.runtime.model_registry().list().to_vec();
-    if list.is_empty() {
-        return Err(XyDriverError::not_found("no models available"));
-    }
-    let current_id = state.runtime.current_model().map(|meta| meta.id.clone());
-    let current_idx = current_id
-        .as_ref()
-        .and_then(|cur| list.iter().position(|meta| meta.id == *cur))
-        .unwrap_or(0);
-    let next_idx = (current_idx + 1) % list.len();
-    let next_id = list[next_idx].id.clone();
-    state
-        .runtime
-        .select_model_with_source(&next_id, "cycle")
-        .await
-        .map_err(XyDriverError::from)?;
-    Ok(ModelInfo::from(&list[next_idx]))
 }
 
 async fn actor_switch_session(

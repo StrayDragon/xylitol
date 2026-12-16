@@ -919,42 +919,6 @@ fn t_c2826_unset_display(cli_entry_bdd: &CliEntryBdd) {
     assert_ne!(shown.as_str(), "gpt-4o");
 }
 
-#[when("对接好会话的驱动请求 file_browser 会话树")]
-async fn w_c2826_tree_kind_unsupported(agent: &AgentState) {
-    use xylitol::embed::XySessionOps;
-    use xylitol::embed::assemble_driver;
-    use xylitol_plugin_sdk::session::SessionTreeKind;
-    let (runtime, store) = crate::bdd::helpers::make_agent_with_store(agent);
-    let mut driver = assemble_driver(runtime, store);
-    driver
-        .new_session()
-        .await
-        .expect("c2826: new_session for tree-kind probe");
-    let err = driver
-        .session_tree(SessionTreeKind::FileBrowser)
-        .await
-        .expect_err("file_browser kind must be rejected explicitly");
-    agent
-        .last_result
-        .replace(Some(Err(xylitol::XyDriverError::unsupported(
-            err.to_string(),
-        ))));
-    agent.last_op_error.replace(Some(err.to_string()));
-}
-
-#[then("返回明确的不支持错误且提及 file_browser")]
-fn t_c2826_tree_kind_error(agent: &AgentState) {
-    let msg = agent
-        .last_op_error
-        .borrow()
-        .clone()
-        .expect("error captured");
-    assert!(
-        msg.contains("file_browser") && msg.contains("not implemented"),
-        "c2826: 未实现 kind 必须明确报错：{msg}"
-    );
-}
-
 #[given("已显式配置默认模型 fake-model 且未显式选择模型")]
 async fn g_c2841_configured_default(agent: &AgentState, cli_entry_bdd: &CliEntryBdd) {
     use xylitol_plugin_sdk::model::{XyModelConfig, XyModelKind, XyModelMeta};

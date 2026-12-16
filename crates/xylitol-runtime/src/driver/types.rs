@@ -106,14 +106,6 @@ pub struct DebugSceneLoad {
     pub model: Option<ModelInfo>,
 }
 
-pub(crate) fn session_tree_kind_unimplemented(kind: SessionTreeKind) -> String {
-    let name = match kind {
-        SessionTreeKind::MessageHistory => "message_history",
-        SessionTreeKind::FileBrowser => "file_browser",
-    };
-    format!("session tree kind '{name}' is not implemented")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

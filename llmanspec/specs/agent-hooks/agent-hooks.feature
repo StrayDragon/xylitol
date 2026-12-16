@@ -134,7 +134,7 @@
 
   @req:r1005
   规则: 模型与 thinking 选择接线
-    附加 XyHookBus 时，Command::SetModel / CycleModel 执行器 须在成功变更后分发 model_select；Command::SetThinkingLevel 执行器 须分发 thinking_level_select；二者 须为仅观察 fail-open；不得依赖仅 TUI 路径。
+    附加 XyHookBus 时，Command::SetModel 执行器 须在成功变更后分发 model_select；Command::SetThinkingLevel 执行器 须分发 thinking_level_select；二者 须为仅观察 fail-open；不得依赖仅 TUI 路径。
     场景: 模型与思考分发
       假如 注册了匹配 "model_select" 的 hook
       当 执行操作 "选择模型 fake"

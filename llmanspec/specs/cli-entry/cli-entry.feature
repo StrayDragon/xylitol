@@ -96,11 +96,7 @@
       那么 错误退出且无 Hello!
   @req:r1378
   规则: session-tree-kind-api
-    Command 执行器（SessionTree / TravelSessionTree）须支持 SessionTreeKind 区分；MessageHistory 已交付，FileBrowser 未交付并保留为不支持 kind；未实现 kind 须明确错误。
-
-    场景: 不支持树种类显式错误
-      当 对接好会话的驱动请求 file_browser 会话树
-      那么 返回明确的不支持错误且提及 file_browser
+    Command 执行器（SessionTree / TravelSessionTree）须支持 SessionTreeKind；当前仅交付 MessageHistory，未知 kind 由 serde 拒绝。
   @req:r1383
   规则: stable-session-id-on-run
     InProcessDriver::run 须复用 bootstrap session_id，不得每轮新建 Uuid 文件。

@@ -204,7 +204,7 @@
 
   @req:r1915
   规则: 生效模型状态同步
-    Host 在会话写者装配出已解析模型（含用户显式配置的默认模型）且订阅者绑定该会话时 须向订阅者下发生效模型同步事件（session/model 形状），使附加端模型徽标收敛而非停留在未选占位；显式 set_model/cycle_model 后的模型状态 须反映切换结果。不识别该事件形状的旧客户端 须可忽略该帧且其余行为不受影响。
+    Host 在会话写者装配出已解析模型（含用户显式配置的默认模型）且订阅者绑定该会话时 须向订阅者下发生效模型同步事件（session/model 形状），使附加端模型徽标收敛而非停留在未选占位；显式 set_model 后的模型状态 须反映切换结果。不识别该事件形状的旧客户端 须可忽略该帧且其余行为不受影响。
 
     场景: 模型同步时绑定
       假如 会话写者已装配且持有已解析默认模型 fake-model
@@ -213,7 +213,7 @@
 
   @req:r1916
   规则: 会话命令身份透明保真
-    产品 RemoteDriver 发送的任何 session-scoped 命令（prompt、set_model、cycle_model、set_thinking_level、steer、follow_up、bash、compact、abort、get_state、session_tree、get_messages 等）须与注入的会话身份与上下文字段（session_id、cwd 及所需业务字段）在任意线协议形状下保真到达 Host 的会话解析，Host 须将命令路由到所指会话；线协议形状转换 不得因固定 schema 变体收缩剥离注入字段，把命令落向无写者 / 非订阅的 fallback 会话（症状：writer_conflict、状态侧写、副作用落错槽）。上行对命令为透明信封：除握手 host.describe 外不得把命令压缩进会丢失注入字段的固定 schema 变体。
+    产品 RemoteDriver 发送的任何 session-scoped 命令（prompt、set_model、set_thinking_level、steer、follow_up、bash、compact、abort、get_state、session_tree、get_messages 等）须与注入的会话身份与上下文字段（session_id、cwd 及所需业务字段）在任意线协议形状下保真到达 Host 的会话解析，Host 须将命令路由到所指会话；线协议形状转换 不得因固定 schema 变体收缩剥离注入字段，把命令落向无写者 / 非订阅的 fallback 会话（症状：writer_conflict、状态侧写、副作用落错槽）。上行对命令为透明信封：除握手 host.describe 外不得把命令压缩进会丢失注入字段的固定 schema 变体。
 
     场景: 命令保留会话身份
       假如 以产品客户端订阅会话 s-rpc 且写者装配了默认模型 fake-model

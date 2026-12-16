@@ -1889,7 +1889,6 @@ where
             | Command::McpOAuthStart { .. }
             | Command::McpOAuthCancel { .. }
             | Command::McpOAuthStatus { .. }
-            | Command::CycleModel { .. }
             | Command::SetWorkspaces { .. }
             | Command::ConfigWorkspaces { .. } => {
                 Err(crate::dispatch::transport_variant_error(&cmd).into())

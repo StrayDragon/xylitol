@@ -1059,7 +1059,7 @@ mod _accum_mode {
 #[when("读取 crate 根的死代码允许写法")]
 pub(crate) fn w_read_dead_code_allows(_ws: &Workspace) {
     let mut global = 0usize;
-    let mut item_level = 0usize;
+    let mut unexplained = 0usize;
     let mut stack = vec![
         std::path::PathBuf::from("src"),
         std::path::PathBuf::from("crates/xylitol-kernel/src"),
@@ -1080,29 +1080,33 @@ pub(crate) fn w_read_dead_code_allows(_ws: &Workspace) {
             let Ok(text) = std::fs::read_to_string(&path) else {
                 continue;
             };
-            for line in text.lines() {
+            let lines: Vec<&str> = text.lines().collect();
+            for (idx, line) in lines.iter().enumerate() {
                 let line = line.trim_start();
                 if line.starts_with("#![allow(dead_code)]") {
                     global += 1;
                 } else if line.starts_with("#[allow(dead_code)]") {
-                    item_level += 1;
+                    let has_reason = lines[..idx].iter().rev().take(3).any(|line| {
+                        let line = line.trim_start();
+                        line.starts_with("//") || line.starts_with("///")
+                    });
+                    if !has_reason {
+                        unexplained += 1;
+                    }
                 }
             }
         }
     }
     TOOL_PROBE.with(|p| {
-        *p.borrow_mut() = Some((global, item_level));
+        *p.borrow_mut() = Some((global, unexplained));
     });
 }
 
 #[then("无全局 allow 且单项抑制带理由")]
 pub(crate) fn t_dead_code_allows_scoped(_ws: &Workspace) {
-    let (global, item_level) = TOOL_PROBE.with(|p| *p.borrow()).expect("探针已跑");
+    let (global, unexplained) = TOOL_PROBE.with(|p| *p.borrow()).expect("探针已跑");
     assert_eq!(global, 0, "crate 根 MUST NOT 用全局 #![allow(dead_code)]");
-    assert!(
-        item_level >= 1,
-        "单项抑制应存在且带理由注释（item-level allow）"
-    );
+    assert_eq!(unexplained, 0, "每个单项 dead_code 抑制都须带理由注释");
 }
 
 #[when("读取工具执行类命名")]

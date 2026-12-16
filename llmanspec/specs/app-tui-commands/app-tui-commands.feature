@@ -5,7 +5,7 @@
 
   @req:r1188
   规则: slash-exit-model
-    TUI 须解析斜杠命令 /exit（映射 Quit）与 /model：无参 idle 须打开替换 editor 槽的 fuzzy 模型列表（GetAvailableModels）；列表 须支持 ↑↓ 选模型行，可调模型 须支持 ←→ 与槽内 Shift+Tab 在焦点模型声明的 thinking_levels 上选档；宽内容区 须在焦点行铺开该模型声明档名（当前档以方括号标记），窄内容区 须仅显示单档标签；无思考或仅不可调 off 的模型 须显示 — 且方向键 不得改变状态。Enter 选定 须提交 (model, level)（可调默认配置列表末项，无思考为 off）经 SetModel/set_thinking_level 并关槽；有参 /model <id> 须直接 SetModel 并对可调模型默认末项、不可调为 off；键入 /model 参数时 MAY/须经包 SlashArgCompletionSource 内联补全（见 ati23）。busy 时无参 须仍可打开模型列表（BusySlashPolicy Allow；确认选定仍走既有 SetModel/thinking 与 NextTurn/下轮预告，见 ar25）；busy 有参直设 须更新 selected（NextTurn 生效，见 ar25）。不得再把无参 /model 做成 CycleModel；不得引入 /models 主路径；不得把未在该模型 thinking_levels 声明的档名当成可选项；未知斜杠 须显示系统错误行且 不得崩溃；idle Enter 提交以 / 开头的文本 须先经命令解析路径。
+    TUI 须解析斜杠命令 /exit（映射 Quit）与 /model：无参 idle 须打开替换 editor 槽的 fuzzy 模型列表（GetAvailableModels）；列表 须支持 ↑↓ 选模型行，可调模型 须支持 ←→ 与槽内 Shift+Tab 在焦点模型声明的 thinking_levels 上选档；宽内容区 须在焦点行铺开该模型声明档名（当前档以方括号标记），窄内容区 须仅显示单档标签；无思考或仅不可调 off 的模型 须显示 — 且方向键 不得改变状态。Enter 选定 须提交 (model, level)（可调默认配置列表末项，无思考为 off）经 SetModel/set_thinking_level 并关槽；有参 /model <id> 须直接 SetModel 并对可调模型默认末项、不可调为 off；键入 /model 参数时 MAY/须经包 SlashArgCompletionSource 内联补全（见 ati23）。busy 时无参 须仍可打开模型列表（BusySlashPolicy Allow；确认选定仍走既有 SetModel/thinking 与 NextTurn/下轮预告，见 ar25）；busy 有参直设 须更新 selected（NextTurn 生效，见 ar25）。不得引入 /models 主路径；不得把未在该模型 thinking_levels 声明的档名当成可选项；未知斜杠 须显示系统错误行且 不得崩溃；idle Enter 提交以 / 开头的文本 须先经命令解析路径。
 
     场景: 斜杠退出请求退出
       当 以主机泵在 idle 提交 "/exit"

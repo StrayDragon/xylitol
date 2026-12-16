@@ -63,10 +63,6 @@ impl HookDispatcher {
         finish(modified_args)
     }
 
-    pub fn hook_count(&self) -> usize {
-        self.hooks.len()
-    }
-
     pub fn is_empty(&self) -> bool {
         self.hooks.is_empty()
     }
@@ -334,15 +330,26 @@ mod tests {
         let config = make_config(vec![], vec![], vec![]);
         let dispatcher = HookDispatcher::new(&config);
         assert!(dispatcher.is_empty());
-        assert_eq!(dispatcher.hook_count(), 0);
     }
 
-    #[test]
-    fn test_dispatcher_hook_count() {
-        let config = make_config(vec![make_entry(vec!["tool_call"])], vec![], vec![]);
+    #[tokio::test]
+    async fn test_dispatcher_user_override_wins_at_dispatch() {
+        let mut global = make_entry(vec!["pre.tool_call"]);
+        global.command = r#"echo '{"action":"modify","args":{"source":"global"}}'"#.into();
+        let mut user = make_entry(vec!["pre.tool_call"]);
+        user.command = r#"echo '{"action":"modify","args":{"source":"user"}}'"#.into();
+        let config = make_config(vec![global], vec![], vec![user]);
         let dispatcher = HookDispatcher::new(&config);
-        assert_eq!(dispatcher.hook_count(), 1);
         assert!(!dispatcher.is_empty());
+        match dispatcher
+            .dispatch(&tool_call_event(), HookPhase::Pre)
+            .await
+        {
+            DispatchResult::Modified { args } => {
+                assert_eq!(args["source"], "user");
+            }
+            other => panic!("expected Modified with user override, got {other:?}"),
+        }
     }
 
     #[tokio::test]

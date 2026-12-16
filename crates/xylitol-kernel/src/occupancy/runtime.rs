@@ -209,8 +209,7 @@ async fn assemble(config: &ServerConfig) -> Result<Arc<HostState>, Box<dyn std::
     ))
 }
 
-// ~keep 集成/嵌入测试入口；产品 CLI 走 start。
-#[allow(dead_code)]
+// ~keep 集成/嵌入测试入口；产品 CLI 走 start。调用方：tests/occupancy 与 tests/bdd。
 pub async fn serve(
     config: ServerConfig,
     host: Arc<HostState>,
@@ -221,6 +220,7 @@ pub async fn serve(
     Ok((running, port))
 }
 
+// ~keep 集成/嵌入测试入口；产品 CLI 走 start。调用方：tests/occupancy/lifecycle_tests.rs 与 tests/bdd/steps_server.rs。
 pub async fn serve_registered(
     config: ServerConfig,
     host: Arc<HostState>,

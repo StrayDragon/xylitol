@@ -18,7 +18,6 @@ pub enum Command {
         provider: String,
         model_id: String,
     },
-    CycleModel {},
     GetAvailableModels {},
     SetThinkingLevel {
         level: String,

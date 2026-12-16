@@ -1250,13 +1250,6 @@ impl XyInProcessDriver {
             .await?
     }
 
-    pub async fn cycle_model(&mut self) -> Result<ModelInfo, XyDriverError> {
-        self.ensure_actor_spawned();
-        self.handle
-            .request(|reply| actor::DriverCommand::CycleModel { reply })
-            .await?
-    }
-
     pub async fn set_thinking_level(&mut self, level: String) -> Result<(), XyDriverError> {
         self.ensure_actor_spawned();
         self.handle
