@@ -28,9 +28,7 @@ pub fn run(
     match action {
         WorkspaceAction::List { json, verbose } => {
             let global_list = read_global();
-            let project_list = project_config_dir(&start)
-                .map(|dir| read_project_dir(&dir))
-                .unwrap_or_default();
+            let project_list = read_project_normalized(&start);
             if verbose {
                 let mut seen = std::collections::HashSet::new();
                 let rows: Vec<(&str, &String)> = global_list
@@ -70,10 +68,10 @@ pub fn run(
             if global {
                 let dir = global_dir()?;
                 let mut current = read_workspaces_raw(&config_file_in(&dir));
-                if current.contains(&resolved) {
+                if read_global().contains(&resolved) {
                     anyhow::bail!("workspace already present in global config: {resolved}");
                 }
-                if read_project(&start).contains(&resolved) {
+                if read_project_normalized(&start).contains(&resolved) {
                     anyhow::bail!("workspace already configured in project: {resolved}");
                 }
                 current.push(resolved.clone());
@@ -84,7 +82,7 @@ pub fn run(
             } else {
                 let dir = require_project(&start, init || explicit_project)?;
                 let mut current = read_project_dir(&dir);
-                if current.contains(&resolved) {
+                if read_project_normalized(&start).contains(&resolved) {
                     anyhow::bail!("workspace already present in project config: {resolved}");
                 }
                 if read_global().contains(&resolved) {
@@ -151,9 +149,12 @@ fn require_project(start: &Path, init: bool) -> anyhow::Result<PathBuf> {
     Ok(dir)
 }
 
-fn read_project(start: &Path) -> Vec<String> {
+fn read_project_normalized(start: &Path) -> Vec<String> {
     project_config_dir(start)
-        .map(|dir| read_project_dir(&dir))
+        .map(|dir| {
+            let base = dir.parent().unwrap_or(&dir);
+            read_workspaces_file(&config_file_in(&dir), base)
+        })
         .unwrap_or_default()
 }
 
@@ -220,6 +221,7 @@ mod tests {
     }
 
     #[test]
+    #[serial(workspace_global)]
     fn add_requires_project_or_init() {
         let dir = temp("no-init");
         let err = require_project(&dir, false).expect_err("must fail without a project");
@@ -230,6 +232,7 @@ mod tests {
     }
 
     #[test]
+    #[serial(workspace_global)]
     fn add_with_init_creates_project_config() {
         let dir = temp("init");
         let workspace = dir.join("ws");
@@ -251,6 +254,7 @@ mod tests {
     }
 
     #[test]
+    #[serial(workspace_global)]
     fn add_rejects_duplicate() {
         let dir = temp("duplicate");
         let workspace = dir.join("ws");
@@ -275,6 +279,7 @@ mod tests {
     }
 
     #[test]
+    #[serial(workspace_global)]
     fn remove_deletes_stale_entry() {
         let dir = temp("stale");
         let workspace = dir.join("ws");
@@ -310,7 +315,6 @@ mod tests {
         std::fs::create_dir_all(&workspace).expect("workspace");
         let path = workspace.to_string_lossy().into_owned();
         let previous = std::env::var("XYLITOL_CONFIG_DIR").ok();
-        // SAFETY: serialized test owns the process env for this key.
         unsafe {
             std::env::set_var("XYLITOL_CONFIG_DIR", &config_dir);
         }

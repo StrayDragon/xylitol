@@ -203,7 +203,7 @@ pub fn write_project_workspaces_at(
 }
 
 pub fn write_workspaces_file(dir: &Path, workspaces: &[String]) -> Result<(), String> {
-    let path = config_file_in(&dir);
+    let path = config_file_in(dir);
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),

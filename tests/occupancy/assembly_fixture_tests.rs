@@ -1923,48 +1923,6 @@ async fn inflight_set_model_does_not_apply_until_flush() {
 }
 
 #[tokio::test]
-async fn inflight_cycle_model_does_not_apply_until_flush() {
-    use xylitol_serve::occupancy::handle_unary;
-
-    let host = host_state_for_test_with_default_model("fake-model").expect("host");
-    let slot = host.slot("th-cycle").await;
-    materialize_writer_at(&host, &slot, &host.reload.cwd)
-        .await
-        .expect("writer");
-    let current = || async {
-        let g = slot.driver.lock().await;
-        g.as_ref()
-            .expect("driver")
-            .current_model()
-            .expect("model")
-            .id
-    };
-    assert_eq!(current().await, "fake-model");
-    slot.mark_run_inflight_for_test(true);
-    let result = handle_unary(
-        &host,
-        None,
-        "cycle_model",
-        serde_json::json!({ "session_id": "th-cycle" }),
-        None,
-    )
-    .await;
-    assert!(result.ok, "defer cycle_model MUST succeed: {result:?}");
-    assert_eq!(
-        current().await,
-        "fake-model",
-        "busy cycle_model MUST NOT retune the in-flight run"
-    );
-    slot.mark_run_inflight_for_test(false);
-    slot.flush_pending_runtime_for_test().await;
-    assert_eq!(
-        current().await,
-        "fake-model-b",
-        "flush MUST apply the cycled model"
-    );
-}
-
-#[tokio::test]
 async fn inflight_deferred_model_and_thinking_flush_together() {
     use xylitol_serve::occupancy::handle_unary;
 

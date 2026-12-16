@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -11,19 +11,15 @@ use crate::registry::{InjectorContext, NativeInjector};
 
 pub struct WorkspaceContextInjector {
     id: String,
+    tools: Vec<String>,
     seen: Mutex<HashMap<String, BTreeMap<PathBuf, String>>>,
 }
 
-impl Default for WorkspaceContextInjector {
-    fn default() -> Self {
-        Self::new("workspace-context")
-    }
-}
-
 impl WorkspaceContextInjector {
-    pub fn new(id: impl Into<String>) -> Self {
+    pub fn new(id: impl Into<String>, tools: Vec<String>) -> Self {
         Self {
             id: id.into(),
+            tools,
             seen: Mutex::new(HashMap::new()),
         }
     }
@@ -70,7 +66,7 @@ impl NativeInjector for WorkspaceContextInjector {
                 return None;
             }
         };
-        let touched = touched_files(&entries, &primary, &additional);
+        let touched = touched_files(&entries, &primary, &additional, &self.tools);
         let current = collect_agents_files(&touched, &additional);
         let mut seen = self
             .seen
@@ -110,7 +106,9 @@ fn touched_files(
     entries: &[SessionEntry],
     primary: &Path,
     additional: &[PathBuf],
+    tools: &[String],
 ) -> Vec<(PathBuf, PathBuf)> {
+    let successful = successful_tool_calls(entries);
     let mut touched = Vec::new();
     for entry in entries {
         let SessionEntry::Message(message) = entry else {
@@ -123,12 +121,15 @@ fn touched_files(
         };
         for part in content {
             let AgentPart::ToolCall {
-                name, arguments, ..
+                id,
+                name,
+                arguments,
+                ..
             } = part
             else {
                 continue;
             };
-            if !matches!(name.as_str(), "read" | "write" | "edit") {
+            if !tools.iter().any(|tool| tool == &name) || !successful.contains(&id) {
                 continue;
             }
             let Some(raw) = arguments.get("path").and_then(|value| value.as_str()) else {
@@ -149,6 +150,27 @@ fn touched_files(
         }
     }
     touched
+}
+
+fn successful_tool_calls(entries: &[SessionEntry]) -> HashSet<String> {
+    let mut out = HashSet::new();
+    for entry in entries {
+        let SessionEntry::Message(message) = entry else {
+            continue;
+        };
+        let Ok(AgentMessage::Llm(XyLlmMessage::ToolResultMessage {
+            tool_use_id,
+            is_error,
+            ..
+        })) = serde_json::from_value::<AgentMessage>(message.message.clone())
+        else {
+            continue;
+        };
+        if !is_error {
+            out.insert(tool_use_id);
+        }
+    }
+    out
 }
 
 fn resolve_path(path: &Path, primary: &Path) -> Option<PathBuf> {
@@ -214,7 +236,7 @@ mod tests {
     use super::*;
     use xylitol_plugin_sdk::session::{EntryBase, MessageEntry};
 
-    fn message_entry(name: &str, path: &str) -> SessionEntry {
+    fn message_entry(id: &str, name: &str, path: &str) -> SessionEntry {
         SessionEntry::Message(MessageEntry {
             base: EntryBase {
                 entry_type: "message".into(),
@@ -226,13 +248,31 @@ mod tests {
                 "role": "assistant",
                 "content": [{
                     "type": "toolCall",
-                    "id": "1",
+                    "id": id,
                     "name": name,
                     "arguments": { "path": path }
                 }],
                 "api": "",
                 "provider": "",
                 "model": ""
+            }),
+        })
+    }
+
+    fn tool_result_entry(id: &str, is_error: bool) -> SessionEntry {
+        SessionEntry::Message(MessageEntry {
+            base: EntryBase {
+                entry_type: "message".into(),
+                id: format!("result-{id}"),
+                parent_id: None,
+                timestamp: 0,
+            },
+            message: serde_json::json!({
+                "role": "toolResult",
+                "toolCallId": id,
+                "toolName": "read",
+                "content": [],
+                "isError": is_error
             }),
         })
     }
@@ -285,11 +325,19 @@ mod tests {
         let primary = raw_primary.canonicalize().expect("canonical primary");
         std::fs::write(root.join("sub/existing.rs"), "x").expect("file");
         let entries = vec![
-            message_entry("read", root.join("sub/existing.rs").to_str().unwrap()),
-            message_entry("write", root.join("sub/new.rs").to_str().unwrap()),
-            message_entry("edit", "local.rs"),
+            message_entry("r1", "read", root.join("sub/existing.rs").to_str().unwrap()),
+            tool_result_entry("r1", false),
+            message_entry("w1", "write", root.join("sub/new.rs").to_str().unwrap()),
+            tool_result_entry("w1", false),
+            message_entry("e1", "edit", "local.rs"),
+            tool_result_entry("e1", true),
         ];
-        let touched = touched_files(&entries, &primary, std::slice::from_ref(&root));
+        let touched = touched_files(
+            &entries,
+            &primary,
+            std::slice::from_ref(&root),
+            &["read".into(), "write".into(), "edit".into()],
+        );
         assert_eq!(touched.len(), 2);
         assert!(
             touched
@@ -332,11 +380,16 @@ mod tests {
         std::fs::write(nested.join("src/main.rs"), "x").expect("file");
         let primary = primary.canonicalize().expect("canonical primary");
         let nested = nested.canonicalize().expect("canonical nested");
-        let entries = vec![message_entry(
-            "read",
-            nested.join("src/main.rs").to_str().unwrap(),
-        )];
-        let touched = touched_files(&entries, &primary, std::slice::from_ref(&nested));
+        let entries = vec![
+            message_entry("r1", "read", nested.join("src/main.rs").to_str().unwrap()),
+            tool_result_entry("r1", false),
+        ];
+        let touched = touched_files(
+            &entries,
+            &primary,
+            std::slice::from_ref(&nested),
+            &["read".into()],
+        );
         assert_eq!(touched.len(), 1);
         assert_eq!(touched[0].1, nested);
         let _ = std::fs::remove_dir_all(&dir);
@@ -351,11 +404,16 @@ mod tests {
         std::fs::write(primary.join("sub/file.rs"), "x").expect("file");
         let ancestor = ancestor.canonicalize().expect("canonical ancestor");
         let primary = primary.canonicalize().expect("canonical primary");
-        let entries = vec![message_entry(
-            "read",
-            primary.join("sub/file.rs").to_str().unwrap(),
-        )];
-        let touched = touched_files(&entries, &primary, std::slice::from_ref(&ancestor));
+        let entries = vec![
+            message_entry("r1", "read", primary.join("sub/file.rs").to_str().unwrap()),
+            tool_result_entry("r1", false),
+        ];
+        let touched = touched_files(
+            &entries,
+            &primary,
+            std::slice::from_ref(&ancestor),
+            &["read".into()],
+        );
         assert!(touched.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -372,13 +430,67 @@ mod tests {
         std::fs::write(other.join("file.rs"), "x").expect("file");
         let ancestor = ancestor.canonicalize().expect("canonical ancestor");
         let primary = primary.canonicalize().expect("canonical primary");
-        let entries = vec![message_entry(
-            "read",
-            other.join("file.rs").to_str().unwrap(),
-        )];
-        let touched = touched_files(&entries, &primary, std::slice::from_ref(&ancestor));
+        let entries = vec![
+            message_entry("r1", "read", other.join("file.rs").to_str().unwrap()),
+            tool_result_entry("r1", false),
+        ];
+        let touched = touched_files(
+            &entries,
+            &primary,
+            std::slice::from_ref(&ancestor),
+            &["read".into()],
+        );
         assert_eq!(touched.len(), 1);
         assert_eq!(touched[0].1, ancestor);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn touched_files_ignores_failed_tool_calls() {
+        let dir = std::env::temp_dir().join(format!("xylitol-ws-failed-{}", std::process::id()));
+        let root = dir.join("ws");
+        let primary = dir.join("primary");
+        std::fs::create_dir_all(&root).expect("root");
+        std::fs::create_dir_all(&primary).expect("primary");
+        std::fs::write(root.join("file.rs"), "x").expect("file");
+        let root = root.canonicalize().expect("canonical root");
+        let primary = primary.canonicalize().expect("canonical primary");
+        let entries = vec![
+            message_entry("r1", "read", root.join("file.rs").to_str().unwrap()),
+            tool_result_entry("r1", true),
+        ];
+        let touched = touched_files(
+            &entries,
+            &primary,
+            std::slice::from_ref(&root),
+            &["read".into()],
+        );
+        assert!(touched.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn touched_files_ignores_calls_without_results() {
+        let dir = std::env::temp_dir().join(format!("xylitol-ws-missing-{}", std::process::id()));
+        let root = dir.join("ws");
+        let primary = dir.join("primary");
+        std::fs::create_dir_all(&root).expect("root");
+        std::fs::create_dir_all(&primary).expect("primary");
+        std::fs::write(root.join("file.rs"), "x").expect("file");
+        let root = root.canonicalize().expect("canonical root");
+        let primary = primary.canonicalize().expect("canonical primary");
+        let entries = vec![message_entry(
+            "r1",
+            "read",
+            root.join("file.rs").to_str().unwrap(),
+        )];
+        let touched = touched_files(
+            &entries,
+            &primary,
+            std::slice::from_ref(&root),
+            &["read".into()],
+        );
+        assert!(touched.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

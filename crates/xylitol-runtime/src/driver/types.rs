@@ -3,7 +3,7 @@ use std::pin::Pin;
 use futures::Stream;
 
 use xylitol_plugin_sdk::message::{AgentPart, XyLlmMessage};
-use xylitol_plugin_sdk::session::{SessionEntry, SessionTreeKind};
+use xylitol_plugin_sdk::session::SessionEntry;
 
 pub use xylitol_plugin_sdk::driver::{
     CommandInfo, LoadedResourcesSnapshot, McpServerPhase, McpServerSnapshot, ModelInfo,

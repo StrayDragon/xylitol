@@ -459,9 +459,9 @@ mod tests {
         assert_eq!(nf.kind(), "NotFound");
         assert!(nf.to_string().contains("session not found: abc"));
 
-        let un: XyDriverError = "session tree kind 'file_browser' is not implemented".into();
+        let un: XyDriverError = "session tree kind 'legacy' is not implemented".into();
         assert_eq!(un.kind(), "Unsupported");
-        assert!(un.to_string().contains("file_browser"));
+        assert!(un.to_string().contains("legacy"));
 
         let inv: XyDriverError = "unknown theme `x`".into();
         assert_eq!(inv.kind(), "InvalidInput");

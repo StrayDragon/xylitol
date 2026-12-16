@@ -58,9 +58,9 @@ impl crate::dispatch::SessionCommandExecutor for CommandExecutorView<'_> {
                 .await
             }
             Command::EstimateContext { .. } => exec_estimate_context(&*driver).await,
-            Command::SessionTree { kind, .. } => exec_session_tree(driver, kind).await,
-            Command::TravelSessionTree { kind, entry_id, .. } => {
-                exec_travel_session_tree(driver, kind, &entry_id).await
+            Command::SessionTree { .. } => exec_session_tree(driver).await,
+            Command::TravelSessionTree { entry_id, .. } => {
+                exec_travel_session_tree(driver, &entry_id).await
             }
             Command::AppendEntryLabel {
                 target_id, label, ..
@@ -286,21 +286,24 @@ async fn exec_estimate_context(
 
 async fn exec_session_tree(
     driver: &mut dyn XySessionOps,
-    kind: xylitol_protocol::SessionTreeKind,
 ) -> Result<DispatchOutcome, XyDriverError> {
     Ok(DispatchOutcome::SessionTree(
-        driver.session_tree(sdk_session_tree_kind(kind)).await?,
+        driver
+            .session_tree(xylitol_plugin_sdk::session::SessionTreeKind::MessageHistory)
+            .await?,
     ))
 }
 
 async fn exec_travel_session_tree(
     driver: &mut dyn XySessionOps,
-    kind: xylitol_protocol::SessionTreeKind,
     entry_id: &str,
 ) -> Result<DispatchOutcome, XyDriverError> {
     Ok(DispatchOutcome::SessionTreeTravel(
         driver
-            .travel_session_tree(sdk_session_tree_kind(kind), entry_id)
+            .travel_session_tree(
+                xylitol_plugin_sdk::session::SessionTreeKind::MessageHistory,
+                entry_id,
+            )
             .await?,
     ))
 }
@@ -469,10 +472,4 @@ fn session_stats_json(stats: crate::driver::SessionStats) -> serde_json::Value {
             serde_json::json!({ "provider": provider, "model_id": model_id })
         }),
     })
-}
-
-fn sdk_session_tree_kind(
-    _kind: xylitol_protocol::SessionTreeKind,
-) -> xylitol_plugin_sdk::session::SessionTreeKind {
-    xylitol_plugin_sdk::session::SessionTreeKind::MessageHistory
 }

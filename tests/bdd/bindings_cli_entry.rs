@@ -171,12 +171,6 @@ fn test_c2826_idle_slash_pending(cli_entry_bdd: CliEntryBdd) {}
 
 #[scenario(
     path = "llmanspec/specs/cli-entry/cli-entry.feature",
-    name = "不支持树种类显式错误"
-)]
-async fn test_c2826_tree_kind(agent: AgentState) {}
-
-#[scenario(
-    path = "llmanspec/specs/cli-entry/cli-entry.feature",
     name = "损坏配置硬失败"
 )]
 fn test_c2826_broken_config(ws: Workspace, cli_entry_bdd: CliEntryBdd) {}

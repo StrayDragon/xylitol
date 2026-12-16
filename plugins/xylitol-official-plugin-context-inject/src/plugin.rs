@@ -65,7 +65,10 @@ impl Plugin for ContextInjectPlugin {
                     placement: Placement::Ephemeral,
                     dedup: DedupMode::None,
                     group: Some("system-reminder".into()),
-                    source: InjectorSource::Native(Arc::new(WorkspaceContextInjector::default())),
+                    source: InjectorSource::Native(Arc::new(WorkspaceContextInjector::new(
+                        "workspace-context",
+                        self.config.workspace_context_tools(),
+                    ))),
                 })
                 .map_err(|error| {
                     xylitol_plugin_sdk::rt::ErrorKind::PluginFailed(Box::new(

@@ -1862,21 +1862,6 @@ async fn defer_runtime_setting(slot: &SessionSlot, method: &str, payload: &Value
             slot.pending_runtime.set_model(model.id.clone());
             RpcResult::ok_value(model_data(&model))
         }
-        "cycle_model" => {
-            let list = driver.available_models();
-            if list.is_empty() {
-                return RpcResult::error("not_found", "no models available");
-            }
-            let current = driver.current_model().map(|m| m.id);
-            let idx = current
-                .as_ref()
-                .and_then(|cur| list.iter().position(|m| m.id == *cur))
-                .unwrap_or(0);
-            let model = list[(idx + 1) % list.len()].clone();
-            drop(g);
-            slot.pending_runtime.set_model(model.id.clone());
-            RpcResult::ok_value(model_data(&model))
-        }
         "set_thinking_level" => {
             let level = serde_json::from_value::<SetThinkingLevelPayload>(payload.clone())
                 .unwrap_or_default()
@@ -2547,9 +2532,7 @@ async fn dispatch_writer_unary(
     if method == METHOD_SET_WORKSPACES {
         return dispatch_set_workspaces(host, slot, &payload).await;
     }
-    if slot.turn_inflight_active()
-        && matches!(method, "set_model" | "cycle_model" | "set_thinking_level")
-    {
+    if slot.turn_inflight_active() && matches!(method, "set_model" | "set_thinking_level") {
         return defer_runtime_setting(slot, method, &payload).await;
     }
     if slot.turn_inflight_active()
@@ -4899,8 +4882,6 @@ mod tests {
             missing_level,
             RpcResult::error("invalid_input", "empty thinking level")
         );
-        let cycle = defer_runtime_setting(&slot, "cycle_model", &json!({})).await;
-        assert_eq!(cycle, RpcResult::ok_value(model_data(&model_info())));
     }
 
     #[tokio::test]

@@ -8,6 +8,8 @@ pub struct ContextInjectConfig {
     pub global: Vec<InjectorConfig>,
     pub project: Vec<InjectorConfig>,
     pub user: Vec<InjectorConfig>,
+    #[serde(default)]
+    pub workspace_context_tools: Vec<String>,
 }
 
 impl ContextInjectConfig {
@@ -54,6 +56,17 @@ impl ContextInjectConfig {
 
     pub fn is_active(&self) -> bool {
         !self.global.is_empty() || !self.project.is_empty() || !self.user.is_empty()
+    }
+
+    pub fn workspace_context_tools(&self) -> Vec<String> {
+        if self.workspace_context_tools.is_empty() {
+            ["read", "write", "edit"]
+                .iter()
+                .map(|tool| (*tool).to_string())
+                .collect()
+        } else {
+            self.workspace_context_tools.clone()
+        }
     }
 }
 
@@ -172,6 +185,7 @@ mod tests {
             ],
             project: Vec::new(),
             user: Vec::new(),
+            workspace_context_tools: Vec::new(),
         };
         assert!(config.validate().is_err());
     }
@@ -190,6 +204,7 @@ mod tests {
             }],
             project: Vec::new(),
             user: Vec::new(),
+            workspace_context_tools: Vec::new(),
         };
         assert!(config.validate().is_err());
     }
@@ -208,8 +223,20 @@ mod tests {
             }],
             global: Vec::new(),
             project: Vec::new(),
+            workspace_context_tools: Vec::new(),
         };
         assert!(config.validate().is_ok());
         assert!(config.is_active());
+    }
+
+    #[test]
+    fn workspace_context_tools_defaults_and_accepts_custom() {
+        let config = ContextInjectConfig::default();
+        assert_eq!(config.workspace_context_tools(), ["read", "write", "edit"]);
+        let config = ContextInjectConfig {
+            workspace_context_tools: vec!["grep".into(), "bash".into()],
+            ..Default::default()
+        };
+        assert_eq!(config.workspace_context_tools(), ["grep", "bash"]);
     }
 }
