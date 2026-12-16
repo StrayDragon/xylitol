@@ -128,6 +128,8 @@ pub enum WorkspaceAction {
     List {
         #[arg(long)]
         json: bool,
+        #[arg(long)]
+        verbose: bool,
     },
     Add {
         #[arg(value_name = "PATH")]
@@ -136,10 +138,6 @@ pub enum WorkspaceAction {
     Remove {
         #[arg(value_name = "PATH")]
         path: String,
-    },
-    Set {
-        #[arg(value_name = "PATH", required = true)]
-        paths: Vec<String>,
     },
 }
 
@@ -182,6 +180,12 @@ pub enum CliCommand {
     },
     #[cfg(feature = "server")]
     Workspace {
+        #[arg(long, global = true, value_name = "DIR")]
+        project: Option<String>,
+        #[arg(long, global = true)]
+        init: bool,
+        #[arg(long, global = true)]
+        global: bool,
         #[command(subcommand)]
         action: WorkspaceAction,
     },

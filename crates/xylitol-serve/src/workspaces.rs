@@ -63,6 +63,10 @@ pub fn read_profile_workspaces_at(start: &Path) -> Vec<String> {
 }
 
 pub fn read_workspaces_file(path: &Path, base: &Path) -> Vec<String> {
+    normalize_workspaces(read_workspaces_raw(path), base)
+}
+
+pub fn read_workspaces_raw(path: &Path) -> Vec<String> {
     let Ok(text) = std::fs::read_to_string(path) else {
         return Vec::new();
     };
@@ -74,7 +78,7 @@ pub fn read_workspaces_file(path: &Path, base: &Path) -> Vec<String> {
         );
         return Vec::new();
     };
-    let raw: Vec<String> = value
+    value
         .get("workspaces")
         .and_then(Value::as_array)
         .map(|list| {
@@ -83,8 +87,7 @@ pub fn read_workspaces_file(path: &Path, base: &Path) -> Vec<String> {
                 .map(str::to_string)
                 .collect()
         })
-        .unwrap_or_default();
-    normalize_workspaces(raw, base)
+        .unwrap_or_default()
 }
 
 pub fn normalize_workspaces(raw: Vec<String>, base: &Path) -> Vec<String> {
@@ -196,6 +199,10 @@ pub fn write_project_workspaces_at(
     workspaces: &[String],
 ) -> Result<(), String> {
     let dir = project_config_dir(start).unwrap_or_else(|| fallback_dir.join(".xylitol"));
+    write_workspaces_file(&dir, workspaces)
+}
+
+pub fn write_workspaces_file(dir: &Path, workspaces: &[String]) -> Result<(), String> {
     let path = config_file_in(&dir);
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
@@ -225,7 +232,8 @@ mod tests {
         std::fs::create_dir_all(&workspace).expect("workspace dir");
         let canonical = workspace.canonicalize().expect("canonical");
         let canonical_string = canonical.to_string_lossy().into_owned();
-        write_project_workspaces_at(&dir, &dir, &[canonical_string.clone()]).expect("write");
+        write_project_workspaces_at(&dir, &dir, std::slice::from_ref(&canonical_string))
+            .expect("write");
         let path = dir.join(".xylitol/config.yaml");
         let text = std::fs::read_to_string(&path).expect("read config");
         assert!(text.contains("workspaces:"));

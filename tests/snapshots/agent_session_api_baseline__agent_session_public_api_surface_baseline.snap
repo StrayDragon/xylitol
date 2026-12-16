@@ -21,6 +21,7 @@ pub async fn set_thinking_level(&mut self, level: String) -> Result<(), XyError>
 pub enum QueueMode
 pub enum ToolsWriteOutcome
 pub fn allocate_id(&self) -> String
+pub fn append_context_files(&mut self, files: Vec<(String, String)>)
 pub fn apply_default_thinking_level(&mut self, raw: Option<&str>)
 pub fn apply_prompt_resources( &mut self, context_files: Vec<(String, String)>, system_prompt: Option<String>, append_system_prompt: Vec<String>, )
 pub fn apply_skills(&mut self, skills: Vec<xylitol_plugin_sdk::resource::SkillInfo>)

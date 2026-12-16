@@ -95,8 +95,13 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
             return Ok(());
         }
         #[cfg(feature = "server")]
-        Some(CliCommand::Workspace { action }) => {
-            crate::cli::workspaces_cmd::run(action)?;
+        Some(CliCommand::Workspace {
+            action,
+            project,
+            init,
+            global,
+        }) => {
+            crate::cli::workspaces_cmd::run(action, project, init, global)?;
             return Ok(());
         }
         Some(CliCommand::Sessions { action }) => {
@@ -1064,7 +1069,8 @@ mod plugin_cli_tests {
         assert!(matches!(
             args.command,
             Some(CliCommand::Workspace {
-                action: WorkspaceAction::Add { .. }
+                action: WorkspaceAction::Add { .. },
+                ..
             })
         ));
     }
