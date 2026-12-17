@@ -25,6 +25,7 @@ brief: "依赖选型与已退役件（jsonrpsee / axum / tiktoken / RemoteCount 
 | tiktoken-rs | 已退役 | 产品再次承诺本地 OpenAI-family encode，且要与 openai/tiktoken 的模型到 encoding 映射表对齐。不要为「看起来更准」单独加回。 |
 | HuggingFace `tokenizers` crate | 已退役 | 需要 `tokenizer.json` 精确计数。对照消费点曾是 `tokenize::encode_count_at_path`。 |
 | Gigatoken | 未引入（曾评估） | 仅当重新交付 LocalTokenizer **且** HF encode 热路径成本不可接受。不要为宣称吞吐单独引入。 |
+| `anthropic` crate（Anthropic 官方 Rust SDK） | 未引入（评估中） | SDK 到 1.0，或连续 2 个 minor 无 breaking；或本仓需要 SDK 独有能力（adaptive thinking、`output_config.effort`、`count_tokens`）。接入约束见 [#78](https://github.com/StrayDragon/xylitol/issues/78)：`max_retries(0)` 让 runtime 独占重试、`without_auth` + `x-api-key`、UA 覆盖、`read_timeout` 90s、保留坏帧 / EOF 守卫。 |
 | Anthropic `POST /v1/messages/count_tokens` · OpenAI `POST /v1/responses/input_tokens` | 已退役产品路径（RemoteCount） | 产品再次承诺独立 HTTP 计数档，且 Api `usage` 不够用。实现曾在 `provider/remote_count.rs`。 |
 
 ## 硬约束
