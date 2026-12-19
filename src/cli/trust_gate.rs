@@ -65,7 +65,7 @@ pub fn pending_trust_options(
     Some(manager.get_trust_options(cwd, false))
 }
 
-// @llmanspec:req:r1374#TUI-trust决策推进
+// @llmanspec:req:r1374
 pub fn run_trust_gate_if_needed(trust_override: Option<bool>) -> Result<(), TrustGateError> {
     let cwd = std::env::current_dir()
         .map(|p| p.display().to_string())

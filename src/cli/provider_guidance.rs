@@ -1,6 +1,6 @@
 use xylitol_plugin_sdk::model::XyModelKind;
 
-// @llmanspec:req:r1838#用户体验推进
+// @llmanspec:req:r1838
 pub fn get_provider_login_help() -> String {
     "Configure models in config.yaml under models.entries, and set each entry's\n\
      \x20 api_key (or {{ secret.NAME }} in secret.env). Examples:\n\

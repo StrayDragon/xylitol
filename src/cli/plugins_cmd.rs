@@ -42,7 +42,7 @@ struct PluginEntry {
     manifest: Option<PluginManifest>,
 }
 
-// @llmanspec:req:r3362#外部插件委派推进
+// @llmanspec:req:r3362
 pub fn run_plugins(action: PluginsAction) -> Result<(), Box<dyn std::error::Error>> {
     let settings = load_settings();
     let entries = discover(&settings);

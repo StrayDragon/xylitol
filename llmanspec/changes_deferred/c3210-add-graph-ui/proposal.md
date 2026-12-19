@@ -1,6 +1,5 @@
 ---
-depends_on:
-  - c3206-refactor-session-graph
+depends_on: []
 title: "Add session graph UI"
 ---
 
