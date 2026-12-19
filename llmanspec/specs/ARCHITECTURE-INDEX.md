@@ -1,8 +1,8 @@
-# 能力索引（宏规则索引化）
+# 能力速查索引
 
-本表替代原 26 条能力索引宏规则；这些规则不单独画图，具体行为见对应 spec 的规则与图。
+系统级能力索引以 [architecture-system-map.feature](architecture-system-map/architecture-system-map.feature) 的 L0/L1 域图为准：L0 系统主体节点经 `@nodes` 的 `引用` 下钻 L1 域图，L1 节点说明挂载对应 capability 规格。本表只作能力域速查，不承载图谱结构。
 
-| 能力域 | Spec | 原宏规则标题 | 说明 |
+| 能力域 | Spec | 标题 | 说明 |
 |---|---|---|---|
 | agent-prompt | `agent-prompt` | 提示主体推进 | 系统提示 须按系统装配、skills、context 注入、热应用与工具指南推进 |
 | agent-goal | `agent-goal` | 目标主体推进 | 会话目标 须按事实、evaluator、续跑、loop 交互与状态转移推进 |
