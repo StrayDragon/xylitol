@@ -1,8 +1,5 @@
 ---
-depends_on:
-  - c1880-update-responses-first-api-boundary
-  - c1890-add-responses-context-policy-assembler
-  - c1900-update-mcp-first-turn-tool-freeze
+depends_on: []
 ---
 
 # tool_search + MCP Deferred 发现（另开；非开箱主路径）

@@ -29,6 +29,17 @@ jobs:
         with:
           tool: just
 
+      - name: Set up Bun for llman-sdd
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+
+      - name: Install llman-sdd CLI
+        run: |
+          bun add -g @llman-sdd/cli@0.14.0
+          echo "$(bun pm bin -g)" >> "$GITHUB_PATH"
+          "$(bun pm bin -g)/llman-sdd" --version
+
       - name: Install prek
         run: pipx install prek
 

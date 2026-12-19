@@ -513,6 +513,12 @@ qa-graph-anchors-packages:
     $XYLITOL_PY scripts/check_graph_anchors.py --check --root crates/xylitol-tui --mode strict
     $XYLITOL_PY scripts/check_graph_anchors.py --check --root plugins/xylitol-official-plugin-provider-openai --mode strict
 
+# Native llman-sdd workspace anchor gate: root + package-level instances (strict).
+qa-anchors:
+    @llman-sdd validate --anchors --strict
+    @llman-sdd validate --anchors --strict --directory crates/xylitol-tui
+    @llman-sdd validate --anchors --strict --directory plugins/xylitol-official-plugin-provider-openai
+
 # Regenerate the skill description brief tail from references/*.md frontmatter
 # (drift gate: scripts/check_skill_description.py --check, wired via qa-check-scripts).
 gen-skill-description:
@@ -640,17 +646,19 @@ qa verbosity=verbosity_default: \
 # SDD contract sweep: strict validate (part of `just qa`) + review counters.
 sdd:
     @llman-sdd validate --all --strict
+    @just qa-anchors
     @llman-sdd review
 
 # Specs/change validate (wired into `just qa`; deterministic, no network).
-# qa is non-strict: hard errors fail; warnings (unchecked tasks, specs-not-landed)
-# stay visible without red-ing an in-flight change. `just sdd` / change archive keep strict.
+# Structural validate stays non-strict: warnings (unchecked tasks, specs-not-landed)
+# stay visible without red-ing an in-flight change. `just sdd` / change archive keep
+# strict; native anchors run strict via qa-anchors.
 [arg('verbosity', pattern='quiet|normal|verbose')]
 qa-spec-validate verbosity=verbosity_default:
     #!/usr/bin/env bash
     set -euo pipefail
-    # CI runner 不装 llman-sdd（dev/SDD 工具）：有则门禁强制（失败即红），
-    # 缺失则显式跳过并说明——spec 行为完整性由 qa 内 BDD/tests 全量闸兜底。
+    # CI static 作业安装 llman-sdd@0.14.0：有则结构校验与锚点门禁强制（失败即红），
+    # 本地缺失则显式跳过并说明——spec 行为完整性由 qa 内 BDD/tests 全量闸兜底。
     if ! command -v llman-sdd >/dev/null 2>&1; then
       echo "qa-spec-validate: skipped (llman-sdd 未安装；CI 由 BDD/test 闸兜底)"
       exit 0
@@ -660,6 +668,7 @@ qa-spec-validate verbosity=verbosity_default:
     else
       llman-sdd validate --all
     fi
+    just qa-anchors
 
 # Full gate including TUI layer-5 E2E (portable-pty + tmux; #[ignore]).
 [arg('verbosity', pattern='quiet|normal|verbose')]

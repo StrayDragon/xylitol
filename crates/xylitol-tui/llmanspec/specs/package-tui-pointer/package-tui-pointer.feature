@@ -74,7 +74,7 @@
       假如 指针探针已武装
       当 Moved 导致命中 id 变化
       那么 请求重绘且组件树未被标为整段 stale
-  @req:r2894
+  @req:r3290
   规则: pointer-dock-absolute-row
     指针命中区 必须提供固定区（dock）空间：该空间的命中行 为终端绝对行，不参与 transcript 行数上限判断，也不随视口滚动变化。同一屏幕格在滚动前后 必须命中同一动作。transcript 空间（content / viewport）的行门与滚动语义 不得因此改变。悬停呈现 只处理 transcript 行；固定区行 不得因命中区登记而被悬停着画。
 

@@ -1,6 +1,5 @@
 ---
-depends_on:
-  - c3100-add-agent-preset-resume-diff
+depends_on: []
 title: "Add agent profile resume choice and re-injection"
 ---
 
