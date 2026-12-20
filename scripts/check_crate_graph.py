@@ -7,7 +7,6 @@ Usage:
   python3 scripts/check_crate_graph.py --check --verbose
 """
 
-# Core backend/SDK boundary anchors (llmanspec/specs/architecture-core-boundary).
 # @llmanspec:req:r3427#核心适配边界推进
 # @llmanspec:req:r3427#核心边界节点
 # @llmanspec:req:r3427#变化落点裁决

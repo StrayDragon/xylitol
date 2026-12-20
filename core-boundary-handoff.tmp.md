@@ -4,17 +4,17 @@
 > 分支：`docs/core-boundary-map`
 > 用途：跨 macOS / Linux 主机交接；对方只读本文件即可恢复目标、已核实结论、调研资料与下一步，不必重复做协议调研。
 > 范围：**非客户端**。只看核心后端与 SDK 维护面；TUI/CLI 等用户客户端及其呈现细节不作为 core 不变量。
-> 注意：仓库 `.gitignore` 忽略 `*.tmp.md`；本文件在分支上用 `git add -f` 跟踪，供跨机使用。不要把它当发布文档。
+> 注意：仓库 `.gitignore` 忽略 `*.tmp.md`（`:13-15` 注释明确会话临时笔记不入库）。用户 2026-12-20 明确要求把这份交接文档直接放仓库根、后缀 `.tmp.md`，供 macOS/Linux 跨主机读取，因此本文件在 `docs/core-boundary-map` 分支上 force-add 跟踪；它是交接快照，不替代 live spec 或正式 change research。若后续把其中的长期调研提升为 change/deferred proposal，把耐久部分移入对应 `research/`。
 
 ## 0. 一分钟摘要
 
 - **正确路线已确认**：把核心做成客户端无关、传输无关、协议实现无关的稳定执行面；界面/前端/主题/本地交互是高频变量，外部协议、模型方言、SDK 与传输栈是适配器变量。
 - **本轮已落盘（live spec）**：
-  1. 重写 `agent-core` 的单轮次主图，补上 `请求接纳与会话槽`、`驱动会话Actor` 两个前置边界，替换错误的 TUI 出口为 `事件投影与出口`（Host，输出 `XyEvent` 领域流，不含渲染）。
+  1. 重写 `agent-core` 的单轮次主图，补上 `Host 请求接纳` 与单写者 `驱动会话Actor` 入口边界（跨进程产品路径先经 Host，同进程嵌入可直达 Driver Actor），替换错误的 TUI 出口为 `事件投影与出口`（Host，输出 `XyEvent` 领域流，不含渲染）。
   2. 新增独立 capability `architecture-core-boundary`，用 `@flow` / `@nodes` / `@decision_table` 表达“核心—SDK 端口—扩展适配器—外部能力”的分层与变化落点裁决。
   3. 更新 `ARCHITECTURE-INDEX.md` 顶部指向；在 `scripts/check_crate_graph.py` 增加纯注释图谱锚点。
 - **未做**：没有迁移/删除既有 core specs 里的 TUI 专属条款；没有修完已发现的过期规格；没有创建 deferred proposal；没有实现任何 ACP / MCP Apps / OAR / NSH 适配器。
-- **当前阶段**：本轮 spec/图改动已结构校验；需要 review 后决定是否继续拆 TUI 条款、修过期规格、为未来适配器立 deferred proposal。`llman-sdd validate --specs --check --strict` 的结果见 §8。
+- **当前阶段**：本轮 spec/图改动已校验并经独立 review 返修；是否继续拆 TUI 条款、修过期规格、为未来适配器立 deferred proposal 仍待确认。全量校验证据见 §6。
 
 ## 1. 已确认原则与目标
 
@@ -33,7 +33,7 @@
 
 - 核心主干和 SDK 不得依赖具体客户端、渲染器、传输栈或厂商/协议 SDK。
 - 客户端只经产品应用协议或嵌入契约提交命令、消费领域事件，不得把 UI 状态写进核心状态机，也不得成为授权终裁者。
-- 稳定 SDK 只承载共享词表、端口、注册表、生命周期契约与纯逻辑；HTTP 栈、协议实现、厂商 SDK 不得进入 core / `xylitol-plugin-sdk`。
+- 稳定 SDK（`xylitol-plugin-sdk`）只承载共享词表、端口、注册表、生命周期契约、纯数据/纯函数与轻量观测埋点语义；HTTP 栈、协议实现、厂商 SDK 不得进入 core / `xylitol-plugin-sdk`。
 - 模型、工具、外部插件、存储/观测等外部实现必须由独立适配器经既有端口/注册表/服务/领域事件接入，把外部形状翻译为领域语义；核心不得为单一协议或厂商增加特判。
 - 不把未交付方向写成现行 live spec 的硬要求，也不预埋 `XyAcp` / `XyOar` 空壳。
 
@@ -43,11 +43,11 @@
 
 - 保留 `@req:r3382` 与原场景名 `单轮次主流程` / `主干节点`（已有代码锚点在 `crates/xylitol-runtime/src/agent/runtime/react/mod.rs:499-500`，不破坏）。
 - purpose 改为客户端无关的核心主干概览。
-- 主图实体节点共 9 个（不超过 5–9 上限）：
-  `请求接纳与会话槽` → `驱动会话Actor` → `会话聚合装配` → `轮次用例` ⇄ `模型消息层` / `工具执行服务` → `收尾策略` → `会话仓储` → `事件投影与出口`。
-- 新增前置边界：
-  - `请求接纳与会话槽`：Host 侧产品信封解析后的请求接纳、会话槽、幂等准入、journal 与队列唤醒；不含客户端键位/渲染状态。
-  - `驱动会话Actor`：单会话信箱按序受理；单写者与命令回复顺序由 Driver Actor 持有；不展开 ReAct 内部步骤。
+- 主图实体节点共 9 个（不超过 5–9 上限）：`Host 请求接纳`（仅跨进程产品路径）、`驱动会话Actor`、`会话聚合装配`、`轮次用例`、`模型消息层`、`工具执行服务`、`收尾策略`、`会话仓储`、`事件投影与出口`。
+- 入口分两条且共用后续主干：跨进程产品调用 → `Host 请求接纳` → `驱动会话Actor`；同进程嵌入调用 → 直接 `驱动会话Actor`。`Host 请求接纳` 不适用于嵌入路径，也不要求嵌入占监听。
+- 新增的边界节点：
+  - `Host 请求接纳`：跨进程产品入口；信封解析后的会话槽、幂等准入、journal 与队列唤醒；不含客户端键位/渲染状态。
+  - `驱动会话Actor`：所有轮次共用的单写者入口；单会话信箱按序受理、命令回复顺序由 Driver Actor 持有；不展开 ReAct 内部步骤。
 - 出口从旧 `事件出口适配器`（执行方 `client`、`XyEvent→UI`、引用 `@req:r1180#忙碌相位推进`）改为 `事件投影与出口`（执行方 `host`）：`XyEvent` 领域流经 Host 投影到 journal/广播，或由进程内调用方消费；客户端渲染不在核心。移除了 `已渲染` 终态与 `r1180`（`app-tui-bridge`）引用。
 - 保留原有内部锚点引用：`r3312#会话消息投影推进`、`r1151#工具批窗口推进`、`r1408#轮次收尾压缩分流推进`、`r3210#会话图边落盘推进`。未复制已降级的槽生命周期/MCP 租约图（见 `DEMOTED-GRAPHS.md`）。
 - 退出分支保留 `[结束:成功]` / `[结束:失败]`，与父域 `architecture-system-map` r3421 对子图出口的覆盖检查相容。
@@ -64,26 +64,26 @@
    - 核心需要可替换能力时 → `SDK 端口` → `扩展适配` → `外部能力` → 返回领域结果。
    - 核心以成功/失败终结；成功出口 `[结束:领域事件]`，不包含 UI 渲染。子图出口名 `成功`/`失败` 已在 `核心主干` 节点分支覆盖（N6 校验要求）。
 2. `@nodes` **核心边界节点**：`协议适配`、`嵌入适配`、`核心主干`（引用 `@req:r3382#单轮次主流程`）、`SDK 端口`、`扩展适配`、`外部能力`；每个节点填写执行方、人类说明与完成标准。
-3. `@decision_table` **变化落点裁决**：
+3. `@decision_table` **变化落点裁决**（两个独立输入条件：是否改变跨客户端可观察语义、是否绑定外部协议/传输/呈现）：
 
-| 变化对象 | 稳定性 | 落点 |
+| 改变跨客户端语义 | 绑定外部协议或呈现 | 落点 |
 |---|---|---|
-| 会话、轮次、上下文投影、持久化与授权终裁语义 | 长期不变量 | 核心与稳定 SDK，先补行为合约 |
-| 界面呈现、输入、主题、本地编辑与交互状态 | 高频变量 | 客户端适配层，不得进入核心状态机 |
-| 模型方言、工具或资源协议、外部插件与外部 SDK | 外部驱动变量 | 独立适配器，经 SDK 端口或应用契约接入 |
-| 跨进程传输、编码与监听实现 | 传输变量 | 接入适配层，复用同一方法表与领域事件 |
+| 是 | 否 | 核心与稳定 SDK，先补行为合约 |
+| 是 | 是 | 核心先定语义，外部实现归独立适配器 |
+| 否 | 否 | 既有配置、注册表或端口扩展 |
+| 否 | 是 | 客户端或协议适配层，不进入核心状态机 |
 
 ### 2.3 其他文件
 
 - `llmanspec/specs/ARCHITECTURE-INDEX.md` 顶部：说明 core 主流程以 `agent-core` 为准，SDK/适配边界以 `architecture-core-boundary` 为准；`architecture-system-map` 仍是 L0/L1 能力域索引；TUI/client 不进入 core 主图。
-- `scripts/check_crate_graph.py`：在 docstring 后增加 3 行纯注释锚点（`r3427#核心适配边界推进`、`#核心边界节点`、`#变化落点裁决`），无行为改动，供 graph anchor strict gate 识别。
-- 本文件 `core-boundary-handoff.tmp.md`：根级交接文档；被 `.gitignore` 忽略，使用 `git add -f` 纳入分支跟踪。
+- `scripts/check_crate_graph.py`：在 docstring 后增加 3 行纯注释锚点（`r3427#核心适配边界推进`、`#核心边界节点`、`#变化落点裁决`），无行为改动，供 graph anchor strict gate 识别。锚点只是存在/匹配的软绑定；该脚本只守已列出的 `xylitol-*` crate 边，不证明三类法规语义或任意未列依赖。
+- 本文件 `core-boundary-handoff.tmp.md`：根级交接文档；`.gitignore` 忽略 `*.tmp.md`，按用户跨机交接要求 `git add -f` 纳入分支跟踪；不替代正式 change research。
 - `.tmp/core-boundary-ledger.md`（本机、忽略）：开发过程账本，含更细的临时状态；跨机以本文件为准。
 
 ### 2.4 本轮明确未做
 
-- 没有把 TUI 专属条款从 core specs 迁移/删除（清单见 §5.3）。
-- 没有修过期规则（清单见 §5.2）；其中多项属于独立 bug/行为变更，不适合和主图补充混修。
+- 没有把 TUI 专属条款从 core specs 迁移/删除（清单见 §4.3）。
+- 没有修过期规则（清单见 §4.2）；其中多项属于独立 bug/行为变更，不适合和主图补充混修。
 - 没有新建 `llmanspec/changes_deferred/<id>/` 或 active change；未来适配器方向只在本文件第 6/7 节调研与建议中。
 - 没有改源码行为、没有新增 Rust/TS 依赖、没有实现 MCP Apps/ACP/OAR/NSH 适配器。
 
@@ -255,7 +255,7 @@
 | `llman-sdd studio validate --specs` | 通过：0 errors，2 warnings（既有） |
 | `python3.11 scripts/check_graph_anchors.py --check --root . --mode strict` | exit 0 |
 | `python3.11 scripts/check_crate_graph.py --check --verbose` | `ok: 24 target crates; forbidden edges clear` |
-| `llman-sdd validate --specs --check --strict` | 通过：exit 0；60/60 spec；`anchors.ok=true`、`strict=true`、`scannedFiles=878`、`totalAnchors=64`、`issues=[]`；已执行配置的 `cargo nextest run --all-features --test bdd --profile agent --show-progress none` |
+| `llman-sdd validate --specs --check --strict` | 通过：exit 0；60/60 spec；`anchors.ok=true`、`strict=true`、`scannedFiles=879`、`totalAnchors=64`、`issues=[]`；已执行配置的 `cargo nextest run --all-features --test bdd --profile agent --show-progress none` |
 | `git diff --check` | 提交前执行，见下方 |
 
 复现命令（在仓库根）：
@@ -311,7 +311,7 @@ git diff --check
 ## 10. 术语
 
 - **core**：客户端无关的会话/轮次/工具/权限/持久化/领域事件执行面（不含 UI 渲染）。
-- **SDK 维护面**：`xylitol-plugin-sdk` 共享词表、端口、注册表、生命周期；以及 runtime 的 `XyDriver` 应用契约、`XyEvent` 领域流。
+- **稳定 SDK（`xylitol-plugin-sdk`）**：共享词表、端口、注册表、生命周期契约、纯数据/纯函数与轻量观测埋点语义；`XyDriver` / `XyEvent` 是 runtime 导出的应用契约与领域流，不在 `xylitol-plugin-sdk` 内。
 - **适配器**：把外部协议/厂商/实现翻译为领域语义的插件或独立进程；不进入 core 的事件闭集与状态机。
 - **变量面**：高频 UI/客户端功能、外部协议、传输与实现；允许独立演进与替换。
 - **deferred proposal**：未交付方向的延后立项；不得写成现行 live spec 的硬要求。
