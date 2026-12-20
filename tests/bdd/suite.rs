@@ -67,7 +67,6 @@ mod bindings_runtime_model_registry;
 mod bindings_runtime_resource_discovery_extra;
 mod bindings_server;
 mod bindings_storage;
-mod bindings_test_qa_gate_extra;
 mod bindings_user_experience_extra;
 mod fixtures;
 mod fold_probe;

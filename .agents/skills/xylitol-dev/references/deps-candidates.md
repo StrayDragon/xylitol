@@ -8,11 +8,13 @@ brief: "依赖选型与已退役件（jsonrpsee / axum / tiktoken / RemoteCount 
 
 ## 现行
 
+现行依赖与 feature 组合以根 `Cargo.toml` 与各 crate 清单为准；依赖边门禁见 `scripts/check_crate_graph.py`。下表只保留角色与选型理由。
+
 | 件 | 角色 |
 |---|---|
-| salvo（`default-features=false`，`server` / `server-handle` / `http1` / `websocket` / `test`） | 明文 loopback Host：healthz + `/rpc` HTTP/WS |
-| serde_json（`xylitol-protocol` 启用 `unbounded_depth`） | JSON-RPC 2.0 编解码；嵌套深度由 `codec` 自守卫（`JSON_DEPTH_LIMIT`）；动态载荷（工具参数 / 消息）保持 `Value` |
-| `xylitol-protocol` 手写 codec（`codec.rs`） | 批处理、通知、错误码映射在本仓；方法表 SSOT 为 `REGISTRY`；不引入通用 RPC 框架 |
+| salvo | 明文 loopback Host：healthz 与 `/rpc` HTTP/WS |
+| serde_json | JSON-RPC 2.0 编解码；嵌套深度由 codec 自守卫，动态载荷（工具参数 / 消息）保持 `Value` |
+| `xylitol-protocol` 手写 codec | 批处理、通知、错误码映射在本仓；方法表 SSOT 为 `REGISTRY`；不引入通用 RPC 框架 |
 
 ## 已退役 / 未引入 — 何时再拿出来
 

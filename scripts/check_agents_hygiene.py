@@ -8,7 +8,10 @@ paragraph must displace something or justify a budget change in review.
 Rules:
   1. Emoji are banned in `AGENTS.md` and repo-owned skill markdown
      (`.agents/skills/**`, excluding the externally locked `langfuse/`).
-  2. Budgets: root `AGENTS.md` <= 8192 bytes; any other `AGENTS.md` <= 24576
+  2. Math and special symbols are banned in the same files: plus-minus,
+     multiplication, division, ellipsis, arrows, mathematical operators and
+     circled alphanumerics. Use the corresponding words instead.
+  3. Budgets: root `AGENTS.md` <= 8192 bytes; any other `AGENTS.md` <= 24576
      bytes; any repo-owned skill markdown <= 8192 bytes.
      `langfuse/` is externally locked and exempt.
 
@@ -28,6 +31,9 @@ REPO = Path(__file__).resolve().parent.parent
 
 EMOJI_RE = re.compile(
     "[\U0001F000-\U0001FAFF\U00002600-\U000027BF\U0001F1E6-\U0001F1FF\U00002B00-\U00002BFF]"
+)
+SPECIAL_SYMBOL_RE = re.compile(
+    "[\u00b1\u00d7\u00f7\u2026\u2190-\u21ff\u2200-\u22ff\u2460-\u24ff]"
 )
 EXTERNAL_SKILL_DIRS = ("langfuse",)
 
@@ -80,6 +86,11 @@ def main() -> int:
             match = EMOJI_RE.search(line)
             if match:
                 violations.append(f"{rel}:{lineno}: emoji {match.group(0)!r} banned")
+            for match in SPECIAL_SYMBOL_RE.finditer(line):
+                violations.append(
+                    f"{rel}:{lineno}: special symbol "
+                    f"U+{ord(match.group(0)):04X} {match.group(0)!r} banned"
+                )
 
     if violations:
         for message in violations:
@@ -91,7 +102,10 @@ def main() -> int:
         return 1
 
     if args.verbose:
-        print(f"ok: {len(files)} instruction file(s) within budget, no emoji")
+        print(
+            f"ok: {len(files)} instruction file(s) within budget, "
+            "no emoji or banned special symbols"
+        )
     return 0
 
 

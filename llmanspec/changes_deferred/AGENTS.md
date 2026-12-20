@@ -16,6 +16,6 @@
 ## 标准操作
 
 - 延后：`mv llmanspec/changes/<id> llmanspec/changes_deferred/`
-- 恢复：`mv llmanspec/changes_deferred/<id> llmanspec/changes/` → 修订 `proposal.md`（清理已归档 `depends_on`）→ `llman-sdd validate <id>` → `git commit` → `llman-sdd change start <id>`
+- 恢复：`mv llmanspec/changes_deferred/<id> llmanspec/changes/`，修订 `proposal.md`（清理已归档 `depends_on`），再跑 `llman-sdd validate <id>`，然后 `git commit`，最后 `llman-sdd change start <id>`
 - 刷新托管说明：`llman-sdd init --update`
 <!-- LLMANSPEC:END -->

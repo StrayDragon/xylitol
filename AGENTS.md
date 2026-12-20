@@ -1,6 +1,6 @@
 # 仓库级 Agent 指南
 
-XYlitol（命令 / crate：`xylitol`）是一个 coding agent 实现：Rust workspace，开发由 llman SDD 驱动。crate 边界与依赖方向见 `src/AGENTS.md`（`scripts/check_crate_graph.py` 守）。
+XYlitol（命令 / crate：`xylitol`）是一个 coding agent 实现：Rust workspace，开发由 llman SDD 驱动。workspace crate 依赖边以 `scripts/check_crate_graph.py` 为验证入口；边界取舍见 `src/AGENTS.md`。
 
 ## 术语：三层词汇
 
@@ -34,12 +34,12 @@ session（会话）> turn（轮次）> step（模型调用周期 + 工具批）�
 
 - 排版交给 `just fmt` / `just lint`（`rustfmt.toml` / `.editorconfig`）；命名 snake_case 模块与函数，PascalCase 类型。
 - 优先穷举类型 / 注册表，公共形状让 rust-analyzer 能跳转；不为对称性加 wrapper，不加无要求的兼容 shim。
-- 线协议标识符按语义命名；协议版本只经 `PROTOCOL_VERSION` 与 `host.describe` 协商。
+- 线协议标识符按语义命名；协议版本只经 `PROTOCOL_VERSION` 与 `host.describe` 协商（命名闸 `scripts/check_no_version_names.py`）。
 - `Xy*` 契约与外部库包装准则见 `src/AGENTS.md`「三层契约与 `Xy*`」。
 
 ## Provider 交付范围
 
-交付 OpenAI 兼容与 Anthropic Messages 两族（OAuth 等纳入是显式决策）；业务只依赖 `XyModel`，新兼容端 = 方言插件 / 配置。模型配置面是跨仓契约：`models.entries` 与 `thinking_level_map` 形状同时被 `StrayDragon/x-magpie` 的 `packages/xylitol` 连接器消费，改动须同步该连接器并跑其 `just check`。产品细则 `llmanspec/specs/infra-provider/`。
+交付 OpenAI 兼容与 Anthropic Messages 两族（OAuth 等纳入是显式决策）；业务只依赖 `XyModel`，该约束见项目定理 `business-depends-on-xy-model`（验证入口 `scripts/check_crate_graph.py`）。新兼容端 = 方言插件 / 配置。模型配置面是跨仓契约：`models.entries` 与 `thinking_level_map` 形状同时被 `StrayDragon/x-magpie` 的 `packages/xylitol` 连接器消费，改动须同步该连接器并跑其 `just check`。产品细则 `llmanspec/specs/infra-provider/`。
 
 ## 命令与验证
 

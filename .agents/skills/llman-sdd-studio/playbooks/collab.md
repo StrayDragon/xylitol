@@ -15,4 +15,4 @@
    - 回写草稿修订时传入结构化操作文件（或 stdin JSON）：
      `llman-sdd studio revise <draft-id> --file <ops.json> --rationale "<修订原因>"`
      合法 `op` 类型：`add_state` / `remove_state` / `rename_state` / `add_transition` / `remove_transition` / `update_transition`。
-   - 确认落盘走三条合规出口之一：① 已在特性分支上直接 `llman-sdd studio apply <draft-id>`（先 `--dry-run` 预演）并提交；② 经 `llman-sdd change new` + `llman-sdd change start` 绑定特性分支后落盘；③ 仅回写修订草稿待人类确认后再合并。
+   - 确认落盘走三条合规出口之一：1) 已在特性分支上直接 `llman-sdd studio apply <draft-id>`（先 `--dry-run` 预演）并提交；2) 经 `llman-sdd change new` + `llman-sdd change start` 绑定特性分支后落盘；3) 仅回写修订草稿待人类确认后再合并。

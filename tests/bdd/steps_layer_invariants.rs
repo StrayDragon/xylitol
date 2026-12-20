@@ -27,31 +27,6 @@ fn assert_layer_invariants() {
     }
 }
 
-#[when("读取 Cargo 特性表")]
-pub(crate) fn w_la_cargo_features() {
-    assert_layer_invariants();
-}
-
-#[then("可选能力 flag 为现用名且内置能力无 flag")]
-pub(crate) fn t_la_feature_flags() {
-    assert_layer_invariants();
-}
-
-#[then("默认集为 cli 与 tui 与 otel 与 server 与 mcp")]
-pub(crate) fn t_la_default_features() {
-    assert_layer_invariants();
-}
-
-#[when("读取库公开入口的重导出清单")]
-pub(crate) fn w_la_lib_reexports() {
-    assert_layer_invariants();
-}
-
-#[then("清单覆盖 Xy 核心契约类型")]
-pub(crate) fn t_la_reexport_list() {
-    assert_layer_invariants();
-}
-
 #[when("读取适配外壳结构")]
 pub(crate) fn w_provider_wrap_shape() {
     assert_layer_invariants();
@@ -169,56 +144,6 @@ pub(crate) fn w_designing_static_slots() {
 
 #[then("视觉槽位覆盖模型与树与待办")]
 pub(crate) fn t_designing_static_slots_shape() {
-    assert_layer_invariants();
-}
-
-#[when("读取 qa 文档指针")]
-pub(crate) fn w_qa_doc_pointers() {
-    assert_layer_invariants();
-}
-
-#[then("文档写明 qa 与 e2e 分工")]
-pub(crate) fn t_qa_doc_pointers() {
-    assert_layer_invariants();
-}
-
-#[when("读取 just 的 qa recipe 序列")]
-pub(crate) fn w_qa_recipe_sequence() {
-    assert_layer_invariants();
-}
-
-#[then("qa 串含 fmt 与 lint 与 test")]
-pub(crate) fn t_qa_sequence_shape() {
-    assert_layer_invariants();
-}
-
-#[then("qa-e2e 在 qa 之后加 test-tui-e2e")]
-pub(crate) fn t_qa_e2e_layers() {
-    assert_layer_invariants();
-}
-
-#[when("读取非变更闸脚本清单")]
-pub(crate) fn w_check_scripts_inventory() {
-    assert_layer_invariants();
-}
-
-#[then("非变更闸均经 wiring 接线")]
-pub(crate) fn t_check_scripts_wired() {
-    assert_layer_invariants();
-}
-
-#[then("复杂度闸以 cccc-rs 为 SSoT")]
-pub(crate) fn t_complexity_gate_ssot() {
-    assert_layer_invariants();
-}
-
-#[when("读取 PTY 会话树用例清单")]
-pub(crate) fn w_pty_e2e_inventory() {
-    assert_layer_invariants();
-}
-
-#[then("会话树 PTY 用例在册")]
-pub(crate) fn t_pty_e2e_present() {
     assert_layer_invariants();
 }
 

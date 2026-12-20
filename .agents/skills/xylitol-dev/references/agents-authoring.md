@@ -37,15 +37,11 @@ API 名、调用序列、参数流水账等易腐细节一律以代码、skill �
 | 单一事实 | 同一事实只在一处写全，他处指针 |
 | 回归克制 | 增改优先并入既有行 / 既有表，不新开平行表述；改完扫同段去重 |
 | 无锁死信息 | 不写锁定 hash、构建机路径等难维护信息 |
-| 常用字符 | 不用 emoji 与数学 / 特殊符号（集合符、双向箭头、省略号等），用词表达 |
+| 常用字符 | emoji 与数学 / 特殊符号由 `scripts/check_agents_hygiene.py` 卡；用词表达 |
 | 无墓碑 | 移除即改写，不留「已删除 / 曾用 / 已退役」 |
 | 不列脚本清单 | 脚本清单不进 AGENTS；首行模块注释即描述，需要时写一条注释提取命令 |
 
-脚本头注释提取命令（单行；识别 `#` / `//` / `--` 行注释块、`/* */` 块注释、Python docstring 双引号与单引号风格，展示到第一个空行或闭合界定符；注释文本以文件名开头时自动去重；无文件头注释的文件不出现。单文件用法：取管道中 `awk` 起的单引号段直接跟文件路径）：
-
-```bash
-rg --files -0 -g '*.{sh,py,lua,js,mjs,ts}' . | while IFS= read -r -d '' f; do awk 'NR==1&&/^#!/{next}{sub(/^[ \t]+/,"");if(!on){if($0=="")exit;if(substr($0,1,1)=="#"){m="l";p="#"}else if(substr($0,1,2)=="//"){m="l";p="//"}else if(substr($0,1,2)=="--"){m="l";p="--"}else if(substr($0,1,2)=="/*"){m="c"}else if(substr($0,1,3)=="\"\"\""||substr($0,1,3)=="\047\047\047"){m="d";q=substr($0,1,1);qq=q q q}else exit;on=1}if(m=="l"){if($0=="")exit;if(substr($0,1,length(p))!=p)exit;s=substr($0,length(p)+1);sub(/^[ \t]+/,"",s);if(s ~ /^\/+[ \t]*$/)next;sub(/^\/+[ \t]*/,"",s);if(s!="")h=h (h?" ":"") s;next}if(m=="c"){if(!op){s=$0;sub(/^\/\*[ \t]*/,"",s);op=1}else s=$0;i=index(s,"*/");if(i>0){s=substr(s,1,i-1);sub(/^[*!]+[ \t]*/,"",s);if(s!="")h=h (h?" ":"") s;exit}sub(/^[*!]+[ \t]*/,"",s);if(s=="")next;h=h (h?" ":"") s;next}if(m=="d"){if($0=="")exit;if(!op){s=substr($0,4);op=1;sub(/^[ \t]+/,"",s)}else s=$0;i=index(s,qq);if(i>0){s=substr(s,1,i-1);if(s!="")h=h (h?" ":"") s;exit}if(s!="")h=h (h?" ":"") s;next}}END{if(h!=""){b=FILENAME;sub(/^.*\//,"",b);if(index(h,b)==1){h=substr(h,length(b)+1);sub(/^[ \t]*[-:=|]+[ \t]*/,"",h)}sub(/[ \t]+$/,"",h);if(h!="")printf "%s\t%s\n",FILENAME,h}}' "$f"; done | sort
-```
+脚本头注释提取：`llman tool comments overview 'scripts/**/*.{sh,py,lua,js,mjs,ts}'`。支持文件、目录与 glob，输出 TSV；脚本用途以首行注释为准，不在 AGENTS 维护脚本清单。
 
 ## 写法正反例速查
 
@@ -74,6 +70,7 @@ rg --files -0 -g '*.{sh,py,lua,js,mjs,ts}' . | while IFS= read -r -d '' f; do aw
 
 - 六个月后是否仍真？否则不要进 AGENTS。
 - **移除即改写**：不留「曾／已退役／原名」墓碑，描述对现状自解释（沿革查 git 与 archive）。
+- 指令文件字节预算与字符卫生由 `scripts/check_agents_hygiene.py` 卡；预算改动走 review。
 - **同审项目 skills**（`.agents/skills/` 下 `xylitol-*` 等）：事实性断言（路径 / 命令 / 约束）对照代码复核，漂移即修——skill 与 AGENTS 同一抗衰老纪律。
 - **触发面自 harness**：`references/*.md` frontmatter `brief:` 用一句自解释的话说明本 reference 覆盖什么（它同时就是该文件的触发面）；SKILL.md 描述尾串由 `just gen-skill-description` 生成，漂移由 `scripts/check_skill_description.py` 卡住。**新增 reference 必须写 `brief:` 并跑生成器**，勿手改尾串。
 - 复杂度门禁与拆分默认策略在 `src/AGENTS.md`；**不**另维护超标表。

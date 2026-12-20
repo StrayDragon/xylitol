@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check that the two XyDriver declarations agree on their shared methods.
+"""Check that the two XyDriver declarations agree on shared methods and errors.
 
 The runtime port (crates/xylitol-runtime/src/driver/proto.rs) and the app-tui
 client mirror (crates/xylitol-app-tui/src/driver/proto.rs) declare the same
@@ -9,7 +9,10 @@ generated; the shared subset is kept in step by hand.
 This gate compares every method name present on both sides and requires the
 async-ness, receiver, parameter list and return type to match exactly.
 Methods that exist on only one side are architectural differences and are
-checked against an explicit allow-list.
+checked against an explicit allow-list. The two XyDriverError mirrors
+(crates/xylitol-runtime/src/driver/error.rs and
+crates/xylitol-app-tui/src/driver_error.rs) must expose the same enum shape;
+formatting, comments and error attributes are ignored.
 """
 
 from __future__ import annotations
@@ -23,6 +26,8 @@ ROOT = Path(__file__).resolve().parent.parent
 
 RUNTIME_PROTO = ROOT / "crates/xylitol-runtime/src/driver/proto.rs"
 APP_TUI_PROTO = ROOT / "crates/xylitol-app-tui/src/driver/proto.rs"
+RUNTIME_ERROR = ROOT / "crates/xylitol-runtime/src/driver/error.rs"
+APP_TUI_ERROR = ROOT / "crates/xylitol-app-tui/src/driver_error.rs"
 
 RUNTIME_ONLY = {"run_turn", "run_queued"}
 APP_TUI_ONLY = {
@@ -72,6 +77,29 @@ def trait_body(path: Path, trait: str = "XyDriver") -> str:
     raise SystemExit(f"error: unbalanced braces for trait {trait} in {path}")
 
 
+def normalized_enum_body(path: Path, enum: str = "XyDriverError") -> str:
+    source = path.read_text(encoding="utf-8")
+    match = re.search(rf"\bpub\s+enum\s+{re.escape(enum)}\b", source)
+    if match is None:
+        raise SystemExit(f"error: enum {enum} not found in {path}")
+    brace = source.find("{", match.start())
+    depth = 0
+    for i in range(brace, len(source)):
+        ch = source[i]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                body = source[brace + 1 : i]
+                break
+    else:
+        raise SystemExit(f"error: unbalanced braces for enum {enum} in {path}")
+    body = re.sub(r"#\[[^\]\n]*\]", "", body)
+    body = re.sub(r"//[^\n]*", "", body)
+    return re.sub(r"\s+", " ", body).strip()
+
+
 def normalize(text: str) -> str:
     """Strip module qualifiers so Value and serde_json::Value compare equal."""
     text = re.sub(r"\bserde_json::", "", text)
@@ -119,12 +147,23 @@ def main() -> int:
         action="store_true",
         help="exit non-zero on any mismatch (default behaviour)",
     )
+    parser.add_argument(
+        "--verbose",
+        action="store_true",
+        help="keep success summary (default)",
+    )
     parser.parse_args()
 
     runtime = methods(RUNTIME_PROTO)
     app_tui = methods(APP_TUI_PROTO)
 
     failures: list[str] = []
+
+    if normalized_enum_body(RUNTIME_ERROR) != normalized_enum_body(APP_TUI_ERROR):
+        failures.append(
+            "XyDriverError mirror differs between "
+            f"{RUNTIME_ERROR.relative_to(ROOT)} and {APP_TUI_ERROR.relative_to(ROOT)}"
+        )
 
     for name in sorted(set(runtime) & set(app_tui)):
         if runtime[name] != app_tui[name]:
@@ -158,7 +197,8 @@ def main() -> int:
 
     print(
         f"driver trait parity ok: {shared} shared method(s), "
-        f"{len(RUNTIME_ONLY)} runtime-only, {len(APP_TUI_ONLY)} app-tui-only"
+        f"{len(RUNTIME_ONLY)} runtime-only, {len(APP_TUI_ONLY)} app-tui-only; "
+        "XyDriverError mirror ok"
     )
     return 0
 

@@ -5,18 +5,9 @@
   @req:r1164
   规则: three-surfaces-coexist
     print（cli）、server（HTTP 监听器）与 tui（交互面）应用面 须共存；不得以统一为名删除任一传输面。
-
-    场景: 三个应用表面于缺省feature设置
-      当 读取 Cargo 特性表
-      那么 默认集为 cli 与 tui 与 otel 与 server 与 mcp
-      并且 可选能力 flag 为现用名且内置能力无 flag
   @req:r1165
   规则: reuse-contract
     产品 TUI 须经协议契约、应用缝与 agent 公共入口导入，不得 reach agent 子模块内部或 infra；不得依赖已删除的独立 domain 顶栏。斜杠语义 须复用 protocol::Command。
-
-    场景: TUI导入经公开契约仅
-      当 读取库公开入口的重导出清单
-      那么 清单覆盖 Xy 核心契约类型
   @req:r1166
   规则: no-skeleton-spray
     产品 TUI 面下每个新增源文件 须在同一变更内由真实入口驱动；不得用 #[allow(dead_code)] 落地未驱动骨架。死码分诊规则由架构 AGENTS 与 l8ng-audit-dead-code skill 承载。

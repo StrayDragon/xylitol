@@ -19,7 +19,7 @@ baseline；改完再用同一套命令重跑，比较 pass@1 / flip rate / cross
   `anko-typed-variable-bindings`、`arcane-drift-detection-baselines`。TB4 10 只作
   hard subset 记录，不跑 Pi；全量 20 task 以后再做。
 - **固定 profile**：compare（`max_steps_per_turn=80`、`wall_seconds=1800`）；smoke 只做冒烟。
-- **固定 scaffold**：只保留 xylitol 与 Pi；mini-SWE 已移除。每 task × scaffold × N=3
+- **固定 scaffold**：只保留 xylitol 与 Pi；mini-SWE 已移除。每 task 在每种 scaffold 上跑 N=3
   （典型值下限；DeepSWE 官方用 N=8，本地预算不足时 N=3，报告均值与离散度）。
 - **固定 verifier**：只认 Harbor task verifier；不自研 judge，不混不同 scaffold/verifier。
 - **固定并发**：本地单 job `-n 1`，全局最多 3 个并发 trial（`harbor_local.sh` 上限）；不要并行多个 job 叠并发。
@@ -83,14 +83,14 @@ tools/eval/scripts/harbor_local.sh run -p <task-dir> -k 3 -n 1 \
 
 目标是让同一 model 在同一 task 上的分数反映 harness 差异，而不是采样噪声或环境差异。
 
-- **N=3 起步**：每 task × scaffold 至少 3 次；报告 pass@1 均值、每 task 分布、flip rate。
+- **N=3 起步**：每 task 在每种 scaffold 上至少 3 次；报告 pass@1 均值、每 task 分布、flip rate。
   单次或 N=2 只能作 pilot，不作结论。
 - **主集**：DeepSWE 5 task；这些 task 有 0/1 分布和近失，能区分 harness。
 - **hard subset**：TB4 10 task 只保留 xylitol N=2 记录；不跑 Pi；floor effect
   明显，不并入主分。
 - **同预算**：xylitol `wall_seconds=1800` + `max_steps_per_turn=80`；Pi
   `max_steps_per_turn=80` + `--agent-timeout-multiplier 0.1666666667`（Harbor 基准
-  10800s × 0.1666666667 = 1800s；不要用 0.0625，只有 675s）。
+  10800s 乘以 0.1666666667 等于 1800s；不要用 0.0625，只有 675s）。
 - **环境对齐**：两个 scaffold 都设 git identity；xylitol 注入 CA；gateway host 进
   `--allow-agent-host`；Pi 关掉 web search（xylitol 无 web 工具）。
 - **无效 trial 剔除**：quota 429、provider error、sidecar 平台错误、git identity
@@ -134,7 +134,7 @@ just eval-smoke           # 1 trial、8 turns、120s；期望 reward=1
 ## 检查清单
 
 - [ ] model lock 未变；task ids 与上次一致。
-- [ ] N=3；单 job `-n 1`；全局并发 ≤2。
+- [ ] N=3；单 job `-n 1`；全局并发最多 2。
 - [ ] smoke 通过；失败先修框架再跑全量。
 - [ ] Linux/macOS 平台假设已写明；镜像 `uname -m` 验证过。
 - [ ] key 未进 git/argv；只走 env-file + 0600 secret.env。

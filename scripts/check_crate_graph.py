@@ -1,5 +1,15 @@
 #!/usr/bin/env python3
-"""QA check: target crate graph membership and forbidden Cargo edges.
+"""QA check: workspace crate inventory, xylitol-* edges, and forbidden Cargo deps.
+
+Rules:
+  - Workspace members must match REQUIRED_MEMBERS exactly; the root package is
+    not a workspace member.
+  - Member runtime/build `xylitol-*` deps use ALLOWED_XYLITOL_DEPS; dev deps
+    add ALLOWED_DEV_XYLITOL_DEPS. Forbidden crates are rejected across
+    dependencies, dev-dependencies, and build-dependencies.
+  - Plugin peer edges use PLUGIN_PEER_EXCEPTIONS for runtime deps and the union
+    with PLUGIN_PEER_TEST_EXCEPTIONS for test/build scaffolding.
+  - rutis and rutis-loader follow RUTIS_ALLOWED / RUTIS_LOADER_ALLOWED.
 
 Usage:
   python3 scripts/check_crate_graph.py
@@ -40,6 +50,8 @@ REQUIRED_MEMBERS: dict[str, str] = {
     "plugins/xylitol-official-plugin-tools-fff": "xylitol-official-plugin-tools-fff",
     "plugins/xylitol-official-plugin-mcp": "xylitol-official-plugin-mcp",
     "plugins/xylitol-official-plugin-hooks": "xylitol-official-plugin-hooks",
+    "plugins/xylitol-official-plugin-loop-policies": "xylitol-official-plugin-loop-policies",
+    "plugins/xylitol-official-plugin-context-inject": "xylitol-official-plugin-context-inject",
     "plugins/xylitol-official-plugin-config": "xylitol-official-plugin-config",
     "plugins/xylitol-official-plugin-obs": "xylitol-official-plugin-obs",
     "plugins/xylitol-official-plugin-todo": "xylitol-official-plugin-todo",
@@ -71,6 +83,7 @@ ALLOWED_XYLITOL_DEPS: dict[str, frozenset[str]] = {
     "xylitol-official-plugin-mcp": frozenset({"xylitol-plugin-sdk"}),
     "xylitol-official-plugin-hooks": frozenset({"xylitol-plugin-sdk"}),
     "xylitol-official-plugin-loop-policies": frozenset({"xylitol-plugin-sdk"}),
+    "xylitol-official-plugin-context-inject": frozenset({"xylitol-plugin-sdk"}),
     "xylitol-official-plugin-todo": frozenset({"xylitol-plugin-sdk"}),
     "xylitol-official-plugin-workflow": frozenset({"xylitol-plugin-sdk"}),
     "xylitol-official-plugin-codemode": frozenset({"xylitol-plugin-sdk"}),
@@ -120,6 +133,16 @@ ALLOWED_XYLITOL_DEPS: dict[str, frozenset[str]] = {
     ),
 }
 
+ALLOWED_DEV_XYLITOL_DEPS: dict[str, frozenset[str]] = {
+    "xylitol-app-tui": frozenset({"xylitol-runtime"}),
+    "xylitol-official-plugin-context-inject": frozenset(
+        {"xylitol-official-plugin-session"}
+    ),
+    "xylitol-official-plugin-workflow": frozenset(
+        {"xylitol-official-plugin-session"}
+    ),
+}
+
 ALL_PACKAGES = frozenset(ALLOWED_XYLITOL_DEPS) | {"xylitol"}
 
 FORBIDDEN_DEPS: dict[str, frozenset[str]] = {
@@ -146,6 +169,16 @@ PLUGIN_PEER_EXCEPTIONS: frozenset[tuple[str, str]] = frozenset(
     }
 )
 
+PLUGIN_PEER_TEST_EXCEPTIONS: frozenset[tuple[str, str]] = frozenset(
+    {
+        (
+            "xylitol-official-plugin-context-inject",
+            "xylitol-official-plugin-session",
+        ),
+        ("xylitol-official-plugin-workflow", "xylitol-official-plugin-session"),
+    }
+)
+
 RUTIS_ALLOWED = frozenset({"xylitol-plugin-sdk", "xylitol-kernel"})
 RUTIS_LOADER_ALLOWED = frozenset({"xylitol-kernel"})
 
@@ -167,13 +200,22 @@ def check_forbidden(pkg: str, deps: set[str], errors: list[str]) -> None:
             errors.append(f"{pkg}: must not depend on {crate}")
 
 
-def check_plugin_peers(pkg: str, xy_deps: set[str], errors: list[str]) -> None:
+def check_plugin_peers(
+    pkg: str, xy_deps: set[str], errors: list[str], *, test_only: bool = False
+) -> None:
     if not pkg.startswith(PLUGIN_PREFIX):
         return
+    exceptions = (
+        PLUGIN_PEER_EXCEPTIONS | PLUGIN_PEER_TEST_EXCEPTIONS
+        if test_only
+        else PLUGIN_PEER_EXCEPTIONS
+    )
+    suffix = " (test/build dependencies)" if test_only else ""
     for dep in sorted(xy_deps):
-        if dep.startswith(PLUGIN_PREFIX) and (pkg, dep) not in PLUGIN_PEER_EXCEPTIONS:
+        if dep.startswith(PLUGIN_PREFIX) and (pkg, dep) not in exceptions:
             errors.append(
-                f"{pkg}: must not use plugin {dep} (plugins talk via services / events)"
+                f"{pkg}: must not use plugin {dep} "
+                f"(plugins talk via services / events){suffix}"
             )
 
 
@@ -209,6 +251,12 @@ def main() -> int:
         print("error: [workspace].members missing", file=sys.stderr)
         return 1
     member_set = {str(m) for m in members}
+    extra_members = sorted(member_set - set(REQUIRED_MEMBERS))
+    if extra_members:
+        errors.append(
+            "workspace members not tracked by crate graph gate: "
+            f"{extra_members}"
+        )
 
     for rel, pkg in REQUIRED_MEMBERS.items():
         if rel not in member_set:
@@ -224,12 +272,12 @@ def main() -> int:
             errors.append(f"{rel}: [package].name must be {pkg!r}")
             continue
         deps = dep_names(data.get("dependencies"))  # type: ignore[arg-type]
-        all_deps = (
-            deps
-            | dep_names(data.get("dev-dependencies"))  # type: ignore[arg-type]
-            | dep_names(data.get("build-dependencies"))  # type: ignore[arg-type]
-        )
+        dev_deps = dep_names(data.get("dev-dependencies"))  # type: ignore[arg-type]
+        build_deps = dep_names(data.get("build-dependencies"))  # type: ignore[arg-type]
+        all_deps = deps | dev_deps | build_deps
         xy_deps = {d for d in deps if d.startswith("xylitol-")}
+        xy_dev_deps = {d for d in dev_deps if d.startswith("xylitol-")}
+        xy_build_deps = {d for d in build_deps if d.startswith("xylitol-")}
         allowed = ALLOWED_XYLITOL_DEPS[pkg]
         extra = xy_deps - allowed
         if extra:
@@ -237,8 +285,24 @@ def main() -> int:
                 f"{pkg}: xylitol-* deps {sorted(extra)} not allowed "
                 f"(max {sorted(allowed)})"
             )
-        check_forbidden(pkg, deps, errors)
+        allowed_dev = allowed | ALLOWED_DEV_XYLITOL_DEPS.get(pkg, frozenset())
+        extra_dev = xy_dev_deps - allowed_dev
+        if extra_dev:
+            errors.append(
+                f"{pkg}: dev xylitol-* deps {sorted(extra_dev)} not allowed "
+                f"(max {sorted(allowed_dev)})"
+            )
+        extra_build = xy_build_deps - allowed
+        if extra_build:
+            errors.append(
+                f"{pkg}: build xylitol-* deps {sorted(extra_build)} not allowed "
+                f"(max {sorted(allowed)})"
+            )
+        check_forbidden(pkg, all_deps, errors)
         check_plugin_peers(pkg, xy_deps, errors)
+        check_plugin_peers(
+            pkg, xy_dev_deps | xy_build_deps, errors, test_only=True
+        )
         check_rutis(pkg, all_deps, errors)
 
     root_pkg = root.get("package")
@@ -250,7 +314,7 @@ def main() -> int:
         | dep_names(root.get("dev-dependencies"))  # type: ignore[arg-type]
         | dep_names(root.get("build-dependencies"))  # type: ignore[arg-type]
     )
-    check_forbidden("xylitol", root_deps, errors)
+    check_forbidden("xylitol", root_all_deps, errors)
     check_rutis("xylitol", root_all_deps, errors)
 
     if errors:

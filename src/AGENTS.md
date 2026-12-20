@@ -12,9 +12,9 @@
 
 crate 边界按替换、开关、生命周期划，不得按 `app / agent / infra` 各拆一 crate，不再抽 `xylitol-domain` / `xylitol-types` / `xylitol-assemble` / `xylitol-host`，不用 `xylitol-protocol` 承接 plugin-sdk，不把发给模型的形状搬进主仓 `xylitol`。分层纪律留在每个 crate 内部。
 
-成员、依赖边与禁用依赖由 `scripts/check_crate_graph.py` 守；现行成员以根 `Cargo.toml` 为准。
+workspace 成员集合、成员依赖边与禁用依赖以 `scripts/check_crate_graph.py` 为验证入口；现行成员以根 `Cargo.toml` 为准。
 
-rutis 落点：只出现在 `xylitol-plugin-sdk` 与 `xylitol-kernel`；官方插件与 runtime 经 `xylitol_plugin_sdk::rt`，不得 `use rutis`；产品端不得依赖 rutis。用法：一张监听器表、发射方选 mode；`Call::next` 仅 waterfall，双模式事件必须 `CallExt::chain`，不得无条件 `next`；kernel 作 host 时用 `rutis::host`。
+rutis 落点：依赖边（含 dev / build 与 `rutis-loader`）以 `scripts/check_crate_graph.py` 为验证入口。用法：官方插件与 runtime 经 `xylitol_plugin_sdk::rt`，不得 `use rutis`；一张监听器表、发射方选 mode；`Call::next` 仅 waterfall，双模式事件必须 `CallExt::chain`，不得无条件 `next`；kernel 作 host 时用 `rutis::host`。
 
 subagent 与外进程插件（`external_plugins`）配置启用；外进程插件须显式 `trusted: true`，只贡献工具（公开名 `{plugin}__{tool}`），不替换核心 / 官方插件名。未交付方向见根 `AGENTS.md`「产品定调」。
 
@@ -22,7 +22,7 @@ subagent 与外进程插件（`external_plugins`）配置启用；外进程插�
 
 测循环用假端口。测端用 `ScriptedDriver`。唤醒源走同一道准入，不换内环。`TurnId` 仅运行时内部，不得进 `XyEvent` / 信封。
 
-每个 crate 内部仍守依赖方向（runtime 不依赖官方插件、不依赖信封；插件之间不得 `use`，只经服务 / 事件）。
+每个 crate 内部仍守依赖方向；依赖边验证入口为 `scripts/check_crate_graph.py` 与 `scripts/check_layer_invariants.py`；插件之间只经服务 / 事件。
 
 会话槽生命周期（占用、linger、单写者在 `xylitol-serve`）：
 
@@ -84,7 +84,7 @@ Skill / extension slash 尚未交付：需要时在端或 `XyDriver` 侧注册�
 |---|---|---|
 | 线协议 | 四象限信封（JSON-RPC 2.0 文本；Command/Event 为载荷） | `xylitol-protocol` |
 | 线协议 | `XyEvent` 与 wire 的映射 | `xylitol-wire` |
-| 应用协议 | `XyDriver` + `XyEvent` 流 + `XyDriverError`（跨进程走信封；端侧 app-tui 另有同名 client trait / 错误镜像） | `xylitol-runtime` |
+| 应用协议 | `XyDriver` + `XyEvent` 流 + `XyDriverError`（跨进程走信封；端侧 app-tui 另有同名 client trait / 错误镜像，一致性由 `scripts/check_driver_trait_parity.py` 验证） | `xylitol-runtime` |
 | 可替换口 | `XyModel` / `XyTool` / `XySessionStore` 等端口 | `xylitol-plugin-sdk` |
 
 - `Xy*` 是库入口级契约（精选 `pub use` / embed），不是全局品牌。端口、共享应用协议、跨端事件、库级错误用 `Xy*`；内部协作者、单处 DTO、bootstrap 细节、包 `xylitol-tui` 不用。
@@ -106,7 +106,7 @@ Skill / extension slash 尚未交付：需要时在端或 `XyDriver` 侧注册�
 
 - 热路径：`XyError` / `XyToolError` + 稳定 `kind()`；会话域用 `XySessionError`（含 store 持久化 + 无绑定会话 / busy / 树旅行），`XySessionStoreError` 只表示 `XySessionStore` 持久化失败（`fork` 例外：树定位失败走 `XySessionError`）。Driver flatten：store `NotFound` 映射 `kind=NotFound`；`NoActiveSession` 映射 `kind=Message`、`detail_kind=Session`。
 - 应用级接缝：`XyDriverError`（含 `Agent` 变体）+ `kind` / `detail_kind` / `log_failure`。session/export/trust 失败 flatten 后 `kind` 仍是 Driver 分类（`NotFound`、`Io` 等），`detail_kind` 与 `log_failure` 的 `source.kind` 保留来源域（`Session`/`Export`/`Trust`）。opaque 字符串经 `from_opaque`（具体短语，避免裸 token 误伤）。
-- 栈：仅 fastrace + `log`；不得 `tracing` 双栈。失败日志宜带 `error.kind`。
+- 栈：仅 fastrace + `log`；不得 `tracing` 双栈；依赖约束由 `scripts/check_layer_invariants.py` 验证。失败日志宜带 `error.kind`。
 - 读 trace：skill `xylitol-dev`（`references/observability.md`）/ `just obs-*`；不得整文件灌 JSONL。
 
 ## 工具与钩子
@@ -178,7 +178,7 @@ Trust / Permission / MCP / LSP / DAP / subagent / 外进程插件产品语义：
 | HTTP / SSE / 厂商 SDK | 对应方言插件 |
 | Fake `XyModel` | 测试支持，不进内核 |
 
-新兼容端 = 新方言插件或配置，不改 ReAct / `AgentMessage`。`rmcp` 只在 mcp 插件；`async-openai` 只在 openai 插件。当前交付范围见 `llmanspec/specs/infra-provider/`。
+新兼容端 = 新方言插件或配置，不改 ReAct / `AgentMessage`；方言依赖边界由 `scripts/check_crate_graph.py` 验证。当前交付范围见 `llmanspec/specs/infra-provider/`。
 
 Hook 三条接缝只认可移植 JSON（headers map + body Value）；不把 reqwest/某一 SDK 类型泄漏进 hook。原始 SSE 诊断用进程内 provider trace，不进 hook。
 

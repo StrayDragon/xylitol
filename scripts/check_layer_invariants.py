@@ -3,6 +3,9 @@
 
 Architecture edges belong here (or in check_crate_graph.py), not in BDD
 `la_load("src/…")` steps. Case: D5 retire steps_layer_probe.
+Dependency checks cover the root manifest, workspace dependencies, and every
+workspace member manifest across normal, dev, build, and target-specific
+dependency tables.
 
 Usage:
   python3 scripts/check_layer_invariants.py
@@ -91,20 +94,52 @@ def check_features(errors: list[str]) -> None:
             errors.append(f"builtin {builtin} must not be a feature flag")
 
 
+def dependency_tables(data: dict[str, object]) -> list[tuple[str, dict[str, object]]]:
+    """Return every Cargo dependency table, including target-specific ones."""
+    tables: list[tuple[str, dict[str, object]]] = []
+
+    def collect(table: dict[str, object], prefix: str) -> None:
+        for key in ("dependencies", "dev-dependencies", "build-dependencies"):
+            deps = table.get(key)
+            if isinstance(deps, dict):
+                tables.append((f"{prefix}.{key}", deps))
+
+    collect(data, "manifest")
+    target = data.get("target")
+    if isinstance(target, dict):
+        for target_name, table in target.items():
+            if isinstance(table, dict):
+                collect(table, f"target.{target_name}")
+    return tables
+
+
 def check_tracing(errors: list[str]) -> None:
     root = tomllib.loads(read("Cargo.toml"))
     workspace = root.get("workspace")
-    deps = {}
+    members: list[str] = []
     if isinstance(workspace, dict):
         wd = workspace.get("dependencies")
         if isinstance(wd, dict):
-            deps.update(wd)
-    rd = root.get("dependencies")
-    if isinstance(rd, dict):
-        deps.update(rd)
-    for crate in TRACING_CRATES:
-        if crate in deps:
-            errors.append(f"workspace/root must not depend on {crate}")
+            for crate in TRACING_CRATES:
+                if crate in wd:
+                    errors.append(f"Cargo.toml: workspace.dependencies depends on {crate}")
+        raw_members = workspace.get("members")
+        if isinstance(raw_members, list):
+            members = [str(item) for item in raw_members]
+
+    manifests: list[tuple[str, dict[str, object]]] = [("Cargo.toml", root)]
+    for rel in members:
+        manifest = f"{rel}/Cargo.toml"
+        try:
+            manifests.append((manifest, tomllib.loads(read(manifest))))
+        except FileNotFoundError:
+            errors.append(f"missing workspace manifest {manifest}")
+
+    for rel, data in manifests:
+        for scope, deps in dependency_tables(data):
+            for crate in TRACING_CRATES:
+                if crate in deps:
+                    errors.append(f"{rel}: {scope} depends on {crate}")
 
 
 def check_runtime_serve_plugins(errors: list[str]) -> None:

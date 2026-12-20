@@ -10,7 +10,7 @@ brief: "日志与 provider-trace 窄读排障（obs-* 子命令 / spinner 卡住
 ## 硬约束（agent）
 
 1. **MUST** 用 `just obs-*` 或 `scripts/inspect_provider_trace.py`；**MUST NOT** 整文件 `Read` JSONL / 大 log。
-2. 单次工具输出 **≤ ~40 行**；再深挖时换子命令 + 过滤。
+2. 单次工具输出约 40 行以内；再深挖时换子命令 + 过滤。
 3. 结论只引用：`request_id`、`turn_id`、`kind`、`event`/`variant`、`lag_ms`、lifecycle 名；**勿**贴完整 SSE 正文。
 4. 路径用下方**发现规则**，勿在回复 / 新文档里写死某一用户 home。
 
@@ -125,7 +125,7 @@ just obs-tui-lag
 排查 SOP：
 
 1. **产品内**：`host_wheel_paint` 分布——高则是渲染内容成本，低则进第 2 步
-2. **事件侧**：`xylitol::wheel` delta 序列——±10 以上巨值=合并过度；gap 长尾=到达节拍
+2. **事件侧**：`xylitol::wheel` delta 序列——绝对值 10 以上巨值=合并过度；gap 长尾=到达节拍
 3. **真链**：`tests/tui_e2e/pty.rs::pty_product_wheel_latency_signature`（`just test-tui-e2e-pty`）——首响 p50 劣化=host 外；正常=回 1/2
 4. **外部**：以上全清白则是终端模拟器差异（换终端 cross-check）
 

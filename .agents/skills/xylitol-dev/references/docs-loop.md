@@ -13,7 +13,7 @@ brief: "文档落点与产品实现闭环（GitHub FR/roadmap 经 SDD 落 specs 
 | 产品**已落地**行为 | 可验证 MUST / 禁止、开箱 vs 后置、多端同构 | `llmanspec/specs/<capability>/` |
 | 产品**未落地**方向 | 可感知能力各一个 FR；排序 / 依赖单独一个 roadmap | GitHub Issues（索引 [#28](https://github.com/StrayDragon/xylitol/issues/28)） |
 | **行为合约**（同上） | BDD 场景、`@req:` 句柄 | `llmanspec/specs/` + `llmanspec/changes/` |
-| **代码架构不变量** | 分层、seam、`Xy*`、复杂度 | `src/AGENTS.md` |
+| **代码架构不变量** | 分层、seam、`Xy*`、复杂度；可机械验证的组织事实以验证脚本为 SSOT | `src/AGENTS.md` + `scripts/check_*.py` |
 | change 作用域调研 | 选型对照、易腐深挖 | `llmanspec/changes/<id>/research/`（随 change 进 `archive/`） |
 
 ## 产品与实现闭环
@@ -43,7 +43,7 @@ flowchart TB
 
 - 散文写作遇黑话**首现**时附标准词或英文对照（根 `AGENTS.md` 工作原则）。
 - `规则:` 标题用标准词（`llmanspec/AGENTS.md`「语言」）。
-- 内部编号（`c####` / `ath##`）单独引用时带 ≤12 字语义尾，避免检索死端。
+- 内部编号（`c####` / `ath##`）单独引用时带 12 字以内语义尾，避免检索死端。
 
 ## 跨端公共体验
 

@@ -4,35 +4,32 @@ brief: "门禁 just qa / just qa-e2e（scripts/check_*.py 接线 / 版本命名�
 
 # 质量门禁（`just qa` 及其纪律）
 
-命令入口（日常 / 全量 / 真终端）见根 `AGENTS.md`「命令与验证」；**组成以 `justfile` 为 SSOT**，本文件只讲纪律与细则，不枚举步骤（枚举会腐化）。
+命令入口见根 `AGENTS.md`「命令与验证」。各层组成以 `justfile` 的 `check-static` / `check-quick` / `qa` / `qa-e2e` 为 SSOT；门禁结构由 `scripts/check_qa_gate.py` 验证；层级选择以 `scripts/dev_plan.py` 为准；CI job 与 E2E 触发以 `.github/workflows/` 为准。本文件只讲纪律与边界，不复述组成清单。
 
 ## 门禁纪律（MUST）
 
-1. **非变更门禁脚本 `scripts/check_*.py` MUST 经 wiring 进 `qa`**；维护脚本不进门禁。检查脚本组保持 glob 形态——「写了检查忘了接线」由元门禁（解析 justfile 自身）兜住。
+1. **非变更门禁脚本 `scripts/check_*.py` MUST 经 wiring 进 `qa`**；维护脚本不进门禁。检查脚本组保持 glob 形态；「写了检查忘了接线」由 `qa-check-scripts-wired` 解析 justfile 兜住。
 2. **prek 与 `just qa` 正交**：prek hook（任何 stage）只承担**文本 / 元数据卫生**（空白、EOF、私钥、大文件等）与 commit-msg 规约，保持轻量；cargo 级门禁（fmt / clippy / test / doc-test）**MUST NOT** 拆成独立 hook 进 prek。理由：hook 要快，cargo 门禁慢。
 3. **push 一致性由 CI 兜底**（GitHub Actions），不用本地 hook 卡推送。LFS pre-push 由 git-lfs 原生 hook 负责（`just setup` 经 `git lfs install --local` 确保安装）。
-4. `just qa` 是开发过程中的**手动门禁**，push 前跑不跑靠自觉；`qa` 输出默认 quiet，`just qa normal` / `verbose` 或 `JUST_VERBOSITY=` 调整。
+4. `just qa` 是开发过程中的**手动门禁**，push 前跑不跑靠自觉；输出 verbosity 以 justfile 为准。
+5. 跳过机制（`XYLITOL_SKIP_CHECKS`）只跳过与本次变更无关的脚本；可用范围与 CI 默认值以 justfile / workflow 为准。
 
 ## 分层（T0–T3）
 
 门禁按「何时跑」分层，**不删除任何检查**：每个检查至少在一层全量执行，且合并前必跑该层。
 
-| 层 | 入口 | 内容 | 时机 |
-|---|---|---|---|
-| T0 静态 | `just check-static` | fmt-check、tui-tokens、complexity、scripts、spec-validate、prek；dangling 仅在 `.feature` / `tests/bdd` 变更时 | 每次保存 / commit 前 |
-| T1 内环 | `just check-quick` | T0 + **workspace 全量 clippy** + 变更包（含反向依赖）的 nextest / doc-test | 每个改动批次后 |
-| T2 全量 | `just qa` | 全量 clippy + nextest + test-tui + doc + 全部静态闸 | push 前 / 开 PR / `change archive` |
-| T3 深度 | `just qa-e2e` + CI-only | T2 + TUI PTY/tmux E2E；CRAP；eval；wasm | 合并 main 后 / nightly / 发版 |
+| 层 | 入口 | 组成与时点 |
+|---|---|---|
+| T0 静态 | `just check-static` | 组成见 `justfile` 的 `check-static`；每次保存 / commit 前 |
+| T1 内环 | `just check-quick` | 组成见 `justfile` 的 `check-quick` 与 `scripts/dev_plan.py`；每个改动批次后 |
+| T2 全量 | `just qa` | 组成见 `justfile` 的 `qa`；push 前 / 开 PR / `change archive` |
+| T3 深度 | `just qa-e2e` + CI-only | 组成见 `justfile` 的 `qa-e2e` 与 workflow；合并 main 后 / nightly / 发版 |
 
-选择器 `scripts/dev_plan.py` 读当前 diff 得出包集合与层级。根文件、`.feature`、`tests/bdd`、`scripts/`、`tests/`、`.github/`、`configs/`、`.cargo/` 变更与「选中包 > 8」一律升级 T2，并打印原因。它是内环工具，不是门禁。
+选择器 `scripts/dev_plan.py` 读当前 diff 得出包集合与层级；触发条件以脚本为准。它是内环工具，不是门禁。
 
-`Cargo.toml` 变更（含各 crate 的清单）一律升级 T2：改依赖或 feature 会改变整张依赖图的编译条件，映射到单个包不安全。
+预算是 warm 预算，不是硬上限；实测以本地输出为准。clippy 在 T1 也跑 workspace 全量：按包收窄会因 target/feature 选择不同而与全量给出相反结论。
 
-预算：T0 实测 ≈4s；T1 实测 ≈57s（叶子 crate 改一行，其中 workspace clippy ≈27s），**触发更多重编译时会超出**——`≤60s` 是 warm 预算，不是硬上限。clippy 在 T1 也跑 workspace 全量：按包收窄会因 target/feature 选择不同而与全量给出相反结论（实测 `-p` 子集能报出根包 lint 报不出的违规）。
-
-`XYLITOL_SKIP_CHECKS`（空格分隔脚本名）供 T0 跳过与本次变更无关的脚本；外部显式设置时覆盖选择器的判断。CI 的 static job 固定用它跳过 dangling，dangling 改在 test job 跑（那里已有编译好的 bdd 目标）。
-
-CI 按层拆并行 job（static / lint / test / doc），共享同一 `rust-cache` 键；四个 job 的并集等于 `just qa` 的依赖集合。
+CI 并行 job 与并集以 `.github/workflows/` 与 `justfile` 为准；job 组合并集须覆盖 `just qa`。
 
 ## 环境
 
@@ -41,32 +38,20 @@ CI 按层拆并行 job（static / lint / test / doc），共享同一 `rust-cach
 ## 复杂度门禁
 
 - **TUI 端（HARD，cccc）**：产品 TUI 入口协调者经 `just qa-check-complexity` 卡 cognitive / cyclomatic；阈值与入口名单以 `justfile` 为准，cargo-crap 不替代（无 cognitive）。
-- **质量雷达（软，本地）**：`just complexity` + `just crap-duplicates` +（有 `lcov.info` 时）`just coverage-lcov` 再 `just crap`；单包用 `just crap-package <pkg>`。
-- **CRAP（CI 回归）**：`crap.yaml` 报 PR 分数回归，`crap-duplicates.yaml` 报结构重复；配置见 `.cargo-crap.toml`，不进 `just qa`。
-- **分工**：cccc 保留 HARD（认知维度不可替代），CRAP 管覆盖×复杂度与重复。详见 `src/AGENTS.md`「复杂度与体量」。
+- **质量雷达、CRAP 与单包入口**：以 `justfile`、`.cargo-crap.toml` 与 workflow 为准。
+- **分工**：cccc 保留 HARD（认知维度不可替代），CRAP 管覆盖与复杂度及重复。详见 `src/AGENTS.md`「复杂度与体量」。
 
 ## 内环（非门禁）
 
-- **`just test-changed`**：按当前 diff 映射到包 + **直接**反向依赖，跑 nextest；根级文件（`Cargo.toml`、`rust-toolchain.toml`、`tests/`、`llmanspec/`、`scripts/` 等）变更回退 `just test`。只是内环，push/PR 仍跑全量 `just qa`。
-- **`just crap-package <pkg>`**：单包 coverage + CRAP 报告；无 baseline，只做本地雷达。CI 仍跑全 workspace 回归。
-- **`just lint-all`**：全 target clippy 加两条 off-path 编译检查（`xylitol-tui --no-default-features`、`xylitol` 减 otel）；pre-PR 手动跑。
-- **`just test-tui-e2e-pty` / `just test-tui-e2e-tmux`**：真终端 E2E 单驱动；无 tmux 时用 `-pty`。
+内环工具入口以 `justfile` 为准；只服务本地反馈，push/PR 仍跑全量 `just qa`。
 
 ## E2E CI（非阻塞）
 
-- `.github/workflows/tui-e2e.yaml`：`workflow_dispatch` + nightly + PR 带 `tui-e2e` label；装 tmux 后先 `cargo build --bin xylitol`，再跑 `cargo test --test tui_e2e -- --ignored --test-threads=1`（每个用例经 `cargo run` 起 Host；并行争 cargo 锁，首次 `cargo run` 的编译也会吃掉 120s 启动窗）。
-- **不加入 required checks**；先观察 flaky，再决定是否升级为阻塞。本地仍用 `just qa-e2e`（含 `just qa`）。
+TUI E2E 的触发、安装与启动窗以 `.github/workflows/tui-e2e.yaml` 为准。**不加入 required checks**；先观察 flaky，再决定是否升级为阻塞。本地仍用 `just qa-e2e`（含 `just qa`）。TUI 四层验证方法论以 `package-tui-testing` 与 `xylitol-dev` 的 `tui-harness` reference 为 SSOT；本文件只定义门禁入口。
 
 ## SDD validate 分层
 
-- `just qa` 的 `qa-spec-validate` 用 `llman-sdd validate --all`（非 strict）：硬错误失败；未勾 task / specs-not-landed 等 warning 只显示，不红 in-flight change。
-- `just sdd` 与 `llman-sdd change archive` 仍 `--strict`：tasks-done / specs-landed 是收口完成信号。
-
-`llman-sdd validate --check`（显式 opt-in）与 `change archive` 会执行 `llmanspec/config.yaml` 的 harness 命令：`check_command` 是全量 BDD（≈64s，T2 语义），`check_dangling_bdd_command` 是静态可达性（≈17s，T0 语义）。
-
-archive 只在 `needs_specs_change: true` 时跑 harness（`decideCloseOutHarness` 对 false 直接跳过）；`--no-check` 可整体跳过，但不留证据。因此 **spec 变更的收口**会与刚跑过的 `just qa` 重复一次全量 BDD。
-
-已提上游 [llman-sdd#16](https://github.com/StrayDragon/llman-sdd/issues/16)，请求跨调用证据复用（按 command + tree fingerprint 复用，命中输出 INFO，不静默跳过）。在那之前：收口前跑 `just qa`，把命令与结果写进 change 的 `tasks.md`；`needs_specs_change: false` 的 change 不受这笔重复影响。
+`just qa` 的 spec 校验为宽松模式；`just sdd` 与 `llman-sdd change archive` 为 strict；harness 命令以 `llmanspec/config.yaml` 为准。收口证据要求见 `llmanspec/AGENTS.md`。archive 的 harness 与刚跑过的 `just qa` 可能重复，证据复用讨论见 llman-sdd#16。
 
 ## 元门禁（为什么「检查必被接线」）
 
@@ -81,5 +66,5 @@ archive 只在 `needs_specs_change: true` 时跑 harness（`decideCloseOutHarnes
 
 ## 注释闸（uncomment，只读）
 
-- `scripts/check_uncomment.py` 只跑 `uncomment --check --changed-lines`（相对 `UNCOMMENT_BASE` / `origin/HEAD` / `main`）；禁止在 `just qa` 里删除或 `lint --fix`，避免污染工作区。
+- `scripts/check_uncomment.py` 只跑 `uncomment --check --changed-lines`（基准由 `UNCOMMENT_BASE` / `origin/HEAD` / `main` 决定）；禁止在 `just qa` 里删除或 `lint --fix`，避免污染工作区。
 - 策略与保留规则 SSOT：根目录 `.uncomment.toml`；跳过用 `XYLITOL_SKIP_UNCOMMENT=1`，CI 需 `fetch-depth: 0`。

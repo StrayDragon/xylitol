@@ -2,7 +2,7 @@
 
 本 package 稳定边界。仓库规则与 AGENTS 写法：根 `AGENTS.md`。产品端接线：`crates/xylitol-app-tui/src/AGENTS.md`。产品视觉/UX：`crates/xylitol-app-tui/src/DESIGN.md`。
 
-`xylitol-tui` 是源自 `@earendil-works/pi-tui`（MIT）的 Rust 引擎与通用组件库，按 xylitol 需求维护的独立 fork（允许大幅分叉，不持续追平上游）。零引用主 crate `xylitol`。合规声明：本包 [`NOTICE`](NOTICE)。
+`xylitol-tui` 是源自 `@earendil-works/pi-tui`（MIT）的 Rust 引擎与通用组件库，按 xylitol 需求维护的独立 fork（允许大幅分叉，不持续追平上游）。对主 crate `xylitol` 的依赖边由 `scripts/check_crate_graph.py` 验证。合规声明：本包 [`NOTICE`](NOTICE)。
 
 ## 边界
 
