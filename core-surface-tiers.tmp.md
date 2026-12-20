@@ -77,7 +77,7 @@ handoff 和 `architecture-core-boundary` 把核心分成「长期不变量」和
 | `protocol-app` | 「一份方法表」「单一产品真源」容易被理解成唯一入口 | 补一句：产品协议是入口适配器之一，ACP / nshm 等入口应翻译为同一组领域命令，不要求复用这个方法表 |
 | `agent-runtime` 67 条规则 | T0 与 T1 混在一起，难以审查 | 用标签（如 `@tier:t0` / `@tier:t1`）标注；工具是否支持待确认 |
 
-## 3. 建议的 spec 补充（草案，未落盘）
+## 3. spec 补充（已落盘：architecture-core-boundary r3428）
 
 给 `architecture-core-boundary` 新增一条规则：
 

@@ -10,6 +10,7 @@ Usage:
 # @llmanspec:req:r3427#核心适配边界推进
 # @llmanspec:req:r3427#核心边界节点
 # @llmanspec:req:r3427#变化落点裁决
+# @llmanspec:req:r3428#条款分级裁决
 
 from __future__ import annotations
 
