@@ -113,8 +113,8 @@
 ### 4.1 实际提交链（为什么主图要加两个前置节点）
 
 - 产品信封先在 `crates/xylitol-serve/src/occupancy/envelope.rs:12-31` 解析，再 `dispatch_request`；`crates/xylitol-serve/src/occupancy/host.rs:2097-2188` 的 `HostState::handle_unary` 取 session 槽、做幂等准入后分发；写命令由 `dispatch_writer_unary`（`:2516-2617`）解析为 `Command` 交给 Driver。
-- 组合根在 kernel：`crates/xylitol-kernel/src/builtins.rs:20-40` 注册官方插件；Host 启动后 `boot_ctx` → 端口/occupancy factory（`src/occupancy/runtime.rs:153-209`）；按会话物化 Driver（`occupancy/factory.rs:127-158`）。
-- `crates/xylitol-runtime/src/driver/proto.rs:17-42` 定义 `XyDriver`；应用/领域事件是 `XyEvent`（`crates/xylitol-plugin-sdk/src/lifecycle.rs`，runtime 侧 `driver/types.rs:99`）。Host 用 `xylitol_wire::event_to_wire` 转产品事件并写 journal/广播（`crates/xylitol-serve/src/occupancy/host.rs:735-765`）。
+- 组合根在 kernel：`crates/xylitol-kernel/src/builtins.rs:20-40` 注册官方插件；Host 启动后 `boot_ctx` → 端口/occupancy factory（`crates/xylitol-kernel/src/occupancy/runtime.rs:153-209`）；按会话物化 Driver（`crates/xylitol-kernel/src/occupancy/factory.rs:127-158`）。
+- `crates/xylitol-runtime/src/driver/proto.rs:17-42` 定义 `XyDriver`；应用/领域事件是 `XyEvent`（`crates/xylitol-plugin-sdk/src/lifecycle.rs`，runtime 侧 `crates/xylitol-runtime/src/driver/types.rs:99`）。Host 用 `xylitol_wire::event_to_wire` 转产品事件并写 journal/广播（`crates/xylitol-serve/src/occupancy/host.rs:735-765`）。
 - 旧 `agent-core` 的主图从“用户提交→会话聚合装配”开始，且把出口归给 `client`，并引用 `app-tui-bridge` 图 `r1180`；这是 TUI 耦合泄漏，不能作为多客户端/SDK 的主干。证据：`app-tui-bridge.feature:13,27`。
 - 旧 architecture-system-map 的 `Host→信封非法→Protocol`（`architecture-system-map.feature:27-29`）与真实“serve 先解析信封再进 Host dispatch”的方向不符；本轮只记录为候选修，未改。
 
@@ -179,7 +179,7 @@
 - `subscriptions/listen` 取代旧 HTTP GET 与 resource subscribe/unsubscribe；变更通知带 `subscriptionId`。
 - server 不再直接向 client 发 roots/sampling/elicitation 请求，改为 `InputRequiredResult` + client 重试的 MRTR 多轮请求；所有结果带 `resultType`。tasks 移出 core 成官方扩展 `io.modelcontextprotocol/tasks`；roots/sampling 标记 deprecated。
 - 角色仍为 Host → 多个 Client、一个 Client 对应一个 Server；Host 负责权限、生命周期、用户同意与上下文聚合。扩展标识 `{vendor}/{extension}`，阶段 Experimental → Beta → Stable；client 每请求声明扩展支持，server 在 discover 声明。
-- 本仓 MCP 插件：根 `Cargo.toml:111` 声明 `rmcp = "3.5.1"`，`Cargo.lock:4953-4954` 实际解析 **3.8.0**；启用 stdio 与 Streamable HTTP；`plugins/xylitol-official-plugin-mcp/src/client.rs:709` 调 `peer.discover`，`src/subscription.rs` 用 `subscriptions/listen`；工具/资源/prompt 都适配到 `XyTool`。**没有 MCP Apps 的 UI 资源渲染、`ui/*` 桥或扩展能力表；未运行协议一致性测试，不能宣称完整符合 2026-07-28。**
+- 本仓 MCP 插件：根 `Cargo.toml:111` 声明 `rmcp = "3.5.1"`，`Cargo.lock:4953-4954` 实际解析 **3.8.0**；启用 stdio 与 Streamable HTTP；`plugins/xylitol-official-plugin-mcp/src/client.rs:709` 调 `peer.discover`，`plugins/xylitol-official-plugin-mcp/src/subscription.rs` 用 `subscriptions/listen`；工具/资源/prompt 都适配到 `XyTool`。**没有 MCP Apps 的 UI 资源渲染、`ui/*` 桥或扩展能力表；未运行协议一致性测试，不能宣称完整符合 2026-07-28。**
 - 需注意：MCP Apps stable 2026-01-26 的规范示例仍以 `initialize` 描述扩展协商；与本仓目标的新 core 2026-07-28（无 initialize）如何组合，官方资料尚未给出一致证据。配 SDK/schema 互操作测试后再定论，**不得在 live spec 里写成现行必须**。
 
 ### 5.3 MCP Apps（UI 宿主扩展）
