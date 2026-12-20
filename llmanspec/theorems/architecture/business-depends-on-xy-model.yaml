@@ -15,5 +15,5 @@ tags:
   - provider
   - contract
 verify:
-  command: python3.11 scripts/check_crate_graph.py
+  command: uv run scripts/check_crate_graph.py
   timeout_sec: 60
