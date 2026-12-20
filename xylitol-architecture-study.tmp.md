@@ -101,7 +101,7 @@ sequenceDiagram
 3. **审批走「服务端发请求、客户端回应」是主流**：xylitol 的 ask gateway 是自由问答，还不是统一审批模型（§5.7 第 2 个 seam）。Codex、ACP、MCP elicitation 都是结构化选项。
 4. **工具暴露正在从全量转向延迟加载 / 网关**：Codex、Claude Code、OpenCode 都已经转了。xylitol 仍是全量加冻结，对应排期里的任务 C1。
 5. **xylitol 的独特点**：
-   - core 对 loop 扩展有硬边界：插件只能通过返回值参与，不能替换 ReAct；
+   - core 现在对 loop 扩展有硬边界：插件只能通过返回值参与，不能替换 ReAct。这属于**可演进策略面（T1）**，不是不变量，将来可能改，见 `core-surface-tiers.tmp.md`；
    - seq 不变量和 journal 纪律，这一点比大多数竞品更严格；
    - crate 依赖图有门禁守着；
    - 规格驱动（llman SDD）。
