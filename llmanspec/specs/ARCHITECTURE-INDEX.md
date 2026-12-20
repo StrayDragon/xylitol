@@ -1,6 +1,10 @@
 # 能力速查索引
 
-系统级能力索引以 [architecture-system-map.feature](architecture-system-map/architecture-system-map.feature) 的 L0/L1 域图为准：L0 系统主体节点经 `@nodes` 的 `引用` 下钻 L1 域图，L1 节点说明挂载对应 capability 规格。核心后端与 SDK 的客户端无关维护面以 [agent-core.feature](agent-core/agent-core.feature) 的单轮次主流程和 [architecture-core-boundary.feature](architecture-core-boundary/architecture-core-boundary.feature) 的适配边界与变化落点裁决为准；TUI/client 域属于客户端变量面，不进入 core 主图。本表只作能力域速查，不承载图谱结构。
+系统级能力与核心边界以以下规格为准，本表只作能力域速查，不承载图谱结构：
+
+- **L0/L1 系统域图**：[architecture-system-map.feature](architecture-system-map/architecture-system-map.feature) — L0 系统主体节点经 `@nodes` 的 `引用` 下钻 L1 域图，L1 节点说明挂载对应 capability 规格。
+- **核心后端主流程**：[agent-core.feature](agent-core/agent-core.feature) — 客户端无关的单轮次主干概览。
+- **SDK 与适配边界**：[architecture-core-boundary.feature](architecture-core-boundary/architecture-core-boundary.feature) — 长期不变量、客户端/外部变量分层与变化落点裁决（TUI/client 域不进入 core 主图）。
 
 | 能力域 | Spec | 标题 | 说明 |
 |---|---|---|---|
