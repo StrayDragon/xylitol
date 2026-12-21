@@ -491,8 +491,13 @@ mod tests {
         McpServerSpec {
             name: name.into(),
             transport: McpTransportSpec::Stdio,
-            command: Some("python3".into()),
-            args: Some(vec![script.display().to_string()]),
+            // ~keep 经 uv run 统一解释器，与 justfile 的 XYLITOL_PY 同源。
+            command: Some("uv".into()),
+            args: Some(vec![
+                "run".into(),
+                "python".into(),
+                script.display().to_string(),
+            ]),
             url: None,
             env: Some(env),
             headers: None,

@@ -43,12 +43,12 @@ session（会话）> turn（轮次）> step（模型调用周期 + 工具批）�
 
 ## 命令与验证
 
-- 日常：`just setup` / `fmt` / `lint` / `test` / `test-tui`；全量 `just qa`；需要真终端再加 `just qa-e2e`。新机器先 `just setup`。
-- 分层：`just check-static`（秒级）/ `just check-quick`（按变更）；组成以 `justfile` 为 SSOT，纪律见 `xylitol-dev` skill `references/qa-gates.md`。
+- 日常：`just setup` / `fmt` / `lint` / `test` / `test-tui`；提交前 `just qa-quick`（秒级）；全量 `just qa`；需要真终端再加 `just qa-e2e`。新机器先 `just setup`。
+- 分级：`just qa-quick`（秒级，无编译）/ `just qa`（含 `qa-quick` 与编译级慢检查）/ `just qa-e2e`。CI 只调这几个 recipe（按 job 拆分并行），不在 workflow 里另拼命令。组成以 `justfile` 为 SSOT，纪律见 `xylitol-dev` skill `references/qa-gates.md`。
 - `scripts/check_*.py` 的接线由 `qa-check-scripts-wired` 强制；维护脚本（`scripts/cleanup_*` 等）不进门禁。
-- prek hook 只承担文本 / 元数据卫生与 commit-msg 规约；cargo 级门禁不得拆成独立 hook。
+- prek 钩子分两档：commit 跑 `cargo fmt` 写入 + 毫秒级检查（`just qa-quick` 显式跑两档），push 兜住 `scripts/check_*.py` / spec validate；慢检查（clippy / 测试 / doc）只在 `just qa`，不进钩子。
 - 一次性探针只落 `scripts/lab_*.py`（或包 examples `lab_*`），直接 python 调用，不新增 just recipe；重复使用才升 skill / 门禁。
-- Python 门禁脚本需 3.11 以上，只依赖标准库。
+- 仓库 Python 工具（`scripts/` 与 `tests/support/`）统一 `uv run` 执行；解释器由根 `pyproject.toml` 的 `requires-python` 决定，不写裸 `python3`。`scripts/check_command_convergence.py` 卡此约定。
 
 ## Worktree 并行开发
 

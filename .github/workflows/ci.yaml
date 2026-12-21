@@ -29,6 +29,9 @@ jobs:
         with:
           tool: just
 
+      - name: Install uv (repo python tooling)
+        uses: astral-sh/setup-uv@v10.3.3
+
       - name: Set up Bun for llman-sdd
         uses: oven-sh/setup-bun@v2
         with:
@@ -69,10 +72,10 @@ jobs:
           path: .tools
           key: tools-cccc-rs-0.4.0
 
-      - name: just check-static
+      - name: just qa-quick
         env:
           XYLITOL_SKIP_CHECKS: check_dangling_bdd.py
-        run: just check-static
+        run: just qa-quick
 
   lint:
     runs-on: ubuntu-24.04
@@ -92,6 +95,9 @@ jobs:
         uses: taiki-e/install-action@v2
         with:
           tool: just
+
+      - name: Install uv (repo python tooling)
+        uses: astral-sh/setup-uv@v10.3.3
 
       - name: Install rg + fd + mold (test deps / Linux linker)
         run: |
@@ -138,13 +144,11 @@ jobs:
           sudo apt-get install -y ripgrep fd-find clang mold
           sudo ln -sf /usr/bin/fdfind /usr/local/bin/fd
 
-      - name: Install uv + Python for stateful MCP fixture
+      - name: Install uv (repo python tooling)
         uses: astral-sh/setup-uv@v10.3.3
-        with:
-          python-version: "3.11"
 
       - name: Smoke-test stateful MCP fixture
-        run: uv run tests/support/mcp_stateful_fixture.py --self-check
+        run: just test-mcp-fixture
 
       - name: Install WASI SDK 24
         run: |

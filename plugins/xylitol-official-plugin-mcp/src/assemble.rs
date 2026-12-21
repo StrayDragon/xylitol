@@ -182,8 +182,13 @@ mod tests {
         McpServerConfig {
             name: name.into(),
             transport: crate::McpTransportKind::Stdio,
-            command: Some("python3".into()),
-            args: Some(vec![fixture_server_script().display().to_string()]),
+            // ~keep 经 uv run 统一解释器，与 justfile 的 XYLITOL_PY 同源。
+            command: Some("uv".into()),
+            args: Some(vec![
+                "run".into(),
+                "python".into(),
+                fixture_server_script().display().to_string(),
+            ]),
             env: Some(env),
             ..Default::default()
         }

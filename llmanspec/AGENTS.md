@@ -136,7 +136,7 @@ change/spec 的命名、ID、依赖、原子性、语言。架构事实（分层
 1. Draft 可独提或一批提：可从 GitHub feature request 等意向一次 `change new` 多个草案并 `chore(sdd): draft <topic>` 入库，不要求与实现同提。
 2. 闭环收尾优先 `change archive`（单 `archive(sdd): <id>` auto commit），减少礼仪 commit。
 3. 产品与流程分开：实现用 `feat` / `fix` / `refactor`；SDD 礼仪用 `chore(sdd):` / `docs(sdd):`。
-4. 触碰生产代码的 change 收口必须附实跑证据：改动 `crates/`、`plugins/`、`src/`、`tests/` 非文档文件的 change，收口或闭环提交前必须实跑目标 crate 的 `cargo nextest`（全量 `just qa` 更佳），tasks 里勾选的「套件绿」不得替代实跑输出；测试同步拖欠会造成 main 红色窗口（先例：`c3347` 测试拖欠致 main 红，勘误见 git 历史中的 c3347 提案）。
+4. 触碰生产代码的 change 收口必须附实跑证据：改动 `crates/`、`plugins/`、`src/`、`tests/` 非文档文件的 change，收口或闭环提交前必须实跑目标 crate 的 `just test-pkg <crate>`（全量 `just qa` 更佳），tasks 里勾选的「套件绿」不得替代实跑输出；测试同步拖欠会造成 main 红色窗口（先例：`c3347` 测试拖欠致 main 红，勘误见 git 历史中的 c3347 提案）。
 
 ### stage 四档
 

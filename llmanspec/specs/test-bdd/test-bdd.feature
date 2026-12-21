@@ -4,7 +4,7 @@
 
   @req:r37
   规则: BDD 全量通过
-    BDD 场景集 须保持全量通过（cargo test --test bdd）；未实现的孤儿 feature 须移除而非保留为债务，其行为由对应模块单测 / harness 覆盖。产品 TUI 交互护栏 须由 harness/单测与 live app-tui-* feature 共同覆盖。
+    BDD 场景集 须保持全量通过（经 `just test-bdd`）；未实现的孤儿 feature 须移除而非保留为债务，其行为由对应模块单测 / harness 覆盖。产品 TUI 交互护栏 须由 harness/单测与 live app-tui-* feature 共同覆盖。
 
     场景: BDD套件全量接线
       当 读取 BDD 套件接线
@@ -41,7 +41,7 @@
   @req:r1913
   规则: BDD 独立测试目标承载
     独立目标以 @req 场景「BDD隔离目标已绑」为可执行真源
-    BDD 场景 须由独立集成测试目标承载（tests/bdd.rs，经 cargo test --test bdd 全量执行），不得以 lib 测试配置 mod bdd 挂回（编译隔离：BDD 曾占 lib 测试编译 ≈53%，独立 target 后 lib 测试编译回落到 ≈20s）。
+    BDD 场景 须由独立集成测试目标承载（tests/bdd.rs，经 `just test-bdd` 全量执行），不得以 lib 测试配置 mod bdd 挂回（编译隔离：BDD 曾占 lib 测试编译 ≈53%，独立 target 后 lib 测试编译回落到 ≈20s）。
 
     场景: BDD隔离目标已绑
       当 读取 BDD 挂载接线

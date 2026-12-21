@@ -171,10 +171,13 @@ TUI 首次进入包含 `.xylitol/` 或 `.agents/skills/` 的项目时，会询�
 ## 开发
 
 ```bash
-just setup    # 安装 Git hooks 和本地工具
-just qa       # 全量门禁
-just qa-e2e   # 额外跑伪终端（PTY）/tmux 端到端测试
+just setup      # 安装 Git hooks、uv 环境与本地工具
+just qa-quick   # 秒级快闸：提交前跑（无编译）
+just qa         # 全量门禁：push 前 / 开 PR（含 qa-quick 与编译级慢检查）
+just qa-e2e     # 额外跑伪终端（PTY）/tmux 端到端测试
 ```
+
+仓库的 Python 工具（`scripts/`、`tests/support/`）统一经 `uv run` 执行；解释器版本由根 `pyproject.toml` 的 `requires-python` 决定，`just setup` 会先 `uv sync` 建好 `.venv`。
 
 ## 文档
 

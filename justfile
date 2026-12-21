@@ -13,26 +13,33 @@ verbosity_default := env("JUST_VERBOSITY", "quiet")
 # cargo reports a different version and makes `llman-sdd validate --specs` fail).
 export PATH := env_var_or_default("HOME", "/usr") + "/.cargo/bin:" + env_var("PATH")
 
-# Gate scripts need Python >= 3.11 (`tomllib`). macOS system python3 is 3.9, so
-# pick the newest interpreter that can import it; fall back to python3 and let
-# the gate report the missing module instead of silently skipping.
-python_gate := shell("for p in python3.13 python3.12 python3.11 python3; do command -v \"$p\" >/dev/null 2>&1 && \"$p\" -c 'import tomllib' >/dev/null 2>&1 && { printf '%s' \"$p\"; exit 0; }; done; printf '%s' python3")
-export XYLITOL_PY := python_gate
+# Repo Python tooling runs through uv (`pyproject.toml` declares requires-python
+# >=3.11 for `tomllib`). uv owns the interpreter, so no caller re-discovers one.
+export XYLITOL_PY := "uv run python"
 
 _default:
     @just --list
 
-# Install prek hooks (+ optional complexity CLI into .tools/).
+# Install prek hooks, repo python env, + optional complexity CLI into .tools/.
 setup:
     #!/usr/bin/env bash
     set -euo pipefail
     : "${WASI_SDK_PATH:?run 'just wasi-sdk' to install WASI SDK 24, then export WASI_SDK_PATH (codemode guest build needs it)}"
-    # pre-commit + commit-msg only: prek owns text hygiene and the commit
-    # convention; cargo gates live in `just qa` (manual / CI), never hooks.
-    prek install -t pre-commit -t commit-msg
-    # LFS pre-push is owned by git-lfs's native hooks (pre-push + post-*),
-    # NOT by prek. Idempotent; also fixes fresh clones missing hooks.
+    if ! command -v uv >/dev/null; then
+      echo "error: uv not found; install it (https://docs.astral.sh/uv/) — repo python tooling runs through uv run" >&2
+      exit 1
+    fi
+    # Materialize the interpreter + lockfile once, so the first gate run is not
+    # paying the venv-creation cost inside qa-quick.
+    uv sync --quiet
+    # LFS first, then prek: `git lfs install` writes `.git/hooks/pre-push`, and
+    # prek's install migrates it to `pre-push.legacy` and chains it, so both the
+    # LFS push check and the pre-push fast-gate tier run. Reverse order would let
+    # LFS overwrite prek's shim instead.
     git lfs install --local
+    # pre-commit + commit-msg + pre-push. pre-push carries the seconds-scale
+    # tier so a series of small commits stays fast (see prek.toml).
+    prek install -t pre-commit -t commit-msg -t pre-push
     if ! command -v cccc-rs >/dev/null && [[ ! -x .tools/bin/cccc-rs ]]; then
       cargo install cccc-rs-cli --version 0.4.0 --locked --root .tools
     fi
@@ -135,6 +142,84 @@ test verbosity=verbosity_default:
 test-changed:
     $XYLITOL_PY scripts/dev_test_changed.py
 
+# Single-package test matrix (nextest profile agent; cargo test fallback).
+# SDD harness entry for package-level llmanspec instances; also the narrow
+# hand-run loop when `test-changed` selects too much.
+[arg('verbosity', pattern='quiet|normal|verbose')]
+test-pkg pkg verbosity=verbosity_default:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if command -v cargo-nextest >/dev/null; then
+      case "{{verbosity}}" in
+        quiet)
+          cargo nextest run --all-features --profile agent -p {{pkg}} \
+            --show-progress none --cargo-quiet --success-output never
+          ;;
+        normal)
+          cargo nextest run --all-features --profile ci -p {{pkg}} \
+            --show-progress none
+          ;;
+        verbose)
+          cargo nextest run --all-features --profile ci -p {{pkg}} \
+            --status-level all --final-status-level all
+          ;;
+      esac
+    else
+      case "{{verbosity}}" in
+        quiet)   cargo test -q --all-features -p {{pkg}} ;;
+        normal)  cargo test --all-features -p {{pkg}} ;;
+        verbose) cargo test -v --all-features -p {{pkg}} ;;
+      esac
+    fi
+
+# BDD end-to-end suite only (rstest-bdd target). SDD harness entry
+# (`specs.check_command` in llmanspec/config.yaml).
+[arg('verbosity', pattern='quiet|normal|verbose')]
+test-bdd verbosity=verbosity_default:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if command -v cargo-nextest >/dev/null; then
+      case "{{verbosity}}" in
+        quiet)
+          cargo nextest run --all-features --test bdd --profile agent \
+            --show-progress none --cargo-quiet --success-output never
+          ;;
+        normal)
+          cargo nextest run --all-features --test bdd --profile ci \
+            --show-progress none
+          ;;
+        verbose)
+          cargo nextest run --all-features --test bdd --profile ci \
+            --status-level all --final-status-level all
+          ;;
+      esac
+    else
+      case "{{verbosity}}" in
+        quiet)   cargo test -q --all-features --test bdd ;;
+        normal)  cargo test --all-features --test bdd ;;
+        verbose) cargo test -v --all-features --test bdd ;;
+      esac
+    fi
+
+# Stateful MCP fixture self-check (CI test job precondition; needs uv).
+test-mcp-fixture:
+    uv run tests/support/mcp_stateful_fixture.py --self-check
+
+# Product binary (debug). Warms the cache the PTY E2E spawns through `cargo run`.
+build-bin:
+    cargo build --bin xylitol
+
+# Static musl binary + checksum for Harbor eval (CI: .github/workflows/eval-bin.yaml).
+# Local Docker build: tools/eval/scripts/build_linux_musl.sh.
+eval-bin:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    rustup target add x86_64-unknown-linux-musl
+    cargo build --release --locked --target x86_64-unknown-linux-musl
+    strip target/x86_64-unknown-linux-musl/release/xylitol
+    sha256sum target/x86_64-unknown-linux-musl/release/xylitol \
+      > target/xylitol-linux-x86_64-musl.sha256
+
 # Regenerate configs/config.schema.json from the plugin section registry.
 # Drift gate lives in kernel unit tests (via `just test`), not in qa-check-scripts.
 gen-config-schema:
@@ -219,14 +304,16 @@ test-provider-safe-tool-names verbosity=verbosity_default:
 
 # TUI end-to-end integration tests (layer 5: PTY/tmux). Slow + needs a real
 # PTY and/or tmux; gated #[ignore] so they never run under the default `test`.
+# `--test-threads=1`: every scenario spawns `cargo run`/tmux children that
+# contend on the target-dir lock; parallel runs turn that into flaky timeouts.
 [arg('verbosity', pattern='quiet|normal|verbose')]
 test-tui-e2e verbosity=verbosity_default:
     #!/usr/bin/env bash
     set -euo pipefail
     case "{{verbosity}}" in
-      quiet)   cargo test -q --test tui_e2e -- --ignored ;;
-      normal)  cargo test --test tui_e2e -- --ignored ;;
-      verbose) cargo test -v --test tui_e2e -- --ignored ;;
+      quiet)   cargo test -q --test tui_e2e -- --ignored --test-threads=1 ;;
+      normal)  cargo test --test tui_e2e -- --ignored --test-threads=1 ;;
+      verbose) cargo test -v --test tui_e2e -- --ignored --test-threads=1 ;;
     esac
 
 # TUI E2E — portable-pty driver only (no tmux needed).
@@ -235,9 +322,9 @@ test-tui-e2e-pty verbosity=verbosity_default:
     #!/usr/bin/env bash
     set -euo pipefail
     case "{{verbosity}}" in
-      quiet)   cargo test -q --test tui_e2e -- --ignored pty ;;
-      normal)  cargo test --test tui_e2e -- --ignored pty ;;
-      verbose) cargo test -v --test tui_e2e -- --ignored pty ;;
+      quiet)   cargo test -q --test tui_e2e -- --ignored --test-threads=1 pty ;;
+      normal)  cargo test --test tui_e2e -- --ignored --test-threads=1 pty ;;
+      verbose) cargo test -v --test tui_e2e -- --ignored --test-threads=1 pty ;;
     esac
 
 # TUI E2E — tmux driver only (requires the tmux binary on PATH).
@@ -246,9 +333,9 @@ test-tui-e2e-tmux verbosity=verbosity_default:
     #!/usr/bin/env bash
     set -euo pipefail
     case "{{verbosity}}" in
-      quiet)   cargo test -q --test tui_e2e -- --ignored tmux ;;
-      normal)  cargo test --test tui_e2e -- --ignored tmux ;;
-      verbose) cargo test -v --test tui_e2e -- --ignored tmux ;;
+      quiet)   cargo test -q --test tui_e2e -- --ignored --test-threads=1 tmux ;;
+      normal)  cargo test --test tui_e2e -- --ignored --test-threads=1 tmux ;;
+      verbose) cargo test -v --test tui_e2e -- --ignored --test-threads=1 tmux ;;
     esac
 
 # Engine demos live in crates/xylitol-tui/justfile (just demo-tui there).
@@ -262,7 +349,7 @@ qa-check-tui-tokens verbosity=verbosity_default:
     if [[ "{{verbosity}}" == "verbose" ]]; then
       args+=(--verbose)
     fi
-    "$XYLITOL_PY" scripts/check_tui_tokens.py "${args[@]}"
+    $XYLITOL_PY scripts/check_tui_tokens.py "${args[@]}"
 
 # Resolve cccc-rs: XYLITOL_CCCC_RS, PATH, .tools/, else cargo install (crates.io latest pin).
 [private]
@@ -311,12 +398,18 @@ complexity verbosity=verbosity_default:
     echo "(cccc cognitive radar — HARD gate: qa-check-complexity; CRAP: just crap / crap-duplicates)"
 
 [arg('verbosity', pattern='quiet|normal|verbose')]
-crap-duplicates verbosity=verbosity_default:
+crap-duplicates verbosity=verbosity_default out="":
     #!/usr/bin/env bash
     set -euo pipefail
     if ! command -v cargo-crap >/dev/null; then
       echo "error: cargo-crap not in PATH" >&2
       exit 1
+    fi
+    # `out` writes an exhaustive markdown table (CI step summary, archived artifacts).
+    if [[ -n "{{out}}" ]]; then
+      cargo crap --workspace --duplicates --summary --format markdown --output "{{out}}"
+      cat "{{out}}"
+      exit 0
     fi
     case "{{verbosity}}" in
       quiet)   cargo crap --workspace --duplicates --summary ;;
@@ -426,29 +519,21 @@ crap-package pkg verbosity=verbosity_default:
 #   - Other scripts/ files (e.g. cleanup_*) are maintenance tools and MUST NOT
 #     be required by `qa` (they may mutate the tree).
 #
-# Meta-gate: every check_* script path must appear in this justfile, and `qa`
-# must depend on `qa-check-scripts-wired` + `qa-check-scripts`.
+# Meta-gate: every check_* script path must appear in this justfile, and the
+# fast gate in `prek.toml` must call `qa-check-scripts-wired` + `qa-check-scripts`
+# (`just qa-quick` runs prek, so both reach every commit).
 # Complexity HARD gate: `qa-check-complexity` (cccc-rs on ath12 entry mods).
 [arg('verbosity', pattern='quiet|normal|verbose')]
 qa-check-scripts-wired verbosity=verbosity_default:
     #!/usr/bin/env bash
     set -euo pipefail
-    # Recipe may span continued lines: `qa …: \` / `(dep) \` / …
-    qa_hdr="$(awk '
-      /^\[/ { next }
-      /^qa([ :]|$)/ { grab=1 }
-      grab {
-        line=$0
-        sub(/#.*/, "", line)
-        print line
-        if ($0 !~ /\\[[:space:]]*$/) exit
-      }
-    ' justfile)"
-    if [[ "$qa_hdr" != *qa-check-scripts-wired* ]] || [[ "$qa_hdr" != *qa-check-scripts* ]]; then
-        echo "error: just qa must list qa-check-scripts-wired and qa-check-scripts as dependencies" >&2
-        echo "  got: $qa_hdr" >&2
-        exit 1
-    fi
+    # ~keep 快集合组成归 prek.toml；这里校验它仍经 just recipe 接到两个检查组。
+    for step in qa-check-scripts-wired qa-check-scripts; do
+        if ! grep -Eq "entry\s*=\s*\"just ${step}\"" prek.toml; then
+            echo "error: prek.toml fast gate must run 'just $step'" >&2
+            exit 1
+        fi
+    done
     shopt -s nullglob
     files=(scripts/check_*.py scripts/check-*.py)
     if [[ "${#files[@]}" -eq 0 ]]; then
@@ -492,10 +577,10 @@ qa-check-scripts verbosity=verbosity_default:
             continue
         fi
         # ${arr[@]+…} 形态：bash 3.2（macOS 自带）在 `set -u` 下不将空数组当 unbound。
-        if "$XYLITOL_PY" "$f" --help 2>/dev/null | grep -q -- '--check'; then
-            "$XYLITOL_PY" "$f" --check ${extra[@]+"${extra[@]}"}
+        if $XYLITOL_PY "$f" --help 2>/dev/null | grep -q -- '--check'; then
+            $XYLITOL_PY "$f" --check ${extra[@]+"${extra[@]}"}
         else
-            "$XYLITOL_PY" "$f" ${extra[@]+"${extra[@]}"}
+            $XYLITOL_PY "$f" ${extra[@]+"${extra[@]}"}
         fi
     done
 
@@ -552,96 +637,47 @@ qa-check-dangling verbosity=verbosity_default:
     if [[ "{{verbosity}}" == "verbose" ]]; then
       args+=(--verbose)
     fi
-    "$XYLITOL_PY" scripts/check_dangling_bdd.py "${args[@]}"
+    $XYLITOL_PY scripts/check_dangling_bdd.py "${args[@]}"
 
-# T0 static gate: text hygiene + static checks only, no cargo build.
+# Fast gate: `prek.toml` owns the composition, split across two hook stages.
+# This recipe runs BOTH stages so the manual entry means "everything the fast
+# gate knows" (commit hooks alone would skip the seconds-scale pre-push tier).
+# Slower checks (clippy / tests / doc) belong to `qa`.
 [arg('verbosity', pattern='quiet|normal|verbose')]
-check-static verbosity=verbosity_default:
+qa-quick verbosity=verbosity_default:
     #!/usr/bin/env bash
     set -euo pipefail
-    eval "$("$XYLITOL_PY" scripts/dev_plan.py --emit-env)"
-    start=$(python3 -c 'import time;print(time.time())')
-    skip="${XYLITOL_SKIP_CHECKS-$PLAN_SKIP_CHECKS}"
-    just qa-fmt-check {{verbosity}}
-    just qa-check-tui-tokens {{verbosity}}
-    just qa-check-complexity {{verbosity}}
-    just qa-check-scripts-wired {{verbosity}}
-    XYLITOL_SKIP_CHECKS="$skip" just qa-check-scripts {{verbosity}}
-    just qa-spec-validate {{verbosity}}
-    case "{{verbosity}}" in
-      quiet) prek -q run --all-files ;;
-      *)     prek run --all-files ;;
-    esac
-    end=$(python3 -c 'import time;print(time.time())')
-    python3 -c "print('check-static: %.1fs tier=%s dangling=%s' % ($end-$start, '$PLAN_TIER', '$PLAN_DANGLING'))"
-
-# Escalates to `just qa` on root-level or BDD-surface diffs.
-# T1 inner loop: static gate + workspace clippy + nextest/doc-test for changed packages.
-[arg('verbosity', pattern='quiet|normal|verbose')]
-check-quick verbosity=verbosity_default:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    eval "$("$XYLITOL_PY" scripts/dev_plan.py --emit-env)"
-    echo "check-quick: tier=$PLAN_TIER packages='$PLAN_PACKAGES' reasons=$PLAN_REASONS" >&2
-    if [[ "$PLAN_TIER" == "full" ]]; then
-      exec just qa {{verbosity}}
+    start=$(date +%s%N)
+    quiet=()
+    if [[ "{{verbosity}}" == "quiet" ]]; then
+      quiet=(-q)
     fi
-    just check-static {{verbosity}}
-    if [[ "$PLAN_TIER" == "static" ]]; then
-      exit 0
-    fi
-    start=$(python3 -c 'import time;print(time.time())')
-    read -r -a pkgs <<< "$PLAN_PACKAGES"
-    pkg_flags=()
-    for p in ${pkgs[@]+"${pkgs[@]}"}; do
-      pkg_flags+=(-p "$p")
-    done
-    export CARGO_BUILD_WARNINGS=deny
-    cargo clippy -q --workspace --all-features --all-targets --message-format=short -- -D warnings
-    cargo nextest run --all-features --profile agent ${pkg_flags[@]+"${pkg_flags[@]}"} \
-      --show-progress none --cargo-quiet --success-output never
-    for p in ${pkgs[@]+"${pkgs[@]}"}; do
-      cargo test -q --doc --all-features -p "$p"
-    done
-    end=$(python3 -c 'import time;print(time.time())')
-    python3 -c "print('check-quick: cargo phase %.1fs' % ($end-$start))"
+    prek ${quiet[@]+"${quiet[@]}"} run --stage pre-commit --all-files
+    prek ${quiet[@]+"${quiet[@]}"} run --stage pre-push --all-files
+    end=$(date +%s%N)
+    printf 'qa-quick: %d ms\n' $(( (end - start) / 1000000 ))
 
-# Unified daily / PR gate (no TUI layer-5 E2E — needs PTY/tmux).
-# Order: fmt → clippy → workspace tests → package TUI harness →
-# docs (qa-doc-check + qa-doc-test) → DESIGN tokens → scripts/check_*
-# (incl. check_uncomment: uncomment --check --changed-lines only) →
-# prek (text-hygiene-only hooks; cargo gates never in prek — see AGENTS.md).
+# Full gate. `qa` is the single authoritative matrix: CI calls it and nothing
+# else, so a local `just qa` and a green CI mean the same thing.
+# Composition: the fast set (`qa-quick`, ~6s, no compile) then the slow set
+# (clippy / workspace tests / package TUI tests / doc build + doc tests).
+# Every check lives in exactly one of the two — `qa` runs `qa-quick` and the
+# slow steps only, never a duplicated step.
+# No TUI layer-5 E2E here (needs PTY/tmux): `just qa-e2e`.
 # Default verbosity=quiet (agent-friendly). Pass `normal` / `verbose` for humans.
 [arg('verbosity', pattern='quiet|normal|verbose')]
 qa verbosity=verbosity_default: \
-    (qa-fmt-check verbosity) \
+    (qa-quick verbosity) \
     (lint verbosity) \
     (test verbosity) \
     (test-tui verbosity) \
     (qa-doc-check verbosity) \
-    (qa-doc-test verbosity) \
-    (qa-check-tui-tokens verbosity) \
-    (qa-check-complexity verbosity) \
-    (qa-check-scripts-wired verbosity) \
-    (qa-check-scripts verbosity) \
-    (qa-graph-anchors-root) \
-    (qa-graph-anchors-packages) \
-    (qa-spec-validate verbosity)
+    (qa-doc-test verbosity)
     #!/usr/bin/env bash
     set -euo pipefail
-    case "{{verbosity}}" in
-      quiet)
-        prek -q run --all-files
-        ;;
-      normal)
-        echo "All checks passed!"
-        prek run --all-files
-        ;;
-      verbose)
-        echo "All checks passed!"
-        prek -v run --all-files
-        ;;
-    esac
+    if [[ "{{verbosity}}" != "quiet" ]]; then
+      echo "qa passed!"
+    fi
 
 # SDD contract sweep: strict validate (part of `just qa`) + review counters.
 sdd:
@@ -679,9 +715,6 @@ qa-e2e verbosity=verbosity_default: (qa verbosity) (test-tui-e2e verbosity)
       echo "qa-e2e passed!"
     fi
 
-alias check := qa
-alias ci := qa
-
 # qa-fmt-check only (cargo fmt covers all crates regardless of features).
 [arg('verbosity', pattern='quiet|normal|verbose')]
 qa-fmt-check verbosity=verbosity_default:
@@ -693,34 +726,47 @@ qa-fmt-check verbosity=verbosity_default:
       verbose) cargo fmt -v --all -- --check ;;
     esac
 
+# Format in place (pre-commit hook). prek aborts the commit when a hook rewrites
+# files, so the fix lands in the worktree and the next `git add` + commit carries
+# it. `qa-fmt-check` stays the read-only form for `qa` / CI.
+[arg('verbosity', pattern='quiet|normal|verbose')]
+qa-fmt-write verbosity=verbosity_default:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "{{verbosity}}" in
+      quiet)   cargo fmt -q --all ;;
+      normal)  cargo fmt --all ;;
+      verbose) cargo fmt -v --all ;;
+    esac
+
 # --- Dev CPU profiling suite (c1520; maintenance; NOT in qa) ---
 # Needs: samply, tmux, perf_event_paranoid<=1
 #   echo 1 | sudo tee /proc/sys/kernel/perf_event_paranoid
-# Build-only: `python3 scripts/profile_tui_suite.py --build`.
-# Summarize: `python3 scripts/summarize_samply_profile.py <run-dir> --addr2line ./target/release/xylitol`.
+# Build-only: `just profile-suite` with `--build` semantics baked in.
+# Summarize: `uv run scripts/summarize_samply_profile.py <run-dir> --addr2line ./target/release/xylitol`.
 
 # Run Fake/tmux scenarios A–E (or subset). Writes target/profile/<run-id>/.
 #   just profile-suite
 #   just profile-suite "A,D" 15
-# c1505 T0d (long history + stream): python3 scripts/profile_tui_suite.py --scenarios E --b-pairs 400 --duration 20 --run-id e-hist-400
+# c1505 T0d (long history + stream): just profile-suite "E" 20
 profile-suite scenarios="A,B,C,D" duration="20":
-    python3 scripts/profile_tui_suite.py --build --scenarios {{scenarios}} --duration {{duration}}
+    uv run scripts/profile_tui_suite.py --build --scenarios {{scenarios}} --duration {{duration}}
 
 # --- Observability / provider-trace inspect (maintenance; not in qa) ---
 # Token-efficient summaries. Skill: xylitol-dev (references/observability.md).
 # Filters (--since / --request-id / --turn-id) and rarer subcommands
 # (requests / turns / lag / lifecycle / channel): pass via the python CLI, e.g.
-#   python3 scripts/inspect_provider_trace.py requests -n 8
+#   uv run scripts/inspect_provider_trace.py requests -n 8
 
 obs-summary:
-    python3 scripts/inspect_provider_trace.py summary
+    uv run scripts/inspect_provider_trace.py summary
 
 # Prefer positional: `just obs-recent 80` (Just 1.57 treats `n=80` as a literal arg value).
 obs-recent n="40":
     #!/usr/bin/env bash
     set -euo pipefail
     n="{{n}}"; n="${n#n=}"
-    python3 scripts/inspect_provider_trace.py recent -n "$n"
+    uv run scripts/inspect_provider_trace.py recent -n "$n"
 
 # Spinner / host-loop freeze breadcrumbs in xylitol.log (target xylitol::lag).
 # Repro: XYLITOL_DEBUG=1 or RUST_LOG=xylitol::lag=info,xylitol=warn — then submit a prompt

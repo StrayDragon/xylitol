@@ -452,8 +452,8 @@ fn write_fake_project_config_with_mcp(project_root: &Path) -> std::io::Result<()
         "mcp_servers": [{
             "name": "fixture",
             "transport": "stdio",
-            "command": "python3",
-            "args": [fixture.display().to_string()],
+            "command": "uv",
+            "args": ["run", "python", fixture.display().to_string()],
             "env": {"XYLITOL_MCP_FIXTURE_TOOLS": "elicit_name"}
         }]
     });

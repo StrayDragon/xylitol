@@ -3,7 +3,8 @@ locale: zh-Hans
 
 specs:
   framework: none
-  check_command: "cargo test -p xylitol-official-plugin-provider-openai"
+  # ~keep 根 recipe 需要根工作目录，故显式指定根 justfile 与 -d。
+  check_command: "just -f \"$(git rev-parse --show-toplevel)/justfile\" -d \"$(git rev-parse --show-toplevel)\" test-pkg xylitol-official-plugin-provider-openai quiet"
   verify_prompt: |
     Map test failures to the requirement IDs whose behavior they cover.
   anchors:

@@ -19,6 +19,11 @@ jobs:
         with:
           key: eval-bin
 
+      - name: Install just
+        uses: taiki-e/install-action@v2
+        with:
+          tool: just
+
       - name: Install WASI SDK 24
         run: |
           curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors -o "$RUNNER_TEMP/wasi-sdk.tar.gz" https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-24/wasi-sdk-24.0-x86_64-linux.tar.gz
@@ -36,14 +41,7 @@ jobs:
           sudo apt-get install -y clang mold cmake libssl-dev pkg-config perl nasm musl-tools
 
       - name: Build Linux binary
-        run: |
-          rustup target add x86_64-unknown-linux-musl
-          cargo build --release --locked --target x86_64-unknown-linux-musl
-
-      - name: Strip and checksum
-        run: |
-          strip target/x86_64-unknown-linux-musl/release/xylitol
-          sha256sum target/x86_64-unknown-linux-musl/release/xylitol > target/xylitol-linux-x86_64-musl.sha256
+        run: just eval-bin
 
       - uses: actions/upload-artifact@v4
         with:

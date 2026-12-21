@@ -28,6 +28,14 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      - name: Install just
+        uses: taiki-e/install-action@v2
+        with:
+          tool: just
+
+      - name: Install uv (repo python tooling)
+        uses: astral-sh/setup-uv@v10.3.3
+
       - name: Install tmux + test deps + Linux linker
         run: |
           sudo apt-get update
@@ -46,7 +54,7 @@ jobs:
         run: rustup target add wasm32-wasip1
 
       - name: Build product binary
-        run: cargo build --bin xylitol
+        run: just build-bin
 
       - name: TUI PTY/tmux E2E
-        run: cargo test --test tui_e2e -- --ignored --test-threads=1
+        run: just test-tui-e2e

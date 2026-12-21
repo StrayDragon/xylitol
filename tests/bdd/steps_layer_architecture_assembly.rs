@@ -1,5 +1,4 @@
 use std::cell::RefCell;
-use std::process::Command;
 
 use rstest_bdd_macros::{then, when};
 use xylitol_official_plugin_hooks::{
@@ -14,8 +13,7 @@ thread_local! {
 #[when("扫描工作区各包对 rutis 的 Cargo 依赖")]
 pub(crate) fn w_scan_workspace_rutis_deps() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let status = Command::new(crate::bdd::helpers::python3())
-        .arg("scripts/check_crate_graph.py")
+    let status = crate::bdd::helpers::repo_script("scripts/check_crate_graph.py")
         .current_dir(root)
         .status()
         .expect("run check_crate_graph.py");

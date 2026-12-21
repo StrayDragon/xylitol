@@ -310,6 +310,13 @@ pub(crate) fn python3() -> &'static str {
     })
 }
 
+/// ~keep 与 justfile 的 XYLITOL_PY 同源：uv run 拥有解释器（pyproject requires-python）。
+pub(crate) fn repo_script(script: &str) -> std::process::Command {
+    let mut cmd = std::process::Command::new("uv");
+    cmd.args(["run", "python", script]);
+    cmd
+}
+
 pub(crate) fn python_flock_probe(path: &std::path::Path) -> Option<i32> {
     let script = format!(
         "import fcntl, sys\nf=open({path:?}, 'r+')\ntry:\n fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)\n sys.exit(0)\nexcept BlockingIOError:\n sys.exit(2)\n",

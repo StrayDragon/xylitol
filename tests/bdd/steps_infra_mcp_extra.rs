@@ -23,8 +23,11 @@ fn t6_fixture_config(name: &str, tools: &str) -> xylitol_official_plugin_mcp::Mc
     xylitol_official_plugin_mcp::McpServerConfig {
         name: name.into(),
         transport: xylitol_official_plugin_mcp::McpTransportKind::Stdio,
-        command: Some("python3".into()),
+        // ~keep 经 uv run 统一解释器，与 justfile 的 XYLITOL_PY 同源。
+        command: Some("uv".into()),
         args: Some(vec![
+            "run".into(),
+            "python".into(),
             std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("tests/support/mcp_fixture_server.py")
                 .display()

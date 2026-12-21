@@ -1,13 +1,25 @@
 # prek.toml - Git hook configuration for xylitol
 # Docs: https://github.com/j178/prek
 #
-# Scope rule — prek and `just qa` are orthogonal (root AGENTS.md 命令与验证):
-# - prek hooks (any stage) carry ONLY text/metadata hygiene and the commit-msg
-#   convention. Never add cargo gates (fmt / clippy / test / doc-test) as
-#   hooks — `just qa` is the dev-time gate, run manually.
-# - Push-time consistency is CI's job (GitHub Actions), not local hooks: keep
-#   pre-commit fast and pushes unblocked. LFS pre-push is owned by git-lfs's
-#   native hooks (`just setup` runs `git lfs install --local`).
+# Layout:
+#   builtin            text / metadata hygiene (fixes files in place)
+#   conventional       commit-msg convention
+#   local, fast        seconds-scale checks → `pre-commit` stage
+#   local, thorough    everything above + the slow-but-still-local checks → `pre-push`
+#
+# Two tiers, chosen by measured cost:
+#   pre-commit  ~0.1s  only steps in the tens-of-milliseconds range, so a series of
+#                      small commits stays fast. This is the tier you feel.
+#   pre-push    ~4s    adds fmt (~1.3s), scripts/check_*.py (~2.3s) and spec
+#                      validate (~1.2s). Catches what commit skipped, before the
+#                      branch leaves the machine.
+#
+# `just qa-quick` runs BOTH tiers (`prek run --all-files` = every stage), so the
+# manual entry still means "everything the fast gate knows". `just qa` adds the
+# compile-heavy slow set (clippy / tests / doc) that never runs in a hook.
+#
+# Every hook calls a `just` recipe so the recipe stays the only implementation.
+# `scripts/check_qa_gate.py` pins both stage lists.
 
 [[repos]]
 repo = "builtin"
@@ -36,3 +48,92 @@ hooks = [
     "revert", "style", "test", "agentdev", "archive",
   ] },
 ]
+
+# --- Tier 1: pre-commit -------------------------------------------------------
+# Everything here is fast enough to run on every commit. fmt WRITES (prek aborts
+# the commit when a hook rewrites files, so the fix lands and the next commit
+# carries it); every other hook is read-only.
+[[repos]]
+repo = "local"
+
+# Rust formatting — fix in place. Scoped to .rs so a docs-only commit skips cargo.
+[[repos.hooks]]
+id = "qa-fmt-write"
+name = "cargo fmt (write)"
+entry = "just qa-fmt-write"
+language = "system"
+files = '\.rs$'
+pass_filenames = false
+stages = ["pre-commit"]
+
+# DESIGN.md palette vs runtime Palette.
+[[repos.hooks]]
+id = "qa-check-tui-tokens"
+name = "TUI palette tokens"
+entry = "just qa-check-tui-tokens"
+language = "system"
+files = '^crates/xylitol-app-tui/src/DESIGN\.md$|^crates/xylitol-tui/src/theme'
+pass_filenames = false
+stages = ["pre-commit"]
+
+# HARD complexity gate on the TUI entry coordinators.
+[[repos.hooks]]
+id = "qa-check-complexity"
+name = "cccc complexity gate"
+entry = "just qa-check-complexity"
+language = "system"
+files = '^crates/xylitol-app-tui/src/'
+pass_filenames = false
+stages = ["pre-commit"]
+
+# Meta-gate: check_*.py stay wired to the gate.
+[[repos.hooks]]
+id = "qa-check-scripts-wired"
+name = "check-script wiring"
+entry = "just qa-check-scripts-wired"
+language = "system"
+always_run = true
+pass_filenames = false
+stages = ["pre-commit"]
+
+# Python graph-anchor gate (per llmanspec instance root).
+[[repos.hooks]]
+id = "qa-graph-anchors-root"
+name = "graph anchors (root)"
+entry = "just qa-graph-anchors-root"
+language = "system"
+always_run = true
+pass_filenames = false
+stages = ["pre-commit"]
+
+[[repos.hooks]]
+id = "qa-graph-anchors-packages"
+name = "graph anchors (packages)"
+entry = "just qa-graph-anchors-packages"
+language = "system"
+always_run = true
+pass_filenames = false
+stages = ["pre-commit"]
+
+# --- Tier 2: pre-push ---------------------------------------------------------
+# Every scripts/check_*.py (glob-wired; new scripts join automatically).
+# ~2.3s: dominated by check_no_version_names (~0.8s) and check_dangling_bdd
+# (~0.4s). Correctness per commit is not worth 2.3s; per push it is.
+[[repos.hooks]]
+id = "qa-check-scripts"
+name = "scripts/check_*.py"
+entry = "just qa-check-scripts"
+language = "system"
+always_run = true
+pass_filenames = false
+stages = ["pre-push"]
+
+# Specs / change structural validate + native llman-sdd anchors.
+[[repos.hooks]]
+id = "qa-spec-validate"
+name = "spec validate + anchors"
+entry = "just qa-spec-validate"
+language = "system"
+always_run = true
+pass_filenames = false
+stages = ["pre-push"]

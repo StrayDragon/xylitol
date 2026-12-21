@@ -1,4 +1,3 @@
-use std::process::Command;
 use std::sync::OnceLock;
 
 use crate::bdd::helpers::{with_test_timeout, with_test_timeout_for};
@@ -8,8 +7,8 @@ use rstest_bdd_macros::{then, when};
 fn assert_layer_invariants() {
     static STATUS: OnceLock<Result<(), String>> = OnceLock::new();
     let result = STATUS.get_or_init(|| {
-        let out = Command::new(crate::bdd::helpers::python3())
-            .args(["scripts/check_layer_invariants.py", "--check"])
+        let out = crate::bdd::helpers::repo_script("scripts/check_layer_invariants.py")
+            .arg("--check")
             .output()
             .map_err(|e| format!("spawn layer invariants: {e}"))?;
         if out.status.success() {

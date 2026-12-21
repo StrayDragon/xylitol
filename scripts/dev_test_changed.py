@@ -2,7 +2,8 @@
 """Run the workspace tests for packages touched by the current diff.
 
 Inner-loop helper, not a gate. `just qa` remains the authoritative matrix.
-Root-level/workspace/spec/test changes fall back to the full `just test`.
+Root-level/workspace/spec/test changes are reported, not auto-escalated:
+the caller decides whether to run `just qa`.
 """
 
 from __future__ import annotations
@@ -182,8 +183,13 @@ def main() -> int:
         if args.print:
             print("full")
             return 0
-        print("workspace/root-level change detected; running full `just test`", file=sys.stderr)
-        run(["just", "test"])
+        # ~keep 内环不自动升级成分钟级全量矩阵，交由调用方显式决定。
+        print(
+            "workspace/root-level change detected; not running the full matrix.\n"
+            "  fast gate:   just qa-quick\n"
+            "  full gate:   just qa",
+            file=sys.stderr,
+        )
         return 0
 
     if args.print:
