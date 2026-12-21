@@ -7,8 +7,8 @@ rust-analyzer / lspz / cc1 do not dominate the report.
 Never prints full stacks dump — top-N leaves + buckets only.
 
 Examples:
-  python3 scripts/summarize_samply_profile.py target/profile/tui-baseline.json.gz
-  python3 scripts/summarize_samply_profile.py target/profile/B-scroll.json.gz \\
+  uv run scripts/summarize_samply_profile.py target/profile/tui-baseline.json.gz
+  uv run scripts/summarize_samply_profile.py target/profile/B-scroll.json.gz \\
       --addr2line ./target/release/xylitol -o target/profile/B-scroll.summary.txt
 """
 

@@ -28,7 +28,7 @@ Cargo.lock is skipped; this file is self-excluded (FORBIDDEN_LITERALS is its onl
 definition site).
 
 Usage:
-  python3 scripts/check_no_version_names.py [--check] [--verbose]
+  uv run scripts/check_no_version_names.py [--check] [--verbose]
 Exit 0 when clean; exit 1 and `file:line: message` lines on stderr otherwise.
 """
 

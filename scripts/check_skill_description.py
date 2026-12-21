@@ -7,8 +7,8 @@ This gate fails when that tail drifts, when a reference lacks a non-empty
 `brief:`, or when a description exceeds the 1024-char size limit.
 
 Usage:
-  python3 scripts/check_skill_description.py --check
-  python3 scripts/check_skill_description.py --check --verbose
+  uv run scripts/check_skill_description.py --check
+  uv run scripts/check_skill_description.py --check --verbose
 """
 
 from __future__ import annotations

@@ -10,8 +10,8 @@ Skip: XYLITOL_SKIP_UNCOMMENT=1
 Base ref: UNCOMMENT_BASE, else origin/HEAD, else main.
 
 Usage:
-  python3 scripts/check_uncomment.py --check
-  python3 scripts/check_uncomment.py --check --verbose
+  uv run scripts/check_uncomment.py --check
+  uv run scripts/check_uncomment.py --check --verbose
 """
 
 from __future__ import annotations

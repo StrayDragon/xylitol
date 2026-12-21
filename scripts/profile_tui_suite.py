@@ -11,10 +11,10 @@ Scenarios (Fake model; no real LLM / MCP tools):
   E-hist-stream — seeded long history + stream (c1505 T0d; bumps upper_gen)
 
 Examples:
-  python3 scripts/profile_tui_suite.py --build
-  python3 scripts/profile_tui_suite.py --scenarios A,D
-  python3 scripts/profile_tui_suite.py --scenarios E --b-pairs 400 --duration 20
-  python3 scripts/profile_tui_suite.py --all
+  uv run scripts/profile_tui_suite.py --build
+  uv run scripts/profile_tui_suite.py --scenarios A,D
+  uv run scripts/profile_tui_suite.py --scenarios E --b-pairs 400 --duration 20
+  uv run scripts/profile_tui_suite.py --all
 """
 
 from __future__ import annotations

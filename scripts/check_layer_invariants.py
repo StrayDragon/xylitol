@@ -8,9 +8,9 @@ workspace member manifest across normal, dev, build, and target-specific
 dependency tables.
 
 Usage:
-  python3 scripts/check_layer_invariants.py
-  python3 scripts/check_layer_invariants.py --check
-  python3 scripts/check_layer_invariants.py --check --verbose
+  uv run scripts/check_layer_invariants.py
+  uv run scripts/check_layer_invariants.py --check
+  uv run scripts/check_layer_invariants.py --check --verbose
 """
 
 from __future__ import annotations

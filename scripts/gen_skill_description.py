@@ -18,9 +18,9 @@ Contract:
     regenerated.
 
 Usage:
-  python3 scripts/gen_skill_description.py            # rewrite in place
-  python3 scripts/gen_skill_description.py --check    # verify in sync (exit 1 on drift)
-  python3 scripts/gen_skill_description.py --verbose
+  uv run scripts/gen_skill_description.py            # rewrite in place
+  uv run scripts/gen_skill_description.py --check    # verify in sync (exit 1 on drift)
+  uv run scripts/gen_skill_description.py --verbose
 """
 
 from __future__ import annotations

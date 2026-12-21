@@ -22,7 +22,7 @@ Rules:
      on a real process).
 
 Usage:
-  python3 scripts/check_test_discipline.py [--check] [--verbose]
+  uv run scripts/check_test_discipline.py [--check] [--verbose]
 Exit 0 when clean; exit 1 and `file:line: message` lines on stderr otherwise.
 """
 

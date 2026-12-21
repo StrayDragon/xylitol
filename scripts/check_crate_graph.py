@@ -12,9 +12,9 @@ Rules:
   - rutis and rutis-loader follow RUTIS_ALLOWED / RUTIS_LOADER_ALLOWED.
 
 Usage:
-  python3 scripts/check_crate_graph.py
-  python3 scripts/check_crate_graph.py --check
-  python3 scripts/check_crate_graph.py --check --verbose
+  uv run scripts/check_crate_graph.py
+  uv run scripts/check_crate_graph.py --check
+  uv run scripts/check_crate_graph.py --check --verbose
 """
 
 # @llmanspec:req:r3427#核心适配边界推进

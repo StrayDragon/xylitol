@@ -46,7 +46,7 @@ No benchmark has two or more scaffolds.
 
 ```bash
 just eval-one
-python3 tools/eval/scripts/summarize_harbor.py \
+uv run --project tools/eval python tools/eval/scripts/summarize_harbor.py \
   --job deepswe:xylitol=jobs/one-actionlint-action-pinning-lint \
   --out tools/eval/reports/actionlint-baseline.md \
   --json tools/eval/reports/actionlint-baseline.json

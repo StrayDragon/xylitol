@@ -12,7 +12,7 @@ definition is dangling only when no step text matches, so keyword-type mismatche
 platform-gated scenarios never produce false positives.
 
 Usage:
-  python3 scripts/check_dangling_bdd.py [--check] [--verbose] [--registry PATH]
+  uv run scripts/check_dangling_bdd.py [--check] [--verbose] [--registry PATH]
 Exit 0 when clean; exit 1 and `file:line: keyword pattern` lines on stderr otherwise.
 """
 

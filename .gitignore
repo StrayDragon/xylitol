@@ -19,6 +19,9 @@ _HANDOFF/
 tools/eval/logs/
 tools/eval/.venv/
 
+# uv 托管的仓库 Python 环境（`uv run` 按 pyproject.toml 生成）
+/.venv/
+
 # 本机配置与凭据
 .xylitol/config.yaml
 .xylitol/config.yml

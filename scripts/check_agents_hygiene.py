@@ -22,7 +22,7 @@ Rules:
      qualify; incomplete or reversed markers check the whole file.
 
 Usage:
-  python3 scripts/check_agents_hygiene.py [--check] [--verbose]
+  uv run scripts/check_agents_hygiene.py [--check] [--verbose]
 Exit 0 when clean; exit 1 and `file: message` lines on stderr otherwise.
 """
 
