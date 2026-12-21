@@ -27,14 +27,10 @@ fn main() {
         return;
     }
 
-    let sdk = env::var("WASI_SDK_PATH").unwrap_or_else(|_| panic!("{}", sdk_bootstrap_help(None)));
-    let sdk = PathBuf::from(sdk);
+    let sdk = resolve_sdk();
     let clang = sdk.join("bin").join("clang");
     let ar = sdk.join("bin").join("llvm-ar");
     let sysroot = sdk.join("share").join("wasi-sysroot");
-    if !clang.exists() || !ar.exists() || !sysroot.exists() {
-        panic!("{}", sdk_bootstrap_help(Some(&sdk)));
-    }
 
     let status = Command::new(env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
         .args([
@@ -78,25 +74,61 @@ fn main() {
     log_sha256(&out_wasm);
 }
 
+/// ~keep WASI SDK 24 解析：先 WASI_SDK_PATH，再 `just wasi-sdk` 默认位置；环境变量易丢，回退让裸 cargo build 可用。
+fn resolve_sdk() -> PathBuf {
+    let valid = |path: &Path| {
+        path.join("bin/clang").exists()
+            && path.join("bin/llvm-ar").exists()
+            && path.join("share/wasi-sysroot").exists()
+    };
+
+    let from_env = env::var("WASI_SDK_PATH").ok().filter(|s| !s.is_empty());
+    if let Some(raw) = &from_env {
+        let path = PathBuf::from(raw);
+        if !valid(&path) {
+            panic!("{}", sdk_bootstrap_help(Some(&path)));
+        }
+        println!(
+            "cargo:warning=codemode guest: WASI SDK from WASI_SDK_PATH={}",
+            path.display()
+        );
+        return path;
+    }
+
+    let home = env::var_os("HOME").or_else(|| env::var_os("USERPROFILE"));
+    if let Some(home) = home {
+        let fallback = PathBuf::from(home).join(".local/share/wasi-sdk-24");
+        if valid(&fallback) {
+            println!(
+                "cargo:warning=codemode guest: WASI SDK from default install {} (set WASI_SDK_PATH to override)",
+                fallback.display()
+            );
+            return fallback;
+        }
+    }
+
+    panic!("{}", sdk_bootstrap_help(None));
+}
+
 fn sdk_bootstrap_help(sdk_path: Option<&Path>) -> String {
     let mut help = match sdk_path {
         Some(path) => format!(
             "WASI_SDK_PATH={} does not look like WASI SDK 24 (need bin/clang, bin/llvm-ar, share/wasi-sysroot).\n",
             path.display()
         ),
-        None => "WASI_SDK_PATH is not set.\n".to_string(),
+        None => "WASI_SDK_PATH is not set and ~/.local/share/wasi-sdk-24 is missing.\n".to_string(),
     };
     help.push_str(concat!(
         "codemode guest compiles guest.wasm from source for wasm32-wasip1.\n",
         "One-shot bootstrap:\n",
         "    just wasi-sdk\n",
-        "  (downloads WASI SDK 24 to ~/.local/share/wasi-sdk-24 and prints the export line)\n",
+        "  (downloads WASI SDK 24 to ~/.local/share/wasi-sdk-24; the build script\n",
+        "   picks it up automatically, no export needed)\n",
         "Manual bootstrap:\n",
         "    1. download wasi-sdk-24.0-<arch>-linux.tar.gz (or -macos.tar.gz) from\n",
         "       https://github.com/WebAssembly/wasi-sdk/releases/tag/wasi-sdk-24\n",
         "    2. tar -xzf <tarball> -C ~/.local/share/wasi-sdk-24 --strip-components=1\n",
-        "    3. export WASI_SDK_PATH=\"$HOME/.local/share/wasi-sdk-24\"\n",
-        "    4. rustup target add wasm32-wasip1\n",
+        "    3. rustup target add wasm32-wasip1\n",
         "Then re-run cargo build; this build script compiles the guest itself.",
     ));
     help

@@ -24,7 +24,12 @@ _default:
 setup:
     #!/usr/bin/env bash
     set -euo pipefail
-    : "${WASI_SDK_PATH:?run 'just wasi-sdk' to install WASI SDK 24, then export WASI_SDK_PATH (codemode guest build needs it)}"
+    # The codemode build script falls back to ~/.local/share/wasi-sdk-24, so a
+    # missing WASI_SDK_PATH is fine as long as `just wasi-sdk` ran once.
+    if [[ -z "${WASI_SDK_PATH:-}" && ! -x "$HOME/.local/share/wasi-sdk-24/bin/clang" ]]; then
+      echo "error: WASI SDK 24 missing; run 'just wasi-sdk' first (codemode guest build needs it)" >&2
+      exit 1
+    fi
     if ! command -v uv >/dev/null; then
       echo "error: uv not found; install it (https://docs.astral.sh/uv/) — repo python tooling runs through uv run" >&2
       exit 1
@@ -253,18 +258,24 @@ wasi-sdk:
     fi
     rustup target add wasm32-wasip1
     echo
-    echo "next: add to your shell profile -> export WASI_SDK_PATH=\"$dest\""
+    echo "installed: $dest"
+    echo "the codemode build script picks this up automatically;"
+    echo "export WASI_SDK_PATH=\"$dest\" only if you installed it elsewhere."
 
 # Rebuild the rquickjs WASI guest and refresh the checked-in asset.
-# Requires WASI SDK 24 (`just wasi-sdk`; `WASI_SDK_PATH=/path/to/wasi-sdk`).
+# Requires WASI SDK 24 (`just wasi-sdk`); honours WASI_SDK_PATH, else the default.
 codemode-guest:
     #!/usr/bin/env bash
     set -euo pipefail
-    : "${WASI_SDK_PATH:?run 'just wasi-sdk' to install WASI SDK 24, then export WASI_SDK_PATH}"
+    sdk="${WASI_SDK_PATH:-$HOME/.local/share/wasi-sdk-24}"
+    if [[ ! -x "$sdk/bin/clang" ]]; then
+      echo "error: WASI SDK 24 missing at $sdk; run 'just wasi-sdk'" >&2
+      exit 1
+    fi
     cd plugins/xylitol-official-plugin-codemode/guest
-    CC_wasm32_wasip1="$WASI_SDK_PATH/bin/clang" \
-      AR_wasm32_wasip1="$WASI_SDK_PATH/bin/llvm-ar" \
-      CFLAGS_wasm32_wasip1="--sysroot=$WASI_SDK_PATH/share/wasi-sysroot" \
+    CC_wasm32_wasip1="$sdk/bin/clang" \
+      AR_wasm32_wasip1="$sdk/bin/llvm-ar" \
+      CFLAGS_wasm32_wasip1="--sysroot=$sdk/share/wasi-sysroot" \
       cargo build --release --target wasm32-wasip1 --target-dir ../../../target/codemode-guest
     cp ../../../target/codemode-guest/wasm32-wasip1/release/xylitol_codemode_guest.wasm ../../../target/codemode-guest/guest.wasm
 
