@@ -4,20 +4,15 @@
 /target/
 target/
 lcov.info
+junit.xml
+
 # llman-sdd 本地版本戳（不随仓库分发）
 **/llmanspec/.sdd-state.json
 
-# 本地工具安装（cccc-rs 等经 .tools/）
-.tools/
-
-# 会话临时笔记与队列（_HANDOFF / *.tmp.md 不入库）
-_HANDOFF/
+# 会话临时笔记与队列（*.tmp.md 不入库）
 .tmp/
-
-# 评测产物（Harbor 默认在当前目录写 jobs/）
-/jobs/
-tools/eval/logs/
-tools/eval/.venv/
+*.tmp
+*.tmp.md
 
 # uv 托管的仓库 Python 环境（`uv run` 按 pyproject.toml 生成）
 /.venv/
@@ -29,13 +24,7 @@ tools/eval/.venv/
 *.env
 !*.env.example
 
-
-# 生成产物（guest wasm 不得入库）
-plugins/xylitol-official-plugin-codemode/assets/guest.wasm
-
 # 通用临时文件
-*.tmp
-*.tmp.md
 *.bak
 *~
 *.log
@@ -52,6 +41,8 @@ __pycache__/
 .coverage
 .ruff_cache/
 
-# Node（examples/plugins/bun-demo）
+# nsh 应用产物（ui/ 的生成类型与打包输出）
+ui/.nsh/
+ui/target/
 node_modules/
 dist/

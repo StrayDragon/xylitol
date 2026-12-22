@@ -1,36 +1,28 @@
 # prek.toml - Git hook configuration for xylitol
 # Docs: https://github.com/j178/prek
 #
-# Layout:
-#   builtin            text / metadata hygiene (fixes files in place)
-#   conventional       commit-msg convention
-#   local, fast        seconds-scale checks → `pre-commit` stage
-#   local, thorough    everything above + the slow-but-still-local checks → `pre-push`
-#
 # Two tiers, chosen by measured cost:
-#   pre-commit  ~0.1s  only steps in the tens-of-milliseconds range, so a series of
-#                      small commits stays fast. This is the tier you feel.
-#   pre-push    ~4s    adds fmt (~1.3s), scripts/check_*.py (~2.3s) and spec
-#                      validate (~1.2s). Catches what commit skipped, before the
-#                      branch leaves the machine.
+#   pre-commit  ~0.1s  file hygiene + conventional commits + fmt (writes).
+#                      This is the tier you feel on every commit.
+#   pre-push    ~2s    adds scripts/check_*.py and spec validate. Catches what
+#                      the commit tier skipped, before the branch leaves.
 #
-# `just qa-quick` runs BOTH tiers (`prek run --all-files` = every stage), so the
-# manual entry still means "everything the fast gate knows". `just qa` adds the
-# compile-heavy slow set (clippy / tests / doc) that never runs in a hook.
+# `just qa-quick` runs BOTH tiers, so the manual entry means "everything the fast
+# gate knows". `just qa` adds the compile-heavy set (clippy / tests / doc) that
+# never runs in a hook.
 #
 # Every hook calls a `just` recipe so the recipe stays the only implementation.
-# `scripts/check_qa_gate.py` pins both stage lists.
 
 [[repos]]
 repo = "builtin"
 hooks = [
-  { id = "trailing-whitespace", exclude = '^llmanspec/theorems/' },
-  { id = "end-of-file-fixer", exclude = '^llmanspec/theorems/' },
+  { id = "trailing-whitespace" },
+  { id = "end-of-file-fixer" },
   { id = "check-toml" },
   { id = "check-yaml" },
   { id = "check-merge-conflict" },
   { id = "check-added-large-files", args = ["--maxkb=512"] },
-  { id = "mixed-line-ending", args = ["--fix=lf"], exclude = '^llmanspec/theorems/' },
+  { id = "mixed-line-ending", args = ["--fix=lf"] },
   { id = "detect-private-key" },
   { id = "check-case-conflict" },
 ]
@@ -38,101 +30,43 @@ hooks = [
 [[repos]]
 repo = "https://github.com/compilerla/conventional-pre-commit"
 rev = "v4.4.0"
-# Positional types REPLACE the hook's default whitelist (build/chore/ci/docs/
-# feat/fix/perf/refactor/revert/style/test). Two additions:
-# - `archive` — llman `change archive` 的原生收口前缀（`archive(sdd): <id>`）；
-# - `agentdev` — 既有的工具链升级 type（llman/rust-toolchain bump）。
+# Positional types REPLACE the hook's default whitelist.
 hooks = [
   { id = "conventional-pre-commit", stages = ["commit-msg"], args = [
     "build", "chore", "ci", "docs", "feat", "fix", "perf", "refactor",
-    "revert", "style", "test", "agentdev", "archive",
+    "revert", "style", "test", "archive",
   ] },
 ]
 
 # --- Tier 1: pre-commit -------------------------------------------------------
-# Everything here is fast enough to run on every commit. fmt WRITES (prek aborts
-# the commit when a hook rewrites files, so the fix lands and the next commit
-# carries it); every other hook is read-only.
+# fmt WRITES (prek aborts the commit when a hook rewrites files, so the fix lands
+# and the next commit carries it); every other hook here is read-only.
 [[repos]]
 repo = "local"
 
-# Rust formatting — fix in place. Scoped to .rs so a docs-only commit skips cargo.
 [[repos.hooks]]
 id = "qa-fmt-write"
 name = "cargo fmt (write)"
-entry = "just qa-fmt-write"
+entry = "just fmt"
 language = "system"
 files = '\.rs$'
 pass_filenames = false
 stages = ["pre-commit"]
 
-# DESIGN.md palette vs runtime Palette.
-[[repos.hooks]]
-id = "qa-check-tui-tokens"
-name = "TUI palette tokens"
-entry = "just qa-check-tui-tokens"
-language = "system"
-files = '^crates/xylitol-app-tui/src/DESIGN\.md$|^crates/xylitol-tui/src/theme'
-pass_filenames = false
-stages = ["pre-commit"]
-
-# HARD complexity gate on the TUI entry coordinators.
-[[repos.hooks]]
-id = "qa-check-complexity"
-name = "cccc complexity gate"
-entry = "just qa-check-complexity"
-language = "system"
-files = '^crates/xylitol-app-tui/src/'
-pass_filenames = false
-stages = ["pre-commit"]
-
-# Meta-gate: check_*.py stay wired to the gate.
-[[repos.hooks]]
-id = "qa-check-scripts-wired"
-name = "check-script wiring"
-entry = "just qa-check-scripts-wired"
-language = "system"
-always_run = true
-pass_filenames = false
-stages = ["pre-commit"]
-
-# Python graph-anchor gate (per llmanspec instance root).
-[[repos.hooks]]
-id = "qa-graph-anchors-root"
-name = "graph anchors (root)"
-entry = "just qa-graph-anchors-root"
-language = "system"
-always_run = true
-pass_filenames = false
-stages = ["pre-commit"]
-
-[[repos.hooks]]
-id = "qa-graph-anchors-packages"
-name = "graph anchors (packages)"
-entry = "just qa-graph-anchors-packages"
-language = "system"
-always_run = true
-pass_filenames = false
-stages = ["pre-commit"]
-
 # --- Tier 2: pre-push ---------------------------------------------------------
-# Every scripts/check_*.py (glob-wired; new scripts join automatically).
-# ~2.3s: dominated by check_no_version_names (~0.8s) and check_dangling_bdd
-# (~0.4s). Correctness per commit is not worth 2.3s; per push it is.
 [[repos.hooks]]
-id = "qa-check-scripts"
+id = "qa-checks"
 name = "scripts/check_*.py"
-entry = "just qa-check-scripts"
+entry = "just checks"
 language = "system"
 always_run = true
 pass_filenames = false
 stages = ["pre-push"]
 
-# Specs / change structural validate + native llman-sdd anchors.
 [[repos.hooks]]
 id = "qa-spec-validate"
 name = "spec validate + anchors"
-entry = "just qa-spec-validate"
+entry = "just spec-validate"
 language = "system"
 always_run = true
 pass_filenames = false

@@ -3,18 +3,10 @@
 This repository is primarily MIT-licensed. See the root `LICENSE` file
 (Copyright (c) 2026 L8ng).
 
-## Third-party / derived material
+## Third-party material
 
-### @earendil-works/pi-tui → `crates/xylitol-tui`
+Dependency licenses are governed by `Cargo.lock` and each crate's own manifest;
+run `cargo metadata` for the resolved set. Vendored or derived source is called
+out here.
 
-Substantial portions of `crates/xylitol-tui` are derived from
-[@earendil-works/pi-tui](https://github.com/earendil-works/pi/tree/main/packages/tui)
-(Copyright (c) 2025 Mario Zechner, MIT).
-
-That crate is an **independent fork** maintained for xylitol (not a 1:1
-upstream port going forward). Full attribution and the upstream MIT notice:
-[`crates/xylitol-tui/NOTICE`](crates/xylitol-tui/NOTICE).
-
-Other ideas and patterns adapted from the broader [pi](https://pi.dev) project
-are listed in `README.md` (Acknowledgments). MIT grants copyright permissions
-only; trademarks such as “pi” / pi.dev remain with their owners.
+Currently none: the workspace is a clean skeleton with no vendored code.

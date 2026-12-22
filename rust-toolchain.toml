@@ -1,6 +1,7 @@
-# Dated nightly pin (application; not rolling `nightly`).
+# Stable pin: the workspace builds on stable, so contributors and CI agree on one
+# compiler without a nightly-only flag in .cargo/config.toml.
 # Bump cadence: skill `xylitol-dev` (`references/toolchain-bump.md`).
 [toolchain]
-channel = "nightly-2026-10-09"
+channel = "1.100.1"
 profile = "minimal"
 components = ["rustfmt", "clippy"]

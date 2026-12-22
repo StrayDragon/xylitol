@@ -1,8 +1,9 @@
-# Gate matrix policy (see justfile `test` — the gate restates the filter via -E):
-# - xylitol-tui is excluded from the gate matrix via `just test`'s -E, NOT via
-#   default-filter (that would zero out `cargo nextest run -p xylitol-tui`).
-#   Its sole runner is `just test-tui` (in-process #[serial] coordination,
-#   TUI harness methodology SSOT).
+# Gate matrix policy (see justfile `test`).
+#
+# No `[test-groups]` today: ports are ephemeral and filesystem state lives in
+# temp dirs, so process-per-test parallelism is safe. Revisit only when a shared
+# external resource appears (fixed port, shared non-temp path, external service).
+
 [profile.ci]
 fail-fast = false
 slow-timeout = "60s"
@@ -11,14 +12,6 @@ slow-timeout = "60s"
 path = "junit.xml"
 
 # Agent / `just qa` default: failures only, no pass/progress noise.
-#
-# L3 nextest `[test-groups]`: **none needed** today.
-# - Ports: `:0` / wiremock ephemeral; no fixed binds in the suite.
-# - FS: tempfile / UUID lock paths (not UDP-port-named).
-# In-process `#[serial(<domain>_global)]` remains for cargo-test / `just test-tui`
-# mutual exclusion; it does not cross nextest process-per-test boundaries.
-# Revisit groups only when a shared external resource appears (fixed port, shared
-# non-temp path, concurrent external service, etc.).
 [profile.agent]
 fail-fast = false
 slow-timeout = "60s"

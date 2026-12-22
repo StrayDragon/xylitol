@@ -1,7 +1,7 @@
 [project]
 name = "xylitol-dev"
 version = "0.0.0"
-description = "Repo-maintenance tooling: gate scripts, fixtures, trace inspectors"
+description = "Repo-maintenance tooling: gate scripts"
 # Gate scripts import `tomllib` (3.11+). Declaring it here lets `uv run` own the
 # interpreter instead of every caller re-discovering a suitable python3.
 requires-python = ">=3.11"

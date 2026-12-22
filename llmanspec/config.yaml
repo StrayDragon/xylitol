@@ -1,16 +1,11 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/StrayDragon/llman-sdd/main/artifacts/schema/configs/en/llmanspec-config.schema.json
 schema: spec-driven
 locale: zh-Hans
 change_id:
   pattern: '^c[0-9]+-(add|update|remove|refactor|fix)-[a-z0-9]+(?:-[a-z0-9]+)*$'
   template: 'c{{ llman_sdd_unique_id }}-{{ verb }}-{{ subject }}'
 specs:
-  framework: rstest-bdd
-  check_command: "just test-bdd quiet"
-  check_dangling_bdd_command: "just qa-check-dangling quiet"
-  verify_prompt: Each scenario in the feature file MUST be mapped to an implemented step definition. Run `just test-bdd` to confirm all scenarios pass.
+  # T0 真言是纯图大纲（@flow / @state / @decision_table / @nodes），没有可执行
+  # 步骤，所以这里不配 BDD runner：T0 由后续专题的代码测试落地验证。
   anchors:
     enabled: true
-    # 包级 llmanspec 实例各自校验其源码锚点；根实例只扫描根规格负责的源码。
-    ignore:
-      - crates/xylitol-tui
-      - plugins/xylitol-official-plugin-provider-openai

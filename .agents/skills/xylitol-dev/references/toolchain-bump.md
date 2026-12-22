@@ -1,53 +1,38 @@
 ---
-brief: "工具链与依赖 bump（rustup / dated nightly / MSRV rust-version / cargo update Cargo.lock / worktree CARGO_TARGET_DIR）"
+brief: "工具链与依赖 bump（rustup / stable pin / MSRV rust-version / cargo update / worktree CARGO_TARGET_DIR）"
 ---
 
 # 工具链与依赖 bump
 
-编译器钉 **dated nightly**（不追滚动 `channel = "nightly"`）；不为下游保留旧 rustc / 旧 crate 别名。构建 / 磁盘调优按当次 rust 版本**即时调研**，勿套历史结论。
+编译器钉 **stable 精确版本**（不追滚动 channel，也不用 nightly）。构建 / 磁盘调优按当次 rust 版本即时调研，勿套历史结论。
 
 ## SSOT
 
 | 文件 | 钉什么 |
 |---|---|
-| `rust-toolchain.toml` | **实际编译器**：`channel = "nightly-YYYY-MM-DD"` + `rustfmt`/`clippy` |
-| 各 `Cargo.toml` 的 `rust-version` | Cargo MSRV **声明**：已发布 stable，且 **小于** 该 nightly 的 `x.y.z` |
+| `rust-toolchain.toml` | **实际编译器**：`channel = "x.y.z"` + `rustfmt`/`clippy` |
+| 各 `Cargo.toml` 的 `rust-version` | Cargo MSRV **声明**，必须 `<=` pin 的编译器版本 |
 | `Cargo.lock` | 解析出的 crate 图 |
 
 不另写 bump 日志：新踩坑若六个月后仍真，收进本节硬规则；一次性现象写进 commit message。
 
 ## 工作流
 
-1. **读本机与 pin**
-   `rustup check`；项目目录 `rustc --version --verbose`。
-   确认 `which cargo` 指向 rustup proxy（`~/.cargo/bin` 在 Homebrew 之前）；否则 `rust-toolchain.toml` 不生效，本地门禁与 CI 编译器不一致。
-   滚动 `nightly` 的 commit **不必**等于 dated `nightly-YYYY-MM-DD`（日期 channel = 那天发布的包；commit-date 常早一天）。
-2. **钉日期**
-   `channel = "nightly-YYYY-MM-DD"`。不要裸 `nightly`。
-3. **安装完整 sysroot**
-   ```bash
-   rustup toolchain install nightly-YYYY-MM-DD --profile minimal --component rustfmt,clippy
-   ```
-   确认 `$(rustc --print sysroot)/lib/librustc_driver*.so` 和 `lib/rustlib/<host>/lib` 都在。中断安装会留下能 `--version` 却找不到 `core` 的残缺 rustc，须 uninstall、删目录、重装。
-4. **对齐 `rust-version`**
-   写成当前 **stable**。禁止写成该 nightly 的 `x.y.z`（`1.100.0-nightly` 是 prerelease，Cargo MSRV 可能拒编）。启用 `#![feature]` 时在 commit 里写明声明已与 pin 分叉。
-5. **编译器门禁**
-   `cargo fmt --all`；`cargo clippy --all-features --all-targets -- -D warnings`；`cargo clippy -p xylitol-tui --all-targets -- -D warnings`。新 deny 就地改代码，不留兼容写法。
-6. **依赖**
-   先改完 `Cargo.toml` 再 `cargo update`（或 `-p <crate> --precise`），然后核对 lock 里的版本。根 crate 写了精确 x.y.z 的直接依赖：同步到 lock 实际解析值。成员里 `"1"` / `"0.7"` 不要无故改成精确版。**大版本**另开一轮，不要和 rustc pin 捆在一起。
-7. **Cargo manifest lint**
-   `cargo::manual_readme` 提示可删显式 `readme = "README.md"`；`cargo::unused_dependencies` 真没用就删。
-8. **验证**
-   至少 clippy 绿；合并前 `just qa`。
+1. **读本机与 pin**：`rustup check`；项目目录 `rustc --version --verbose`。确认 `which cargo` 指向 rustup proxy（`~/.cargo/bin` 在其它安装之前），否则 `rust-toolchain.toml` 不生效，本地门禁与 CI 编译器不一致。
+2. **改 `channel`** 为精确 `x.y.z`，安装完整 sysroot：`rustup toolchain install x.y.z --profile minimal --component rustfmt,clippy`。中断安装会留下能 `--version` 却找不到 `core` 的残缺 rustc，须 uninstall、删目录、重装。
+3. **对齐 `rust-version`**：写成 `<=` pin 的值。
+4. **编译器门禁**：`cargo fmt --all`；`cargo clippy --workspace --all-features --all-targets -- -D warnings`。新 deny 就地改代码，不留兼容写法。
+5. **依赖**：先改 `Cargo.toml` 再 `cargo update`（或 `-p <crate> --precise`），然后核对 lock 里的版本。**大版本**另开一轮，不和编译器 pin 捆在一起。
+6. **验证**：`just qa` 绿再合并。
 
 ## 硬规则
 
-- 不滚动钉 `channel = "nightly"`。
+- 不钉滚动 `channel`。
 - 不为旧 rustc / 旧 crate 留兼容别名。
 - 不在 skill / 仓库文档里写代理或镜像。
-- `async_trait` + `dyn` port 不因升 nightly 而删（见 `src/AGENTS.md`）。
+- `.cargo/config.toml` 只放稳定可用的设置；nightly-only flag（如 `-Zshare-generics`）不进该文件。
 - 同 crate 多 worktree **禁止**共用 `CARGO_TARGET_DIR`（见根 `AGENTS.md`「Worktree 并行开发」）。
 
 ## 报告给用户
 
-新 `channel`、`rustc --version` 一行、`rust-version`、lock 是否已 update、跳过的 major、clippy / `just qa` 是否绿。
+新 `channel`、`rustc --version` 一行、`rust-version`、lock 是否已 update、跳过的 major、`just qa` 是否绿。

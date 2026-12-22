@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, rewrite]
   pull_request:
   workflow_dispatch:
 
@@ -14,9 +14,9 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  static:
+  qa:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
@@ -32,180 +32,22 @@ jobs:
       - name: Install uv (repo python tooling)
         uses: astral-sh/setup-uv@v10.3.3
 
-      - name: Set up Bun for llman-sdd
-        uses: oven-sh/setup-bun@v2
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
         with:
-          bun-version: "1.4.5"
+          tool: cargo-nextest
+
+      - name: Install mold (Linux linker)
+        run: sudo apt-get update && sudo apt-get install -y mold
+
+      - name: Install prek
+        uses: j178/prek-action@v1
 
       - name: Install llman-sdd CLI
         run: |
-          bun add -g @llman-sdd/cli@0.14.0
-          echo "$(bun pm bin -g)" >> "$GITHUB_PATH"
-          "$(bun pm bin -g)/llman-sdd" --version
+          curl -fsSL https://bun.sh/install | bash
+          echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
+          "$HOME/.bun/bin/bun" install -g llman-sdd
 
-      - name: Install prek
-        run: pipx install prek
-
-      - name: Install uncomment
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          dest="$RUNNER_TEMP/uncomment"
-          mkdir -p "$dest"
-          for attempt in 1 2 3 4 5; do
-            if gh release download v3.10.4 -R Goldziher/uncomment \
-              -p 'uncomment-x86_64-unknown-linux-gnu.tar.gz' \
-              -p 'uncomment_3.10.4_checksums.txt' -D "$dest" --clobber; then
-              break
-            fi
-            sleep $((attempt * 5))
-          done
-          ( cd "$dest" && grep 'uncomment-x86_64-unknown-linux-gnu.tar.gz' \
-              uncomment_3.10.4_checksums.txt | sha256sum -c - )
-          sudo tar -xzf "$dest/uncomment-x86_64-unknown-linux-gnu.tar.gz" \
-            -C /usr/local/bin uncomment
-          uncomment --version
-
-      - name: Cache .tools (cccc-rs)
-        uses: actions/cache@v6
-        with:
-          path: .tools
-          key: tools-cccc-rs-0.4.0
-
-      - name: just qa-quick
-        env:
-          XYLITOL_SKIP_CHECKS: check_dangling_bdd.py
-        run: just qa-quick
-
-  lint:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: xylitol-workspace
-
-      - name: Install just
-        uses: taiki-e/install-action@v2
-        with:
-          tool: just
-
-      - name: Install uv (repo python tooling)
-        uses: astral-sh/setup-uv@v10.3.3
-
-      - name: Install rg + fd + mold (test deps / Linux linker)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ripgrep fd-find clang mold
-          sudo ln -sf /usr/bin/fdfind /usr/local/bin/fd
-
-      - name: Install WASI SDK 24
-        run: |
-          curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors -o "$RUNNER_TEMP/wasi-sdk.tar.gz" https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-24/wasi-sdk-24.0-x86_64-linux.tar.gz
-          mkdir -p "$RUNNER_TEMP/wasi-sdk"
-          tar -xzf "$RUNNER_TEMP/wasi-sdk.tar.gz" -C "$RUNNER_TEMP/wasi-sdk" --strip-components=1
-          echo "WASI_SDK_PATH=$RUNNER_TEMP/wasi-sdk" >> "$GITHUB_ENV"
-          echo "WASI_SDK=$RUNNER_TEMP/wasi-sdk" >> "$GITHUB_ENV"
-
-      - name: Add wasm32-wasip1 target
-        run: rustup target add wasm32-wasip1
-
-      - name: just lint
-        run: just lint
-
-  test:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: xylitol-workspace
-
-      - name: Install just + cargo-nextest
-        uses: taiki-e/install-action@v2
-        with:
-          tool: just,cargo-nextest
-
-      - name: Install rg + fd + mold (test deps / Linux linker)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ripgrep fd-find clang mold
-          sudo ln -sf /usr/bin/fdfind /usr/local/bin/fd
-
-      - name: Install uv (repo python tooling)
-        uses: astral-sh/setup-uv@v10.3.3
-
-      - name: Smoke-test stateful MCP fixture
-        run: just test-mcp-fixture
-
-      - name: Install WASI SDK 24
-        run: |
-          curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors -o "$RUNNER_TEMP/wasi-sdk.tar.gz" https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-24/wasi-sdk-24.0-x86_64-linux.tar.gz
-          mkdir -p "$RUNNER_TEMP/wasi-sdk"
-          tar -xzf "$RUNNER_TEMP/wasi-sdk.tar.gz" -C "$RUNNER_TEMP/wasi-sdk" --strip-components=1
-          echo "WASI_SDK_PATH=$RUNNER_TEMP/wasi-sdk" >> "$GITHUB_ENV"
-          echo "WASI_SDK=$RUNNER_TEMP/wasi-sdk" >> "$GITHUB_ENV"
-
-      - name: Add wasm32-wasip1 target
-        run: rustup target add wasm32-wasip1
-
-      - name: just test
-        run: just test
-
-      - name: just test-tui
-        run: just test-tui
-
-      - name: just qa-check-dangling
-        run: just qa-check-dangling
-
-  doc:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: xylitol-workspace
-
-      - name: Install just
-        uses: taiki-e/install-action@v2
-        with:
-          tool: just
-
-      - name: Install mold (Linux linker)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y clang mold
-
-      - name: Install WASI SDK 24
-        run: |
-          curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors -o "$RUNNER_TEMP/wasi-sdk.tar.gz" https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-24/wasi-sdk-24.0-x86_64-linux.tar.gz
-          mkdir -p "$RUNNER_TEMP/wasi-sdk"
-          tar -xzf "$RUNNER_TEMP/wasi-sdk.tar.gz" -C "$RUNNER_TEMP/wasi-sdk" --strip-components=1
-          echo "WASI_SDK_PATH=$RUNNER_TEMP/wasi-sdk" >> "$GITHUB_ENV"
-          echo "WASI_SDK=$RUNNER_TEMP/wasi-sdk" >> "$GITHUB_ENV"
-
-      - name: Add wasm32-wasip1 target
-        run: rustup target add wasm32-wasip1
-
-      - name: just qa-doc-check + qa-doc-test
-        run: |
-          just qa-doc-check
-          just qa-doc-test
+      - name: just qa
+        run: just qa
