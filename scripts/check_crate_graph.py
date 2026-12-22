@@ -6,7 +6,7 @@
      `nsh-*` 或任何厂商模型 SDK。
   2. 插件框架隔离：`rutis` / `rutis-loader` 只允许出现在组合根 `xylitol-host`，
      且不得提升进 `[workspace.dependencies]`。
-  3. 前端框架隔离：`nsh-*` 只允许出现在 `[[app]]`（`app/`）与 `xylitol-cli` 界面挂载层，
+  3. 前端框架隔离：`nsh-*` 只允许出现在 `app/` 与 `xylitol-cli` 界面挂载层，
      且不得提升进 `[workspace.dependencies]`。
 
 workspace 成员从根 `Cargo.toml` 的 `[workspace].members` 动态发现，新增 crate 自动纳入检查。
@@ -41,6 +41,7 @@ LEAF_FORBIDDEN = frozenset(
         "reqwest",
         "rmcp",
         "async-openai",
+        "anthropic",
         "anthropic-sdk-rust",
     }
 )
