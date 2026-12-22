@@ -18,22 +18,22 @@ XYlitol 是一个面向个人开发者的开箱即用 coding agent。
 
 ## 心智模型
 
-**Agent Harness = 给 LLM 的操作系统。** 模型像 CPU，上下文窗口像易失内存页，Harness 像内核：负责事实账本、任务调度、资源仪表、外设适配、崩溃恢复与执行边界。
+**Agent Harness = 给 LLM 的操作系统。** 模型像 CPU，`[[ContextEpoch]]` 像易失内存页，Harness 像内核：在 `[[Session]]` 与 `[[Thread]]` 之上负责 `[[Fact]]` 账本（`facts` 表）、`[[EpochRollup]]` 累积沉淀、`[[EpochManifest]]` 不可变清单、资源仪表、崩溃恢复与 `ExecDriver` 执行边界。
 
-面向前沿强模型时，Harness 只**告知能力**（有什么工具、怎么用、有哪些验证手段与资源仪表），不预设多步剧本。`todo` / `workflow` / `self-heal` 一律是可插拔策略，不写死进内核。
+面向前沿强模型时，Harness 只**告知能力**（有什么工具、怎么用、有哪些验证手段与资源仪表），不预设多步剧本。`todo` / `workflow` / `self-heal` 一律是可插拔中间件，不写死进内核。
 
 ## 结构
 
 ```text
 crates/
-├── xylitol-sdk         T0 契约层：词表、端口、纯数据
-├── xylitol-core        事件驱动微内核：事实账本、单写者状态机、turn 执行
+├── xylitol-sdk         T0 契约层：词表、接口、纯数据
+├── xylitol-core        事件驱动微内核：[[Fact]] 账本、[[Thread]] 单写者状态机、turn 执行
 ├── xylitol-storage     SQLite WAL 账本 + BLAKE3/Zstd CAS + Git 影子索引快照
 ├── xylitol-providers   OpenAI Responses / Anthropic Messages 基类 SDK
 ├── xylitol-mcp         MCP client + Apps 宿主桥 + 非阻塞 Gateway
 ├── xylitol-host        组合根与守护进程（唯一依赖 rutis 的 crate）
 └── xylitol-cli         唯一用户主入口
-app/                     nsh TSX 应用（TUI + Web 同源）
+app/                    nsh TSX 应用（TUI + Web 同源）
 ```
 
 依赖方向铁律由 `scripts/check_crate_graph.py` 机械强制，详见根 `AGENTS.md`。
