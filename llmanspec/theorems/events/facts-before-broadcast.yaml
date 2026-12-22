@@ -1,0 +1,21 @@
+id: facts-before-broadcast
+title: 事实先提交后广播，瞬态增量不落盘
+statement: |-
+  凡影响崩溃恢复语义、状态跃迁或外部副作用边界的事件必须作为事实单调编号落盘，并在持久化事务提交成功之后才向内存总线广播。
+  Token 流式片段、工具实时输出与进度心跳必须作为瞬态增量处理：不得分配序号、不得写库，仅走内存广播且背压可丢弃。
+  任务结束必须由单条持久化完成事实收口。
+rationale: |-
+  提交前广播会产生「客户端看到了但崩溃后账本没有」的幽灵状态；把流式片段写进账本会让恢复与追赶被海量无意义行淹没，并破坏序号不变量。
+severity: hard
+status: active
+scope:
+  - crates/xylitol-core/**
+  - crates/xylitol-storage/**
+  - llmanspec/specs/event-ledger-and-workstream/**
+tags:
+  - event
+  - durability
+  - contract
+verify:
+  command: llman-sdd validate --specs --strict
+  timeout_sec: 120

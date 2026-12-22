@@ -20,7 +20,7 @@ XYlitol（命令 / crate：`xylitol`）是一个面向个人开发者的开箱�
 |---|---|---|
 | **T0 不变面** | 跨客户端、跨协议、跨插件共同依赖的语义契约 | `xylitol-sdk` + `xylitol-core`，写进 `llmanspec/specs/` |
 | **T1 可演进策略面** | 现行默认策略，可经配置或插件替换 | 配置单 / 内置插件模块 |
-| **T2 变量面** | 高频变动的 UI、协议、存储、Provider 方言 | `ui/`、`xylitol-storage`、`xylitol-providers`、`xylitol-mcp`、`xylitol-host` 适配层 |
+| **T2 变量面** | 高频变动的 UI、协议、存储、Provider 方言 | `app/`、`xylitol-storage`、`xylitol-providers`、`xylitol-mcp`、`xylitol-host` 适配层 |
 
 T0 真言是行为契约的唯一真源，先读 `llmanspec/specs/`；本文件不复述其条款。
 
@@ -35,29 +35,30 @@ crates/
 ├── xylitol-mcp         MCP client + MCP Apps 宿主桥 + 非阻塞 Gateway
 ├── xylitol-host        组合根与守护进程（唯一允许依赖 rutis 的 crate）
 └── xylitol-cli         唯一用户主入口（内嵌 nsh TUI / web / serve / print / acp / mcp）
-ui/                     nsh TSX 应用（TUI + Web 同源）
+app/                     nsh TSX 应用（TUI + Web 同源）
 ```
 
 **3 条机械强制依赖铁律**（`scripts/check_crate_graph.py`）：
 
 1. `xylitol-sdk` 与 `xylitol-core` 零反向依赖：不得依赖其它 workspace crate，也不得依赖 `rutis`、`rusqlite`、`reqwest`、`rmcp`、`nsh-*` 或厂商 SDK。
 2. `rutis` / `rutis-loader` 只允许出现在 `xylitol-host`；插件之间禁止直接互调，只经 SDK 端口与事件通信。
-3. `nsh-*` 只允许出现在 `ui/` 与 `xylitol-cli` 的 UI 挂载层。
+3. `nsh-*` 只允许出现在 `app/` 与 `xylitol-cli` 的 UI 挂载层。
 
 ## 命令与验证
 
-- 日常：`just fmt` / `lint` / `test`；提交前 `just qa-quick`（秒级，无编译）；全量 `just qa`（CI 只调这一个 recipe）。
-- 新机器先 `just setup`（python env + git hooks）。
-- 门禁组成以 `justfile` 为 SSOT，prek 承载快闸两档；本文件不枚举组成。
-- `scripts/check_*.py` 由 `just checks` glob 接线，新脚本自动加入，无需登记。
+门禁分两级，耗时递增：
+
+| 级别 | 入口 | 内容 |
+|---|---|---|
+| **Layer 1** 内环 | `just qa-quick` | `prek` 秒级：fmt 写入 + 全部 `scripts/check_*.py` + `llman-sdd validate` |
+| **Layer 1** 增量 | `just test-changed` | 只跑当前 diff 触及的 crate 及其依赖方 |
+| **Layer 2** 终闸 | `just qa` | 快闸 + 全量 clippy + workspace 测试 + doc check/test |
+
+每次 commit / push 走 Layer 1；开 PR 前跑 Layer 2，CI 只调 `just qa`。新机器先 `just setup`。组成以 `justfile` 为 SSOT，本文件不枚举；`scripts/check_*.py` 由 `just static` glob 接线，新脚本自动加入。`app/` 的 nsh 检查走 `just app-check` / `just app-test`，不并入 `qa`（nsh CLI 不是 Rust 工具链的一部分）。
 
 ## 测试
 
-测试按能否以有限注意力钉住行为分层，不为覆盖率堆量：
-
-- 单测管纯数据与组件边界；集成测试管跨 crate 编排。
-- 测试不得污染进程级全局：不 `set_var` 工作区环境键、不写死 `/tmp` 路径、不用 `thread::sleep` 做时序。由 `scripts/check_test_discipline.py` 卡。
-- 人跑的真实环境探针统一 `lab_` 前缀，不进 `just qa`。
+单测管纯数据与组件边界，集成测试管跨 crate 编排；不为覆盖率堆量。测试不得污染进程级全局：不 `set_var` 工作区环境键、不写死 `/tmp` 路径、不用 `thread::sleep` 做时序（`scripts/check_test_discipline.py` 卡）。人跑的真实环境探针统一 `lab_` 前缀，不进 `just qa`。
 
 ## 提交与协作
 

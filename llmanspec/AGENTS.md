@@ -15,23 +15,23 @@
 
 | 场景 | 动作与对应技能 |
 | --- | --- |
-| 日常小改 / 单点修复 | 核对未违背定理与已有 `specs/` 后直接编码测试，无需立项 |
-| 核心状态、主流程、多条件规则矩阵 | 走 `llman-sdd-specs` 以 `@state`/`@flow`/`@decision_table` 先图后码，经人类在 Studio 确认后再大规模编码 |
-| 跨会话、多任务 `depends_on` 或栈式分支 | 走 `llman-sdd-change` 在 `llmanspec/changes/<id>/` 规划并绑定 `sdd/` 分支 |
+| 日常小改 / 单点修复 | 核对未违背定理与已有 `specs/` 后直接编码测试，无需立项；注释保持克制（不滥用 `~keep` 与 lint 抑制） |
+| 核心状态、主流程、多条件规则矩阵或老项目梳理 | 走 `llman-sdd-specs` 以 `@state`/`@flow`/`@decision_table` 先图后码，经人类在 Studio 确认后再大规模编码 |
+| 跨会话、多任务 `depends_on` 或栈式分支 | 走 `llman-sdd-change` 在 `llmanspec/changes/<id>/` 自由规划并绑定 `sdd/` 分支 |
 | Studio 草稿协商、评论修订或代码漂移对账 | 走 `llman-sdd-studio` |
 | 非平凡改动合入前核验 | 走 `llman-sdd-review` 派发独立只读裁判（严禁选手自审）；批量自治仅在人类手动触发时走 `llman-sdd-autopilot` |
 
 - **受控目录指引（`llmanspec/**/AGENTS.md`）**：进入对应目录或涉及相关概念时，**主动查阅目录内 `AGENTS.md`**（兼容不会自动加载子目录文件的宿主）：
   - 常驻：`llmanspec/specs/`（行为与图谱锚点）、`llmanspec/changes/`（活跃规划工作区）
-  - 按需（目录存在时生效）：`llmanspec/changes_deferred/`（延后提案，移动目录即延后）、`llmanspec/glossary/`（项目术语表）、`llmanspec/theorems/`（项目定理）
-- **显式术语记号 `[[术语]]`**：输入或文档出现 `[[词]]` 时，先运行 `llman-sdd glossary show <词>` 或 `llman-sdd glossary list` 确认项目定义与 `not` 排除边界再作答。
+  - 按需（目录存在时生效）：`llmanspec/changes_deferred/`（延后提案，移动目录即延后）、`llmanspec/glossary/`（项目术语表，`llman-sdd glossary init` 初始化）、`llmanspec/theorems/`（项目定理）
+- **显式术语记号 `[[术语]]`**：输入或文档出现 `[[词]]` 时，先运行 `llman-sdd glossary show <词>` 或 `llman-sdd glossary list` 确认项目定义与 `not` 排除边界再作答；存在 `llmanspec/glossary/` 时规划前宜先跑一次 `llman-sdd glossary list`。
 - **llman-sdd 内置术语词扩展**：仅 `@state`/`@flow`/`@decision_table`/`@nodes` 为受控图谱标签；[[图谱标签]] 与 [[锚点标签]] 同属 [[规格标签]]，细则见 `llman-sdd-specs` 技能的图方言参考。
 - **稳定锚点原则**：控制面资产（`specs/`、`theorems/`、`glossary/`）优先指向包/目录边界、`@req` 锚点或稳定 CLI 入口，不硬编码易碎的内部实现叶子文件名。
 
 ## 收尾门禁与输出铁律
 
 1. **编辑与验证串行**：编辑落盘后再执行验证，不并行混跑。
-2. **真实门禁证据**：全量验收须显式执行 `llman-sdd validate --all --strict`（`--check` 仅在有 runner 时才有意义），并保留真实输出。
+2. **真实门禁证据**：全量验收须显式执行 `llman-sdd validate --check`（缺省仅结构门），并保留真实输出。
 3. **独立裁判**：非平凡改动必经 `llman-sdd-review` 独立只读复验，优先排查项目定理语义违背。
 4. **遵循 CLI 动态信号**：完整阅读并遵循命令输出中的 `[hint]`、`[NOTE]`、`[WARNING]` 指引。
 <!-- LLMANSPEC:END -->
@@ -39,6 +39,11 @@
 本文件管 change/spec 的命名、ID、依赖、原子性、语言与收口门禁。架构事实（7 crate 版图、
 T0/T1/T2 边界、3 条依赖铁律）真源在根 `AGENTS.md`，不在此重复；spec runner 配置真源在
 `llmanspec/config.yaml` 的 `specs:` 段。
+
+**本项目无 BDD runner**：T0 真言是 0 步图大纲，验收由后续专题的代码测试承担，所以
+`llmanspec/config.yaml` 的 `specs:` 段不配 `check_command` / `check_dangling_bdd_command`。
+全量验收命令是 `llman-sdd validate --all --strict`（结构 + 图谱）与
+`llman-sdd validate --anchors --strict`，即 `just spec-validate`。
 
 > 写作原则：只写稳定规则与硬约束（有 specs/changes 代码事实支撑）。进度、当前 active
 > 清单、行数等易腐内容不写——查 `llman-sdd list` / `llman-sdd show`。
@@ -68,7 +73,7 @@ T0/T1/T2 边界、3 条依赖铁律）真源在根 `AGENTS.md`，不在此重复
 | `storage-*` | `crates/xylitol-storage` |
 | `mcp-*` | `crates/xylitol-mcp` |
 | `host-*` / `protocol-*` | `crates/xylitol-host` |
-| `cli-*` / `ui-*` | `crates/xylitol-cli` / `ui/` |
+| `cli-*` / `app-*` | `crates/xylitol-cli` / `app/` |
 | `workspace-*` | 仓库 meta / 跨层 |
 
 ### tasks

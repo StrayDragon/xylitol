@@ -1,0 +1,20 @@
+id: app-layer-owns-nsh
+title: nsh-* 只出现在 app/ 与入口 crate 的界面挂载层
+statement: |-
+  `nsh-*` 依赖只允许出现在 `app/`（nsh 应用工程）与 `xylitol-cli` 的界面挂载层。
+  内核、契约层、适配层与组合根不得依赖 `nsh-*`，也不得提升进 `[workspace.dependencies]`。
+rationale: |-
+  前端是 T2 变量面。若内核或适配层依赖界面工具包，换前端就要改内核，而 T0 不变面的意义正是让前端可替换。
+severity: hard
+status: active
+scope:
+  - crates/**
+  - app/**
+  - Cargo.toml
+tags:
+  - architecture
+  - dependency
+  - ui
+verify:
+  command: uv run scripts/check_crate_graph.py
+  timeout_sec: 60

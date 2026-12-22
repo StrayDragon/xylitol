@@ -23,6 +23,53 @@ setup:
 fmt:
     cargo fmt --all
 
+# --- Layer 1: inner loop -------------------------------------------------------
+# Seconds-scale, no compile. This is what a commit and a push pay for, and what
+# `just qa-quick` runs end to end. Order matters: cheapest static checks first.
+
+# Static checks only (what the git hooks run: fmt + every check_*.py).
+[arg('verbosity', pattern='quiet|normal|verbose')]
+static verbosity=verbosity_default:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    shopt -s nullglob
+    files=(scripts/check_*.py)
+    if [[ "${#files[@]}" -eq 0 ]]; then
+      echo "error: no scripts/check_*.py on disk; the gate must not run zero checks" >&2
+      exit 1
+    fi
+    extra=()
+    if [[ "{{verbosity}}" == "verbose" ]]; then
+      extra+=(--verbose)
+    fi
+    for f in "${files[@]}"; do
+      $XYLITOL_PY "$f" --check "${extra[@]+"${extra[@]}"}"
+    done
+
+# Incremental tests for the crates the current diff touches. Not a gate: it
+# narrows the feedback loop so a broken crate surfaces before `just qa`.
+test-changed:
+    $XYLITOL_PY scripts/dev_test_changed.py
+
+# Layer 1 entry: the git hooks, run over every file. No compile.
+[arg('verbosity', pattern='quiet|normal|verbose')]
+qa-quick verbosity=verbosity_default:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    start=$(date +%s%N)
+    quiet=()
+    if [[ "{{verbosity}}" == "quiet" ]]; then
+      quiet=(-q)
+    fi
+    prek ${quiet[@]+"${quiet[@]}"} run --stage pre-commit --all-files
+    prek ${quiet[@]+"${quiet[@]}"} run --stage pre-push --all-files
+    end=$(date +%s%N)
+    printf 'qa-quick: %d ms\n' $(( (end - start) / 1000000 ))
+
+# --- Layer 2: final gate -------------------------------------------------------
+# Compile-heavy and authoritative. CI calls `just qa` and nothing else, so a
+# local green and a CI green mean the same thing.
+
 # Clippy with warnings denied (workspace lib + bins + tests, all features).
 [arg('verbosity', pattern='quiet|normal|verbose')]
 lint verbosity=verbosity_default:
@@ -66,25 +113,6 @@ fmt-check verbosity=verbosity_default:
       verbose) cargo fmt -v --all -- --check ;;
     esac
 
-# Every scripts/check_*.py (glob-wired; a new check joins automatically).
-[arg('verbosity', pattern='quiet|normal|verbose')]
-checks verbosity=verbosity_default:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    shopt -s nullglob
-    files=(scripts/check_*.py)
-    if [[ "${#files[@]}" -eq 0 ]]; then
-      echo "error: no scripts/check_*.py on disk; the gate must not run zero checks" >&2
-      exit 1
-    fi
-    extra=()
-    if [[ "{{verbosity}}" == "verbose" ]]; then
-      extra+=(--verbose)
-    fi
-    for f in "${files[@]}"; do
-      $XYLITOL_PY "$f" --check "${extra[@]+"${extra[@]}"}"
-    done
-
 # Build API docs without warnings.
 [arg('verbosity', pattern='quiet|normal|verbose')]
 doc-check verbosity=verbosity_default:
@@ -97,35 +125,40 @@ doc-check verbosity=verbosity_default:
       verbose) cargo doc -v --workspace --no-deps ;;
     esac
 
+# Run doc tests.
+[arg('verbosity', pattern='quiet|normal|verbose')]
+doc-test verbosity=verbosity_default:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "{{verbosity}}" in
+      quiet)   cargo test -q --workspace --doc ;;
+      normal)  cargo test --workspace --doc ;;
+      verbose) cargo test -v --workspace --doc ;;
+    esac
+
 # Specs / change structural validate + native code anchors (strict).
 spec-validate:
     @llman-sdd validate --all --strict
     @llman-sdd validate --anchors --strict
 
-# Fast gate: what the git hooks run, so a manual entry means the same thing.
-# No compile: seconds-scale. Slower checks belong to `qa`.
+# nsh app: type check and headless tests. Kept out of `qa` because the nsh CLI is
+# not a Rust toolchain dependency; CI runs it as its own job.
 [arg('verbosity', pattern='quiet|normal|verbose')]
-qa-quick verbosity=verbosity_default:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    start=$(date +%s%N)
-    quiet=()
-    if [[ "{{verbosity}}" == "quiet" ]]; then
-      quiet=(-q)
-    fi
-    prek ${quiet[@]+"${quiet[@]}"} run --stage pre-commit --all-files
-    prek ${quiet[@]+"${quiet[@]}"} run --stage pre-push --all-files
-    end=$(date +%s%N)
-    printf 'qa-quick: %d ms\n' $(( (end - start) / 1000000 ))
+app-check verbosity=verbosity_default:
+    cd app && nsh check
 
-# Full gate. CI calls this and nothing else, so a local green and a CI green
-# mean the same thing.
+app-test:
+    cd app && nsh test
+
+# Layer 2 entry: the fast set first, then the compile-heavy set, then the
+# slowest (docs) last, so a broken commit fails cheaply.
 [arg('verbosity', pattern='quiet|normal|verbose')]
 qa verbosity=verbosity_default: \
     (qa-quick verbosity) \
     (lint verbosity) \
     (test verbosity) \
-    (doc-check verbosity)
+    (doc-check verbosity) \
+    (doc-test verbosity)
     #!/usr/bin/env bash
     set -euo pipefail
     if [[ "{{verbosity}}" != "quiet" ]]; then

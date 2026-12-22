@@ -4,7 +4,7 @@ description: >-
   xylitol 仓库的团队开发规范与工程方法总入口（不是产品 / 架构正文）。在本仓「按规范做事」先读本 skill，
   再按路由表读对应 reference。即使只说「这个改动该放哪」「日志怎么看」也应触发。
 
-  以下相关内容也要触发（脚本生成，勿手改）：写或改 AGENTS.md（抗衰老 / 墓碑描述清理 / 项目 skills 同审 / 文档放哪层 / 写法正反例）；提交与 PR 卫生（Conventional Commits / archive(sdd) 收口 / 会话交接 handoff）；门禁 just qa / just qa-quick（scripts/check_*.py 接线 / prek 两档快闸 / 何时该加检查）；测试分层与 lab_ 试验命名（单测 / 集成 / 快照 / wire 契约 / 禁 thread::sleep 与环境污染）；工具链与依赖 bump（rustup / stable pin / MSRV rust-version / cargo update / worktree CARGO_TARGET_DIR）
+  以下相关内容也要触发（脚本生成，勿手改）：写或改 AGENTS.md（抗衰老 / 墓碑描述清理 / 项目 skills 同审 / 文档放哪层 / 写法正反例）；提交与 PR 卫生（Conventional Commits / archive(sdd) 收口 / 会话交接 handoff）；门禁两级分层 just qa / just qa-quick / just test-changed（scripts/check_*.py 接线 / prek 两档快闸 / 注释卫生 uncomment / 何时该加检查）；测试分层与 lab_ 试验命名（单测 / 集成 / 快照 / wire 契约 / 禁 thread::sleep 与环境污染）；工具链与依赖 bump（rustup / stable pin / MSRV rust-version / cargo update / worktree CARGO_TARGET_DIR）
 ---
 
 # xylitol 团队开发规范（总入口 / 路由）
@@ -22,7 +22,7 @@ description: >-
 | 任务 / 关键词 | 读 |
 |---|---|
 | 写 / 改 `AGENTS.md`、抗衰老纪律、墓碑描述清理 | `references/agents-authoring.md` |
-| 跑门禁 `just qa` / `qa-quick`、加 `scripts/check_*.py`、prek 两档 | `references/qa-gates.md` |
+| 跑门禁 `just qa` / `qa-quick` / `test-changed`、加 `scripts/check_*.py`、prek 两档 | `references/qa-gates.md` |
 | 该写什么测试、测试分层、`lab_` 命名、禁 `thread::sleep` | `references/test-layering.md` |
 | 提交信息、PR、会话交接 handoff | `references/commit-and-collab.md` |
 | Rust 版本 pin、`rust-version`、`cargo update`、MSRV | `references/toolchain-bump.md` |

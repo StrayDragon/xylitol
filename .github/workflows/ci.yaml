@@ -14,9 +14,11 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  qa:
+  # Layer 1: seconds-scale static checks. Runs first so a formatting or graph
+  # violation fails in a minute rather than after a full build.
+  static:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
         with:
@@ -32,16 +34,93 @@ jobs:
       - name: Install uv (repo python tooling)
         uses: astral-sh/setup-uv@v10.3.3
 
+      - name: Install uncomment (comment hygiene gate)
+        run: cargo install uncomment --locked
+
+      - name: Install llman-sdd CLI
+        run: |
+          curl -fsSL https://bun.sh/install | bash
+          echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
+          "$HOME/.bun/bin/bun" install -g llman-sdd
+
+      - name: just qa-quick
+        run: just qa-quick
+
+  # Layer 1: incremental tests for the touched crates. Runs in parallel with
+  # `static`; a package subset is cheap and surfaces a break early.
+  test-changed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+
+      - name: Install just + cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: just,cargo-nextest
+
+      - name: Install uv (repo python tooling)
+        uses: astral-sh/setup-uv@v10.3.3
+
+      - name: Install mold (Linux linker)
+        run: sudo apt-get update && sudo apt-get install -y mold
+
+      - name: just test-changed
+        run: just test-changed
+
+  # Layer 1 for the nsh app. Separate job: the nsh CLI is not part of the Rust
+  # toolchain, so folding it into `qa` would make the Rust gate depend on it.
+  app:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install nsh
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+
+      - name: nsh check
+        run: cd app && nsh check
+
+      - name: nsh test
+        run: cd app && nsh test
+
+  # Layer 2: the authoritative matrix. Slower and last.
+  qa:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    needs: [static]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+
+      - name: Install just
+        uses: taiki-e/install-action@v2
+        with:
+          tool: just
+
       - name: Install cargo-nextest
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
 
+      - name: Install uv (repo python tooling)
+        uses: astral-sh/setup-uv@v10.3.3
+
       - name: Install mold (Linux linker)
         run: sudo apt-get update && sudo apt-get install -y mold
 
-      - name: Install prek
-        uses: j178/prek-action@v1
+      - name: Install uncomment (comment hygiene gate)
+        run: cargo install uncomment --locked
 
       - name: Install llman-sdd CLI
         run: |

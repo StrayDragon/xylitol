@@ -1,5 +1,6 @@
 import { mount, Text, View } from "nsh";
 
+// ~keep
 // Placeholder root: the TUI/Web shell lands here. Until it does, the app renders
 // only enough to prove the host boots.
 function App() {

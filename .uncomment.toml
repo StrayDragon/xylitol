@@ -1,0 +1,100 @@
+#:schema https://raw.githubusercontent.com/Goldziher/uncomment/main/schema/uncomment.schema.json
+#
+# xylitol: AST-accurate comment policy (uncomment).
+#
+# Policy: comments that only restate the code are noise, so the gate rejects
+# *new* ones. Prose that carries a reason the code cannot ("why", a constraint, a
+# case reference) is what comments are for — mark it with `~keep` on the line
+# above so the gate leaves it alone.
+#
+# Gate: `scripts/check_uncomment.py` runs `--check --changed-lines` only, so it
+# never rewrites the tree and never reports pre-existing comments.
+
+[global]
+remove_todos = false
+remove_fixme = false
+remove_docs = true
+preserve_patterns = [
+  "~keep",
+  "LLMANSPEC",
+  "llman-sdd init",
+  # llman-sdd init --update regenerates this placeholder inside the managed block;
+  # stripping it only churns the next refresh.
+  "在此行下方添加你的规则",
+  "NOTE:",
+  "WORKAROUND",
+  "@llmanspec",
+  "@llmanspec:",
+  "LLMANSPEC:",
+]
+exclude = [
+  ".uncomment.toml",
+  "target/**",
+  ".tools/**",
+  "**/snapshots/**",
+  "**/*.snap",
+  "llmanspec/**",
+  ".llman-sdd/**",
+  ".agents/skills/llman-sdd-*/**",
+  # nsh app: generated types and the TSX sources carry their own docs style.
+  "app/.nsh/**",
+]
+use_default_ignores = false
+respect_gitignore = true
+traverse_git_repos = false
+
+[languages.rust]
+name = "Rust"
+extensions = [".rs"]
+comment_nodes = ["line_comment", "block_comment"]
+doc_comment_nodes = ["doc_comment"]
+preserve_patterns = ["clippy:", "#[allow", "#[deny", "#[warn", "#[forbid", "rustfmt::skip", "cfg("]
+# Doc comments are documentation, not restating comments: a crate's `//!` block is
+# where its boundary contract lives. Only plain comments are policed.
+remove_docs = false
+
+[languages.python]
+name = "Python"
+extensions = [".py", ".pyw", ".pyi"]
+comment_nodes = ["comment"]
+preserve_patterns = ["mypy:", "type:", "noqa:", "pragma:", "pylint:", "ruff:", "fmt:"]
+# Module and function docstrings carry the reason a gate script exists.
+remove_docs = false
+
+[languages.javascript]
+name = "JavaScript"
+extensions = [".js", ".jsx", ".mjs", ".cjs"]
+comment_nodes = ["comment"]
+preserve_patterns = ["@ts-expect-error", "@ts-ignore", "eslint-", "prettier-ignore", "biome-ignore"]
+
+[languages.typescript]
+name = "TypeScript"
+extensions = [".ts", ".tsx"]
+comment_nodes = ["comment"]
+preserve_patterns = ["@ts-expect-error", "@ts-ignore", "eslint-", "prettier-ignore"]
+
+[languages.yaml]
+name = "YAML"
+extensions = [".yml", ".yaml"]
+comment_nodes = ["comment"]
+preserve_patterns = ["yamllint"]
+
+[languages.toml]
+name = "TOML"
+extensions = [".toml"]
+comment_nodes = ["comment"]
+
+[languages.markdown]
+name = "Markdown"
+extensions = [".md", ".markdown"]
+comment_nodes = ["html_block"]
+preserve_patterns = ["markdownlint", "prettier-ignore", "vale ", "doctoc", "~keep"]
+
+# Tag-comment lint is manual only (`uncomment lint …`); the gate runs `--check` only.
+[lint]
+enabled = false
+canonical_tag = "TODO"
+tags = ["TODO", "FIXME", "HACK", "XXX"]
+key_pattern = '^\s*(?:TODO|FIXME|HACK|XXX)\((?<key>#\d+)\)\s*:'
+case_sensitive_tags = false
+include_doc_comments = false

@@ -41,8 +41,8 @@ __pycache__/
 .coverage
 .ruff_cache/
 
-# nsh 应用产物（ui/ 的生成类型与打包输出）
-ui/.nsh/
-ui/target/
+# nsh 应用产物（app/ 的生成类型与打包输出）
+app/.nsh/
+app/target/
 node_modules/
 dist/

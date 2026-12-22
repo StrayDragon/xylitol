@@ -49,8 +49,3 @@ metadata:
   - `SUGGESTION`：可选改进，不阻塞放行。
   - 无问题时明示 `NO_ISSUES`。
 - **收敛上限（默认 2–3 轮）**：复审裁判**只核验返工改动与门禁复跑结果**，避免反复新增次要挑剔；达上限仍未收敛时立即停机交人类裁决。
-
-
-## 项目附加核验要求
-
-Each scenario in the feature file MUST be mapped to an implemented step definition. Run `cargo test --all-features --test bdd` to confirm all scenarios pass.

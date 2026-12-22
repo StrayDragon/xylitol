@@ -1,0 +1,20 @@
+id: intent-before-side-effect
+title: 副作用执行必须写前意图
+statement: |-
+  任何有外部副作用的工具调用必须走三阶段：先提交带幂等键的调用计划事实，再执行外部操作，最后提交完成事实。
+  崩溃恢复发现未闭合意图时必须进入显式的「不确定态」分支，经幂等探测或人工确认收口。
+  不得对非幂等写工具盲目重跑，也不得在缺少计划事实时执行副作用。
+rationale: |-
+  崩溃发生在副作用与完成事实之间时，账本无法区分「没做」与「做了但没记」。写前意图把这段不确定性显式化，使恢复能选择探测而不是重跑——重跑非幂等写会重复用户可见的破坏。
+severity: hard
+status: active
+scope:
+  - crates/xylitol-core/**
+  - llmanspec/specs/turn-execution-and-cancel/**
+tags:
+  - execution
+  - durability
+  - safety
+verify:
+  command: llman-sdd validate --specs --strict
+  timeout_sec: 120

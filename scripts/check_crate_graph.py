@@ -7,7 +7,7 @@ The rules (`.tmp/arch/00-foundation-invariants.md` §5) are the whole contract:
      workspace crate, and none of `rutis`, `rusqlite`, `reqwest`, `rmcp`, `nsh-*`,
      or a vendor model SDK.
   2. `rutis` / `rutis-loader` appear only in `xylitol-host`.
-  3. `nsh-*` appears only in `ui/` and the `xylitol-cli` UI mount layer.
+  3. `nsh-*` appears only in `app/` and the `xylitol-cli` UI mount layer.
 
 Membership is read from the root manifest, so adding a crate needs no edit here.
 The dependency direction between the other crates is a design decision for later
@@ -29,10 +29,12 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 ROOT_MANIFEST = REPO / "Cargo.toml"
 
+# ~keep
 # Rule 1: these crates are the shared contract. Anything upstream of them turns
 # the contract into an implementation.
 LEAF_CRATES = frozenset({"xylitol-sdk", "xylitol-core"})
 
+# ~keep
 # Rule 1: what a contract crate must never pull in, whatever the reason.
 LEAF_FORBIDDEN = frozenset(
     {
@@ -46,6 +48,7 @@ LEAF_FORBIDDEN = frozenset(
     }
 )
 
+# ~keep
 # Rule 2 / 3: single-owner crates. `None` means "any member" is fine.
 RUTIS_OWNER = "xylitol-host"
 NSH_OWNERS = frozenset({"xylitol-cli"})
@@ -128,7 +131,7 @@ def check_nsh(package: str, deps: set[str]) -> list[str]:
     if nsh and package not in NSH_OWNERS:
         return [
             f"{package}: must not depend on {nsh} "
-            f"(nsh-* belongs to ui/ and {sorted(NSH_OWNERS)})"
+            f"(nsh-* belongs to app/ and {sorted(NSH_OWNERS)})"
         ]
     return []
 
@@ -165,7 +168,7 @@ def main() -> int:
         for crate in sorted(dep for dep in hoisted if dep.startswith("nsh-")):
             errors.append(
                 f"[workspace.dependencies]: must not hoist {crate} "
-                f"(nsh-* belongs to ui/ and {sorted(NSH_OWNERS)})"
+                f"(nsh-* belongs to app/ and {sorted(NSH_OWNERS)})"
             )
 
     if errors:

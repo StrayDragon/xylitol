@@ -1,0 +1,19 @@
+id: rutis-only-in-composition-root
+title: rutis 只出现在组合根，插件之间只经端口与事件通信
+statement: |-
+  `rutis` 与 `rutis-loader` 只允许出现在 `xylitol-host`，也不得提升进 `[workspace.dependencies]`。
+  插件模块之间禁止直接互相 `use`，只经契约端口与事件通信。
+rationale: |-
+  插件框架若渗入内核或契约层，内核就不再可嵌入，插件之间的直接调用也会让装配顺序变成隐式契约。把框架关在唯一组合根内，替换或升级它只影响一处。
+severity: hard
+status: active
+scope:
+  - crates/**
+  - Cargo.toml
+tags:
+  - architecture
+  - dependency
+  - plugin
+verify:
+  command: uv run scripts/check_crate_graph.py
+  timeout_sec: 60

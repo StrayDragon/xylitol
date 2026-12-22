@@ -33,7 +33,7 @@ crates/
 ├── xylitol-mcp         MCP client + Apps 宿主桥 + 非阻塞 Gateway
 ├── xylitol-host        组合根与守护进程（唯一依赖 rutis 的 crate）
 └── xylitol-cli         唯一用户主入口
-ui/                     nsh TSX 应用（TUI + Web 同源）
+app/                     nsh TSX 应用（TUI + Web 同源）
 ```
 
 依赖方向铁律由 `scripts/check_crate_graph.py` 机械强制，详见根 `AGENTS.md`。

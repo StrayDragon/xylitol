@@ -1,0 +1,87 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/StrayDragon/llman-sdd/main/artifacts/schema/glossary/llmanspec-glossary.schema.json
+domain: ledger
+description: 事实账本与工作流词汇：用户心智层、持久真相层与执行投影层
+terms:
+  - id: workspace
+    name: "[[Workspace]]"
+    summary: 用户面向的仓库，工作流绑定的不可变根
+    aliases: ["[[工作区]]"]
+    meaning: 用户心智层的最外层，代表一个仓库。每条工作流绑定一个不可变的绝对工作区根，目录被移动后不静默改绑。
+    not:
+      - 不是一条连续工作流（那是工作流）
+      - 不是上下文投影区间
+      - 不是进程或连接
+    anchors:
+      - llmanspec/specs/event-ledger-and-workstream/event-ledger-and-workstream.feature
+  - id: workstream
+    name: "[[Workstream]]"
+    summary: 一条连续工作流，外部协议会话标识的映射目标
+    aliases: ["[[工作流]]"]
+    meaning: 用户心智层的第二层，代表在一个工作区内的一段连续工作。强依赖会话标识的外部协议经协议门面把其会话标识一对一映射到这里。
+    not:
+      - 不是上下文投影区间（那可以丢弃重建）
+      - 不是一次提交（那是轮次）
+      - 不是会话列表条目
+    anchors:
+      - llmanspec/specs/event-ledger-and-workstream/event-ledger-and-workstream.feature
+  - id: fact
+    name: "[[Fact]]"
+    summary: 影响恢复、跃迁或副作用边界的持久事实
+    aliases: ["[[事实]]"]
+    meaning: 凡影响崩溃恢复语义、状态跃迁或外部副作用边界的事件。必须单调编号落盘，携带全局序号、工作流内序号与因果标识，并在事务提交成功后才广播。
+    not:
+      - 不是流式增量（那是瞬态增量）
+      - 不是可丢弃的投影
+    anchors:
+      - llmanspec/specs/event-ledger-and-workstream/event-ledger-and-workstream.feature
+  - id: ephemeral-delta
+    name: "[[EphemeralDelta]]"
+    summary: 不落盘、不占序号的瞬态增量
+    aliases: ["[[瞬态增量]]"]
+    meaning: Token 流式片段、工具实时输出与进度心跳。绝不分配序号、绝不写库，仅走内存广播，背压时可丢弃；任务结束时由单条持久化完成事实收口。
+    not:
+      - 不是事实
+      - 不是完成事实
+    anchors:
+      - llmanspec/specs/event-ledger-and-workstream/event-ledger-and-workstream.feature
+  - id: load-bearing-artifacts
+    name: "[[LoadBearingArtifacts]]"
+    summary: 外置的结构化承重工作记忆
+    aliases: ["[[承重工作记忆]]"]
+    meaning: 目标、进度、关键架构决策与最新验证证据，以结构化数据外置存储，防止跨压缩与跨模型遗忘。投影压缩后由它确定性回水。
+    not:
+      - 不是发给模型的 messages 数组
+      - 不是摘要正文
+    anchors:
+      - llmanspec/specs/context-epoch-and-abi/context-epoch-and-abi.feature
+  - id: context-epoch
+    name: "[[ContextEpoch]]"
+    summary: 绑定序号区间的可丢弃上下文投影
+    aliases: ["[[投影区间]]", "[[上下文投影]]"]
+    meaning: 发给模型的请求，是事实、承重工作记忆、序号区间、配置快照与工具清单的纯函数结果。绑定明确的起止序号，切换模型或配置时关闭旧区间并从同一锚点开新区间。
+    not:
+      - 不是持久真相
+      - 不是工作流（工作流稳定，投影区间可重建）
+      - 不是会话标识
+    anchors:
+      - llmanspec/specs/context-epoch-and-abi/context-epoch-and-abi.feature
+  - id: tool-manifest-snapshot
+    name: "[[ToolManifestSnapshot]]"
+    summary: 投影区间内不可变的工具面
+    aliases: ["[[工具清单快照]]"]
+    meaning: 本区间暴露给模型的全部工具的不可变清单，含线协议名、来源、版本、模式摘要、描述正文与参数模式，以内容寻址方式钉住。
+    not:
+      - 不是运行时可变的工具注册表
+      - 不是插件清单
+    anchors:
+      - llmanspec/specs/context-epoch-and-abi/context-epoch-and-abi.feature
+  - id: harness-config-snapshot
+    name: "[[HarnessConfigSnapshot]]"
+    summary: 投影区间内不可变的解析后配置
+    aliases: ["[[配置快照]]"]
+    meaning: 解析后的配置单快照，以内容寻址方式钉住。与工具清单快照、模型标识共同构成提示缓存的精确前缀指纹。
+    not:
+      - 不是磁盘上的配置源文件
+      - 不是可演进策略面本身
+    anchors:
+      - llmanspec/specs/context-epoch-and-abi/context-epoch-and-abi.feature

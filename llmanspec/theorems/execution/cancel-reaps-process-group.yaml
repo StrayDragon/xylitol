@@ -1,0 +1,20 @@
+id: cancel-reaps-process-group
+title: 取消必须回收整个进程组并落盘终态
+statement: |-
+  取消必须触发取消信号、回收整个操作系统进程组，不得只丢弃等待中的任务。
+  取消后必须强制落盘取消事实与最新工作区状态锚点。
+  取消不得留下僵尸子进程，也不得让被取消的轮次继续写事实。
+rationale: |-
+  只丢弃 Future 不会杀掉已派生的子进程，长运行会话会积累孤儿进程并继续持有工作区。没有终态事实，恢复看到的是「仍在执行」的假象，后续写入会与已取消的轮次竞争单写者。
+severity: hard
+status: active
+scope:
+  - crates/xylitol-core/**
+  - llmanspec/specs/turn-execution-and-cancel/**
+tags:
+  - execution
+  - cancellation
+  - safety
+verify:
+  command: llman-sdd validate --specs --strict
+  timeout_sec: 120

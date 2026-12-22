@@ -1,15 +1,15 @@
 # prek.toml - Git hook configuration for xylitol
 # Docs: https://github.com/j178/prek
 #
-# Two tiers, chosen by measured cost:
-#   pre-commit  ~0.1s  file hygiene + conventional commits + fmt (writes).
-#                      This is the tier you feel on every commit.
-#   pre-push    ~2s    adds scripts/check_*.py and spec validate. Catches what
-#                      the commit tier skipped, before the branch leaves.
+# This file is Layer 1 of the gate: the inner loop. Everything here must stay
+# seconds-scale and compile-free.
 #
-# `just qa-quick` runs BOTH tiers, so the manual entry means "everything the fast
-# gate knows". `just qa` adds the compile-heavy set (clippy / tests / doc) that
-# never runs in a hook.
+#   pre-commit  ~0.2s  file hygiene, conventional commits, fmt (writes).
+#   pre-push    ~2s    adds scripts/check_*.py and spec validate.
+#
+# `just qa-quick` runs BOTH stages, so the manual entry means "everything the
+# fast gate knows". Layer 2 (`just qa`) adds the compile-heavy set (clippy /
+# tests / docs) that must never run in a hook.
 #
 # Every hook calls a `just` recipe so the recipe stays the only implementation.
 
@@ -38,12 +38,12 @@ hooks = [
   ] },
 ]
 
-# --- Tier 1: pre-commit -------------------------------------------------------
-# fmt WRITES (prek aborts the commit when a hook rewrites files, so the fix lands
-# and the next commit carries it); every other hook here is read-only.
+# --- pre-commit: fix in place, sub-second -------------------------------------
 [[repos]]
 repo = "local"
 
+# fmt WRITES. prek aborts the commit when a hook rewrites files, so the fix lands
+# in the worktree and the next `git add` + commit carries it.
 [[repos.hooks]]
 id = "qa-fmt-write"
 name = "cargo fmt (write)"
@@ -53,11 +53,13 @@ files = '\.rs$'
 pass_filenames = false
 stages = ["pre-commit"]
 
-# --- Tier 2: pre-push ---------------------------------------------------------
+# --- pre-push: read-only static checks ----------------------------------------
+# Every scripts/check_*.py (glob-wired; a new check joins automatically):
+# crate graph, test discipline, comment hygiene.
 [[repos.hooks]]
-id = "qa-checks"
+id = "qa-static"
 name = "scripts/check_*.py"
-entry = "just checks"
+entry = "just static"
 language = "system"
 always_run = true
 pass_filenames = false

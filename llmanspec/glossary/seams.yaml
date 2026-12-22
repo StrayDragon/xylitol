@@ -1,0 +1,46 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/StrayDragon/llman-sdd/main/artifacts/schema/glossary/llmanspec-glossary.schema.json
+domain: seams
+description: 执行边界、决策门与协议门面词汇
+terms:
+  - id: execution-boundary
+    name: "[[ExecutionBoundary]]"
+    summary: 副作用执行的唯一入口端口
+    aliases: ["[[执行边界]]"]
+    meaning: 内核保留的零开销端口，所有外部副作用执行都经它进入，使未来外部沙箱可作为独立实现接入。V1 默认实现直通放行，不引入信任机制或内置沙箱。
+    not:
+      - 不是沙箱实现本身
+      - 不是策略决策点（那是决策门）
+    anchors:
+      - llmanspec/specs/approval-and-execution-seams/approval-and-execution-seams.feature
+  - id: decision-gate
+    name: "[[DecisionGate]]"
+    summary: 零算力挂起的审批与询问端口
+    aliases: ["[[决策门]]"]
+    meaning: 审批与询问经提交请求事实释放执行协程，使挂起不占用算力、可跨数天；由匹配令牌的决策事实唤醒，唤醒前复核策略哈希与预算。V1 默认零开销自动放行。
+    not:
+      - 不是权限裁决
+      - 不是沙箱
+      - 不是交互式确认 UI
+    anchors:
+      - llmanspec/specs/approval-and-execution-seams/approval-and-execution-seams.feature
+  - id: protocol-facade
+    name: "[[ProtocolFacade]]"
+    summary: 外部协议标识到工作流的极薄映射
+    aliases: ["[[协议门面]]"]
+    meaning: 把强依赖会话标识的外部协议的标识一对一映射到稳定工作流，并把协议形状翻译为领域命令与领域事件。绝不映射到瞬态投影区间。
+    not:
+      - 不是内核状态机的一部分
+      - 不是线协议信封定义
+    anchors:
+      - llmanspec/specs/approval-and-execution-seams/approval-and-execution-seams.feature
+  - id: app-directory
+    name: "[[app]]"
+    summary: nsh TSX 前端工程目录
+    aliases: ["[[app/]]", "[[前端应用]]"]
+    meaning: 仓库根下的 nsh 应用工程（TUI 与 Web 同源）。全仓唯一允许依赖 `nsh-*` 的两个位置之一，另一个是入口 crate 的界面挂载层。
+    not:
+      - 不是 crate（它不在 workspace 成员内）
+      - 不是组合根
+    anchors:
+      - app/App.tsx
+      - llmanspec/specs/architecture-core-boundary/architecture-core-boundary.feature

@@ -1,0 +1,19 @@
+id: tests-do-not-pollute-process-state
+title: 测试不得污染进程级全局状态
+statement: |-
+  测试代码不得以 `std::env::set_var` 改写工作区解析键（`HOME`、`XYLITOL_CONFIG_DIR`、`XYLITOL_PLUGINS_DIR`、`XYLITOL_AGENT_DIR`），须注入查找函数。
+  测试代码不得依赖硬编码 `/tmp` 路径，须为每条测试分配独立临时目录。
+  测试代码不得用 `thread::sleep` 表达时序，须注入时钟或使用暂停时钟。
+rationale: |-
+  门禁以进程级并行运行测试。改写进程环境会让一条测试读到另一条测试的工作区；共享 `/tmp` 路径让并发测试互相踩；`thread::sleep` 让时序测试取决于机器负载而非被测逻辑。三者都表现为间歇性失败，最难定位。
+severity: hard
+status: active
+scope:
+  - crates/**/tests/**
+  - tests/**
+tags:
+  - test
+  - isolation
+verify:
+  command: uv run scripts/check_test_discipline.py
+  timeout_sec: 60

@@ -1,0 +1,21 @@
+id: contract-layer-is-a-leaf
+title: 契约层与内核是依赖叶子，不得反向依赖任何实现
+statement: |-
+  `xylitol-sdk` 与 `xylitol-core` 必须保持为零反向依赖的叶子：不得依赖其它 workspace crate，也不得依赖 `rutis`、`rusqlite`、`reqwest`、`rmcp`、`nsh-*` 或任何厂商模型 SDK。
+  内核只允许依赖契约层，且必须保持纯 Rust 可嵌入；具体存储、具体传输与界面工具包只能由适配层经端口提供。
+  该约束必须由机械门禁强制，不得依赖人工 review。
+rationale: |-
+  契约层是客户端、协议适配器与插件共同链接的唯一面。一旦它拉入某个实现，替换存储、换厂商方言或换前端都会被迫改契约层，T0 不变面即失效。
+severity: hard
+status: active
+scope:
+  - crates/xylitol-sdk/**
+  - crates/xylitol-core/**
+  - Cargo.toml
+tags:
+  - architecture
+  - dependency
+  - contract
+verify:
+  command: uv run scripts/check_crate_graph.py
+  timeout_sec: 60
