@@ -1,5 +1,5 @@
-# ~keep 锁定 Stable 工具链，保证本地与 CI 编译器版本一致；升级节奏见 skill `xylitol-dev`（references/toolchain-bump.md）。
+# ~keep 跟踪最新 nightly（当前 1.103.0-nightly），无历史兼容包袱；升级节奏见 skill `xylitol-dev`（references/toolchain-bump.md）。
 [toolchain]
-channel = "1.100.1"
+channel = "nightly"
 profile = "minimal"
 components = ["rustfmt", "clippy"]
