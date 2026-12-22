@@ -8,6 +8,11 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+clap = { version = "4.6", features = ["derive"] }
+# ~keep nsh-* 只能出现在本 crate 与 app/（scripts/check_crate_graph.py 强制），不得提升进根 [workspace.dependencies]。
+nsh-platform-tui = { version = "0.10.1", default-features = false, features = ["js"] }
+# ~keep 终端会话（raw mode / 交替屏 / kitty 键盘协议 / 能力探测）与事件循环复用 nsh 官方内嵌宿主，不手写第二份。
+nsh-tui-host = "0.10.1"
 
 [[bin]]
 name = "xylitol"
