@@ -1,6 +1,4 @@
-# Stable pin: the workspace builds on stable, so contributors and CI agree on one
-# compiler without a nightly-only flag in .cargo/config.toml.
-# Bump cadence: skill `xylitol-dev` (`references/toolchain-bump.md`).
+# ~keep 锁定 Stable 工具链，保证本地与 CI 编译器版本一致；升级节奏见 skill `xylitol-dev`（references/toolchain-bump.md）。
 [toolchain]
 channel = "1.100.1"
 profile = "minimal"

@@ -1,5 +1,4 @@
-# rustflags 不合并：[target.*.rustflags] 会整体覆盖 [build].rustflags。
-# Linux 链接走 mold（见根 AGENTS.md「Worktree 并行开发」）。
+# ~keep rustflags 不合并：[target.*.rustflags] 会整体覆盖 [build].rustflags；Linux 链接走 mold。
 
 [target.x86_64-unknown-linux-gnu]
 linker = "clang"

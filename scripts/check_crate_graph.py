@@ -1,20 +1,17 @@
 #!/usr/bin/env python3
-"""QA check: the three mechanical dependency rules from the foundation invariants.
+"""门禁检查：3 条机械强制依赖铁律（根 AGENTS.md 与 llmanspec/theorems/architecture/）。
 
-The rules (`.tmp/arch/00-foundation-invariants.md` §5) are the whole contract:
+  1. 契约与内核叶子约束：`xylitol-sdk` 不得依赖任何 workspace crate；`xylitol-core`
+     仅允许依赖 `xylitol-sdk`。两者均不得依赖 `rutis`、`rusqlite`、`reqwest`、`rmcp`、
+     `nsh-*` 或任何厂商模型 SDK。
+  2. 插件框架隔离：`rutis` / `rutis-loader` 只允许出现在组合根 `xylitol-host`，
+     且不得提升进 `[workspace.dependencies]`。
+  3. 前端框架隔离：`nsh-*` 只允许出现在 `[[app]]`（`app/`）与 `xylitol-cli` 界面挂载层，
+     且不得提升进 `[workspace.dependencies]`。
 
-  1. `xylitol-sdk` and `xylitol-core` never depend on anything upstream: no other
-     workspace crate, and none of `rutis`, `rusqlite`, `reqwest`, `rmcp`, `nsh-*`,
-     or a vendor model SDK.
-  2. `rutis` / `rutis-loader` appear only in `xylitol-host`.
-  3. `nsh-*` appears only in `app/` and the `xylitol-cli` UI mount layer.
+workspace 成员从根 `Cargo.toml` 的 `[workspace].members` 动态发现，新增 crate 自动纳入检查。
 
-Membership is read from the root manifest, so adding a crate needs no edit here.
-The dependency direction between the other crates is a design decision for later
-topics; this gate only pins the three rules above, which are the ones a client,
-a protocol adapter, or a plugin cannot afford to have broken.
-
-Usage:
+用法：
   uv run scripts/check_crate_graph.py
   uv run scripts/check_crate_graph.py --check --verbose
 """
@@ -29,13 +26,13 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 ROOT_MANIFEST = REPO / "Cargo.toml"
 
-# ~keep
-# Rule 1: these crates are the shared contract. Anything upstream of them turns
-# the contract into an implementation.
-LEAF_CRATES = frozenset({"xylitol-sdk", "xylitol-core"})
+# ~keep 铁律 1：契约层与内核允许依赖的 workspace crate 白名单（内核仅可依赖契约层）。
+LEAF_ALLOWED_WORKSPACE: dict[str, frozenset[str]] = {
+    "xylitol-sdk": frozenset(),
+    "xylitol-core": frozenset({"xylitol-sdk"}),
+}
 
-# ~keep
-# Rule 1: what a contract crate must never pull in, whatever the reason.
+# ~keep 铁律 1：契约层与内核严禁拉入的实现级/框架级外部依赖。
 LEAF_FORBIDDEN = frozenset(
     {
         "rutis",
@@ -48,17 +45,9 @@ LEAF_FORBIDDEN = frozenset(
     }
 )
 
-# ~keep
-# Rule 2 / 3: single-owner crates. `None` means "any member" is fine.
+# ~keep 铁律 2 / 3：单一归属约束（仅允许指定 crate 直接依赖）。
 RUTIS_OWNER = "xylitol-host"
 NSH_OWNERS = frozenset({"xylitol-cli"})
-
-DEP_SECTIONS = (
-    "dependencies",
-    "dev-dependencies",
-    "build-dependencies",
-    "workspace.dependencies",
-)
 
 
 def load_toml(path: Path) -> dict[str, object]:
@@ -67,24 +56,20 @@ def load_toml(path: Path) -> dict[str, object]:
 
 
 def member_manifests() -> list[tuple[str, Path]]:
-    """Every workspace member as (package name, manifest path).
-
-    Members are globs, so the set is discovered rather than listed: adding a crate
-    to the workspace cannot silently escape the gate.
-    """
+    """按根 Cargo.toml 发现全部 workspace 成员及其 manifest 路径。"""
     root = load_toml(ROOT_MANIFEST)
     workspace = root.get("workspace")
     if not isinstance(workspace, dict):
-        raise SystemExit("error: root Cargo.toml has no [workspace]")
+        raise SystemExit("error: 根 Cargo.toml 缺少 [workspace]")
     patterns = workspace.get("members")
     if not isinstance(patterns, list) or not patterns:
-        raise SystemExit("error: [workspace].members missing or empty")
+        raise SystemExit("error: [workspace].members 缺失或为空")
 
     manifests: dict[str, Path] = {}
     for pattern in patterns:
         matches = sorted(REPO.glob(str(pattern)))
         if not matches:
-            raise SystemExit(f"error: workspace member pattern matched nothing: {pattern}")
+            raise SystemExit(f"error: workspace 成员模式未匹配任何目录: {pattern}")
         for member in matches:
             manifest = member / "Cargo.toml"
             if not manifest.is_file():
@@ -92,7 +77,7 @@ def member_manifests() -> list[tuple[str, Path]]:
             package = load_toml(manifest).get("package")
             name = package.get("name") if isinstance(package, dict) else None
             if not isinstance(name, str):
-                raise SystemExit(f"error: {manifest.relative_to(REPO)} has no [package].name")
+                raise SystemExit(f"error: {manifest.relative_to(REPO)} 缺少 [package].name")
             manifests[name] = manifest
     return sorted(manifests.items())
 
@@ -106,40 +91,42 @@ def dependency_names(manifest: dict[str, object]) -> set[str]:
     return names
 
 
-def check_leaf(package: str, deps: set[str], workspace_names: set[str]) -> list[str]:
+def check_leaf(
+    package: str,
+    deps: set[str],
+    workspace_names: set[str],
+    allowed_workspace: frozenset[str],
+) -> list[str]:
     errors = []
-    upstream = sorted(deps & workspace_names)
+    upstream = sorted((deps & workspace_names) - allowed_workspace)
     if upstream:
-        errors.append(
-            f"{package}: must not depend on workspace crates {upstream} "
-            f"(it is the shared contract layer)"
+        allowed_hint = (
+            f"（仅允许 {sorted(allowed_workspace)}）" if allowed_workspace else "（零 workspace 依赖）"
         )
+        errors.append(f"{package}: 禁止依赖 workspace crate {upstream}{allowed_hint}")
     forbidden = sorted(deps & LEAF_FORBIDDEN)
     if forbidden:
-        errors.append(f"{package}: must not depend on {forbidden}")
+        errors.append(f"{package}: 禁止依赖外部实现 crate {forbidden}")
     return errors
 
 
 def check_owner(package: str, deps: set[str], crate: str, owner: str) -> list[str]:
     if crate in deps and package != owner:
-        return [f"{package}: must not depend on {crate} (only {owner} may)"]
+        return [f"{package}: 禁止依赖 {crate}（仅 {owner} 允许）"]
     return []
 
 
 def check_nsh(package: str, deps: set[str]) -> list[str]:
     nsh = sorted(dep for dep in deps if dep.startswith("nsh-"))
     if nsh and package not in NSH_OWNERS:
-        return [
-            f"{package}: must not depend on {nsh} "
-            f"(nsh-* belongs to app/ and {sorted(NSH_OWNERS)})"
-        ]
+        return [f"{package}: 禁止依赖 {nsh}（nsh-* 仅允许 app/ 与 {sorted(NSH_OWNERS)}）"]
     return []
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="read-only gate (the only mode)")
-    parser.add_argument("--verbose", action="store_true", help="print an ok summary on success")
+    parser.add_argument("--check", action="store_true", help="只读门禁检查模式")
+    parser.add_argument("--verbose", action="store_true", help="通过时输出简要摘要")
     args = parser.parse_args()
 
     members = member_manifests()
@@ -149,8 +136,10 @@ def main() -> int:
     for package, manifest_path in members:
         manifest = load_toml(manifest_path)
         deps = dependency_names(manifest)
-        if package in LEAF_CRATES:
-            errors.extend(check_leaf(package, deps, workspace_names))
+        if package in LEAF_ALLOWED_WORKSPACE:
+            errors.extend(
+                check_leaf(package, deps, workspace_names, LEAF_ALLOWED_WORKSPACE[package])
+            )
         errors.extend(check_owner(package, deps, "rutis", RUTIS_OWNER))
         errors.extend(check_owner(package, deps, "rutis-loader", RUTIS_OWNER))
         errors.extend(check_nsh(package, deps))
@@ -162,23 +151,21 @@ def main() -> int:
         for crate in ("rutis", "rutis-loader"):
             if crate in hoisted:
                 errors.append(
-                    f"[workspace.dependencies]: must not hoist {crate} "
-                    f"(only {RUTIS_OWNER} may depend on it)"
+                    f"[workspace.dependencies]: 禁止提升 {crate}（仅 {RUTIS_OWNER} 允许依赖）"
                 )
         for crate in sorted(dep for dep in hoisted if dep.startswith("nsh-")):
             errors.append(
-                f"[workspace.dependencies]: must not hoist {crate} "
-                f"(nsh-* belongs to app/ and {sorted(NSH_OWNERS)})"
+                f"[workspace.dependencies]: 禁止提升 {crate}（nsh-* 仅允许 app/ 与 {sorted(NSH_OWNERS)}）"
             )
 
     if errors:
-        print("error: crate graph gate failed:", file=sys.stderr)
+        print("error: 依赖图门禁失败:", file=sys.stderr)
         for item in errors:
             print(f"  {item}", file=sys.stderr)
         return 1
 
     if args.verbose:
-        print(f"ok: {len(members)} crates; 3 dependency rules hold")
+        print(f"ok: {len(members)} crates; 3 条依赖铁律全部通过")
     return 0
 
 

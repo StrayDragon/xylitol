@@ -1,8 +1,4 @@
-# Gate matrix policy (see justfile `test`).
-#
-# No `[test-groups]` today: ports are ephemeral and filesystem state lives in
-# temp dirs, so process-per-test parallelism is safe. Revisit only when a shared
-# external resource appears (fixed port, shared non-temp path, external service).
+# ~keep 暂不配 [test-groups]：端口与临时目录均按测试隔离，进程级并行安全；仅出现共享外部资源时再加。
 
 [profile.ci]
 fail-fast = false
@@ -11,7 +7,7 @@ slow-timeout = "60s"
 [profile.ci.junit]
 path = "junit.xml"
 
-# Agent / `just qa` default: failures only, no pass/progress noise.
+# ~keep Agent 与 `just qa` 默认静默：仅输出失败用例，避免通过噪音。
 [profile.agent]
 fail-fast = false
 slow-timeout = "60s"

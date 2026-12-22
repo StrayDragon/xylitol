@@ -5,7 +5,6 @@ change_id:
   pattern: '^c[0-9]+-(add|update|remove|refactor|fix)-[a-z0-9]+(?:-[a-z0-9]+)*$'
   template: 'c{{ llman_sdd_unique_id }}-{{ verb }}-{{ subject }}'
 specs:
-  # T0 真言是纯图大纲（@flow / @state / @decision_table / @nodes），没有可执行
-  # 步骤，所以这里不配 BDD runner：T0 由后续专题的代码测试落地验证。
+  # ~keep T0 真言是纯图大纲（@flow / @state / @decision_table / @nodes），不配 BDD runner，验收由代码测试承担。
   anchors:
     enabled: true

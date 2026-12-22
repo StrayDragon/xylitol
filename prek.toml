@@ -1,28 +1,17 @@
-# prek.toml - Git hook configuration for xylitol
-# Docs: https://github.com/j178/prek
-#
-# This file is Layer 1 of the gate: the inner loop. Everything here must stay
-# seconds-scale and compile-free.
-#
-#   pre-commit  ~0.2s  file hygiene, conventional commits, fmt (writes).
-#   pre-push    ~2s    adds scripts/check_*.py and spec validate.
-#
-# `just qa-quick` runs BOTH stages, so the manual entry means "everything the
-# fast gate knows". Layer 2 (`just qa`) adds the compile-heavy set (clippy /
-# tests / docs) that must never run in a hook.
-#
-# Every hook calls a `just` recipe so the recipe stays the only implementation.
+# ~keep Layer 1 内环快闸（无编译、秒级）：pre-commit 做文本卫生与 fmt 写入，pre-push 做 scripts/check_*.py 与规格校验；所有 hook 经 `just` 统一入口。
 
 [[repos]]
 repo = "builtin"
+# ~keep `llmanspec/theorems/` 一旦由人类施加 OS 强锁（`chattr +i`），改写型钩子会直接失败；
+# ~keep 定理由人类独占维护，不参与机器格式化。
 hooks = [
-  { id = "trailing-whitespace" },
-  { id = "end-of-file-fixer" },
+  { id = "trailing-whitespace", exclude = '^llmanspec/theorems/' },
+  { id = "end-of-file-fixer", exclude = '^llmanspec/theorems/' },
   { id = "check-toml" },
   { id = "check-yaml" },
   { id = "check-merge-conflict" },
   { id = "check-added-large-files", args = ["--maxkb=512"] },
-  { id = "mixed-line-ending", args = ["--fix=lf"] },
+  { id = "mixed-line-ending", args = ["--fix=lf"], exclude = '^llmanspec/theorems/' },
   { id = "detect-private-key" },
   { id = "check-case-conflict" },
 ]
@@ -30,7 +19,7 @@ hooks = [
 [[repos]]
 repo = "https://github.com/compilerla/conventional-pre-commit"
 rev = "v4.4.0"
-# Positional types REPLACE the hook's default whitelist.
+# ~keep 位置参数会整体覆盖默认类型白名单，故显式列出并包含 `archive`。
 hooks = [
   { id = "conventional-pre-commit", stages = ["commit-msg"], args = [
     "build", "chore", "ci", "docs", "feat", "fix", "perf", "refactor",
@@ -38,12 +27,10 @@ hooks = [
   ] },
 ]
 
-# --- pre-commit: fix in place, sub-second -------------------------------------
 [[repos]]
 repo = "local"
 
-# fmt WRITES. prek aborts the commit when a hook rewrites files, so the fix lands
-# in the worktree and the next `git add` + commit carries it.
+# ~keep pre-commit 原地写入 fmt，若改写文件 prek 会中止提交并保留修改，方便直接再 add。
 [[repos.hooks]]
 id = "qa-fmt-write"
 name = "cargo fmt (write)"
@@ -53,9 +40,7 @@ files = '\.rs$'
 pass_filenames = false
 stages = ["pre-commit"]
 
-# --- pre-push: read-only static checks ----------------------------------------
-# Every scripts/check_*.py (glob-wired; a new check joins automatically):
-# crate graph, test discipline, comment hygiene.
+# ~keep pre-push 经 `just static` glob 统一拉起全部 scripts/check_*.py，新脚本自动生效。
 [[repos.hooks]]
 id = "qa-static"
 name = "scripts/check_*.py"

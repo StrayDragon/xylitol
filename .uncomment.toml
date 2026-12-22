@@ -1,14 +1,13 @@
 #:schema https://raw.githubusercontent.com/Goldziher/uncomment/main/schema/uncomment.schema.json
 #
-# xylitol: AST-accurate comment policy (uncomment).
+# xylitol 注释卫生策略（uncomment，AST 级精确识别）。
 #
-# Policy: comments that only restate the code are noise, so the gate rejects
-# *new* ones. Prose that carries a reason the code cannot ("why", a constraint, a
-# case reference) is what comments are for — mark it with `~keep` on the line
-# above so the gate leaves it alone.
+# 原则：只复述代码的注释属于噪音，门禁拒绝在变更行新增此类注释。
+# 真正有价值的注释应当用中文解释「为什么」、边界约束或外部契约——在上一行或同行标注
+# `~keep`，门禁即会放行。
 #
-# Gate: `scripts/check_uncomment.py` runs `--check --changed-lines` only, so it
-# never rewrites the tree and never reports pre-existing comments.
+# 执行方式：`scripts/check_uncomment.py` 扫描全仓（`.`），但仅检查相对基准分支的
+# `--changed-lines`，绝不改写工作区，也不对历史存量注释报错。
 
 [global]
 remove_todos = false
@@ -18,8 +17,7 @@ preserve_patterns = [
   "~keep",
   "LLMANSPEC",
   "llman-sdd init",
-  # llman-sdd init --update regenerates this placeholder inside the managed block;
-  # stripping it only churns the next refresh.
+  # 理由：llman-sdd init --update 会在托管块内重建此提示行，清除只会导致下次刷新产生无意义 diff。
   "在此行下方添加你的规则",
   "NOTE:",
   "WORKAROUND",
@@ -27,17 +25,23 @@ preserve_patterns = [
   "@llmanspec:",
   "LLMANSPEC:",
 ]
+# 全仓默认纳入检查（配合 respect_gitignore = true 自动跳过 target/、.tmp/、.venv/ 等构建与临时目录）。
+# 以下每一条排除项均必须具备明确且不可替代的理由：
 exclude = [
+  # 理由：本配置文件自身需用注释说明每条豁免项的理由与策略，排除自检以避免规则循环。
   ".uncomment.toml",
-  "target/**",
-  ".tools/**",
-  "**/snapshots/**",
+  # 理由：insta 快照文件是测试自动生成的金标准产物，内容属于被测输出而非源码注释。
   "**/*.snap",
-  "llmanspec/**",
+  # 理由：llman-sdd CLI 的私有内部状态目录，不属于本仓手写源码，禁止 lint 介入。
   ".llman-sdd/**",
+  # 理由：由 `llman-sdd init --update` 全权生成与覆写的上游托管技能，注释风格不由本仓维护。
   ".agents/skills/llman-sdd-*/**",
-  # nsh app: generated types and the TSX sources carry their own docs style.
+  # 理由：受 `llman-sdd theorem lock` 操作系统级只读强锁保护的定理文件，禁止任何自动化工具触碰。
+  "llmanspec/theorems/**",
+  # 理由：nsh 构建期自动生成的 TypeScript 类型声明与 runner 产物，非手写源码。
   "app/.nsh/**",
+  # 理由：SVG 等静态视觉资产中的图层备注属于设计素材元信息，不属于代码注释。
+  "assets/**",
 ]
 use_default_ignores = false
 respect_gitignore = true
@@ -49,8 +53,7 @@ extensions = [".rs"]
 comment_nodes = ["line_comment", "block_comment"]
 doc_comment_nodes = ["doc_comment"]
 preserve_patterns = ["clippy:", "#[allow", "#[deny", "#[warn", "#[forbid", "rustfmt::skip", "cfg("]
-# Doc comments are documentation, not restating comments: a crate's `//!` block is
-# where its boundary contract lives. Only plain comments are policed.
+# 理由：Rust 文档注释（`//!` / `///`）承载模块边界与公共 API 契约，且受 `just doc-check` 校验，仅检查普通注释。
 remove_docs = false
 
 [languages.python]
@@ -58,7 +61,7 @@ name = "Python"
 extensions = [".py", ".pyw", ".pyi"]
 comment_nodes = ["comment"]
 preserve_patterns = ["mypy:", "type:", "noqa:", "pragma:", "pylint:", "ruff:", "fmt:"]
-# Module and function docstrings carry the reason a gate script exists.
+# 理由：Python 模块与函数 docstring 用作脚本 `--help` 文本与门禁职责说明，仅检查普通 `#` 注释。
 remove_docs = false
 
 [languages.javascript]
@@ -69,7 +72,7 @@ preserve_patterns = ["@ts-expect-error", "@ts-ignore", "eslint-", "prettier-igno
 
 [languages.typescript]
 name = "TypeScript"
-extensions = [".ts", ".tsx"]
+extensions = [".ts", ".tsx", ".mts", ".cts"]
 comment_nodes = ["comment"]
 preserve_patterns = ["@ts-expect-error", "@ts-ignore", "eslint-", "prettier-ignore"]
 
@@ -77,12 +80,13 @@ preserve_patterns = ["@ts-expect-error", "@ts-ignore", "eslint-", "prettier-igno
 name = "YAML"
 extensions = [".yml", ".yaml"]
 comment_nodes = ["comment"]
-preserve_patterns = ["yamllint"]
+preserve_patterns = ["yamllint", "yaml-language-server:"]
 
 [languages.toml]
 name = "TOML"
 extensions = [".toml"]
 comment_nodes = ["comment"]
+preserve_patterns = ["#:schema"]
 
 [languages.markdown]
 name = "Markdown"
@@ -90,7 +94,13 @@ extensions = [".md", ".markdown"]
 comment_nodes = ["html_block"]
 preserve_patterns = ["markdownlint", "prettier-ignore", "vale ", "doctoc", "~keep"]
 
-# Tag-comment lint is manual only (`uncomment lint …`); the gate runs `--check` only.
+[languages.shell]
+name = "Shell"
+extensions = [".sh", ".bash"]
+comment_nodes = ["comment"]
+preserve_patterns = ["shellcheck"]
+
+# 标签注释检查仅手动按需运行（`uncomment lint …`）；门禁仅执行只读 `--check`。
 [lint]
 enabled = false
 canonical_tag = "TODO"

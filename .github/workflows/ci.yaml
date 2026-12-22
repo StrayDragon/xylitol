@@ -14,8 +14,7 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # Layer 1: seconds-scale static checks. Runs first so a formatting or graph
-  # violation fails in a minute rather than after a full build.
+  # ~keep Layer 1：秒级静态门禁前置，格式或依赖违规一分钟内快速失败。
   static:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -31,23 +30,45 @@ jobs:
         with:
           tool: just
 
-      - name: Install uv (repo python tooling)
+      - name: Install uv and prek
         uses: astral-sh/setup-uv@v10.3.3
 
-      - name: Install uncomment (comment hygiene gate)
-        run: cargo install uncomment --locked
+      - name: Install prek via uv tool
+        run: |
+          uv tool install prek
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install uncomment (prebuilt release)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          dest="$RUNNER_TEMP/uncomment"
+          mkdir -p "$dest"
+          for attempt in 1 2 3 4 5; do
+            if gh release download v3.10.4 -R Goldziher/uncomment \
+              -p 'uncomment-x86_64-unknown-linux-gnu.tar.gz' \
+              -p 'uncomment_3.10.4_checksums.txt' -D "$dest" --clobber; then
+              break
+            fi
+            sleep $((attempt * 5))
+          done
+          ( cd "$dest" && grep 'uncomment-x86_64-unknown-linux-gnu.tar.gz' \
+              uncomment_3.10.4_checksums.txt | sha256sum -c - )
+          sudo tar -xzf "$dest/uncomment-x86_64-unknown-linux-gnu.tar.gz" \
+            -C /usr/local/bin uncomment
+          uncomment --version
 
       - name: Install llman-sdd CLI
         run: |
           curl -fsSL https://bun.sh/install | bash
           echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
-          "$HOME/.bun/bin/bun" install -g llman-sdd
+          "$HOME/.bun/bin/bun" add -g @llman-sdd/cli
+          "$HOME/.bun/bin/llman-sdd" --version
 
       - name: just qa-quick
         run: just qa-quick
 
-  # Layer 1: incremental tests for the touched crates. Runs in parallel with
-  # `static`; a package subset is cheap and surfaces a break early.
+  # ~keep Layer 1：受影响 crate 增量测试，与 static 并行提前暴露破坏性改动。
   test-changed:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -72,18 +93,14 @@ jobs:
       - name: just test-changed
         run: just test-changed
 
-  # Layer 1 for the nsh app. Separate job: the nsh CLI is not part of the Rust
-  # toolchain, so folding it into `qa` would make the Rust gate depend on it.
+  # ~keep Layer 1（app/）：nsh CLI 独立于 Rust 工具链，单独 job 运行不污染 qa 依赖。
   app:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install nsh
-        run: |
-          curl -fsSL https://nsh.dev/install.sh | sh
-          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+      - uses: native-shell/setup-nsh@v1
 
       - name: nsh check
         run: cd app && nsh check
@@ -91,7 +108,7 @@ jobs:
       - name: nsh test
         run: cd app && nsh test
 
-  # Layer 2: the authoritative matrix. Slower and last.
+  # ~keep Layer 2：最终全量兜底终闸（仅在 static 通过后执行）。
   qa:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -103,30 +120,48 @@ jobs:
 
       - uses: actions-rust-lang/setup-rust-toolchain@v2
 
-      - name: Install just
+      - name: Install just + cargo-nextest
         uses: taiki-e/install-action@v2
         with:
-          tool: just
-
-      - name: Install cargo-nextest
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-nextest
+          tool: just,cargo-nextest
 
       - name: Install uv (repo python tooling)
         uses: astral-sh/setup-uv@v10.3.3
 
+      - name: Install prek via uv tool
+        run: |
+          uv tool install prek
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
       - name: Install mold (Linux linker)
         run: sudo apt-get update && sudo apt-get install -y mold
 
-      - name: Install uncomment (comment hygiene gate)
-        run: cargo install uncomment --locked
+      - name: Install uncomment (prebuilt release)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          dest="$RUNNER_TEMP/uncomment"
+          mkdir -p "$dest"
+          for attempt in 1 2 3 4 5; do
+            if gh release download v3.10.4 -R Goldziher/uncomment \
+              -p 'uncomment-x86_64-unknown-linux-gnu.tar.gz' \
+              -p 'uncomment_3.10.4_checksums.txt' -D "$dest" --clobber; then
+              break
+            fi
+            sleep $((attempt * 5))
+          done
+          ( cd "$dest" && grep 'uncomment-x86_64-unknown-linux-gnu.tar.gz' \
+              uncomment_3.10.4_checksums.txt | sha256sum -c - )
+          sudo tar -xzf "$dest/uncomment-x86_64-unknown-linux-gnu.tar.gz" \
+            -C /usr/local/bin uncomment
+          uncomment --version
 
       - name: Install llman-sdd CLI
         run: |
           curl -fsSL https://bun.sh/install | bash
           echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
-          "$HOME/.bun/bin/bun" install -g llman-sdd
+          "$HOME/.bun/bin/bun" add -g @llman-sdd/cli
+          "$HOME/.bun/bin/llman-sdd" --version
 
       - name: just qa
         run: just qa

@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
-"""QA gate: comments that only restate the code (read-only).
+"""门禁检查：全仓变更行注释卫生（只读）。
 
-Runs `uncomment --check` with `--changed-lines` against a base ref, so it only
-judges comments this branch added — pre-existing comments are not reported, and
-the tree is never rewritten.
+在仓库根目录 `.` 运行 `uncomment --check --changed-lines --changed-only`，
+尽可能覆盖全部受控文件，仅拒绝当前分支变更行上新增的复述式注释，绝不改写工作区。
+需要保留的中文说明注释请在其上一行或同行标注 `~keep`。
 
-Keep a comment that carries a reason by putting `~keep` on the line above it.
+豁免清单与每条理由见 `.uncomment.toml`。
+临时跳过：XYLITOL_SKIP_UNCOMMENT=1
+基准分支：UNCOMMENT_BASE，依次回退 origin/HEAD、origin/main、main、HEAD~1。
 
-Skip: XYLITOL_SKIP_UNCOMMENT=1
-Base ref: UNCOMMENT_BASE, else origin/HEAD, else main, else HEAD~1.
-
-Usage:
+用法：
   uv run scripts/check_uncomment.py --check
   uv run scripts/check_uncomment.py --check --verbose
 """
@@ -25,17 +24,6 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-
-SCAN_PATHS = (
-    "crates",
-    "scripts",
-    "app",
-    "llmanspec",
-    "Cargo.toml",
-    "justfile",
-    "AGENTS.md",
-    "README.md",
-)
 
 
 def resolve_base() -> str:
@@ -55,8 +43,8 @@ def resolve_base() -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="read-only gate (the only mode)")
-    parser.add_argument("--verbose", action="store_true", help="print an ok summary on success")
+    parser.add_argument("--check", action="store_true", help="只读门禁检查模式")
+    parser.add_argument("--verbose", action="store_true", help="通过时输出简要摘要")
     args = parser.parse_args()
 
     if os.environ.get("XYLITOL_SKIP_UNCOMMENT") == "1":
@@ -65,7 +53,7 @@ def main() -> int:
 
     if shutil.which("uncomment") is None:
         print(
-            "error: uncomment not on PATH (install: cargo install uncomment)",
+            "error: 未在 PATH 中找到 uncomment（安装：cargo install uncomment --locked）",
             file=sys.stderr,
         )
         return 1
@@ -78,14 +66,14 @@ def main() -> int:
         "--changed-only",
         "--base",
         base,
-        *SCAN_PATHS,
+        ".",
     ]
     code = subprocess.run(cmd, cwd=REPO).returncode
     if code != 0:
         return code
 
     if args.verbose:
-        print(f"ok: no restating comments on changed lines (base={base})")
+        print(f"ok: 全仓变更行注释卫生通过 (base={base})")
     return 0
 
 
