@@ -8,3 +8,21 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+async-trait = "0.1"
+axum = { version = "0.8", features = ["ws"] }
+futures-util = "0.3"
+libc = "0.2"
+# ~keep 依赖铁律 2：rutis 仅允许出现在唯一组合根 xylitol-host，严禁提升进根 [workspace.dependencies]。
+rutis = { version = "0.25.2", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+tokio-util = "0.7"
+uuid = { version = "1", features = ["v7"] }
+xylitol-core = { path = "../xylitol-core" }
+xylitol-sdk = { path = "../xylitol-sdk" }
+xylitol-storage = { path = "../xylitol-storage" }
+
+[dev-dependencies]
+tempfile = "3"

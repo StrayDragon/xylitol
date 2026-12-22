@@ -8,3 +8,18 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+async-trait = "0.1"
+blake3 = "1.8"
+futures-util = "0.3"
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "process", "rt", "sync", "time"] }
+tokio-util = "0.7"
+uuid = { version = "1", features = ["v7"] }
+# ~keep 依赖铁律 1：xylitol-core 仅允许依赖 xylitol-sdk，严禁拉入存储、网络或 rutis。
+xylitol-sdk = { path = "../xylitol-sdk" }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

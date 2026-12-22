@@ -8,3 +8,11 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+async-trait = "0.1"
+futures-core = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+# ~keep 契约层仅使用 tokio 同步通道与取消令牌原语，严禁拉入网络、运行时调度器或存储实现。
+tokio = { version = "1", default-features = false, features = ["sync"] }
+tokio-util = { version = "0.7", default-features = false }

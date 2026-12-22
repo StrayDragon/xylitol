@@ -1,0 +1,380 @@
+//! 私有 `rutis` 0.25 组合根装配层：所有 `rutis` 类型严格封锁在此模块内部，绝不向外泄漏。
+
+use crate::write_guard::ProjectWriteCoordinator;
+use async_trait::async_trait;
+use rutis::host::CtxHost;
+use rutis::{Ctx, Plugin};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use thiserror::Error;
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+use xylitol_core::*;
+use xylitol_sdk::*;
+use xylitol_storage::{DefaultSnapshotDriver, FtsCatchUpProjector, SqliteStorage};
+
+/// Host 装配与运行错误（不含任何 `rutis` 内部错误类型泄漏）。
+#[derive(Debug, Error)]
+pub enum HostError {
+    #[error("host assembly failed: {0}")]
+    Assembly(String),
+    #[error("host transport error: {0}")]
+    Transport(String),
+    #[error(transparent)]
+    Core(#[from] CoreError),
+    #[error(transparent)]
+    Storage(#[from] StorageError),
+}
+
+/// 供专题 03（Providers / Projector / Tools）与专题 04（MCP / 协议适配器）预留的纯 SDK 扩展插槽。
+#[derive(Default)]
+pub struct HostExtensions {
+    pub provider: Option<Arc<dyn ModelProvider>>,
+    pub projector: Option<Arc<dyn ContextProjector>>,
+    pub exec_driver: Option<Arc<dyn ExecDriver>>,
+    pub decision_gate: Option<Arc<dyn DecisionGate>>,
+    pub hooks: Option<Arc<dyn HookRunner>>,
+    pub upcasters: Option<Arc<UpcasterRegistry>>,
+    pub clock: Option<Arc<dyn Clock>>,
+    pub tools: Vec<Arc<dyn Tool>>,
+}
+
+/// Host 启动配置。
+pub struct HostConfig {
+    /// 单全局 SQLite WAL + CAS 根目录（如 `~/.xylitol`，测试注入 `TempDir`）。
+    pub data_dir: PathBuf,
+    /// 默认配置单快照。
+    pub default_config: HarnessConfigSnapshot,
+    /// 外部可插拔扩展集合（零 `rutis` 类型）。
+    pub extensions: HostExtensions,
+    /// 内存广播环形缓冲容量。
+    pub fact_bus_capacity: usize,
+    pub delta_bus_capacity: usize,
+    pub retry_base_backoff: Duration,
+}
+
+impl HostConfig {
+    /// 构造默认 V1 配置（裸奔直通 `DirectLocalExecutor` + `AutoAllowGate`）。
+    pub fn new(data_dir: impl Into<PathBuf>) -> Self {
+        Self {
+            data_dir: data_dir.into(),
+            default_config: HarnessConfigSnapshot {
+                schema_version: 1,
+                profile_name: "neutral".into(),
+                model_id: "unconfigured".into(),
+                context_mode: ContextEvolutionMode::Neutral,
+                budget: BudgetPolicy::default(),
+                hooks: vec![],
+                extensions: BTreeMap::new(),
+            },
+            extensions: HostExtensions::default(),
+            fact_bus_capacity: 1024,
+            delta_bus_capacity: 2048,
+            retry_base_backoff: Duration::from_millis(100),
+        }
+    }
+}
+
+/// 占位模型提供方（在专题 03 挂载真实 OpenAI/Anthropic SDK 前安全报错，防止静默误调用）。
+struct UnconfiguredProvider;
+
+#[async_trait]
+impl ModelProvider for UnconfiguredProvider {
+    fn provider_id(&self) -> &str {
+        "unconfigured"
+    }
+
+    async fn complete(
+        &self,
+        _req: LlmRequest,
+        _delta_tx: mpsc::Sender<EphemeralDelta>,
+        _cancel: CancellationToken,
+    ) -> Result<LlmResponse, ProviderError> {
+        Err(ProviderError::Fatal(
+            "no ModelProvider configured in HostExtensions".into(),
+        ))
+    }
+}
+
+struct StorageService {
+    storage: Arc<SqliteStorage>,
+    snapshots: Arc<DefaultSnapshotDriver>,
+    fts_projector: Arc<FtsCatchUpProjector>,
+}
+
+struct SeamsService {
+    exec_driver: Arc<dyn ExecDriver>,
+    decision_gate: Arc<dyn DecisionGate>,
+    hooks: Arc<dyn HookRunner>,
+}
+
+struct ExtensionSlotsService {
+    provider: Arc<dyn ModelProvider>,
+    projector: Arc<dyn ContextProjector>,
+    upcasters: Arc<UpcasterRegistry>,
+    clock: Arc<dyn Clock>,
+    tools: Vec<Arc<dyn Tool>>,
+}
+
+struct CoreEngineService {
+    engine: Arc<CoreEngine>,
+    boot_report: BootReconcileReport,
+}
+
+struct StoragePlugin {
+    data_dir: PathBuf,
+}
+
+impl Plugin for StoragePlugin {
+    type Deps = ();
+
+    async fn apply(&self, ctx: &Ctx, _: ()) -> rutis::Result {
+        let storage = Arc::new(
+            SqliteStorage::open(&self.data_dir).map_err(|e| rutis::Error::msg(e.to_string()))?,
+        );
+        let snapshots = Arc::new(DefaultSnapshotDriver::new(
+            storage.clone(),
+            storage.paths().tmp_dir.clone(),
+        ));
+        let fts_projector = Arc::new(FtsCatchUpProjector::new(storage.clone()));
+        ctx.provide(StorageService {
+            storage,
+            snapshots,
+            fts_projector,
+        })?;
+        Ok(())
+    }
+}
+
+struct SeamsPlugin {
+    exec_driver: Option<Arc<dyn ExecDriver>>,
+    decision_gate: Option<Arc<dyn DecisionGate>>,
+    hooks: Option<Arc<dyn HookRunner>>,
+}
+
+impl Plugin for SeamsPlugin {
+    type Deps = Arc<StorageService>;
+
+    async fn apply(&self, ctx: &Ctx, storage: Arc<StorageService>) -> rutis::Result {
+        let cas: Arc<dyn CasStore> = storage.storage.clone();
+        let exec_driver = self
+            .exec_driver
+            .clone()
+            .unwrap_or_else(|| Arc::new(DirectLocalExecutor::new(Arc::clone(&cas))));
+        let decision_gate = self
+            .decision_gate
+            .clone()
+            .unwrap_or_else(|| Arc::new(AutoAllowGate::default()));
+        let hooks = self.hooks.clone().unwrap_or_else(|| {
+            Arc::new(DefaultHookRunner::new(
+                Arc::clone(&exec_driver),
+                Arc::clone(&cas),
+            ))
+        });
+        ctx.provide(SeamsService {
+            exec_driver,
+            decision_gate,
+            hooks,
+        })?;
+        Ok(())
+    }
+}
+
+struct ExtensionsPlugin {
+    provider: Arc<dyn ModelProvider>,
+    projector: Arc<dyn ContextProjector>,
+    upcasters: Arc<UpcasterRegistry>,
+    clock: Arc<dyn Clock>,
+    tools: Vec<Arc<dyn Tool>>,
+}
+
+impl Plugin for ExtensionsPlugin {
+    type Deps = ();
+
+    async fn apply(&self, ctx: &Ctx, _: ()) -> rutis::Result {
+        ctx.provide(ExtensionSlotsService {
+            provider: Arc::clone(&self.provider),
+            projector: Arc::clone(&self.projector),
+            upcasters: Arc::clone(&self.upcasters),
+            clock: Arc::clone(&self.clock),
+            tools: self.tools.clone(),
+        })?;
+        Ok(())
+    }
+}
+
+struct CoreEnginePlugin {
+    default_config: HarnessConfigSnapshot,
+    fact_bus_capacity: usize,
+    delta_bus_capacity: usize,
+    retry_base_backoff: Duration,
+}
+
+impl Plugin for CoreEnginePlugin {
+    type Deps = (
+        Arc<StorageService>,
+        Arc<SeamsService>,
+        Arc<ExtensionSlotsService>,
+    );
+
+    async fn apply(&self, ctx: &Ctx, (storage, seams, exts): Self::Deps) -> rutis::Result {
+        let engine = CoreEngine::new(CoreDependencies {
+            store: storage.storage.clone(),
+            cas: storage.storage.clone(),
+            snapshots: storage.snapshots.clone(),
+            exec_driver: Some(Arc::clone(&seams.exec_driver)),
+            decision_gate: Some(Arc::clone(&seams.decision_gate)),
+            provider: Arc::clone(&exts.provider),
+            projector: Some(Arc::clone(&exts.projector)),
+            hooks: Some(Arc::clone(&seams.hooks)),
+            upcasters: Some(Arc::clone(&exts.upcasters)),
+            clock: Some(Arc::clone(&exts.clock)),
+            default_config: self.default_config.clone(),
+            fact_bus_capacity: self.fact_bus_capacity,
+            delta_bus_capacity: self.delta_bus_capacity,
+            retry_base_backoff: self.retry_base_backoff,
+        });
+
+        for tool in &exts.tools {
+            engine.register_tool(Arc::clone(tool));
+        }
+
+        let boot_report = engine
+            .reconcile_on_boot()
+            .await
+            .map_err(|e| rutis::Error::msg(e.to_string()))?;
+
+        // ~keep 启动期完成一次 FTS5 追平，确保上次退出前未及索引的事实立即可搜。
+        let _ = storage.fts_projector.catch_up_once().await;
+
+        ctx.provide(CoreEngineService {
+            engine,
+            boot_report,
+        })?;
+        Ok(())
+    }
+}
+
+/// 已装配完成的 Host 运行时句柄（对外完全零 `rutis` 类型泄漏）。
+pub struct HostRuntime {
+    root_ctx: Mutex<Option<Ctx>>,
+    engine: Arc<CoreEngine>,
+    storage: Arc<SqliteStorage>,
+    fts_projector: Arc<FtsCatchUpProjector>,
+    write_coordinator: ProjectWriteCoordinator,
+    boot_report: BootReconcileReport,
+}
+
+impl HostRuntime {
+    /// 通过 `rutis` 0.25 依赖图拓扑顺序装配并启动 Host 运行时。
+    pub async fn boot(config: HostConfig) -> Result<Self, HostError> {
+        let handle = tokio::runtime::Handle::try_current()
+            .map_err(|e| HostError::Assembly(format!("tokio runtime required: {e}")))?;
+        let root_ctx = Ctx::root_with(handle);
+
+        let storage_fiber = root_ctx.plugin(StoragePlugin {
+            data_dir: config.data_dir,
+        });
+        let seams_fiber = root_ctx.plugin(SeamsPlugin {
+            exec_driver: config.extensions.exec_driver,
+            decision_gate: config.extensions.decision_gate,
+            hooks: config.extensions.hooks,
+        });
+        let exts_fiber = root_ctx.plugin(ExtensionsPlugin {
+            provider: config
+                .extensions
+                .provider
+                .unwrap_or_else(|| Arc::new(UnconfiguredProvider)),
+            projector: config
+                .extensions
+                .projector
+                .unwrap_or_else(|| Arc::new(MinimalContextProjector)),
+            upcasters: config
+                .extensions
+                .upcasters
+                .unwrap_or_else(|| Arc::new(UpcasterRegistry::new())),
+            clock: config
+                .extensions
+                .clock
+                .unwrap_or_else(|| Arc::new(SystemClock)),
+            tools: config.extensions.tools,
+        });
+        let core_fiber = root_ctx.plugin(CoreEnginePlugin {
+            default_config: config.default_config,
+            fact_bus_capacity: config.fact_bus_capacity,
+            delta_bus_capacity: config.delta_bus_capacity,
+            retry_base_backoff: config.retry_base_backoff,
+        });
+
+        storage_fiber
+            .await
+            .map_err(|e| HostError::Assembly(format!("storage plugin failed: {e}")))?;
+        seams_fiber
+            .await
+            .map_err(|e| HostError::Assembly(format!("seams plugin failed: {e}")))?;
+        exts_fiber
+            .await
+            .map_err(|e| HostError::Assembly(format!("extensions plugin failed: {e}")))?;
+        core_fiber
+            .await
+            .map_err(|e| HostError::Assembly(format!("core plugin failed: {e}")))?;
+
+        let storage_svc = root_ctx
+            .get::<StorageService>()
+            .ok_or_else(|| HostError::Assembly("StorageService missing after boot".into()))?;
+        let core_svc = root_ctx
+            .get::<CoreEngineService>()
+            .ok_or_else(|| HostError::Assembly("CoreEngineService missing after boot".into()))?;
+
+        Ok(Self {
+            root_ctx: Mutex::new(Some(root_ctx)),
+            engine: Arc::clone(&core_svc.engine),
+            storage: Arc::clone(&storage_svc.storage),
+            fts_projector: Arc::clone(&storage_svc.fts_projector),
+            write_coordinator: ProjectWriteCoordinator::new(),
+            boot_report: core_svc.boot_report.clone(),
+        })
+    }
+
+    /// 访问微内核实例。
+    pub fn engine(&self) -> &Arc<CoreEngine> {
+        &self.engine
+    }
+
+    /// 访问底层存储底座实例。
+    pub fn storage(&self) -> &Arc<SqliteStorage> {
+        &self.storage
+    }
+
+    /// 访问 FTS5 增量投影器。
+    pub fn fts_projector(&self) -> &Arc<FtsCatchUpProjector> {
+        &self.fts_projector
+    }
+
+    /// 访问同仓串行写保护与 Opt-in Worktree 协调器。
+    pub fn write_coordinator(&self) -> &ProjectWriteCoordinator {
+        &self.write_coordinator
+    }
+
+    /// 返回启动期崩溃恢复统计报告。
+    pub fn boot_report(&self) -> &BootReconcileReport {
+        &self.boot_report
+    }
+
+    /// 优雅停止并按依赖逆序释放 `rutis` 纤维树。
+    pub async fn shutdown(&self) -> Result<(), HostError> {
+        let ctx = self
+            .root_ctx
+            .lock()
+            .expect("root_ctx mutex poisoned")
+            .take();
+        if let Some(ctx) = ctx {
+            ctx.shutdown()
+                .await
+                .map_err(|e| HostError::Assembly(format!("rutis shutdown failed: {e}")))?;
+        }
+        Ok(())
+    }
+}
