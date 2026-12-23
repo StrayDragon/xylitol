@@ -255,6 +255,19 @@ impl PluginMountManager {
         }
     }
 
+    /// 判断指定 `(plugin_id, version, wire_name)` 工具条目是否已预注册。
+    pub fn has_tool_entry(&self, plugin_id: &str, version: &str, wire_name: &str) -> bool {
+        self.tools
+            .read()
+            .expect("plugin tools lock poisoned")
+            .iter()
+            .any(|registered| {
+                registered.descriptor.plugin_id == plugin_id
+                    && registered.descriptor.version == version
+                    && registered.tool.descriptor().wire_name == wire_name
+            })
+    }
+
     /// 人类/受控管理面直接应用一条指令（可操作 Global/Project/Thread/Ephemeral）。
     pub fn apply_directive(&self, directive: MountDirective) -> Result<(), HostError> {
         self.validate_directive(&directive)?;

@@ -2044,3 +2044,145 @@ fn u8_plugin_mount_rejects_human_only_when_same_plugin_id_spans_kinds() {
     );
     assert_eq!(manager.pending_directive_count(&thread), 0);
 }
+
+#[tokio::test]
+async fn u3_file_drift_reports_update_when_deleted_file_reappears() {
+    let dir = TempDir::new().unwrap();
+    let cas = test_cas(&dir);
+    let root = dir.path();
+    let file = root.join("src/reappear.rs");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, "fn v1() {}\n").unwrap();
+    let meta = fs::metadata(&file).unwrap();
+    let mtime_ns = meta
+        .modified()
+        .unwrap()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos() as i128;
+
+    let thread = test_thread(root);
+    let config = test_config();
+    let (_manual, clock) = test_clock(10_000);
+
+    let sensor = FileDriftSensor::new();
+    let initial_hash = blake3::hash(b"fn v1() {}\n").to_hex().to_string();
+    sensor.record_touched_file(
+        &thread.thread_id,
+        PathBuf::from("src/reappear.rs"),
+        None,
+        mtime_ns,
+        meta.len(),
+        initial_hash,
+    );
+
+    fs::remove_file(&file).unwrap();
+    let deleted = sample_sensor(&sensor, &thread, root, &[], &cas, &clock, &config).await;
+    assert_eq!(deleted.len(), 1);
+    assert_eq!(deleted[0].action, DeltaAction::Remove);
+
+    let facts = vec![envelope_fact(2, "file_drift", &deleted[0])];
+    fs::write(&file, "fn v2() {}\n").unwrap();
+    let reappeared = sample_sensor(&sensor, &thread, root, &facts, &cas, &clock, &config).await;
+    assert_eq!(reappeared.len(), 1);
+    assert_eq!(reappeared[0].key, "file:src/reappear.rs");
+    assert_eq!(reappeared[0].action, DeltaAction::Update);
+    assert!(
+        reappeared[0]
+            .rendered_text
+            .contains("reappeared externally")
+    );
+    assert!(reappeared[0].rendered_text.contains("+fn v2() {}"));
+    assert_eq!(
+        reappeared[0]
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.get("reappeared"))
+            .and_then(|v| v.as_bool()),
+        Some(true)
+    );
+    let cas_hash = reappeared[0]
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.get("content_cas"))
+        .and_then(|v| v.get("blake3"))
+        .and_then(|v| v.as_str())
+        .expect("reappeared file must persist CAS baseline");
+    assert_eq!(
+        cas.get_bytes(cas_hash).await.unwrap().as_deref(),
+        Some(b"fn v2() {}\n".as_slice())
+    );
+
+    let facts_after = vec![
+        envelope_fact(2, "file_drift", &deleted[0]),
+        envelope_fact(3, "file_drift", &reappeared[0]),
+    ];
+    let stable = sample_sensor(&sensor, &thread, root, &facts_after, &cas, &clock, &config).await;
+    assert!(
+        stable.is_empty(),
+        "unchanged reappeared file must stay quiet"
+    );
+}
+
+#[tokio::test]
+async fn u8_host_boot_preserves_preregistered_agent_togglable_tool_descriptor() {
+    let dir = TempDir::new().unwrap();
+    let manager = Arc::new(PluginMountManager::new());
+    let custom_tool: Arc<dyn Tool> = Arc::new(DummyTool {
+        descriptor: ToolDescriptor {
+            plugin_id: "custom.optional".into(),
+            wire_name: "custom_optional".into(),
+            version: "1.0.0".into(),
+            schema_digest: "digest".into(),
+            description: "optional agent-togglable tool".into(),
+            json_schema: serde_json::json!({"type": "object"}),
+            side_effect: SideEffectClass::ReadOnly,
+            idempotent_hint: true,
+        },
+    });
+    manager
+        .register_tool(
+            PluginMountDescriptor {
+                plugin_id: "custom.optional".into(),
+                version: "1.0.0".into(),
+                kind: PluginCapabilityKind::Tool,
+                control_plane: ControlPlane::AgentTogglable,
+                default_enabled: false,
+                description: "optional agent-togglable tool".into(),
+            },
+            Arc::clone(&custom_tool),
+        )
+        .unwrap();
+
+    let mut host_cfg = HostConfig::new(dir.path().join("host-data"));
+    host_cfg.extensions.plugin_mount = Some(Arc::clone(&manager));
+    host_cfg.extensions.tools = vec![custom_tool];
+    let runtime = HostRuntime::boot(host_cfg).await.expect("boot host");
+
+    let entry = runtime
+        .plugin_mount()
+        .catalog()
+        .into_iter()
+        .find(|desc| desc.plugin_id == "custom.optional" && desc.version == "1.0.0")
+        .expect("custom tool present in catalog");
+    assert_eq!(entry.control_plane, ControlPlane::AgentTogglable);
+    assert!(!entry.default_enabled);
+
+    let thread = ThreadId::from("th_preserve");
+    runtime
+        .plugin_mount()
+        .schedule_agent_directive(
+            &thread,
+            MountDirective {
+                plugin_id: "custom.optional".into(),
+                version_req: Some("1.0.0".into()),
+                enabled: true,
+                scope: MountScope::Thread {
+                    thread_id: thread.clone(),
+                },
+            },
+        )
+        .expect("preserved AgentTogglable tool must stay togglable after boot");
+
+    runtime.shutdown().await.expect("shutdown host");
+}

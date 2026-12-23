@@ -11,8 +11,7 @@ use xylitol_sdk::{
     CasStore, ContextEpochProjection, Fact, FactEnvelope, HarnessConfigSnapshot, ThreadProjection,
 };
 
-/// `context.delta` 扩展事实命名空间。
-pub const CONTEXT_DELTA_NAMESPACE: &str = "context.delta";
+pub use crate::protocol::CONTEXT_DELTA_NAMESPACE;
 
 /// 环境增量对上下文基线的动作语义。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

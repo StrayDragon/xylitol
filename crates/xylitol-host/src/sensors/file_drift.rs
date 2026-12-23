@@ -142,9 +142,10 @@ impl ContextSensor for FileDriftSensor {
             let key = format!("file:{rel_str}");
             let full_path = ctx.effective_project_root.join(&rel_path);
             let previous = previous_context_delta(ctx.epoch_facts, ctx.active_epoch, &key);
-            let prior_active = previous
+            let prior_removed = previous
                 .as_ref()
-                .is_some_and(|data| data.get("action").and_then(|v| v.as_str()) != Some("remove"));
+                .is_some_and(|data| data.get("action").and_then(|v| v.as_str()) == Some("remove"));
+            let prior_active = previous.is_some() && !prior_removed;
             let metadata = match fs::metadata(&full_path) {
                 Ok(metadata) => metadata,
                 Err(_) => {
@@ -326,6 +327,104 @@ impl ContextSensor for FileDriftSensor {
                         meta: Some(serde_json::json!({
                             "path": rel_str,
                             "restored_from_ledger": true,
+                            "content_cas": {
+                                "blake3": content_ref.blake3,
+                                "byte_len": content_ref.byte_len,
+                            },
+                        })),
+                    });
+                    state.initialized = true;
+                    state.baseline_cas_ref = None;
+                    state.baseline_bytes = Some(current_bytes);
+                    state.stat_mtime_ns = stat_mtime_ns;
+                    state.stat_len = stat_len;
+                    state.content_hash = content_hash;
+                    updates.push((rel_path, Some(state)));
+                    continue;
+                }
+                if prior_removed {
+                    if oversized {
+                        let rendered = format!(
+                            "File '{rel_str}' reappeared externally ({stat_len} bytes exceeds the {}-byte read limit; diff omitted).",
+                            self.config.max_read_bytes
+                        );
+                        let summary = format!(
+                            "File '{rel_str}' reappeared externally (oversized, turn budget truncated)."
+                        );
+                        let Some(rendered) = fit_turn_budget(
+                            &mut used_turn_bytes,
+                            rendered,
+                            summary,
+                            self.config.max_turn_bytes,
+                        ) else {
+                            continue;
+                        };
+                        envelopes.push(ContextDeltaEnvelope {
+                            key,
+                            action: DeltaAction::Update,
+                            content_hash: content_hash.clone(),
+                            rendered_text: rendered,
+                            meta: Some(serde_json::json!({
+                                "path": rel_str,
+                                "oversized": true,
+                                "reappeared": true,
+                            })),
+                        });
+                        state.initialized = true;
+                        state.baseline_cas_ref = None;
+                        state.baseline_bytes = None;
+                        state.stat_mtime_ns = stat_mtime_ns;
+                        state.stat_len = stat_len;
+                        state.content_hash = content_hash;
+                        updates.push((rel_path, Some(state)));
+                        continue;
+                    }
+                    let current_bytes = bytes.expect("non-oversized path reads full bytes");
+                    let (diff, added, removed) = unified_diff(&rel_str, &[], &current_bytes);
+                    let (candidate, diff_truncated) = if diff.is_empty() {
+                        (
+                            format!("File '{rel_str}' reappeared externally (empty file)."),
+                            false,
+                        )
+                    } else if diff.len() > self.config.max_diff_bytes {
+                        (
+                            format!(
+                                "File '{rel_str}' reappeared externally (+{added}/-{removed} lines; diff truncated; re-read '{rel_str}' if needed)"
+                            ),
+                            true,
+                        )
+                    } else {
+                        (
+                            format!("File '{rel_str}' reappeared externally:\n{diff}"),
+                            false,
+                        )
+                    };
+                    let budget_summary = format!(
+                        "File '{rel_str}' reappeared externally (+{added}/-{removed} lines; diff omitted due to turn budget)"
+                    );
+                    let Some(rendered) = fit_turn_budget(
+                        &mut used_turn_bytes,
+                        candidate,
+                        budget_summary,
+                        self.config.max_turn_bytes,
+                    ) else {
+                        continue;
+                    };
+                    let content_ref = ctx
+                        .cas
+                        .put_bytes(&current_bytes, "application/octet-stream")
+                        .await?;
+                    envelopes.push(ContextDeltaEnvelope {
+                        key,
+                        action: DeltaAction::Update,
+                        content_hash: content_hash.clone(),
+                        rendered_text: rendered,
+                        meta: Some(serde_json::json!({
+                            "path": rel_str,
+                            "reappeared": true,
+                            "added_lines": added,
+                            "removed_lines": removed,
+                            "diff_truncated": diff_truncated,
                             "content_cas": {
                                 "blake3": content_ref.blake3,
                                 "byte_len": content_ref.byte_len,

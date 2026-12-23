@@ -447,17 +447,23 @@ impl HostRuntime {
         boot_tools.push(Arc::new(PluginMountTool::new(Arc::clone(&manager))));
         for tool in &boot_tools {
             let descriptor = tool.descriptor();
-            manager.register_tool(
-                PluginMountDescriptor {
-                    plugin_id: descriptor.plugin_id.clone(),
-                    version: descriptor.version.clone(),
-                    kind: PluginCapabilityKind::Tool,
-                    control_plane: ControlPlane::HumanOnly,
-                    default_enabled: true,
-                    description: descriptor.description.clone(),
-                },
-                Arc::clone(tool),
-            )?;
+            if !manager.has_tool_entry(
+                &descriptor.plugin_id,
+                &descriptor.version,
+                &descriptor.wire_name,
+            ) {
+                manager.register_tool(
+                    PluginMountDescriptor {
+                        plugin_id: descriptor.plugin_id.clone(),
+                        version: descriptor.version.clone(),
+                        kind: PluginCapabilityKind::Tool,
+                        control_plane: ControlPlane::HumanOnly,
+                        default_enabled: true,
+                        description: descriptor.description.clone(),
+                    },
+                    Arc::clone(tool),
+                )?;
+            }
         }
 
         let mut sensors: Vec<Arc<dyn ContextSensor>> = vec![
