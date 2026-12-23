@@ -1,0 +1,23 @@
+id: heterogeneous-tool-switch-requires-handoff
+title: 异构工具契约禁重放与禁纯文本伪工具折叠
+statement: |-
+  `xylitol-sdk` 与 `xylitol-core` 必须保持模型无关的原语层，严禁内置按模型族分叉的提示词矩阵或互斥工具隐藏逻辑；任何按模型定制的 Profile 与工具变体只能留在内核之外的配置或插件层。
+  同一 `[[Thread]]` 显式切换模型时，必须以 `[[EpochManifest]]` 中的 `tool_manifest_hash` 实施双轨门控：仅当工具契约一致时允许经读时纯函数协议清洗（跳过异厂商加密思考签名、确定性重映射 `tool_call_id`、对齐角色交替与孤儿配对）原地开启新 `[[ContextEpoch]]` 并保留原生结构化工具调用；一旦工具集或编辑格式发生变化，必须走显式纪元交接（基于确定性工作区锚点与结构化 `[[EpochRollup]]` 开启干净新纪元）或分叉新 `[[Thread]]`。
+  严禁在跨模型切换或压缩时将历史工具调用折叠为纯文本伪调用（如 `[Assistant tool call]: ...`）回喂给模型。
+rationale: |-
+  把按模型分叉的工具与提示词写死进内核会演变为高半衰期衰减的模型特化债；而在异构工具契约间重放旧轨迹或将旧调用折叠为纯文本，会触发强上下文学习下的 Few-Shot 伪工具调用自锁（模型输出纯文本伪调用且静默收束）与跨厂商 HTTP 400 崩溃。通过 `tool_manifest_hash` 双轨门控与显式纪元交接，物理切断污染与协议雷区。
+severity: hard
+status: active
+scope:
+  - crates/xylitol-sdk/**
+  - crates/xylitol-core/**
+  - crates/xylitol-providers/**
+  - crates/xylitol-host/**
+  - llmanspec/specs/context-epoch-and-abi/**
+tags:
+  - context
+  - model-switch
+  - contract
+verify:
+  command: llman-sdd validate --specs --strict
+  timeout_sec: 120
