@@ -3,6 +3,7 @@
 use crate::assembly::HostError;
 use crate::sensors::envelope::{
     CONTEXT_DELTA_NAMESPACE, ContextDeltaEnvelope, ContextSensor, DeltaAction, SensorContext,
+    snapshot_entries_with_prefix,
 };
 use async_trait::async_trait;
 use std::collections::HashMap;
@@ -68,13 +69,34 @@ impl ContextSensor for SurfaceStateSensor {
             .map(|fact| fact.thread_seq)
             .max()
             .unwrap_or(0);
-        let mut last_hash = surface_last_hashes(ctx.epoch_facts);
+        let mut last_hash = surface_last_hashes(ctx.epoch_facts, ctx.active_epoch);
         let mut envelopes = Vec::new();
-        let mut max_seen_seq = {
+        let stored_cursor = {
             let cursors = self.cursors.lock().expect("surface_state cursors poisoned");
-            let cursor = cursors.get(&thread_id).copied().unwrap_or(0);
-            if slice_max_seq < cursor { 0 } else { cursor }
+            cursors.get(&thread_id).copied().unwrap_or(0)
         };
+        let stored_cursor = if slice_max_seq < stored_cursor {
+            0
+        } else {
+            stored_cursor
+        };
+        let persisted_cursor = ctx
+            .epoch_facts
+            .iter()
+            .filter(|fact| {
+                matches!(
+                    &fact.payload,
+                    Fact::ExtensionFact {
+                        namespace,
+                        ext_type,
+                        ..
+                    } if namespace == CONTEXT_DELTA_NAMESPACE && ext_type == "surface_state"
+                )
+            })
+            .map(|fact| fact.thread_seq)
+            .max()
+            .unwrap_or(0);
+        let mut max_seen_seq = stored_cursor.max(persisted_cursor);
 
         for fact in ctx.epoch_facts {
             if fact.thread_seq <= max_seen_seq {
@@ -170,8 +192,22 @@ impl ContextSensor for SurfaceStateSensor {
     }
 }
 
-fn surface_last_hashes(facts: &[xylitol_sdk::FactEnvelope]) -> HashMap<String, String> {
+fn surface_last_hashes(
+    facts: &[xylitol_sdk::FactEnvelope],
+    active_epoch: Option<&xylitol_sdk::ContextEpochProjection>,
+) -> HashMap<String, String> {
     let mut hashes = HashMap::new();
+    for entry in snapshot_entries_with_prefix(active_epoch, "surface:") {
+        if let (Some(surface_id), Some(hash)) = (
+            entry
+                .get("key")
+                .and_then(|v| v.as_str())
+                .and_then(|key| key.strip_prefix("surface:")),
+            entry.get("content_hash").and_then(|v| v.as_str()),
+        ) {
+            hashes.insert(surface_id.to_owned(), hash.to_owned());
+        }
+    }
     for fact in facts {
         let Fact::ExtensionFact {
             namespace, data, ..

@@ -3,6 +3,7 @@
 use crate::assembly::{HostError, McpHostBridge};
 use crate::sensors::envelope::{
     CONTEXT_DELTA_NAMESPACE, ContextDeltaEnvelope, ContextSensor, DeltaAction, SensorContext,
+    previous_context_delta,
 };
 use async_trait::async_trait;
 use std::sync::Arc;
@@ -30,24 +31,26 @@ impl ContextSensor for McpContextSensor {
         &self,
         ctx: &SensorContext<'_>,
     ) -> Result<Vec<ContextDeltaEnvelope>, HostError> {
-        let mut last_data: Option<&serde_json::Value> = None;
-        for fact in ctx.epoch_facts.iter().rev() {
-            if let Fact::ExtensionFact {
-                namespace,
-                ext_type,
-                data,
-                ..
-            } = &fact.payload
-                && namespace == CONTEXT_DELTA_NAMESPACE
-                && ext_type == "mcp"
-            {
-                last_data = Some(data);
-                break;
-            }
-        }
+        let last_data = ctx
+            .epoch_facts
+            .iter()
+            .rev()
+            .find_map(|fact| match &fact.payload {
+                Fact::ExtensionFact {
+                    namespace,
+                    ext_type,
+                    data,
+                    ..
+                } if namespace == CONTEXT_DELTA_NAMESPACE && ext_type == "mcp" => {
+                    Some(data.clone())
+                }
+                _ => None,
+            })
+            .or_else(|| previous_context_delta(ctx.epoch_facts, ctx.active_epoch, "mcp:hub"));
         let source = last_data
+            .as_ref()
             .and_then(|data| data.get("meta").filter(|meta| meta.is_object()))
-            .or(last_data);
+            .or(last_data.as_ref());
         let last_rev = source
             .and_then(|data| data.get("revision"))
             .and_then(|v| v.as_u64())
@@ -62,6 +65,7 @@ impl ContextSensor for McpContextSensor {
             .map(|servers| ready_server_ids(servers))
             .unwrap_or_default();
         let last_action = last_data
+            .as_ref()
             .and_then(|data| data.get("action"))
             .and_then(|v| v.as_str())
             .map(ToOwned::to_owned);

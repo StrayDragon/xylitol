@@ -73,9 +73,23 @@ async fn sample_sensor(
     clock: &Arc<dyn Clock>,
     config: &HarnessConfigSnapshot,
 ) -> Vec<ContextDeltaEnvelope> {
+    sample_sensor_with_epoch(sensor, thread, root, None, facts, cas, clock, config).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn sample_sensor_with_epoch(
+    sensor: &dyn ContextSensor,
+    thread: &ThreadProjection,
+    root: &Path,
+    active_epoch: Option<&ContextEpochProjection>,
+    facts: &[FactEnvelope],
+    cas: &Arc<dyn CasStore>,
+    clock: &Arc<dyn Clock>,
+    config: &HarnessConfigSnapshot,
+) -> Vec<ContextDeltaEnvelope> {
     let ctx = SensorContext {
         thread,
-        active_epoch: None,
+        active_epoch,
         effective_project_root: root,
         epoch_facts: facts,
         user_input: "test",
@@ -105,6 +119,26 @@ fn envelope_fact(seq: u64, ext_type: &str, envelope: &ContextDeltaEnvelope) -> F
             cas_refs: vec![],
             data: serde_json::to_value(envelope).unwrap(),
         },
+    }
+}
+
+fn test_epoch(rollup: EpochRollup) -> ContextEpochProjection {
+    ContextEpochProjection {
+        epoch_id: EpochId::from("ep_sensor_test"),
+        thread_id: ThreadId::from("th_sensor"),
+        epoch_index: 2,
+        model_id: "test-model".into(),
+        manifest: EpochManifest {
+            harness_config_hash: "a".repeat(64),
+            tool_manifest_hash: "b".repeat(64),
+        },
+        handoff_cas_hash: None,
+        rollup,
+        start_seq: 10,
+        end_seq: None,
+        status: "active".into(),
+        created_at_ms: 1_000,
+        closed_at_ms: None,
     }
 }
 
@@ -1419,5 +1453,436 @@ async fn u8_plugin_tools_and_ephemeral_ttl_sync_at_turn_boundary() {
             "privilege or HumanOnly violation must be a hard error"
         );
     }
+
+    runtime
+        .plugin_mount()
+        .set_diagnostics_provider(Arc::new(|| {
+            (0..1_200)
+                .map(|index| FiberSummary {
+                    name: format!("fiber-{index}-{}", "x".repeat(64)),
+                    state: "active".into(),
+                })
+                .collect()
+        }));
+    let large_listed = list_tool
+        .execute(
+            make_tool_ctx(&runtime, &thread.thread_id, &project),
+            serde_json::json!({}),
+        )
+        .await
+        .expect("plugin_list spills large output");
+    let ToolExecOutput::Completed { output, .. } = large_listed else {
+        panic!("expected completed plugin_list output");
+    };
+    let PayloadOrCas::Cas(cas_ref) = output else {
+        panic!("large plugin_list output must spill into CAS");
+    };
+    let bytes = runtime
+        .engine()
+        .cas()
+        .get_bytes(&cas_ref.blake3)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(bytes.len() > CAS_INLINE_THRESHOLD_BYTES);
+    let snapshot: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(snapshot["fibers"].as_array().unwrap().len(), 1_200);
     runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn u3_file_drift_reports_changes_made_while_offline() {
+    let dir = TempDir::new().unwrap();
+    let cas = test_cas(&dir);
+    let root = dir.path().join("proj");
+    fs::create_dir_all(root.join("src")).unwrap();
+    let file = root.join("src/lib.rs");
+    fs::write(&file, "one\n").unwrap();
+    let thread = test_thread(&root);
+    let config = test_config();
+    let (_manual, clock) = test_clock(1_000_000);
+    let (mtime, len) = stat_ns(&file);
+    let baseline = fs::read(&file).unwrap();
+    let baseline_ref = cas.put_bytes(&baseline, "text/plain").await.unwrap();
+    let sensor = FileDriftSensor::new();
+    sensor.record_touched_file(
+        &thread.thread_id,
+        PathBuf::from("src/lib.rs"),
+        Some(baseline_ref),
+        mtime,
+        len,
+        blake3::hash(&baseline).to_hex().to_string(),
+    );
+    assert!(
+        sample_sensor(&sensor, &thread, &root, &[], &cas, &clock, &config)
+            .await
+            .is_empty()
+    );
+    fs::write(&file, "two\n").unwrap();
+    set_mtime(&file, 1_000_001);
+    let first = sample_sensor(&sensor, &thread, &root, &[], &cas, &clock, &config).await;
+    assert_eq!(first.len(), 1);
+    let previous = envelope_fact(1, "file_drift", &first[0]);
+
+    fs::write(&file, "three\n").unwrap();
+    set_mtime(&file, 1_000_002);
+    let restarted = FileDriftSensor::new();
+    let changed = sample_sensor(
+        &restarted,
+        &thread,
+        &root,
+        std::slice::from_ref(&previous),
+        &cas,
+        &clock,
+        &config,
+    )
+    .await;
+    assert_eq!(changed.len(), 1);
+    assert_eq!(changed[0].action, DeltaAction::Supersede);
+    assert!(changed[0].rendered_text.contains("+three"));
+
+    let changed_fact = envelope_fact(2, "file_drift", &changed[0]);
+    let restarted_quiet = FileDriftSensor::new();
+    assert!(
+        sample_sensor(
+            &restarted_quiet,
+            &thread,
+            &root,
+            std::slice::from_ref(&changed_fact),
+            &cas,
+            &clock,
+            &config,
+        )
+        .await
+        .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn u6_rules_and_surface_sensors_do_not_replay_after_restart() {
+    let dir = TempDir::new().unwrap();
+    let cas = test_cas(&dir);
+    let root = dir.path().join("proj");
+    fs::create_dir_all(&root).unwrap();
+    let rules_file = root.join("AGENTS.md");
+    fs::write(&rules_file, "rule one\n").unwrap();
+    let thread = test_thread(&root);
+    let config = test_config();
+    let (_manual, clock) = test_clock(1_000_000);
+    let sensor = RulesDeltaSensor::new();
+    let first = sample_sensor(&sensor, &thread, &root, &[], &cas, &clock, &config).await;
+    assert_eq!(first.len(), 1);
+    let first_fact = envelope_fact(1, "rules_delta", &first[0]);
+
+    let restarted = RulesDeltaSensor::new();
+    assert!(
+        sample_sensor(
+            &restarted,
+            &thread,
+            &root,
+            std::slice::from_ref(&first_fact),
+            &cas,
+            &clock,
+            &config,
+        )
+        .await
+        .is_empty(),
+        "unchanged rules must not be re-emitted after restart"
+    );
+
+    fs::write(&rules_file, "rule two\n").unwrap();
+    set_mtime(&rules_file, 1_200_000);
+    let restarted_after_change = RulesDeltaSensor::new();
+    let changed = sample_sensor(
+        &restarted_after_change,
+        &thread,
+        &root,
+        std::slice::from_ref(&first_fact),
+        &cas,
+        &clock,
+        &config,
+    )
+    .await;
+    assert_eq!(changed.len(), 1);
+    assert_eq!(changed[0].action, DeltaAction::Supersede);
+    assert!(changed[0].rendered_text.contains("rule two"));
+
+    let surface_fact = |seq: u64, ext_type: &str, data: serde_json::Value| FactEnvelope {
+        global_seq: seq,
+        thread_id: thread.thread_id.clone(),
+        thread_seq: seq,
+        fact_id: FactId::from(format!("f_surface_restart_{seq}")),
+        fact_type: "extension.fact".into(),
+        schema_version: CURRENT_FACT_SCHEMA_VERSION,
+        causation_id: None,
+        correlation_id: CorrelationId::from("corr_test"),
+        idempotency_key: None,
+        created_at_ms: 1_000 + seq as i64,
+        payload: Fact::ExtensionFact {
+            namespace: "ui.surface".into(),
+            ext_type: ext_type.into(),
+            critical: false,
+            cas_refs: vec![],
+            data,
+        },
+    };
+    let first_env = ContextDeltaEnvelope {
+        key: "surface:board".into(),
+        action: DeltaAction::Update,
+        content_hash: blake3::hash(b"state one").to_hex().to_string(),
+        rendered_text: "Surface 'board':\nstate one".into(),
+        meta: Some(serde_json::json!({"surface_id": "board"})),
+    };
+    let second_env = ContextDeltaEnvelope {
+        key: "surface:board".into(),
+        action: DeltaAction::Supersede,
+        content_hash: blake3::hash(b"state two").to_hex().to_string(),
+        rendered_text: "Surface 'board':\nstate two".into(),
+        meta: Some(serde_json::json!({"surface_id": "board"})),
+    };
+    let facts = vec![
+        surface_fact(
+            1,
+            "upsert",
+            serde_json::json!({"surface_id": "board", "state_text": "state one"}),
+        ),
+        envelope_fact(2, "surface_state", &first_env),
+        surface_fact(
+            3,
+            "upsert",
+            serde_json::json!({"surface_id": "board", "state_text": "state two"}),
+        ),
+        envelope_fact(4, "surface_state", &second_env),
+    ];
+    let restarted_surface = SurfaceStateSensor::new();
+    assert!(
+        sample_sensor(
+            &restarted_surface,
+            &thread,
+            &root,
+            &facts,
+            &cas,
+            &clock,
+            &config
+        )
+        .await
+        .is_empty(),
+        "fresh surface sensor must not replay already persisted ledger facts"
+    );
+    let mut more = facts.clone();
+    more.push(surface_fact(
+        5,
+        "patch",
+        serde_json::json!({"surface_id": "board", "state_text": "state three"}),
+    ));
+    let new_env = sample_sensor(
+        &restarted_surface,
+        &thread,
+        &root,
+        &more,
+        &cas,
+        &clock,
+        &config,
+    )
+    .await;
+    assert_eq!(new_env.len(), 1);
+    assert_eq!(new_env[0].action, DeltaAction::Supersede);
+    assert!(new_env[0].rendered_text.contains("state three"));
+
+    let snapshot = serde_json::json!([{
+        "key": "surface:board",
+        "rendered_text": "Surface 'board':\nstate four",
+        "content_hash": blake3::hash(b"state four").to_hex().to_string()
+    }]);
+    let epoch = test_epoch(EpochRollup {
+        extensions: BTreeMap::from([("context.delta.snapshot".into(), snapshot)]),
+        ..Default::default()
+    });
+    let snapshot_fact = surface_fact(
+        10,
+        "upsert",
+        serde_json::json!({"surface_id": "board", "state_text": "state four"}),
+    );
+    let dedup_sensor = SurfaceStateSensor::new();
+    assert!(
+        sample_sensor_with_epoch(
+            &dedup_sensor,
+            &thread,
+            &root,
+            Some(&epoch),
+            std::slice::from_ref(&snapshot_fact),
+            &cas,
+            &clock,
+            &config,
+        )
+        .await
+        .is_empty(),
+        "surface restored from rollup snapshot must not be re-emitted"
+    );
+}
+
+#[tokio::test]
+async fn u7_mcp_sensor_seeds_revision_from_rehydrated_rollup_snapshot() {
+    let dir = TempDir::new().unwrap();
+    let cas = test_cas(&dir);
+    let root = dir.path();
+    let thread = test_thread(root);
+    let config = test_config();
+    let (_manual, clock) = test_clock(1_000_000);
+    let raw_two = serde_json::json!({
+        "revision": 2,
+        "content_hash": "hash-two",
+        "servers": [{"server_id": "code", "phase": "ready", "instructions_excerpt": "code tools"}]
+    });
+    let raw_three = serde_json::json!({
+        "revision": 3,
+        "content_hash": "hash-three",
+        "servers": []
+    });
+    let epoch = test_epoch(EpochRollup {
+        extensions: BTreeMap::from([(
+            "context.delta.snapshot".into(),
+            serde_json::json!([{
+                "key": "mcp:hub",
+                "rendered_text": "- MCP server 'code' phase=ready",
+                "content_hash": "hash-two",
+                "meta": raw_two.clone()
+            }]),
+        )]),
+        ..Default::default()
+    });
+    let bridge = Arc::new(StubMcpBridge::new(vec![Some(raw_three.clone())]));
+    let sensor = McpContextSensor::new(bridge.clone());
+    let envelopes = sample_sensor_with_epoch(
+        &sensor,
+        &thread,
+        root,
+        Some(&epoch),
+        &[],
+        &cas,
+        &clock,
+        &config,
+    )
+    .await;
+    assert_eq!(
+        bridge.calls.lock().unwrap()[0],
+        (2, Some("hash-two".to_owned()), "test".to_owned())
+    );
+    assert_eq!(envelopes.len(), 1);
+    assert_eq!(envelopes[0].action, DeltaAction::Remove);
+    assert!(
+        envelopes[0]
+            .rendered_text
+            .contains("The earlier instructions supplied by MCP server 'code' no longer apply.")
+    );
+}
+
+#[test]
+fn u8_plugin_mount_rejects_human_only_version_selection_in_mixed_catalog() {
+    let manager = PluginMountManager::new();
+    register_dummy_tool(
+        &manager,
+        "mixed",
+        "1.0.0",
+        "mixed",
+        ControlPlane::AgentTogglable,
+        false,
+    );
+    register_dummy_tool(
+        &manager,
+        "mixed",
+        "2.0.0",
+        "mixed",
+        ControlPlane::HumanOnly,
+        false,
+    );
+    register_dummy_tool(
+        &manager,
+        "inverse",
+        "1.0.0",
+        "inverse",
+        ControlPlane::HumanOnly,
+        false,
+    );
+    register_dummy_tool(
+        &manager,
+        "inverse",
+        "2.0.0",
+        "inverse",
+        ControlPlane::AgentTogglable,
+        false,
+    );
+    let thread = ThreadId::from("th_mixed");
+    let thread_scope = MountScope::Thread {
+        thread_id: thread.clone(),
+    };
+    assert!(
+        manager
+            .schedule_agent_directive(
+                &thread,
+                MountDirective {
+                    plugin_id: "mixed".into(),
+                    version_req: Some("2.0.0".into()),
+                    enabled: true,
+                    scope: thread_scope.clone(),
+                },
+            )
+            .is_err(),
+        "selecting the HumanOnly version must be rejected"
+    );
+    assert!(
+        manager
+            .schedule_agent_directive(
+                &thread,
+                MountDirective {
+                    plugin_id: "mixed".into(),
+                    version_req: None,
+                    enabled: true,
+                    scope: thread_scope.clone(),
+                },
+            )
+            .is_err(),
+        "latest version is HumanOnly and must be rejected"
+    );
+    assert!(
+        manager
+            .schedule_agent_directive(
+                &thread,
+                MountDirective {
+                    plugin_id: "inverse".into(),
+                    version_req: Some("1.0.0".into()),
+                    enabled: true,
+                    scope: thread_scope.clone(),
+                },
+            )
+            .is_err(),
+        "explicit version_req must be checked against its own control plane"
+    );
+    assert!(
+        manager
+            .schedule_agent_directive(
+                &thread,
+                MountDirective {
+                    plugin_id: "inverse".into(),
+                    version_req: Some("2.0.0".into()),
+                    enabled: true,
+                    scope: thread_scope.clone(),
+                },
+            )
+            .is_ok()
+    );
+    assert!(
+        manager
+            .schedule_agent_directive(
+                &thread,
+                MountDirective {
+                    plugin_id: "inverse".into(),
+                    version_req: None,
+                    enabled: true,
+                    scope: thread_scope,
+                },
+            )
+            .is_ok()
+    );
+    assert_eq!(manager.pending_directive_count(&thread), 2);
 }

@@ -312,9 +312,7 @@ impl PluginMountManager {
                 ));
             }
         }
-        let descriptor = self.descriptor_for(&directive.plugin_id).ok_or_else(|| {
-            HostError::PluginMount(format!("unknown plugin `{}`", directive.plugin_id))
-        })?;
+        let descriptor = self.resolve_descriptor(&directive)?;
         if descriptor.control_plane != ControlPlane::AgentTogglable {
             return Err(HostError::PluginMount(format!(
                 "plugin `{}` is HumanOnly and cannot be toggled by an agent",
@@ -627,14 +625,40 @@ impl PluginMountManager {
             || self.has_plugin(plugin_id, PluginCapabilityKind::Tool)
     }
 
-    fn descriptor_for(&self, plugin_id: &str) -> Option<PluginMountDescriptor> {
+    fn resolve_descriptor(
+        &self,
+        directive: &MountDirective,
+    ) -> Result<PluginMountDescriptor, HostError> {
         let mut descriptors: Vec<PluginMountDescriptor> = self
             .catalog()
             .into_iter()
-            .filter(|descriptor| descriptor.plugin_id == plugin_id)
+            .filter(|descriptor| descriptor.plugin_id == directive.plugin_id)
             .collect();
+        if descriptors.is_empty() {
+            return Err(HostError::PluginMount(format!(
+                "unknown plugin `{}`",
+                directive.plugin_id
+            )));
+        }
+        if let Some(version) = directive
+            .version_req
+            .as_deref()
+            .filter(|version| !version.is_empty() && *version != "latest")
+        {
+            return descriptors
+                .into_iter()
+                .find(|descriptor| descriptor.version == version)
+                .ok_or_else(|| {
+                    HostError::PluginMount(format!(
+                        "plugin `{}` has no registered version `{version}`",
+                        directive.plugin_id
+                    ))
+                });
+        }
         descriptors.sort_by(|a, b| version_cmp(&a.version, &b.version));
-        descriptors.pop()
+        descriptors.pop().ok_or_else(|| {
+            HostError::PluginMount(format!("unknown plugin `{}`", directive.plugin_id))
+        })
     }
 
     fn effective_plugins(
@@ -864,10 +888,20 @@ impl Tool for PluginListTool {
             .list_snapshot(&ctx.thread_id, &ctx.effective_project_root);
         let rendered = serde_json::to_string(&snapshot)
             .map_err(|err| ToolError::Execution(format!("serialize plugin_list: {err}")))?;
+        let output = if rendered.len() > CAS_INLINE_THRESHOLD_BYTES {
+            let cas_ref = ctx
+                .cas
+                .put_bytes(rendered.as_bytes(), "application/json")
+                .await
+                .map_err(|err| ToolError::Execution(err.to_string()))?;
+            PayloadOrCas::Cas(cas_ref)
+        } else {
+            PayloadOrCas::try_inline(rendered)
+                .map_err(|err| ToolError::Execution(err.to_string()))?
+        };
         Ok(ToolExecOutput::Completed {
             is_error: false,
-            output: PayloadOrCas::try_inline(rendered)
-                .map_err(|err| ToolError::Execution(err.to_string()))?,
+            output,
             exit_code: Some(0),
         })
     }

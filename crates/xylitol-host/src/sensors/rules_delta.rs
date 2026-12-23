@@ -2,8 +2,7 @@
 
 use crate::assembly::HostError;
 use crate::sensors::envelope::{
-    ContextDeltaEnvelope, ContextSensor, DeltaAction, SensorContext, context_delta_action,
-    context_delta_data,
+    ContextDeltaEnvelope, ContextSensor, DeltaAction, SensorContext, previous_context_delta,
 };
 use async_trait::async_trait;
 use std::collections::{BTreeMap, HashMap};
@@ -82,10 +81,14 @@ impl ContextSensor for RulesDeltaSensor {
             let rel_str = rel_path.to_string_lossy().replace('\\', "/");
             let key = format!("rules:{rel_str}");
             let full_path = ctx.effective_project_root.join(rel_path);
-            let previous = context_delta_data(ctx.epoch_facts, &key);
+            let previous = previous_context_delta(ctx.epoch_facts, ctx.active_epoch, &key);
             let prior_active = previous
-                .map(|data| context_delta_action(data) != Some("remove"))
-                .unwrap_or(false);
+                .as_ref()
+                .is_some_and(|data| data.get("action").and_then(|v| v.as_str()) != Some("remove"));
+            let previous_hash = previous
+                .as_ref()
+                .and_then(|data| data.get("content_hash"))
+                .and_then(|v| v.as_str());
 
             let metadata = fs::metadata(&full_path).ok().filter(|meta| meta.is_file());
             if let Some(metadata) = metadata {
@@ -114,6 +117,17 @@ impl ContextSensor for RulesDeltaSensor {
                         existing.stat_len = stat_len;
                         existing.stat_mtime_ns = stat_mtime_ns;
                     }
+                    continue;
+                }
+                if state.is_none() && prior_active && previous_hash == Some(content_hash.as_str()) {
+                    thread_states.insert(
+                        rel_path.clone(),
+                        RuleFileState {
+                            stat_mtime_ns,
+                            stat_len,
+                            content_hash,
+                        },
+                    );
                     continue;
                 }
                 let action = if state.is_some() || prior_active {

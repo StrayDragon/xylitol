@@ -2,7 +2,7 @@
 
 use crate::assembly::HostError;
 use crate::sensors::envelope::{
-    ContextDeltaEnvelope, ContextSensor, DeltaAction, SensorContext, context_delta_data,
+    ContextDeltaEnvelope, ContextSensor, DeltaAction, SensorContext, previous_context_delta,
 };
 use async_trait::async_trait;
 use std::fs;
@@ -36,8 +36,8 @@ impl ContextSensor for GitStateSensor {
             Some(branch) => format!("Git HEAD: branch '{branch}' at {oid}"),
             None => format!("Git HEAD: detached at {oid}"),
         };
-        let previous = context_delta_data(ctx.epoch_facts, "git:head");
-        if let Some(previous) = previous {
+        let previous = previous_context_delta(ctx.epoch_facts, ctx.active_epoch, "git:head");
+        if let Some(previous) = &previous {
             let same_from_meta = previous
                 .get("meta")
                 .and_then(|meta| {

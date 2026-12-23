@@ -3,6 +3,7 @@
 use crate::assembly::HostError;
 use crate::sensors::envelope::{
     ContextDeltaEnvelope, ContextSensor, DeltaAction, SensorContext, last_context_delta,
+    previous_context_delta,
 };
 use async_trait::async_trait;
 
@@ -51,16 +52,19 @@ impl ContextSensor for TimeContextSensor {
         ctx: &SensorContext<'_>,
     ) -> Result<Vec<ContextDeltaEnvelope>, HostError> {
         let now_ms = ctx.clock.now_ms();
-        let previous = last_context_delta(ctx.epoch_facts, "time:clock");
+        let previous = previous_context_delta(ctx.epoch_facts, ctx.active_epoch, "time:clock");
         let (action, elapsed_ms) = match previous {
             None => (DeltaAction::Update, None),
-            Some((data, fact_created_at_ms)) => {
+            Some(data) => {
+                let fact_created_at_ms =
+                    last_context_delta(ctx.epoch_facts, "time:clock").map(|(_, created)| created);
                 let previous_ms = data
                     .get("meta")
                     .and_then(|meta| meta.get("injected_at_ms"))
                     .and_then(|v| v.as_i64())
                     .or_else(|| data.get("injected_at_ms").and_then(|v| v.as_i64()))
-                    .unwrap_or(fact_created_at_ms);
+                    .or(fact_created_at_ms)
+                    .unwrap_or(now_ms);
                 let elapsed_ms = now_ms.saturating_sub(previous_ms);
                 let same_day = civil_date(previous_ms, self.config.tz_offset_secs)
                     == civil_date(now_ms, self.config.tz_offset_secs);

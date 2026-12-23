@@ -474,75 +474,164 @@ pub fn build_context_delta_snapshot(
     facts: &[FactEnvelope],
     epoch: &ContextEpochProjection,
 ) -> Vec<serde_json::Value> {
-    let mut latest: BTreeMap<String, (u64, String, bool)> = BTreeMap::new();
-    for fact in facts.iter().filter(|fact| {
-        fact.thread_seq >= epoch.start_seq && epoch.end_seq.is_none_or(|end| fact.thread_seq <= end)
-    }) {
+    #[derive(Clone)]
+    struct SnapshotValue {
+        rendered: String,
+        content_hash: String,
+        meta: Option<serde_json::Value>,
+    }
+
+    let mut latest: BTreeMap<String, SnapshotValue> = BTreeMap::new();
+    // ~keep 压缩后的新纪元快照是历史活跃基线；先继承它，再叠加本纪元增量，避免重复压缩丢失未变化的基线。
+    if let Some(entries) = epoch
+        .rollup
+        .extensions
+        .get(CONTEXT_DELTA_SNAPSHOT_KEY)
+        .and_then(|value| value.as_array())
+    {
+        for entry in entries {
+            let Some(key) = entry.get("key").and_then(|value| value.as_str()) else {
+                continue;
+            };
+            latest.insert(
+                key.to_owned(),
+                SnapshotValue {
+                    rendered: entry
+                        .get("rendered_text")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or_default()
+                        .to_owned(),
+                    content_hash: entry
+                        .get("content_hash")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or_default()
+                        .to_owned(),
+                    meta: entry.get("meta").cloned(),
+                },
+            );
+        }
+    }
+
+    let mut ordered: Vec<&FactEnvelope> = facts
+        .iter()
+        .filter(|fact| {
+            fact.thread_seq >= epoch.start_seq
+                && epoch.end_seq.is_none_or(|end| fact.thread_seq <= end)
+        })
+        .collect();
+    ordered.sort_by_key(|fact| fact.thread_seq);
+    for fact in ordered {
         if let Fact::ExtensionFact {
             namespace, data, ..
         } = &fact.payload
             && namespace == "context.delta"
             && let Some(key) = context_delta_key(data)
         {
-            let remove = context_delta_action(data) == "remove";
-            let rendered = if remove {
-                String::new()
+            if context_delta_action(data) == "remove" {
+                latest.remove(key);
             } else {
-                render_context_delta(data)
-            };
-            let replace = latest
-                .get(key)
-                .is_none_or(|(seq, _, _)| fact.thread_seq >= *seq);
-            if replace {
-                latest.insert(key.to_owned(), (fact.thread_seq, rendered, remove));
+                latest.insert(
+                    key.to_owned(),
+                    SnapshotValue {
+                        rendered: render_context_delta(data),
+                        content_hash: data
+                            .get("content_hash")
+                            .and_then(|value| value.as_str())
+                            .unwrap_or_default()
+                            .to_owned(),
+                        meta: data.get("meta").cloned(),
+                    },
+                );
             }
         }
     }
 
     let mut entries: Vec<serde_json::Value> = Vec::new();
-    for (key, (_, rendered, remove)) in latest {
-        if remove {
-            continue;
-        }
-        let Some(fitted) = fit_snapshot_entry(&entries, &key, &rendered) else {
+    for (key, value) in latest {
+        let Some((fitted, meta)) = fit_snapshot_entry(
+            &entries,
+            &key,
+            &value.rendered,
+            &value.content_hash,
+            value.meta.as_ref(),
+        ) else {
             continue;
         };
-        entries.push(serde_json::json!({
-            "key": key,
-            "rendered_text": fitted,
-        }));
+        entries.push(snapshot_entry(
+            &key,
+            &fitted,
+            &value.content_hash,
+            meta.as_ref(),
+        ));
     }
     entries
 }
 
-fn fit_snapshot_entry(entries: &[serde_json::Value], key: &str, rendered: &str) -> Option<String> {
-    if snapshot_entry_fits(entries, key, rendered) {
-        return Some(rendered.to_owned());
+fn snapshot_entry(
+    key: &str,
+    rendered: &str,
+    content_hash: &str,
+    meta: Option<&serde_json::Value>,
+) -> serde_json::Value {
+    let mut object = serde_json::Map::new();
+    object.insert("key".into(), serde_json::Value::String(key.to_owned()));
+    object.insert(
+        "rendered_text".into(),
+        serde_json::Value::String(rendered.to_owned()),
+    );
+    if !content_hash.is_empty() {
+        object.insert(
+            "content_hash".into(),
+            serde_json::Value::String(content_hash.to_owned()),
+        );
     }
-    if !snapshot_entry_fits(entries, key, "") {
+    if let Some(meta) = meta {
+        object.insert("meta".into(), meta.clone());
+    }
+    serde_json::Value::Object(object)
+}
+
+fn fit_snapshot_entry(
+    entries: &[serde_json::Value],
+    key: &str,
+    rendered: &str,
+    content_hash: &str,
+    meta: Option<&serde_json::Value>,
+) -> Option<(String, Option<serde_json::Value>)> {
+    if snapshot_entry_fits(entries, key, rendered, content_hash, meta) {
+        return Some((rendered.to_owned(), meta.cloned()));
+    }
+    let active_meta = if snapshot_entry_fits(entries, key, "", content_hash, meta) {
+        meta.cloned()
+    } else if snapshot_entry_fits(entries, key, "", content_hash, None) {
+        None
+    } else {
         return None;
-    }
+    };
     let chars: Vec<char> = rendered.chars().collect();
     let mut low = 0usize;
     let mut high = chars.len();
     while low < high {
         let mid = low + (high - low).div_ceil(2);
         let prefix: String = chars[..mid].iter().collect();
-        if snapshot_entry_fits(entries, key, &prefix) {
+        if snapshot_entry_fits(entries, key, &prefix, content_hash, active_meta.as_ref()) {
             low = mid;
         } else {
             high = mid - 1;
         }
     }
-    Some(chars[..low].iter().collect())
+    Some((chars[..low].iter().collect(), active_meta))
 }
 
-fn snapshot_entry_fits(entries: &[serde_json::Value], key: &str, rendered: &str) -> bool {
+fn snapshot_entry_fits(
+    entries: &[serde_json::Value],
+    key: &str,
+    rendered: &str,
+    content_hash: &str,
+    meta: Option<&serde_json::Value>,
+) -> bool {
     let mut candidate = entries.to_vec();
-    candidate.push(serde_json::json!({
-        "key": key,
-        "rendered_text": rendered,
-    }));
+    candidate.push(snapshot_entry(key, rendered, content_hash, meta));
     serde_json::to_vec(&candidate)
         .map(|bytes| bytes.len() <= CONTEXT_DELTA_SNAPSHOT_MAX_BYTES)
         .unwrap_or(false)
@@ -564,7 +653,6 @@ fn render_context_delta_snapshot(snapshot: &serde_json::Value) -> String {
     }
     parts.join("\n\n")
 }
-
 /// OT2 可插拔窗口压力守卫（`Frontier` 仅守 90–95% 防爆底线，`Guided`/`Neutral` 在阈值触发极简摘要回水）。
 pub struct DefaultWindowGuard {
     summarizer: Arc<dyn ModelProvider>,
@@ -631,7 +719,9 @@ impl DefaultWindowGuard {
 
         let snapshot = build_context_delta_snapshot(facts, epoch);
         let mut extensions = epoch.rollup.extensions.clone();
-        if !snapshot.is_empty() {
+        if snapshot.is_empty() {
+            extensions.remove(CONTEXT_DELTA_SNAPSHOT_KEY);
+        } else {
             extensions.insert(
                 CONTEXT_DELTA_SNAPSHOT_KEY.into(),
                 serde_json::Value::Array(snapshot),

@@ -1780,3 +1780,158 @@ fn anthropic_wire_passes_thinking_and_output_config() {
     assert_eq!(json["thinking"]["budget_tokens"], 2048);
     assert_eq!(json["output_config"]["effort"], "high");
 }
+
+#[tokio::test]
+async fn u2_repeated_compaction_merges_previous_snapshot_and_clears_removed_keys() {
+    let mut epoch = make_epoch("test-model", 1, EpochRollup::default(), None);
+    epoch.epoch_id = EpochId::from("ep_repeat");
+    epoch.rollup.extensions.insert(
+        CONTEXT_DELTA_SNAPSHOT_KEY.into(),
+        serde_json::json!([
+            {
+                "key": "file:kept.rs",
+                "rendered_text": "kept baseline",
+                "content_hash": "kept-hash",
+                "meta": {"path": "file:kept.rs"}
+            },
+            {
+                "key": "rules:AGENTS.md",
+                "rendered_text": "old rule",
+                "content_hash": "rule-hash"
+            },
+            {
+                "key": "mcp:hub",
+                "rendered_text": "old mcp",
+                "content_hash": "mcp-old",
+                "meta": {"revision": 1}
+            }
+        ]),
+    );
+    let facts = vec![
+        context_delta_fact(
+            2,
+            "rules_delta",
+            serde_json::json!({
+                "key": "rules:AGENTS.md",
+                "action": "remove",
+                "rendered_text": "Earlier instructions from 'AGENTS.md' no longer apply."
+            }),
+        ),
+        context_delta_fact(
+            3,
+            "mcp",
+            serde_json::json!({
+                "key": "mcp:hub",
+                "action": "supersede",
+                "content_hash": "mcp-new",
+                "rendered_text": "new mcp",
+                "meta": {"revision": 2, "servers": []}
+            }),
+        ),
+    ];
+    let snapshot = build_context_delta_snapshot(&facts, &epoch);
+    let entries: BTreeMap<String, serde_json::Value> = snapshot
+        .iter()
+        .filter_map(|entry| {
+            let key = entry.get("key")?.as_str()?.to_owned();
+            Some((key, entry.clone()))
+        })
+        .collect();
+    assert_eq!(
+        entries.keys().cloned().collect::<Vec<_>>(),
+        vec!["file:kept.rs".to_owned(), "mcp:hub".to_owned()]
+    );
+    assert_eq!(entries["file:kept.rs"]["rendered_text"], "kept baseline");
+    assert_eq!(entries["file:kept.rs"]["content_hash"], "kept-hash");
+    assert_eq!(entries["file:kept.rs"]["meta"]["path"], "file:kept.rs");
+    assert_eq!(entries["mcp:hub"]["rendered_text"], "new mcp");
+    assert_eq!(entries["mcp:hub"]["content_hash"], "mcp-new");
+    assert_eq!(entries["mcp:hub"]["meta"]["revision"], 2);
+
+    let config = guided_config_with_tiny_window();
+    let req = LlmRequest {
+        fingerprint: CachePrefixFingerprint {
+            model_id: "test-model".into(),
+            manifest: epoch.manifest.clone(),
+        },
+        system_blocks: vec!["summarize".into()],
+        messages: vec![ProviderMessage::User {
+            content: "long enough prompt ".repeat(20),
+        }],
+        tools: vec![],
+        max_output_tokens: None,
+        temperature: None,
+        provider_options: BTreeMap::new(),
+    };
+    let guard = DefaultWindowGuard::new(
+        Arc::new(FixedSummaryProvider {
+            text: "summary".into(),
+        }),
+        Arc::new(ModelCatalog::builtin()),
+    );
+    let plan = guard
+        .evaluate_and_compact(
+            &make_thread(),
+            &epoch,
+            &facts,
+            &config,
+            &req,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let persisted = plan
+        .next_rollup
+        .extensions
+        .get(CONTEXT_DELTA_SNAPSHOT_KEY)
+        .unwrap()
+        .as_array()
+        .unwrap();
+    assert_eq!(persisted.len(), 2);
+    assert!(persisted.iter().any(|entry| entry["key"] == "file:kept.rs"));
+    assert!(
+        !persisted
+            .iter()
+            .any(|entry| entry["key"] == "rules:AGENTS.md")
+    );
+
+    let mut clear_epoch = epoch.clone();
+    clear_epoch.rollup.extensions.insert(
+        CONTEXT_DELTA_SNAPSHOT_KEY.into(),
+        serde_json::json!([{
+            "key": "file:kept.rs",
+            "rendered_text": "kept baseline",
+            "content_hash": "kept-hash"
+        }]),
+    );
+    let remove_facts = vec![context_delta_fact(
+        2,
+        "file_drift",
+        serde_json::json!({
+            "key": "file:kept.rs",
+            "action": "remove",
+            "rendered_text": "File 'kept.rs' was deleted externally."
+        }),
+    )];
+    assert!(build_context_delta_snapshot(&remove_facts, &clear_epoch).is_empty());
+    let plan = guard
+        .evaluate_and_compact(
+            &make_thread(),
+            &clear_epoch,
+            &remove_facts,
+            &config,
+            &req,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        !plan
+            .next_rollup
+            .extensions
+            .contains_key(CONTEXT_DELTA_SNAPSHOT_KEY),
+        "empty surviving baseline must clear the old snapshot"
+    );
+}

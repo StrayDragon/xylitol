@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::Arc;
 use xylitol_core::Clock;
+use xylitol_providers::CONTEXT_DELTA_SNAPSHOT_KEY;
 use xylitol_sdk::{
     CasStore, ContextEpochProjection, Fact, FactEnvelope, HarnessConfigSnapshot, ThreadProjection,
 };
@@ -81,10 +82,6 @@ pub(crate) fn context_delta_data<'a>(
     })
 }
 
-pub(crate) fn context_delta_action(data: &serde_json::Value) -> Option<&str> {
-    data.get("action").and_then(|v| v.as_str())
-}
-
 pub(crate) fn last_context_delta<'a>(
     facts: &'a [FactEnvelope],
     key: &str,
@@ -99,4 +96,58 @@ pub(crate) fn last_context_delta<'a>(
         }
         _ => None,
     })
+}
+
+/// 恢复某 `key` 最近一次已生效增量：优先当前纪元事实，缺失时回落到压缩回水快照。
+pub(crate) fn previous_context_delta(
+    facts: &[FactEnvelope],
+    active_epoch: Option<&ContextEpochProjection>,
+    key: &str,
+) -> Option<serde_json::Value> {
+    if let Some(data) = context_delta_data(facts, key) {
+        return Some(data.clone());
+    }
+    let entries = active_epoch?
+        .rollup
+        .extensions
+        .get(CONTEXT_DELTA_SNAPSHOT_KEY)?
+        .as_array()?;
+    let entry = entries
+        .iter()
+        .find(|entry| entry.get("key").and_then(|v| v.as_str()) == Some(key))?;
+    let mut data = serde_json::Map::new();
+    data.insert("key".into(), serde_json::Value::String(key.to_owned()));
+    data.insert("action".into(), serde_json::Value::String("update".into()));
+    if let Some(hash) = entry.get("content_hash") {
+        data.insert("content_hash".into(), hash.clone());
+    }
+    if let Some(rendered) = entry.get("rendered_text") {
+        data.insert("rendered_text".into(), rendered.clone());
+    }
+    if let Some(meta) = entry.get("meta") {
+        data.insert("meta".into(), meta.clone());
+    }
+    Some(serde_json::Value::Object(data))
+}
+
+/// 返回压缩快照中指定前缀的条目（用于重启/换纪元后的状态恢复）。
+pub(crate) fn snapshot_entries_with_prefix<'a>(
+    active_epoch: Option<&'a ContextEpochProjection>,
+    prefix: &str,
+) -> Vec<&'a serde_json::Value> {
+    active_epoch
+        .and_then(|epoch| epoch.rollup.extensions.get(CONTEXT_DELTA_SNAPSHOT_KEY))
+        .and_then(|value| value.as_array())
+        .map(|entries| {
+            entries
+                .iter()
+                .filter(|entry| {
+                    entry
+                        .get("key")
+                        .and_then(|v| v.as_str())
+                        .is_some_and(|key| key.starts_with(prefix))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }

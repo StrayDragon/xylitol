@@ -904,7 +904,10 @@ impl ContextWindowGuard for TestWindowGuard {
 async fn i2_compaction_persists_context_delta_snapshot_and_rehydrates_new_epoch() {
     let dir = TempDir::new().unwrap();
     let project = dir.path().join("proj");
-    fs::create_dir_all(&project).unwrap();
+    fs::create_dir_all(project.join("src")).unwrap();
+    let baseline_bytes = b"baseline line\n";
+    fs::write(project.join("src/baseline.rs"), baseline_bytes).unwrap();
+    let baseline_hash = blake3::hash(baseline_bytes).to_hex().to_string();
     let provider = Arc::new(IntegrationProvider::new(ProviderMode::PromptCache));
     let dyn_provider: Arc<dyn ModelProvider> = provider.clone();
     let mut cfg = HostConfig::new(dir.path().join("data"));
@@ -955,7 +958,7 @@ async fn i2_compaction_persists_context_delta_snapshot_and_rehydrates_new_epoch(
         serde_json::json!({
             "key": "file:src/baseline.rs",
             "action": "update",
-            "content_hash": "baseline-hash",
+            "content_hash": baseline_hash,
             "rendered_text": "baseline line"
         }),
     )
@@ -978,9 +981,12 @@ async fn i2_compaction_persists_context_delta_snapshot_and_rehydrates_new_epoch(
         .get(CONTEXT_DELTA_SNAPSHOT_KEY)
         .expect("compaction must persist context.delta snapshot");
     let entries = snapshot.as_array().expect("snapshot array");
-    assert!(entries.iter().any(|entry| {
-        entry["key"] == "file:src/baseline.rs" && entry["rendered_text"] == "baseline line"
-    }));
+    assert!(
+        entries.iter().any(|entry| {
+            entry["key"] == "file:src/baseline.rs" && entry["rendered_text"] == "baseline line"
+        }),
+        "snapshot entries: {snapshot}"
+    );
     assert!(
         serde_json::to_vec(snapshot).unwrap().len() <= 8 * 1024,
         "snapshot must stay within the byte budget"

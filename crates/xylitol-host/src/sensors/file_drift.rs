@@ -2,8 +2,8 @@
 
 use crate::assembly::HostError;
 use crate::sensors::envelope::{
-    ContextDeltaEnvelope, ContextSensor, DeltaAction, SensorContext, context_delta_action,
-    context_delta_data,
+    ContextDeltaEnvelope, ContextSensor, DeltaAction, SensorContext, previous_context_delta,
+    snapshot_entries_with_prefix,
 };
 use async_trait::async_trait;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -119,10 +119,11 @@ impl ContextSensor for FileDriftSensor {
         ctx: &SensorContext<'_>,
     ) -> Result<Vec<ContextDeltaEnvelope>, HostError> {
         let fact_paths = collect_touched_paths(ctx.epoch_facts, ctx.effective_project_root);
+        let persisted_paths = collect_persisted_file_paths(ctx.epoch_facts, ctx.active_epoch);
         let entries = {
             let mut all = self.touched.lock().expect("file_drift touched poisoned");
             let thread_map = all.entry(ctx.thread.thread_id.clone()).or_default();
-            for path in &fact_paths {
+            for path in fact_paths.iter().chain(persisted_paths.iter()) {
                 thread_map
                     .entry(path.clone())
                     .or_insert_with(TrackedFile::uninitialized);
@@ -140,10 +141,14 @@ impl ContextSensor for FileDriftSensor {
             let rel_str = rel_path.to_string_lossy().replace('\\', "/");
             let key = format!("file:{rel_str}");
             let full_path = ctx.effective_project_root.join(&rel_path);
+            let previous = previous_context_delta(ctx.epoch_facts, ctx.active_epoch, &key);
+            let prior_active = previous
+                .as_ref()
+                .is_some_and(|data| data.get("action").and_then(|v| v.as_str()) != Some("remove"));
             let metadata = match fs::metadata(&full_path) {
                 Ok(metadata) => metadata,
                 Err(_) => {
-                    if !state.initialized {
+                    if !state.initialized && !prior_active {
                         updates.push((rel_path, None));
                         continue;
                     }
@@ -214,6 +219,123 @@ impl ContextSensor for FileDriftSensor {
             };
 
             if !state.initialized {
+                let previous_active_hash = previous
+                    .as_ref()
+                    .filter(|_| prior_active)
+                    .and_then(|data| data.get("content_hash"))
+                    .and_then(|v| v.as_str())
+                    .map(ToOwned::to_owned);
+                if let Some(previous_hash) = previous_active_hash {
+                    if previous_hash == content_hash {
+                        state.initialized = true;
+                        state.baseline_cas_ref = None;
+                        state.baseline_bytes = bytes;
+                        state.stat_mtime_ns = stat_mtime_ns;
+                        state.stat_len = stat_len;
+                        state.content_hash = content_hash;
+                        updates.push((rel_path, Some(state)));
+                        continue;
+                    }
+                    let action = DeltaAction::Supersede;
+                    if oversized {
+                        let rendered = format!(
+                            "File '{rel_str}' changed ({stat_len} bytes exceeds the {}-byte read limit; diff omitted).",
+                            self.config.max_read_bytes
+                        );
+                        let summary =
+                            format!("File '{rel_str}' changed (oversized, turn budget truncated).");
+                        let Some(rendered) = fit_turn_budget(
+                            &mut used_turn_bytes,
+                            rendered,
+                            summary,
+                            self.config.max_turn_bytes,
+                        ) else {
+                            continue;
+                        };
+                        envelopes.push(ContextDeltaEnvelope {
+                            key,
+                            action,
+                            content_hash: content_hash.clone(),
+                            rendered_text: rendered,
+                            meta: Some(serde_json::json!({
+                                "path": rel_str,
+                                "oversized": true,
+                                "restored_from_ledger": true,
+                            })),
+                        });
+                        state.initialized = true;
+                        state.baseline_cas_ref = None;
+                        state.baseline_bytes = None;
+                        state.stat_mtime_ns = stat_mtime_ns;
+                        state.stat_len = stat_len;
+                        state.content_hash = content_hash;
+                        updates.push((rel_path, Some(state)));
+                        continue;
+                    }
+                    let current_bytes = bytes.expect("non-oversized path reads full bytes");
+                    let baseline_bytes = if previous_hash.is_empty() {
+                        None
+                    } else {
+                        ctx.cas.get_bytes(&previous_hash).await?
+                    };
+                    let (candidate, budget_summary) = if let Some(baseline_bytes) = &baseline_bytes
+                    {
+                        let (diff, added, removed) =
+                            unified_diff(&rel_str, baseline_bytes, &current_bytes);
+                        if diff.len() > self.config.max_diff_bytes {
+                            (
+                                format!(
+                                    "+{added}/-{removed} lines changed (diff truncated; re-read '{rel_str}' if needed)"
+                                ),
+                                format!(
+                                    "+{added}/-{removed} lines changed in '{rel_str}' (diff omitted due to turn budget)"
+                                ),
+                            )
+                        } else {
+                            (
+                                diff,
+                                format!(
+                                    "+{added}/-{removed} lines changed in '{rel_str}' (diff omitted due to turn budget)"
+                                ),
+                            )
+                        }
+                    } else {
+                        let rendered = format!(
+                            "File '{rel_str}' changed while the host was offline (previous hash {}); re-read '{rel_str}' if needed.",
+                            &previous_hash[..previous_hash.len().min(12)]
+                        );
+                        (rendered.clone(), rendered)
+                    };
+                    let Some(rendered) = fit_turn_budget(
+                        &mut used_turn_bytes,
+                        candidate,
+                        budget_summary,
+                        self.config.max_turn_bytes,
+                    ) else {
+                        continue;
+                    };
+                    ctx.cas
+                        .put_bytes(&current_bytes, "application/octet-stream")
+                        .await?;
+                    envelopes.push(ContextDeltaEnvelope {
+                        key,
+                        action,
+                        content_hash: content_hash.clone(),
+                        rendered_text: rendered,
+                        meta: Some(serde_json::json!({
+                            "path": rel_str,
+                            "restored_from_ledger": true,
+                        })),
+                    });
+                    state.initialized = true;
+                    state.baseline_cas_ref = None;
+                    state.baseline_bytes = Some(current_bytes);
+                    state.stat_mtime_ns = stat_mtime_ns;
+                    state.stat_len = stat_len;
+                    state.content_hash = content_hash;
+                    updates.push((rel_path, Some(state)));
+                    continue;
+                }
                 state.initialized = true;
                 state.baseline_cas_ref = None;
                 state.baseline_bytes = bytes;
@@ -230,9 +352,6 @@ impl ContextSensor for FileDriftSensor {
                 continue;
             }
 
-            let prior_active = context_delta_data(ctx.epoch_facts, &key)
-                .map(|data| context_delta_action(data) != Some("remove"))
-                .unwrap_or(false);
             let action = if prior_active {
                 DeltaAction::Supersede
             } else {
@@ -302,6 +421,9 @@ impl ContextSensor for FileDriftSensor {
             ) else {
                 continue;
             };
+            ctx.cas
+                .put_bytes(&current_bytes, "application/octet-stream")
+                .await?;
             envelopes.push(ContextDeltaEnvelope {
                 key,
                 action,
@@ -406,6 +528,36 @@ fn collect_touched_paths(facts: &[FactEnvelope], root: &Path) -> BTreeSet<PathBu
                 }
             }
             _ => {}
+        }
+    }
+    paths
+}
+
+fn collect_persisted_file_paths(
+    facts: &[FactEnvelope],
+    active_epoch: Option<&xylitol_sdk::ContextEpochProjection>,
+) -> BTreeSet<PathBuf> {
+    let mut paths = BTreeSet::new();
+    for fact in facts {
+        if let Fact::ExtensionFact {
+            namespace, data, ..
+        } = &fact.payload
+            && namespace == "context.delta"
+            && let Some(rel) = data
+                .get("key")
+                .and_then(|v| v.as_str())
+                .and_then(|key| key.strip_prefix("file:"))
+        {
+            paths.insert(PathBuf::from(rel));
+        }
+    }
+    for entry in snapshot_entries_with_prefix(active_epoch, "file:") {
+        if let Some(rel) = entry
+            .get("key")
+            .and_then(|v| v.as_str())
+            .and_then(|key| key.strip_prefix("file:"))
+        {
+            paths.insert(PathBuf::from(rel));
         }
     }
     paths
