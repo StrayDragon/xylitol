@@ -2028,3 +2028,390 @@ async fn direct_local_executor_streams_large_output_into_cas() {
     let restored = cas.get_bytes(&cas_ref.blake3).await.unwrap().unwrap();
     assert_eq!(restored.len() as u64, cas_ref.byte_len);
 }
+
+struct CountingTool {
+    descriptor: ToolDescriptor,
+    calls: Arc<AtomicUsize>,
+}
+
+impl CountingTool {
+    fn new(wire_name: &str, side_effect: SideEffectClass) -> (Self, Arc<AtomicUsize>) {
+        let calls = Arc::new(AtomicUsize::new(0));
+        (
+            Self {
+                descriptor: ToolDescriptor {
+                    plugin_id: "test".into(),
+                    wire_name: wire_name.into(),
+                    version: "1.0.0".into(),
+                    schema_digest: "test-digest".into(),
+                    description: format!("test tool {wire_name}"),
+                    json_schema: serde_json::json!({"type": "object"}),
+                    side_effect,
+                    idempotent_hint: true,
+                },
+                calls: Arc::clone(&calls),
+            },
+            calls,
+        )
+    }
+}
+
+#[async_trait]
+impl Tool for CountingTool {
+    fn descriptor(&self) -> &ToolDescriptor {
+        &self.descriptor
+    }
+
+    async fn execute(
+        &self,
+        _ctx: ToolExecContext,
+        _arguments: serde_json::Value,
+    ) -> Result<ToolExecOutput, ToolError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Ok(ToolExecOutput::Completed {
+            is_error: false,
+            output: PayloadOrCas::Inline {
+                text: "tool-ok".into(),
+            },
+            exit_code: Some(0),
+        })
+    }
+}
+
+fn tool_call_reply(wire_name: &str, tool_call_id: &str) -> LlmResponse {
+    LlmResponse {
+        model_id: "test-model".into(),
+        assistant_text: String::new(),
+        reasoning: None,
+        tool_calls: vec![ProviderToolCall {
+            tool_call_id: ToolCallId::from(tool_call_id),
+            wire_name: wire_name.into(),
+            arguments_json: "{}".into(),
+        }],
+        usage: TokenUsage::default(),
+        finish_reason: FinishReason::ToolUse,
+    }
+}
+
+fn final_reply(text: &str) -> LlmResponse {
+    LlmResponse {
+        model_id: "test-model".into(),
+        assistant_text: text.into(),
+        reasoning: None,
+        tool_calls: vec![],
+        usage: TokenUsage::default(),
+        finish_reason: FinishReason::Stop,
+    }
+}
+
+#[tokio::test]
+async fn per_thread_config_and_tools_are_isolated_and_fall_back_to_global() {
+    let dir = TempDir::new().unwrap();
+    let store = Arc::new(InMemoryStore::default());
+    let provider = Arc::new(ScriptedProvider::new(vec![]));
+    let mut cfg = default_cfg();
+    cfg.model_id = "global-model".into();
+
+    let engine = CoreEngine::new(CoreDependencies {
+        store: store.clone(),
+        cas: store.clone(),
+        snapshots: Arc::new(DirSnapshotMock::default()),
+        exec_driver: None,
+        decision_gate: None,
+        provider,
+        projector: None,
+        hooks: None,
+        upcasters: None,
+        clock: Some(Arc::new(ManualClock::new(1_000_000))),
+        default_config: cfg,
+        fact_bus_capacity: 64,
+        delta_bus_capacity: 64,
+        retry_base_backoff: Duration::ZERO,
+    });
+
+    let (global_tool, _) = CountingTool::new("bash", SideEffectClass::ReadOnly);
+    let (thread_tool, _) = CountingTool::new("read", SideEffectClass::ReadOnly);
+    engine.register_tool(Arc::new(global_tool));
+
+    let t1 = ThreadId::from("th_override");
+    let t2 = ThreadId::from("th_global");
+    let mut special = default_cfg();
+    special.model_id = "special-model".into();
+    engine.set_thread_config(&t1, special);
+    engine.set_thread_tools(&t1, vec![Arc::new(thread_tool)]);
+
+    assert_eq!(engine.effective_config(&t1).model_id, "special-model");
+    assert_eq!(engine.effective_config(&t2).model_id, "global-model");
+    assert_eq!(
+        engine
+            .list_tools_for(&t1)
+            .iter()
+            .map(|t| t.descriptor().wire_name.clone())
+            .collect::<Vec<_>>(),
+        vec!["read".to_owned()]
+    );
+    assert_eq!(
+        engine
+            .list_tools_for(&t2)
+            .iter()
+            .map(|t| t.descriptor().wire_name.clone())
+            .collect::<Vec<_>>(),
+        vec!["bash".to_owned()]
+    );
+    assert!(engine.resolve_tool_for(&t1, "read").is_some());
+    assert!(engine.resolve_tool_for(&t1, "bash").is_none());
+    assert!(engine.resolve_tool_for(&t2, "bash").is_some());
+    assert!(engine.resolve_tool_for(&t2, "read").is_none());
+    assert_eq!(
+        engine
+            .build_tool_manifest_for(&t1)
+            .tools
+            .iter()
+            .map(|t| t.wire_name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["read"]
+    );
+    assert_eq!(
+        engine
+            .build_tool_manifest_for(&t2)
+            .tools
+            .iter()
+            .map(|t| t.wire_name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["bash"]
+    );
+    assert!(!engine.decision_gate().inspects_read_only());
+
+    for (tid, path) in [(&t1, "th_override"), (&t2, "th_global")] {
+        engine
+            .create_thread(CreateThreadRequest {
+                thread_id: Some(tid.clone()),
+                session_id: None,
+                project_root: dir.path().join(path),
+                worktree_path: None,
+                parent_thread_id: None,
+                fork_at_seq: None,
+                title: None,
+                initial_goal: None,
+            })
+            .await
+            .unwrap();
+    }
+    let ep1 = store.get_active_epoch(&t1).await.unwrap().unwrap();
+    let ep2 = store.get_active_epoch(&t2).await.unwrap().unwrap();
+    assert_eq!(ep1.model_id, "special-model");
+    assert_eq!(ep2.model_id, "global-model");
+    assert_ne!(
+        ep1.manifest.tool_manifest_hash,
+        ep2.manifest.tool_manifest_hash
+    );
+
+    engine.clear_thread_config(&t1);
+    engine.clear_thread_tools(&t1);
+    assert_eq!(engine.effective_config(&t1).model_id, "global-model");
+    assert!(engine.resolve_tool_for(&t1, "bash").is_some());
+    assert!(engine.resolve_tool_for(&t1, "read").is_none());
+}
+
+#[tokio::test]
+async fn auto_allow_gate_skips_read_only_tool_evaluation() {
+    let dir = TempDir::new().unwrap();
+    let store = Arc::new(InMemoryStore::default());
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_call_reply("read", "tc_ro"),
+        final_reply("done"),
+    ]));
+    let engine = CoreEngine::new(CoreDependencies {
+        store: store.clone(),
+        cas: store.clone(),
+        snapshots: Arc::new(DirSnapshotMock::default()),
+        exec_driver: None,
+        decision_gate: None,
+        provider,
+        projector: None,
+        hooks: None,
+        upcasters: None,
+        clock: Some(Arc::new(ManualClock::new(1_000_000))),
+        default_config: default_cfg(),
+        fact_bus_capacity: 64,
+        delta_bus_capacity: 64,
+        retry_base_backoff: Duration::ZERO,
+    });
+    assert!(!AutoAllowGate::default().inspects_read_only());
+
+    let (tool, calls) = CountingTool::new("read", SideEffectClass::ReadOnly);
+    engine.register_tool(Arc::new(tool));
+    let th = engine
+        .create_thread(CreateThreadRequest {
+            thread_id: Some(ThreadId::from("th_ro")),
+            session_id: None,
+            project_root: dir.path().to_path_buf(),
+            worktree_path: None,
+            parent_thread_id: None,
+            fork_at_seq: None,
+            title: None,
+            initial_goal: None,
+        })
+        .await
+        .unwrap();
+    engine
+        .submit_input(SubmitInputRequest {
+            thread_id: th.thread_id.clone(),
+            content: "read it".into(),
+            attachments: vec![],
+            source: "test".into(),
+            idempotency_key: None,
+        })
+        .await
+        .unwrap();
+    engine.wait_turn_idle(&th.thread_id).await;
+
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let facts = store
+        .read_thread_facts(&th.thread_id, 0, 200)
+        .await
+        .unwrap();
+    assert!(!facts.iter().any(|f| matches!(
+        f.payload_json.get("kind").and_then(|v| v.as_str()),
+        Some("decision_requested")
+    )));
+    assert!(facts.iter().any(|f| {
+        matches!(
+            &f.payload_json["kind"],
+            serde_json::Value::String(kind) if kind == "tool_call_completed"
+        )
+    }));
+}
+
+struct ReadOnlyDenyGate {
+    reason: String,
+    evaluations: Arc<AtomicUsize>,
+}
+
+#[async_trait]
+impl DecisionGate for ReadOnlyDenyGate {
+    fn inspects_read_only(&self) -> bool {
+        true
+    }
+
+    async fn current_policy_hash(&self, _thread_id: &ThreadId) -> Result<String, GateError> {
+        Ok("deny-policy".into())
+    }
+
+    async fn evaluate(&self, _req: GateRequest) -> Result<GateVerdict, GateError> {
+        self.evaluations.fetch_add(1, Ordering::SeqCst);
+        Ok(GateVerdict::Deny {
+            reason: self.reason.clone(),
+        })
+    }
+
+    async fn verify_resume(
+        &self,
+        pending: &PendingDecisionProjection,
+        outcome: &DecisionOutcome,
+        current_policy_hash: &str,
+        now_ms: i64,
+        budget_remaining: bool,
+    ) -> Result<ResumeVerification, GateError> {
+        Ok(default_verify_resume(
+            pending,
+            outcome,
+            current_policy_hash,
+            now_ms,
+            budget_remaining,
+        ))
+    }
+}
+
+#[tokio::test]
+async fn read_only_inspecting_gate_persists_deny_reason_into_tool_call_aborted() {
+    let dir = TempDir::new().unwrap();
+    let store = Arc::new(InMemoryStore::default());
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_call_reply("read", "tc_denied"),
+        final_reply("converged"),
+    ]));
+    let evaluations = Arc::new(AtomicUsize::new(0));
+    let reason = "read-only quota reached; stop exploring and finish the task";
+    let gate = Arc::new(ReadOnlyDenyGate {
+        reason: reason.into(),
+        evaluations: Arc::clone(&evaluations),
+    });
+    let engine = CoreEngine::new(CoreDependencies {
+        store: store.clone(),
+        cas: store.clone(),
+        snapshots: Arc::new(DirSnapshotMock::default()),
+        exec_driver: None,
+        decision_gate: Some(gate),
+        provider,
+        projector: None,
+        hooks: None,
+        upcasters: None,
+        clock: Some(Arc::new(ManualClock::new(1_000_000))),
+        default_config: default_cfg(),
+        fact_bus_capacity: 64,
+        delta_bus_capacity: 64,
+        retry_base_backoff: Duration::ZERO,
+    });
+
+    let (tool, calls) = CountingTool::new("read", SideEffectClass::ReadOnly);
+    engine.register_tool(Arc::new(tool));
+    let th = engine
+        .create_thread(CreateThreadRequest {
+            thread_id: Some(ThreadId::from("th_deny_ro")),
+            session_id: None,
+            project_root: dir.path().to_path_buf(),
+            worktree_path: None,
+            parent_thread_id: None,
+            fork_at_seq: None,
+            title: None,
+            initial_goal: None,
+        })
+        .await
+        .unwrap();
+    engine
+        .submit_input(SubmitInputRequest {
+            thread_id: th.thread_id.clone(),
+            content: "explore forever".into(),
+            attachments: vec![],
+            source: "test".into(),
+            idempotency_key: None,
+        })
+        .await
+        .unwrap();
+    engine.wait_turn_idle(&th.thread_id).await;
+
+    assert_eq!(evaluations.load(Ordering::SeqCst), 1);
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    let facts = store
+        .read_thread_facts(&th.thread_id, 0, 200)
+        .await
+        .unwrap();
+    let aborted = facts
+        .iter()
+        .find_map(|f| match &f.payload_json["kind"] {
+            serde_json::Value::String(kind) if kind == "tool_call_aborted" => {
+                Some(serde_json::from_value::<Fact>(f.payload_json.clone()).unwrap())
+            }
+            _ => None,
+        })
+        .expect("ToolCallAborted must be persisted");
+    match aborted {
+        Fact::ToolCallAborted {
+            reason: abort_reason,
+            partial_output,
+            ..
+        } => {
+            assert_eq!(abort_reason, AbortReason::DecisionDenied);
+            assert_eq!(
+                partial_output.and_then(|p| match p {
+                    PayloadOrCas::Inline { text } => Some(text),
+                    PayloadOrCas::Cas(_) => None,
+                }),
+                Some(reason.to_owned())
+            );
+        }
+        other => panic!("unexpected fact: {other:?}"),
+    }
+    assert!(facts.iter().any(|f| f.fact_type == "turn.completed"));
+}

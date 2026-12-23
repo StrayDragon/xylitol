@@ -555,6 +555,11 @@ pub enum ResumeVerification {
 /// `[[DecisionGate]]` 零算力挂起与唤醒复核缝面（V1 默认 `AutoAllowGate` 零开销放行）。
 #[async_trait]
 pub trait DecisionGate: Send + Sync {
+    /// 是否需要对只读工具调用同样执行门控评估；默认跳过只读以保证零开销。
+    fn inspects_read_only(&self) -> bool {
+        false
+    }
+
     /// 获取当前生效策略的规范化 BLAKE3 哈希。
     async fn current_policy_hash(&self, thread_id: &ThreadId) -> Result<String, GateError>;
 

@@ -233,6 +233,8 @@ pub struct CoreEngine {
     bus: EventBus,
     tools: RwLock<BTreeMap<String, Arc<dyn Tool>>>,
     default_config: RwLock<HarnessConfigSnapshot>,
+    thread_configs: RwLock<HashMap<ThreadId, HarnessConfigSnapshot>>,
+    thread_tools: RwLock<HashMap<ThreadId, BTreeMap<String, Arc<dyn Tool>>>>,
     window_guard: RwLock<Option<Arc<dyn ContextWindowGuard>>>,
     active_turns: Mutex<HashMap<ThreadId, ActiveTurnHandle>>,
     next_runtime_id: AtomicU64,
@@ -280,6 +282,8 @@ impl CoreEngine {
             bus,
             tools: RwLock::new(BTreeMap::new()),
             default_config: RwLock::new(deps.default_config),
+            thread_configs: RwLock::new(HashMap::new()),
+            thread_tools: RwLock::new(HashMap::new()),
             window_guard: RwLock::new(None),
             active_turns: Mutex::new(HashMap::new()),
             next_runtime_id: AtomicU64::new(1),
@@ -335,6 +339,104 @@ impl CoreEngine {
             .read()
             .expect("default_config lock poisoned")
             .clone()
+    }
+
+    /// 为指定 `[[Thread]]` 绑定独立配置快照，未设时透明回退全局默认配置。
+    pub fn set_thread_config(&self, thread_id: &ThreadId, config: HarnessConfigSnapshot) {
+        self.thread_configs
+            .write()
+            .expect("thread_configs lock poisoned")
+            .insert(thread_id.clone(), config);
+    }
+
+    /// 清除指定 `[[Thread]]` 的配置覆盖，恢复全局默认配置。
+    pub fn clear_thread_config(&self, thread_id: &ThreadId) {
+        self.thread_configs
+            .write()
+            .expect("thread_configs lock poisoned")
+            .remove(thread_id);
+    }
+
+    /// 解析指定 `[[Thread]]` 当前生效的配置快照（per-thread 覆盖优先于全局默认）。
+    pub fn effective_config(&self, thread_id: &ThreadId) -> HarnessConfigSnapshot {
+        self.thread_configs
+            .read()
+            .expect("thread_configs lock poisoned")
+            .get(thread_id)
+            .cloned()
+            .unwrap_or_else(|| self.default_config())
+    }
+
+    /// 为指定 `[[Thread]]` 绑定独立工具集，未设时透明回退全局工具表。
+    pub fn set_thread_tools(&self, thread_id: &ThreadId, tools: Vec<Arc<dyn Tool>>) {
+        let mut next = BTreeMap::new();
+        for tool in tools {
+            next.insert(tool.descriptor().wire_name.clone(), tool);
+        }
+        self.thread_tools
+            .write()
+            .expect("thread_tools lock poisoned")
+            .insert(thread_id.clone(), next);
+    }
+
+    /// 清除指定 `[[Thread]]` 的工具覆盖，恢复全局工具表。
+    pub fn clear_thread_tools(&self, thread_id: &ThreadId) {
+        self.thread_tools
+            .write()
+            .expect("thread_tools lock poisoned")
+            .remove(thread_id);
+    }
+
+    /// 解析指定 `[[Thread]]` 生效的单个工具；覆盖存在时不回退全局同名工具。
+    pub fn resolve_tool_for(&self, thread_id: &ThreadId, wire_name: &str) -> Option<Arc<dyn Tool>> {
+        {
+            let thread_guard = self
+                .thread_tools
+                .read()
+                .expect("thread_tools lock poisoned");
+            if let Some(tools) = thread_guard.get(thread_id) {
+                return tools.get(wire_name).cloned();
+            }
+        }
+        self.tools
+            .read()
+            .expect("tools lock poisoned")
+            .get(wire_name)
+            .cloned()
+    }
+
+    /// 列出指定 `[[Thread]]` 当前生效的全部工具（按线协议名字典序）。
+    pub fn list_tools_for(&self, thread_id: &ThreadId) -> Vec<Arc<dyn Tool>> {
+        {
+            let thread_guard = self
+                .thread_tools
+                .read()
+                .expect("thread_tools lock poisoned");
+            if let Some(tools) = thread_guard.get(thread_id) {
+                return tools.values().cloned().collect();
+            }
+        }
+        self.tools
+            .read()
+            .expect("tools lock poisoned")
+            .values()
+            .cloned()
+            .collect()
+    }
+
+    /// 导出指定 `[[Thread]]` 生效工具集的规范化 `ToolManifestSnapshot`。
+    pub fn build_tool_manifest_for(&self, thread_id: &ThreadId) -> ToolManifestSnapshot {
+        let tools = self
+            .list_tools_for(thread_id)
+            .into_iter()
+            .map(|t| t.descriptor().clone())
+            .collect();
+        ToolManifestSnapshot::canonical(1, tools)
+    }
+
+    /// 访问当前生效的 `[[DecisionGate]]`（只读访问器，供宿主策略中间件复用）。
+    pub fn decision_gate(&self) -> &Arc<dyn DecisionGate> {
+        &self.decision_gate
     }
 
     /// 访问底层 `FactStore`。
@@ -497,8 +599,8 @@ impl CoreEngine {
         handoff_cas_ref: Option<CasRef>,
         open_reason: EpochOpenReason,
     ) -> Result<ContextEpochProjection, CoreError> {
-        let config = self.default_config();
-        let manifest_snap = self.build_tool_manifest();
+        let config = self.effective_config(thread_id);
+        let manifest_snap = self.build_tool_manifest_for(thread_id);
 
         let cfg_bytes = canonical_json_bytes(&config)?;
         let manifest_bytes = canonical_json_bytes(&manifest_snap)?;
@@ -564,8 +666,8 @@ impl CoreEngine {
             .cas
             .put_bytes(handoff_text.as_bytes(), "text/markdown")
             .await?;
-        let config = self.default_config();
-        let manifest_snap = self.build_tool_manifest();
+        let config = self.effective_config(thread_id);
+        let manifest_snap = self.build_tool_manifest_for(thread_id);
         let cfg_ref = self
             .cas
             .put_bytes(&canonical_json_bytes(&config)?, "application/json")
@@ -1151,7 +1253,7 @@ impl CoreEngine {
             .current_policy_hash(&pending.thread_id)
             .await?;
         let now = self.clock.now_ms();
-        let config = self.default_config();
+        let config = self.effective_config(&pending.thread_id);
         let budget_ok = is_budget_remaining(&thread, &config.budget);
 
         let verification = self
@@ -1491,8 +1593,8 @@ impl CoreEngine {
                 })
                 .await?;
 
-                let config = self.default_config();
-                let manifest = self.build_tool_manifest();
+                let config = self.effective_config(&thread_id);
+                let manifest = self.build_tool_manifest_for(&thread_id);
                 let mut facts = self
                     .read_decoded_thread_facts_from(&thread_id, epoch.start_seq.saturating_sub(1))
                     .await?;
@@ -1770,7 +1872,10 @@ impl CoreEngine {
                 }
 
                 // ~keep ReadOnly 跳过决策门，写/外部副作用经 [[DecisionGate]] 评估（V1 AutoAllowGate 零开销放行）。
-                if planned.side_effect != SideEffectClass::ReadOnly && !planned.already_approved {
+                if !planned.already_approved
+                    && (planned.side_effect != SideEffectClass::ReadOnly
+                        || self.decision_gate.inspects_read_only())
+                {
                     let verdict = self
                         .decision_gate
                         .evaluate(GateRequest {
@@ -1786,12 +1891,17 @@ impl CoreEngine {
                         .await?;
                     match verdict {
                         GateVerdict::Allow { .. } => {}
-                        GateVerdict::Deny { .. } => {
+                        GateVerdict::Deny { reason } => {
+                            let partial_output = if reason.trim().is_empty() {
+                                None
+                            } else {
+                                Some(self.payload_or_cas_from_str(&reason, "text/plain").await?)
+                            };
                             self.commit_tool_aborted(
                                 &thread_id,
                                 &planned,
                                 AbortReason::DecisionDenied,
-                                None,
+                                partial_output,
                                 0,
                                 &correlation_id,
                             )
@@ -1897,7 +2007,7 @@ impl CoreEngine {
                     }
                 }
 
-                let config = self.default_config();
+                let config = self.effective_config(&thread_id);
                 let check_thread = self.load_thread(&thread_id).await?;
                 if check_thread.consecutive_failures >= config.budget.max_consecutive_failures {
                     self.trip_fuse(
@@ -1926,10 +2036,7 @@ impl CoreEngine {
         correlation_id: &CorrelationId,
         cancel: &CancellationToken,
     ) -> Result<ToolExecOutput, CoreError> {
-        let tool = {
-            let guard = self.tools.read().expect("tools lock poisoned");
-            guard.get(&planned.wire_name).cloned()
-        };
+        let tool = self.resolve_tool_for(thread_id, &planned.wire_name);
         let Some(tool) = tool else {
             return Ok(ToolExecOutput::Completed {
                 is_error: true,
@@ -1998,10 +2105,9 @@ impl CoreEngine {
     ) -> Result<Vec<PlannedCallState>, CoreError> {
         let mut planned = Vec::with_capacity(proposals.len());
         for tc in proposals {
-            let desc = {
-                let guard = self.tools.read().expect("tools lock poisoned");
-                guard.get(&tc.wire_name).map(|t| t.descriptor().clone())
-            };
+            let desc = self
+                .resolve_tool_for(thread_id, &tc.wire_name)
+                .map(|t| t.descriptor().clone());
             let (plugin_id, version, side_effect, idempotent_hint) = match desc {
                 Some(d) => (d.plugin_id, d.version, d.side_effect, d.idempotent_hint),
                 None => (
@@ -2063,7 +2169,7 @@ impl CoreEngine {
         cancel: &CancellationToken,
     ) -> Result<HookBatchOutcome, CoreError> {
         let specs: Vec<HookSpec> = self
-            .default_config()
+            .effective_config(thread_id)
             .hooks
             .into_iter()
             .filter(|s| hook_matches(&s.trigger, &trigger))
@@ -2324,7 +2430,7 @@ impl CoreEngine {
         elapsed_ms: u64,
     ) -> Result<(), CoreError> {
         let latest = self.load_thread(thread_id).await?;
-        let config = self.default_config();
+        let config = self.effective_config(thread_id);
         let meter = build_meter(&latest, &config, elapsed_ms, None);
         self.commit_fact(AppendFactCommand {
             thread_id: thread_id.clone(),
@@ -2416,8 +2522,8 @@ impl CoreEngine {
             if !check_drift {
                 return Ok(ep);
             }
-            let config = self.default_config();
-            let manifest_snap = self.build_tool_manifest();
+            let config = self.effective_config(thread_id);
+            let manifest_snap = self.build_tool_manifest_for(thread_id);
             let cur_cfg_hash = blake3::hash(&canonical_json_bytes(&config)?)
                 .to_hex()
                 .to_string();
