@@ -2,11 +2,13 @@
 
 use crate::catalog::ModelCatalog;
 use crate::config::{
-    configured_context_window, configured_max_output_tokens, configured_provider_options,
-    configured_system_preamble, configured_window_policy,
+    GovernanceConfig, configured_context_window, configured_governance,
+    configured_max_output_tokens, configured_provider_options, configured_system_preamble,
+    configured_window_policy,
 };
+use crate::governance::apply_effort_escalation;
 use async_trait::async_trait;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -20,13 +22,14 @@ pub fn project_messages_lossless(
     active_tools: &BTreeSet<&str>,
     clear_before_seq: u64,
 ) -> Vec<ProviderMessage> {
-    let in_epoch = |f: &&FactEnvelope| {
+    let in_epoch = |f: &FactEnvelope| {
         f.thread_seq >= epoch.start_seq && epoch.end_seq.is_none_or(|end| f.thread_seq <= end)
     };
+    let treeshake_before = treeshake_before_seq(facts, epoch);
 
     let mut proposed: BTreeSet<&ToolCallId> = BTreeSet::new();
     let mut closed: BTreeSet<&ToolCallId> = BTreeSet::new();
-    for f in facts.iter().filter(in_epoch) {
+    for f in facts.iter().filter(|f| in_epoch(f)) {
         match &f.payload {
             Fact::LlmCallCommitted { tool_calls, .. } => {
                 for tc in tool_calls {
@@ -52,8 +55,23 @@ pub fn project_messages_lossless(
     }
     let live_ids: BTreeSet<&ToolCallId> = proposed.intersection(&closed).copied().collect();
 
+    let mut history_last_by_key: BTreeMap<String, u64> = BTreeMap::new();
+    for f in facts.iter().filter(|f| in_epoch(f)) {
+        if f.thread_seq >= treeshake_before {
+            continue;
+        }
+        if let Fact::ExtensionFact {
+            namespace, data, ..
+        } = &f.payload
+            && namespace == "context.delta"
+            && let Some(key) = context_delta_key(data)
+        {
+            history_last_by_key.insert(key.to_owned(), f.thread_seq);
+        }
+    }
+
     let mut out = Vec::new();
-    for f in facts.iter().filter(in_epoch) {
+    for f in facts.iter().filter(|f| in_epoch(f)) {
         match &f.payload {
             Fact::UserInputAccepted { content, .. } => out.push(ProviderMessage::User {
                 content: content.text_or_preview().to_owned(),
@@ -155,15 +173,56 @@ pub fn project_messages_lossless(
                 data,
                 ..
             } if namespace == "context.delta" => {
+                if f.thread_seq < treeshake_before
+                    && let Some(key) = context_delta_key(data)
+                {
+                    if history_last_by_key.get(key) != Some(&f.thread_seq) {
+                        continue;
+                    }
+                    if context_delta_action(data) == "remove" {
+                        continue;
+                    }
+                }
                 out.push(ProviderMessage::ReadOnlyHistoricalFact {
                     label: format!("context.delta:{ext_type}"),
-                    body: data.to_string(),
+                    body: render_context_delta(data),
                 });
             }
             _ => {}
         }
     }
     out
+}
+
+fn treeshake_before_seq(facts: &[FactEnvelope], epoch: &ContextEpochProjection) -> u64 {
+    facts
+        .iter()
+        .find_map(|f| match &f.payload {
+            Fact::ContextEpochOpened { epoch_id, .. } if epoch_id == &epoch.epoch_id => {
+                Some(f.thread_seq)
+            }
+            _ => None,
+        })
+        .unwrap_or(epoch.start_seq)
+}
+
+fn context_delta_key(data: &serde_json::Value) -> Option<&str> {
+    data.get("key")
+        .and_then(|v| v.as_str())
+        .filter(|key| !key.is_empty())
+}
+
+fn context_delta_action(data: &serde_json::Value) -> &str {
+    data.get("action")
+        .and_then(|v| v.as_str())
+        .unwrap_or("update")
+}
+
+fn render_context_delta(data: &serde_json::Value) -> String {
+    data.get("rendered_text")
+        .and_then(|v| v.as_str())
+        .map(ToOwned::to_owned)
+        .unwrap_or_else(|| data.to_string())
 }
 
 fn to_provider_tc(tc: &PlannedToolProposal) -> ProviderToolCall {
@@ -277,6 +336,12 @@ impl ContextProjector for EpochProjector {
                 rehydrate_parts.push(format!("## Compacted Handoff\n{text}"));
             }
         }
+        if let Some(snapshot) = epoch.rollup.extensions.get(CONTEXT_DELTA_SNAPSHOT_KEY) {
+            let rendered = render_context_delta_snapshot(snapshot);
+            if !rendered.trim().is_empty() {
+                rehydrate_parts.push(format!("## Restored Environment Context\n{rendered}"));
+            }
+        }
         if !epoch.rollup.goal.is_empty() {
             rehydrate_parts.push(format!("Goal: {}", epoch.rollup.goal));
         }
@@ -340,6 +405,28 @@ impl ContextProjector for EpochProjector {
             provider_options: configured_provider_options(config),
         };
 
+        let governance = configured_governance(config)
+            .map_err(|err| CoreError::InvalidOperation(err.to_string()))?;
+        if let Some(effort) = governance.effort_escalator.as_ref() {
+            apply_effort_escalation(effort, facts, &mut req.provider_options);
+        }
+        if governance != GovernanceConfig::default() {
+            let xylitol = req
+                .provider_options
+                .entry("xylitol".into())
+                .or_insert_with(|| serde_json::json!({}));
+            if !xylitol.is_object() {
+                *xylitol = serde_json::json!({});
+            }
+            xylitol
+                .as_object_mut()
+                .expect("xylitol provider options object")
+                .insert(
+                    "governance".into(),
+                    serde_json::to_value(&governance).expect("governance serializable"),
+                );
+        }
+
         // ~keep Stage A 廉价大输出清理（0 LLM 调用）：仅在 Guided/Neutral 超出 clear_ratio 时收缩旧工具输出。
         if config.context_mode != ContextEvolutionMode::Frontier {
             let est = estimate_request_tokens(&req);
@@ -400,6 +487,108 @@ pub fn has_provider_native_compaction(req: &LlmRequest) -> bool {
     })
 }
 
+/// 压缩回水时持久化活跃 `context.delta` 基线的扩展键。
+pub const CONTEXT_DELTA_SNAPSHOT_KEY: &str = "context.delta.snapshot";
+
+/// 压缩快照的总序列化字节上限。
+pub const CONTEXT_DELTA_SNAPSHOT_MAX_BYTES: usize = 8 * 1024;
+
+/// 对单个纪元内全部 `context.delta` 按 key 执行 Treeshake，返回按 key 排序且总长不超上限的存活基线。
+pub fn build_context_delta_snapshot(
+    facts: &[FactEnvelope],
+    epoch: &ContextEpochProjection,
+) -> Vec<serde_json::Value> {
+    let mut latest: BTreeMap<String, (u64, String, bool)> = BTreeMap::new();
+    for fact in facts.iter().filter(|fact| {
+        fact.thread_seq >= epoch.start_seq && epoch.end_seq.is_none_or(|end| fact.thread_seq <= end)
+    }) {
+        if let Fact::ExtensionFact {
+            namespace, data, ..
+        } = &fact.payload
+            && namespace == "context.delta"
+            && let Some(key) = context_delta_key(data)
+        {
+            let remove = context_delta_action(data) == "remove";
+            let rendered = if remove {
+                String::new()
+            } else {
+                render_context_delta(data)
+            };
+            let replace = latest
+                .get(key)
+                .is_none_or(|(seq, _, _)| fact.thread_seq >= *seq);
+            if replace {
+                latest.insert(key.to_owned(), (fact.thread_seq, rendered, remove));
+            }
+        }
+    }
+
+    let mut entries: Vec<serde_json::Value> = Vec::new();
+    for (key, (_, rendered, remove)) in latest {
+        if remove {
+            continue;
+        }
+        let Some(fitted) = fit_snapshot_entry(&entries, &key, &rendered) else {
+            continue;
+        };
+        entries.push(serde_json::json!({
+            "key": key,
+            "rendered_text": fitted,
+        }));
+    }
+    entries
+}
+
+fn fit_snapshot_entry(entries: &[serde_json::Value], key: &str, rendered: &str) -> Option<String> {
+    if snapshot_entry_fits(entries, key, rendered) {
+        return Some(rendered.to_owned());
+    }
+    if !snapshot_entry_fits(entries, key, "") {
+        return None;
+    }
+    let chars: Vec<char> = rendered.chars().collect();
+    let mut low = 0usize;
+    let mut high = chars.len();
+    while low < high {
+        let mid = low + (high - low).div_ceil(2);
+        let prefix: String = chars[..mid].iter().collect();
+        if snapshot_entry_fits(entries, key, &prefix) {
+            low = mid;
+        } else {
+            high = mid - 1;
+        }
+    }
+    Some(chars[..low].iter().collect())
+}
+
+fn snapshot_entry_fits(entries: &[serde_json::Value], key: &str, rendered: &str) -> bool {
+    let mut candidate = entries.to_vec();
+    candidate.push(serde_json::json!({
+        "key": key,
+        "rendered_text": rendered,
+    }));
+    serde_json::to_vec(&candidate)
+        .map(|bytes| bytes.len() <= CONTEXT_DELTA_SNAPSHOT_MAX_BYTES)
+        .unwrap_or(false)
+}
+
+fn render_context_delta_snapshot(snapshot: &serde_json::Value) -> String {
+    let Some(entries) = snapshot.as_array() else {
+        return String::new();
+    };
+    let mut parts = Vec::new();
+    for entry in entries {
+        let Some(key) = entry.get("key").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let Some(rendered) = entry.get("rendered_text").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        parts.push(format!("[context.delta:{key}]\n{rendered}"));
+    }
+    parts.join("\n\n")
+}
+
 /// OT2 可插拔窗口压力守卫（`Frontier` 仅守 90–95% 防爆底线，`Guided`/`Neutral` 在阈值触发极简摘要回水）。
 pub struct DefaultWindowGuard {
     summarizer: Arc<dyn ModelProvider>,
@@ -418,6 +607,20 @@ impl DefaultWindowGuard {
     /// 评估是否触发 Stage B 摘要压缩与稀疏 `[[EpochRollup]]` 回水。
     pub async fn evaluate_and_compact(
         &self,
+        thread: &ThreadProjection,
+        epoch: &ContextEpochProjection,
+        config: &HarnessConfigSnapshot,
+        req: &LlmRequest,
+        cancel: CancellationToken,
+    ) -> Result<Option<WindowCompactionPlan>, CoreError> {
+        self.evaluate_and_compact_with_facts(&[], thread, epoch, config, req, cancel)
+            .await
+    }
+
+    /// 携带当前纪元事实评估压缩，并把存活 `context.delta` 基线沉淀进 `next_rollup.extensions`。
+    pub async fn evaluate_and_compact_with_facts(
+        &self,
+        facts: &[FactEnvelope],
         _thread: &ThreadProjection,
         epoch: &ContextEpochProjection,
         config: &HarnessConfigSnapshot,
@@ -463,6 +666,15 @@ impl DefaultWindowGuard {
             _ => preview_compact(&render_compact_transcript(req), 2048),
         };
 
+        let snapshot = build_context_delta_snapshot(facts, epoch);
+        let mut extensions = epoch.rollup.extensions.clone();
+        if !snapshot.is_empty() {
+            extensions.insert(
+                CONTEXT_DELTA_SNAPSHOT_KEY.into(),
+                serde_json::Value::Array(snapshot),
+            );
+        }
+
         // ~keep 稀疏继承 Rollup：只保留 goal、仍为 Valid 的验证证据与扩展段，绝不造重型工作记忆提取器。
         let next_rollup = EpochRollup {
             goal: epoch.rollup.goal.clone(),
@@ -473,7 +685,7 @@ impl DefaultWindowGuard {
                 .filter(|v| matches!(v.status, VerificationStatus::Valid))
                 .cloned()
                 .collect(),
-            extensions: epoch.rollup.extensions.clone(),
+            extensions,
             ..Default::default()
         };
         let tokens_after = (handoff_text.chars().count() as u64).div_ceil(3);

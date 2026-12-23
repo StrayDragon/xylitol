@@ -1,3 +1,4 @@
+use async_trait::async_trait;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
@@ -1211,4 +1212,640 @@ profiles:
     providers_ext["governance"] = serde_json::json!({"reasoning_breaker": "bad"});
     assert!(configured_profile_tools(&snapshot).is_err());
     assert!(configured_governance(&snapshot).is_err());
+}
+
+fn context_delta_fact(seq: u64, ext_type: &str, data: serde_json::Value) -> FactEnvelope {
+    make_fact_env(
+        seq,
+        Fact::ExtensionFact {
+            namespace: "context.delta".into(),
+            ext_type: ext_type.into(),
+            critical: false,
+            cas_refs: vec![],
+            data,
+        },
+    )
+}
+
+fn guided_config_with_tiny_window() -> HarnessConfigSnapshot {
+    let mut config = HarnessConfigSnapshot {
+        schema_version: 1,
+        profile_name: "guided".into(),
+        model_id: "k32-test".into(),
+        context_mode: ContextEvolutionMode::Guided,
+        budget: BudgetPolicy::default(),
+        hooks: vec![],
+        extensions: BTreeMap::new(),
+    };
+    config.extensions.insert(
+        PROVIDER_EXTENSIONS_NAMESPACE.into(),
+        serde_json::json!({
+            "system_preamble": "stable preamble",
+            "context_window": 1,
+            "window_policy": {
+                "clear_ratio": 0.72,
+                "compact_ratio": 0.0,
+                "emergency_compact_ratio": 0.0,
+                "keep_recent_steps": 4,
+                "expose_meter": false
+            }
+        }),
+    );
+    config
+}
+
+struct FixedSummaryProvider {
+    text: String,
+}
+
+#[async_trait]
+impl ModelProvider for FixedSummaryProvider {
+    fn provider_id(&self) -> &str {
+        "fixed_summary"
+    }
+
+    async fn complete(
+        &self,
+        req: LlmRequest,
+        _delta_tx: mpsc::Sender<EphemeralDelta>,
+        _cancel: CancellationToken,
+    ) -> Result<LlmResponse, ProviderError> {
+        Ok(LlmResponse {
+            model_id: req.fingerprint.model_id,
+            assistant_text: self.text.clone(),
+            reasoning: None,
+            tool_calls: vec![],
+            usage: TokenUsage::default(),
+            finish_reason: FinishReason::Stop,
+        })
+    }
+}
+
+#[tokio::test]
+async fn u1_same_epoch_context_delta_prefix_is_byte_stable_and_append_only() {
+    let dir = TempDir::new().expect("temp dir");
+    let storage = Arc::new(SqliteStorage::open(dir.path()).expect("open storage"));
+    let projector = EpochProjector::new(storage, Arc::new(ModelCatalog::builtin()));
+    let config = guided_config_with_tiny_window();
+    let manifest = ToolManifestSnapshot::canonical(
+        1,
+        vec![make_tool_desc(
+            "test",
+            "read",
+            "1.0.0",
+            "read",
+            serde_json::json!({"type": "object"}),
+        )],
+    );
+    let meter = ResourceMeter::default();
+    let mut epoch = make_epoch("k32-test", 1, EpochRollup::default(), None);
+    epoch.epoch_id = EpochId::from("ep_u1");
+    let open_fact = make_fact_env(
+        2,
+        Fact::ContextEpochOpened {
+            epoch_id: epoch.epoch_id.clone(),
+            epoch_index: 1,
+            model_id: "k32-test".into(),
+            manifest: epoch.manifest.clone(),
+            start_seq: 1,
+            handoff_cas_ref: None,
+            rollup: EpochRollup::default(),
+            open_reason: EpochOpenReason::Initial,
+        },
+    );
+    let base = vec![
+        make_fact_env(
+            1,
+            Fact::UserInputAccepted {
+                content: PayloadOrCas::try_inline("inspect src").unwrap(),
+                attachments: vec![],
+                source: "test".into(),
+            },
+        ),
+        open_fact,
+        context_delta_fact(
+            3,
+            "file_drift",
+            serde_json::json!({
+                "key": "file:src/lib.rs",
+                "action": "update",
+                "content_hash": "h1",
+                "rendered_text": "file v1"
+            }),
+        ),
+        make_fact_env(
+            4,
+            Fact::LlmCallCommitted {
+                step_index: 0,
+                epoch_id: epoch.epoch_id.clone(),
+                model_id: "k32-test".into(),
+                assistant_text: PayloadOrCas::try_inline("step one").unwrap(),
+                reasoning: None,
+                tool_calls: vec![],
+                usage: TokenUsage::default(),
+                finish_reason: FinishReason::Stop,
+            },
+        ),
+        context_delta_fact(
+            5,
+            "time_context",
+            serde_json::json!({
+                "key": "time:clock",
+                "action": "update",
+                "content_hash": "t1",
+                "rendered_text": "10:00"
+            }),
+        ),
+    ];
+    let mut step1 = base.clone();
+    step1.push(context_delta_fact(
+        6,
+        "file_drift",
+        serde_json::json!({
+            "key": "file:src/lib.rs",
+            "action": "update",
+            "content_hash": "h2",
+            "rendered_text": "file v2"
+        }),
+    ));
+    let mut step2 = step1.clone();
+    step2.push(context_delta_fact(
+        7,
+        "time_context",
+        serde_json::json!({
+            "key": "time:clock",
+            "action": "supersede",
+            "content_hash": "t2",
+            "rendered_text": "10:16 elapsed 16m"
+        }),
+    ));
+    let mut step3 = step2.clone();
+    step3.push(context_delta_fact(
+        8,
+        "mcp",
+        serde_json::json!({
+            "key": "mcp:hub",
+            "action": "remove",
+            "content_hash": "m0",
+            "rendered_text": "The earlier instructions supplied by MCP server 'docs' no longer apply."
+        }),
+    ));
+
+    let variants = [base.clone(), step1, step2, step3];
+    let mut previous_system: Option<Vec<String>> = None;
+    let mut previous_messages: Option<Vec<u8>> = None;
+    let mut previous_len = 0usize;
+    for (index, facts) in variants.iter().enumerate() {
+        let req = projector
+            .project(&make_thread(), &epoch, facts, &config, &manifest, &meter)
+            .await
+            .expect("project");
+        if let Some(system) = &previous_system {
+            assert_eq!(
+                &req.system_blocks, system,
+                "system prefix drifted at {index}"
+            );
+        }
+        if let Some(previous) = &previous_messages {
+            let current_prefix = &req.messages[..previous_len];
+            assert_eq!(
+                &serde_json::to_vec(current_prefix).unwrap(),
+                previous,
+                "message prefix drifted at {index}"
+            );
+        }
+        previous_system = Some(req.system_blocks.clone());
+        previous_len = req.messages.len();
+        previous_messages = Some(serde_json::to_vec(&req.messages).unwrap());
+    }
+
+    let final_req = projector
+        .project(
+            &make_thread(),
+            &epoch,
+            &variants[3],
+            &config,
+            &manifest,
+            &meter,
+        )
+        .await
+        .expect("project final");
+    let delta_bodies: Vec<String> = final_req
+        .messages
+        .iter()
+        .filter_map(|message| match message {
+            ProviderMessage::ReadOnlyHistoricalFact { label, body }
+                if label.starts_with("context.delta:") =>
+            {
+                Some(body.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        delta_bodies,
+        vec![
+            "file v1".to_owned(),
+            "10:00".to_owned(),
+            "file v2".to_owned(),
+            "10:16 elapsed 16m".to_owned(),
+            "The earlier instructions supplied by MCP server 'docs' no longer apply.".to_owned(),
+        ],
+        "same-epoch context deltas must remain appended without treeshake"
+    );
+}
+
+#[test]
+fn u2_cross_epoch_treeshake_keeps_latest_history_and_appends_current_region() {
+    let mut epoch = make_epoch("k32-test", 1, EpochRollup::default(), None);
+    epoch.epoch_id = EpochId::from("ep_u2_new");
+    let legacy_one = serde_json::json!({"server": "docs", "note": "legacy one"});
+    let legacy_two = serde_json::json!({"server": "legacy", "note": "legacy two"});
+    let facts = vec![
+        make_fact_env(
+            1,
+            Fact::UserInputAccepted {
+                content: PayloadOrCas::try_inline("hello").unwrap(),
+                attachments: vec![],
+                source: "test".into(),
+            },
+        ),
+        context_delta_fact(2, "mcp", legacy_one.clone()),
+        context_delta_fact(
+            3,
+            "file_drift",
+            serde_json::json!({
+                "key": "file:src/a.rs",
+                "action": "update",
+                "rendered_text": "A v1"
+            }),
+        ),
+        context_delta_fact(
+            4,
+            "time_context",
+            serde_json::json!({
+                "key": "time:clock",
+                "action": "update",
+                "rendered_text": "10:00"
+            }),
+        ),
+        context_delta_fact(
+            5,
+            "file_drift",
+            serde_json::json!({
+                "key": "file:src/a.rs",
+                "action": "update",
+                "rendered_text": "A v2"
+            }),
+        ),
+        context_delta_fact(6, "mcp", legacy_two.clone()),
+        context_delta_fact(
+            7,
+            "time_context",
+            serde_json::json!({
+                "key": "time:clock",
+                "action": "remove",
+                "rendered_text": "time withdrawn"
+            }),
+        ),
+        make_fact_env(
+            10,
+            Fact::ContextEpochOpened {
+                epoch_id: epoch.epoch_id.clone(),
+                epoch_index: 2,
+                model_id: "k32-test".into(),
+                manifest: epoch.manifest.clone(),
+                start_seq: 1,
+                handoff_cas_ref: None,
+                rollup: EpochRollup::default(),
+                open_reason: EpochOpenReason::ModelOrConfigSwitch,
+            },
+        ),
+        context_delta_fact(
+            11,
+            "file_drift",
+            serde_json::json!({
+                "key": "file:src/a.rs",
+                "action": "supersede",
+                "rendered_text": "A v3"
+            }),
+        ),
+        context_delta_fact(
+            12,
+            "file_drift",
+            serde_json::json!({
+                "key": "file:src/a.rs",
+                "action": "update",
+                "rendered_text": "A v4"
+            }),
+        ),
+        context_delta_fact(
+            13,
+            "time_context",
+            serde_json::json!({
+                "key": "time:clock",
+                "action": "remove",
+                "rendered_text": "current time withdrawn"
+            }),
+        ),
+    ];
+    let active_tools: BTreeSet<&str> = ["read"].into_iter().collect();
+    let messages = project_messages_lossless(&facts, &epoch, &active_tools, 0);
+    assert_eq!(messages.len(), 7);
+    assert!(matches!(&messages[0], ProviderMessage::User { content } if content == "hello"));
+    assert!(matches!(
+        &messages[1],
+        ProviderMessage::ReadOnlyHistoricalFact { body, .. } if body == &legacy_one.to_string()
+    ));
+    assert!(matches!(
+        &messages[2],
+        ProviderMessage::ReadOnlyHistoricalFact { body, .. } if body == "A v2"
+    ));
+    assert!(matches!(
+        &messages[3],
+        ProviderMessage::ReadOnlyHistoricalFact { body, .. } if body == &legacy_two.to_string()
+    ));
+    assert!(matches!(
+        &messages[4],
+        ProviderMessage::ReadOnlyHistoricalFact { body, .. } if body == "A v3"
+    ));
+    assert!(matches!(
+        &messages[5],
+        ProviderMessage::ReadOnlyHistoricalFact { body, .. } if body == "A v4"
+    ));
+    assert!(matches!(
+        &messages[6],
+        ProviderMessage::ReadOnlyHistoricalFact { body, .. } if body == "current time withdrawn"
+    ));
+}
+
+#[tokio::test]
+async fn u2_compaction_snapshots_surviving_context_delta_and_rehydrates() {
+    let dir = TempDir::new().expect("temp dir");
+    let storage = Arc::new(SqliteStorage::open(dir.path()).expect("open storage"));
+    let cas_store: Arc<dyn CasStore> = storage.clone();
+    let projector = EpochProjector::new(cas_store, Arc::new(ModelCatalog::builtin()));
+    let config = guided_config_with_tiny_window();
+    let manifest = ToolManifestSnapshot::canonical(
+        1,
+        vec![make_tool_desc(
+            "test",
+            "read",
+            "1.0.0",
+            "read",
+            serde_json::json!({"type": "object"}),
+        )],
+    );
+    let mut epoch_old = make_epoch(
+        "k32-test",
+        1,
+        EpochRollup {
+            goal: "ship snapshot".into(),
+            ..Default::default()
+        },
+        None,
+    );
+    epoch_old.epoch_id = EpochId::from("ep_u2_old");
+    let facts = vec![
+        make_fact_env(
+            1,
+            Fact::ContextEpochOpened {
+                epoch_id: epoch_old.epoch_id.clone(),
+                epoch_index: 1,
+                model_id: "k32-test".into(),
+                manifest: epoch_old.manifest.clone(),
+                start_seq: 1,
+                handoff_cas_ref: None,
+                rollup: epoch_old.rollup.clone(),
+                open_reason: EpochOpenReason::Initial,
+            },
+        ),
+        make_fact_env(
+            2,
+            Fact::UserInputAccepted {
+                content: PayloadOrCas::try_inline("hi").unwrap(),
+                attachments: vec![],
+                source: "test".into(),
+            },
+        ),
+        context_delta_fact(
+            3,
+            "file_drift",
+            serde_json::json!({
+                "key": "file:src/a.rs",
+                "action": "update",
+                "rendered_text": "A v1"
+            }),
+        ),
+        context_delta_fact(
+            4,
+            "time_context",
+            serde_json::json!({
+                "key": "time:clock",
+                "action": "update",
+                "rendered_text": "10:00"
+            }),
+        ),
+        context_delta_fact(
+            5,
+            "file_drift",
+            serde_json::json!({
+                "key": "file:src/a.rs",
+                "action": "update",
+                "rendered_text": "A v2"
+            }),
+        ),
+        context_delta_fact(
+            6,
+            "git_state",
+            serde_json::json!({
+                "key": "git:head",
+                "action": "update",
+                "rendered_text": "head old"
+            }),
+        ),
+        context_delta_fact(
+            7,
+            "git_state",
+            serde_json::json!({
+                "key": "git:head",
+                "action": "remove",
+                "rendered_text": "git withdrawn"
+            }),
+        ),
+    ];
+    let req = LlmRequest {
+        fingerprint: CachePrefixFingerprint {
+            model_id: "k32-test".into(),
+            manifest: epoch_old.manifest.clone(),
+        },
+        system_blocks: vec!["summarize me".into()],
+        messages: vec![ProviderMessage::User {
+            content: "retain important context ".repeat(20),
+        }],
+        tools: vec![],
+        max_output_tokens: None,
+        temperature: None,
+        provider_options: BTreeMap::new(),
+    };
+    let guard = DefaultWindowGuard::new(
+        Arc::new(FixedSummaryProvider {
+            text: "compacted summary".into(),
+        }),
+        Arc::new(ModelCatalog::builtin()),
+    );
+    let plan = guard
+        .evaluate_and_compact_with_facts(
+            &facts,
+            &make_thread(),
+            &epoch_old,
+            &config,
+            &req,
+            CancellationToken::new(),
+        )
+        .await
+        .expect("compact")
+        .expect("compaction plan");
+    let snapshot = plan
+        .next_rollup
+        .extensions
+        .get(CONTEXT_DELTA_SNAPSHOT_KEY)
+        .expect("snapshot extension");
+    let entries = snapshot.as_array().expect("snapshot array");
+    let keys: Vec<&str> = entries
+        .iter()
+        .filter_map(|entry| entry.get("key").and_then(|v| v.as_str()))
+        .collect();
+    assert_eq!(keys, vec!["file:src/a.rs", "time:clock"]);
+    let rendered: Vec<&str> = entries
+        .iter()
+        .filter_map(|entry| entry.get("rendered_text").and_then(|v| v.as_str()))
+        .collect();
+    assert_eq!(rendered, vec!["A v2", "10:00"]);
+    assert!(
+        serde_json::to_vec(snapshot).unwrap().len() <= CONTEXT_DELTA_SNAPSHOT_MAX_BYTES,
+        "snapshot must stay within its byte budget"
+    );
+
+    let handoff_ref = storage
+        .put_bytes(plan.handoff_text.as_bytes(), "text/markdown")
+        .await
+        .expect("put handoff");
+    let mut epoch_new = make_epoch(
+        "k32-test",
+        8,
+        plan.next_rollup.clone(),
+        Some(handoff_ref.blake3),
+    );
+    epoch_new.epoch_id = EpochId::from("ep_u2_new");
+    epoch_new.epoch_index = 2;
+    let mut new_facts = facts.clone();
+    new_facts.push(make_fact_env(
+        8,
+        Fact::ContextEpochOpened {
+            epoch_id: epoch_new.epoch_id.clone(),
+            epoch_index: 2,
+            model_id: "k32-test".into(),
+            manifest: epoch_new.manifest.clone(),
+            start_seq: 8,
+            handoff_cas_ref: None,
+            rollup: plan.next_rollup.clone(),
+            open_reason: EpochOpenReason::Compacted,
+        },
+    ));
+    let rehydrated_req = projector
+        .project(
+            &make_thread(),
+            &epoch_new,
+            &new_facts,
+            &config,
+            &manifest,
+            &ResourceMeter::default(),
+        )
+        .await
+        .expect("project compacted epoch");
+    let system_text = rehydrated_req.system_blocks.join("\n");
+    assert!(system_text.contains("compacted summary"));
+    assert!(system_text.contains("## Restored Environment Context"));
+    assert!(system_text.contains("[context.delta:file:src/a.rs]\nA v2"));
+    assert!(system_text.contains("[context.delta:time:clock]\n10:00"));
+    assert!(!system_text.contains("A v1"));
+    assert!(!system_text.contains("git:head"));
+    assert!(!system_text.contains("git withdrawn"));
+
+    let mut oversized_facts = Vec::new();
+    oversized_facts.push(make_fact_env(
+        1,
+        Fact::ContextEpochOpened {
+            epoch_id: epoch_old.epoch_id.clone(),
+            epoch_index: 1,
+            model_id: "k32-test".into(),
+            manifest: epoch_old.manifest.clone(),
+            start_seq: 1,
+            handoff_cas_ref: None,
+            rollup: EpochRollup::default(),
+            open_reason: EpochOpenReason::Initial,
+        },
+    ));
+    for (index, key) in ["file:a", "file:b", "file:c"].iter().enumerate() {
+        oversized_facts.push(context_delta_fact(
+            index as u64 + 2,
+            "file_drift",
+            serde_json::json!({
+                "key": key,
+                "action": "update",
+                "rendered_text": "X".repeat(5_000)
+            }),
+        ));
+    }
+    let oversized = build_context_delta_snapshot(&oversized_facts, &epoch_old);
+    assert!(!oversized.is_empty());
+    assert!(
+        serde_json::to_vec(&oversized).unwrap().len() <= CONTEXT_DELTA_SNAPSHOT_MAX_BYTES,
+        "oversized snapshot must be capped"
+    );
+    let mut sorted_keys: Vec<String> = oversized
+        .iter()
+        .filter_map(|entry| {
+            entry
+                .get("key")
+                .and_then(|v| v.as_str())
+                .map(ToOwned::to_owned)
+        })
+        .collect();
+    let original_keys = sorted_keys.clone();
+    sorted_keys.sort();
+    assert_eq!(original_keys, sorted_keys);
+}
+
+#[test]
+fn u10_anthropic_passes_thinking_and_output_config() {
+    let req = LlmRequest {
+        fingerprint: CachePrefixFingerprint {
+            model_id: "claude-opus".into(),
+            manifest: EpochManifest {
+                harness_config_hash: "a".repeat(64),
+                tool_manifest_hash: "b".repeat(64),
+            },
+        },
+        system_blocks: vec!["sys".into()],
+        messages: vec![ProviderMessage::User {
+            content: "hello".into(),
+        }],
+        tools: vec![],
+        max_output_tokens: None,
+        temperature: None,
+        provider_options: BTreeMap::from([(
+            "anthropic".into(),
+            serde_json::json!({
+                "thinking": {"type": "enabled", "budget_tokens": 2048},
+                "output_config": {"effort": "high"}
+            }),
+        )]),
+    };
+    let wire = build_anthropic_wire_request(&req);
+    let json = wire.to_json_value().expect("anthropic json");
+    assert_eq!(json["thinking"]["type"], "enabled");
+    assert_eq!(json["thinking"]["budget_tokens"], 2048);
+    assert_eq!(json["output_config"]["effort"], "high");
 }

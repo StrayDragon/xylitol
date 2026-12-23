@@ -231,6 +231,12 @@ pub fn build_anthropic_wire_request(req: &LlmRequest) -> AnthropicWireRequest {
     if let Some(compaction) = anthropic_opts.and_then(|v| v.get("compaction")) {
         extra_fields.insert("compaction".into(), compaction.clone());
     }
+    if let Some(thinking) = anthropic_opts.and_then(|v| v.get("thinking")) {
+        extra_fields.insert("thinking".into(), thinking.clone());
+    }
+    if let Some(output_config) = anthropic_opts.and_then(|v| v.get("output_config")) {
+        extra_fields.insert("output_config".into(), output_config.clone());
+    }
 
     AnthropicWireRequest {
         params,
