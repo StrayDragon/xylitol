@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "plugin_id": "xylitol.builtin.bash",
+  "wire_name": "bash",
+  "version": "1.0.0",
+  "variant": "default",
+  "description": "在项目根目录执行 bash 命令，输出超过 64 KiB 时自动溢写入 CAS。",
+  "json_schema": {
+    "type": "object",
+    "required": ["command"],
+    "properties": {
+      "command": { "type": "string" },
+      "cwd": { "type": "string" },
+      "env": { "type": "object" },
+      "timeout_ms": { "type": "integer", "minimum": 1 }
+    }
+  },
+  "side_effect": "external_side_effect",
+  "idempotent_hint": false,
+  "control_plane": "human_only",
+  "limits": { "timeout_ms": 15000, "heap_mb": 16 }
+}

@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "plugin_id": "xylitol.builtin.read",
+  "wire_name": "read",
+  "version": "1.0.0",
+  "variant": "default",
+  "description": "读取项目根目录内的文本文件，支持行区间与最大字节数限制。",
+  "json_schema": {
+    "type": "object",
+    "required": ["path"],
+    "properties": {
+      "path": { "type": "string", "description": "项目内相对路径" },
+      "offset_lines": { "type": "integer", "minimum": 0 },
+      "limit_lines": { "type": "integer", "minimum": 1 },
+      "max_bytes": { "type": "integer", "minimum": 1 },
+      "spill_to_cas": { "type": "boolean" }
+    }
+  },
+  "side_effect": "read_only",
+  "idempotent_hint": true,
+  "control_plane": "human_only",
+  "limits": { "timeout_ms": 15000, "heap_mb": 16 }
+}

@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "plugin_id": "xylitol.builtin.glob",
+  "wire_name": "glob",
+  "version": "1.0.0",
+  "variant": "default",
+  "description": "按 glob 模式列出项目内匹配文件，自动跳过 .git 与越界符号链接。",
+  "json_schema": {
+    "type": "object",
+    "required": ["pattern"],
+    "properties": {
+      "pattern": { "type": "string" },
+      "cwd": { "type": "string" },
+      "max_results": { "type": "integer", "minimum": 1 }
+    }
+  },
+  "side_effect": "read_only",
+  "idempotent_hint": true,
+  "control_plane": "human_only",
+  "limits": { "timeout_ms": 15000, "heap_mb": 16 }
+}

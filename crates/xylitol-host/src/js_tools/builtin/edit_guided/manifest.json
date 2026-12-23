@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "plugin_id": "xylitol.builtin.edit.guided",
+  "wire_name": "edit",
+  "version": "1.0.0",
+  "variant": "guided",
+  "description": "带行号提示与 dry_run 预演的精确唯一文本替换变体。",
+  "json_schema": {
+    "type": "object",
+    "required": ["path", "old_text", "new_text"],
+    "properties": {
+      "path": { "type": "string" },
+      "old_text": { "type": "string", "minLength": 1 },
+      "new_text": { "type": "string" },
+      "dry_run": { "type": "boolean", "default": false }
+    }
+  },
+  "side_effect": "project_write",
+  "idempotent_hint": false,
+  "control_plane": "agent_togglable",
+  "limits": { "timeout_ms": 15000, "heap_mb": 16 }
+}

@@ -1,9 +1,12 @@
 //! 私有 `rutis` 0.25 组合根装配层：所有 `rutis` 类型严格封锁在此模块内部，绝不向外泄漏。
 
+use crate::codemode::RunCodeTool;
+use crate::js_tools::JsToolRegistry;
 use crate::plugin_mount::{
     ControlPlane, FiberSummary, MountDirective, PluginCapabilityKind, PluginListTool,
     PluginMountDescriptor, PluginMountManager, PluginMountTool, PluginToolResolver,
 };
+use crate::primitives::{HostPrimitives, TouchedFileEvent};
 use crate::protocol::McpServerStatus;
 use crate::sensors::{
     ContextSensor, ContextSensorRunner, FileDriftSensor, GitStateSensor, McpContextSensor,
@@ -13,8 +16,8 @@ use crate::write_guard::ProjectWriteCoordinator;
 use async_trait::async_trait;
 use rutis::host::CtxHost;
 use rutis::{Ctx, Plugin};
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use thiserror::Error;
@@ -132,6 +135,7 @@ pub struct HostExtensions {
     pub mcp_bridge: Option<Arc<dyn McpHostBridge>>,
     pub plugin_mount: Option<Arc<PluginMountManager>>,
     pub sensors: Vec<Arc<dyn ContextSensor>>,
+    pub js_tools: Option<Arc<JsToolRegistry>>,
 }
 
 /// Host 启动配置。
@@ -437,6 +441,9 @@ pub struct HostRuntime {
     mcp_bridge: Option<Arc<dyn McpHostBridge>>,
     plugin_mount: Arc<PluginMountManager>,
     sensors: Arc<ContextSensorRunner>,
+    host_primitives: Arc<HostPrimitives>,
+    js_tools: Arc<JsToolRegistry>,
+    boot_mounts: Vec<(PluginMountDescriptor, Arc<dyn Tool>)>,
     clock: Arc<dyn Clock>,
 }
 
@@ -469,6 +476,7 @@ impl HostRuntime {
             mcp_bridge,
             plugin_mount,
             sensors: extra_sensors,
+            js_tools,
         } = extensions;
         let mcp_bridge = mcp_bridge;
         let clock = clock.unwrap_or_else(|| Arc::new(SystemClock));
@@ -476,6 +484,20 @@ impl HostRuntime {
         let upcasters = upcasters.unwrap_or_else(|| Arc::new(UpcasterRegistry::new()));
 
         let manager = plugin_mount.unwrap_or_else(|| Arc::new(PluginMountManager::new()));
+        let file_drift = Arc::new(FileDriftSensor::new());
+        let drift_recorder = Arc::clone(&file_drift);
+        let host_primitives = Arc::new(HostPrimitives::new().with_touched_file_recorder(Arc::new(
+            move |event: TouchedFileEvent| {
+                drift_recorder.record_touched_file(
+                    &event.thread_id,
+                    event.rel_path,
+                    event.baseline_cas_ref,
+                    event.stat_mtime_ns,
+                    event.stat_len,
+                    event.content_hash,
+                );
+            },
+        )));
         let diagnostics_ctx = root_ctx.clone();
         manager.set_diagnostics_provider(Arc::new(move || {
             let diagnostics = diagnostics_ctx.diagnostics();
@@ -492,6 +514,7 @@ impl HostRuntime {
         let mut boot_tools = tools;
         boot_tools.push(Arc::new(PluginListTool::new(Arc::clone(&manager))));
         boot_tools.push(Arc::new(PluginMountTool::new(Arc::clone(&manager))));
+        let mut boot_mounts: Vec<(PluginMountDescriptor, Arc<dyn Tool>)> = Vec::new();
         for tool in &boot_tools {
             let descriptor = tool.descriptor();
             if !manager.has_tool_entry(
@@ -499,22 +522,39 @@ impl HostRuntime {
                 &descriptor.version,
                 &descriptor.wire_name,
             ) {
-                manager.register_tool(
-                    PluginMountDescriptor {
+                let mount = PluginMountDescriptor {
+                    plugin_id: descriptor.plugin_id.clone(),
+                    version: descriptor.version.clone(),
+                    kind: PluginCapabilityKind::Tool,
+                    control_plane: ControlPlane::HumanOnly,
+                    default_enabled: true,
+                    description: descriptor.description.clone(),
+                };
+                manager.register_tool(mount.clone(), Arc::clone(tool))?;
+                boot_mounts.push((mount, Arc::clone(tool)));
+            } else {
+                let existing = manager
+                    .catalog()
+                    .into_iter()
+                    .find(|entry| {
+                        entry.kind == PluginCapabilityKind::Tool
+                            && entry.plugin_id == descriptor.plugin_id
+                            && entry.version == descriptor.version
+                    })
+                    .unwrap_or_else(|| PluginMountDescriptor {
                         plugin_id: descriptor.plugin_id.clone(),
                         version: descriptor.version.clone(),
                         kind: PluginCapabilityKind::Tool,
                         control_plane: ControlPlane::HumanOnly,
                         default_enabled: true,
                         description: descriptor.description.clone(),
-                    },
-                    Arc::clone(tool),
-                )?;
+                    });
+                boot_mounts.push((existing, Arc::clone(tool)));
             }
         }
 
         let mut sensors: Vec<Arc<dyn ContextSensor>> = vec![
-            Arc::new(FileDriftSensor::new()),
+            Arc::clone(&file_drift) as Arc<dyn ContextSensor>,
             Arc::new(GitStateSensor::new()),
             Arc::new(TimeContextSensor::new()),
             Arc::new(RulesDeltaSensor::new()),
@@ -589,6 +629,57 @@ impl HostRuntime {
             Arc::clone(&clock),
         );
 
+        let js_tools = js_tools.unwrap_or_else(|| {
+            Arc::new(JsToolRegistry::with_home_tools_dir(default_home_tools_dir()))
+        });
+        js_tools
+            .reload_local(None)
+            .map_err(|err| HostError::Assembly(format!("load js tools: {err}")))?;
+        let js_adapters = js_tools.register_into_plugin_mount(
+            &manager,
+            Arc::clone(&host_primitives),
+            Some(Arc::clone(&core_svc.engine)),
+        )?;
+        let static_tools = static_run_code_tools(&core_svc.engine, &js_tools);
+        let run_code = Arc::new(RunCodeTool::new(
+            Arc::clone(&core_svc.engine),
+            mcp_bridge.clone(),
+            static_tools,
+        ));
+        let run_code_tool: Arc<dyn Tool> = run_code.clone();
+        let run_code_descriptor = run_code.descriptor();
+        if !manager.has_tool_entry(
+            &run_code_descriptor.plugin_id,
+            &run_code_descriptor.version,
+            &run_code_descriptor.wire_name,
+        ) {
+            manager.register_tool(
+                PluginMountDescriptor {
+                    plugin_id: run_code_descriptor.plugin_id.clone(),
+                    version: run_code_descriptor.version.clone(),
+                    kind: PluginCapabilityKind::Tool,
+                    control_plane: ControlPlane::HumanOnly,
+                    default_enabled: true,
+                    description: run_code_descriptor.description.clone(),
+                },
+                Arc::clone(&run_code_tool),
+            )?;
+        }
+        let boot_wire_names: BTreeSet<String> = boot_mounts
+            .iter()
+            .map(|(_, tool)| tool.descriptor().wire_name.clone())
+            .collect();
+        for (mount, adapter) in &js_adapters {
+            if mount.default_enabled && !boot_wire_names.contains(&adapter.descriptor().wire_name) {
+                core_svc.engine.register_tool(Arc::clone(adapter));
+            }
+        }
+        core_svc.engine.register_tool(Arc::clone(&run_code_tool));
+        for (mount, tool) in &boot_mounts {
+            manager.register_tool(mount.clone(), Arc::clone(tool))?;
+            core_svc.engine.register_tool(Arc::clone(tool));
+        }
+
         if let Some(bridge) = &mcp_bridge {
             bridge.start_warmup();
         }
@@ -603,6 +694,9 @@ impl HostRuntime {
             mcp_bridge,
             plugin_mount: manager,
             sensors: sensor_runner,
+            host_primitives,
+            js_tools,
+            boot_mounts,
             clock,
         })
     }
@@ -620,6 +714,34 @@ impl HostRuntime {
     /// 访问环境传感器运行器。
     pub fn sensors(&self) -> &Arc<ContextSensorRunner> {
         &self.sensors
+    }
+
+    /// 访问宿主原语集合（已接入文件漂移登记回调）。
+    pub fn host_primitives(&self) -> &Arc<HostPrimitives> {
+        &self.host_primitives
+    }
+
+    /// 访问 JS 工具注册表。
+    pub fn js_tools(&self) -> &Arc<JsToolRegistry> {
+        &self.js_tools
+    }
+
+    /// 重扫项目本地 JS 工具覆写并重新注册进插件挂载管理器。
+    pub fn reload_js_tools(&self, project_root: &Path) -> Result<(), HostError> {
+        self.js_tools
+            .reload_local(Some(project_root))
+            .map_err(|err| HostError::Assembly(format!("reload js tools: {err}")))?;
+        let _ = self.js_tools.register_into_plugin_mount(
+            &self.plugin_mount,
+            Arc::clone(&self.host_primitives),
+            Some(Arc::clone(&self.engine)),
+        )?;
+        // ~keep 重放预注册 boot 工具，确保 reload_js_tools 不会反转其同名 wire_name 优先级。
+        for (mount, tool) in &self.boot_mounts {
+            self.plugin_mount
+                .register_tool(mount.clone(), Arc::clone(tool))?;
+        }
+        Ok(())
     }
 
     /// 访问宿主统一注入时钟。
@@ -704,4 +826,23 @@ impl HostRuntime {
         }
         Ok(())
     }
+}
+
+fn default_home_tools_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".xylitol").join("tools"))
+}
+
+fn static_run_code_tools(engine: &CoreEngine, js_tools: &JsToolRegistry) -> Vec<ToolDescriptor> {
+    let mut by_wire: BTreeMap<String, ToolDescriptor> = BTreeMap::new();
+    for descriptor in engine.build_tool_manifest().tools {
+        by_wire
+            .entry(descriptor.wire_name.clone())
+            .or_insert(descriptor);
+    }
+    for descriptor in js_tools.descriptors() {
+        by_wire
+            .entry(descriptor.wire_name.clone())
+            .or_insert(descriptor);
+    }
+    by_wire.into_values().collect()
 }

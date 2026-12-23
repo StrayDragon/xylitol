@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "plugin_id": "xylitol.builtin.write",
+  "wire_name": "write",
+  "version": "1.0.0",
+  "variant": "default",
+  "description": "向项目根目录写入文本文件，默认原子替换并可自动创建父目录。",
+  "json_schema": {
+    "type": "object",
+    "required": ["path", "content"],
+    "properties": {
+      "path": { "type": "string", "description": "项目内相对路径" },
+      "content": { "type": "string" },
+      "create_dirs": { "type": "boolean", "default": true },
+      "atomic": { "type": "boolean", "default": true }
+    }
+  },
+  "side_effect": "project_write",
+  "idempotent_hint": false,
+  "control_plane": "human_only",
+  "limits": { "timeout_ms": 15000, "heap_mb": 16 }
+}

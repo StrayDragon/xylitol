@@ -784,14 +784,33 @@ impl PluginMountManager {
             selected.insert(wire_name, Arc::clone(&entry.tool));
         }
 
+        let directives = self
+            .directives
+            .read()
+            .expect("plugin directives lock poisoned")
+            .clone();
+        let mut last_directive_enabled: BTreeMap<String, bool> = BTreeMap::new();
+        for active in matching_layers(&directives, thread_id, project_root)
+            .into_iter()
+            .rev()
+        {
+            last_directive_enabled
+                .entry(active.directive.plugin_id.clone())
+                .or_insert(active.directive.enabled);
+        }
+        let explicitly_disabled: BTreeSet<String> = last_directive_enabled
+            .into_iter()
+            .filter_map(|(plugin_id, enabled)| (!enabled).then_some(plugin_id))
+            .collect();
+
         for (wire_name, spec) in &profile.wire_map {
             let (plugin_id, version_req) = parse_wire_spec(spec);
-            let Some((_, enabled)) = enabled_versions.get(&plugin_id) else {
+            if !enabled_versions.contains_key(&plugin_id) {
                 return Err(HostError::PluginMount(format!(
                     "wire_map `{wire_name}` references unknown tool plugin `{plugin_id}`"
                 )));
-            };
-            if !*enabled {
+            }
+            if explicitly_disabled.contains(&plugin_id) {
                 selected.remove(wire_name);
                 continue;
             }

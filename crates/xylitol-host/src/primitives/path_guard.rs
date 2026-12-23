@@ -104,7 +104,11 @@ pub fn resolve_existing_ancestor(root: &Path, raw: &str) -> Result<GuardedPath, 
                 let suffix = lexical
                     .strip_prefix(ancestor)
                     .unwrap_or_else(|_| Path::new(""));
-                let resolved = canonical.join(suffix);
+                let resolved = if suffix.as_os_str().is_empty() {
+                    canonical
+                } else {
+                    canonical.join(suffix)
+                };
                 if !resolved.starts_with(&root_canon) {
                     return Err(PrimitiveError::PathOutsideProjectRoot(format!(
                         "path `{raw}` resolves outside the project root"

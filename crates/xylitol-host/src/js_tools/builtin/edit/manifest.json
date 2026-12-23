@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "plugin_id": "xylitol.builtin.edit",
+  "wire_name": "edit",
+  "version": "1.0.0",
+  "variant": "default",
+  "description": "对项目内文件执行精确唯一文本替换，命中多次或未命中时拒绝写入。",
+  "json_schema": {
+    "type": "object",
+    "required": ["path", "old_text", "new_text"],
+    "properties": {
+      "path": { "type": "string" },
+      "old_text": { "type": "string", "minLength": 1 },
+      "new_text": { "type": "string" }
+    }
+  },
+  "side_effect": "project_write",
+  "idempotent_hint": false,
+  "control_plane": "human_only",
+  "limits": { "timeout_ms": 15000, "heap_mb": 16 }
+}
