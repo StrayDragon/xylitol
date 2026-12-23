@@ -4,20 +4,33 @@
 //! CS 传输层（本地 UDS + 回环 HTTP/WebSocket）及纯 SDK 扩展插槽。
 
 mod assembly;
+pub mod js_runtime;
 pub mod lockfile;
 pub mod plugin_mount;
+pub mod primitives;
 pub mod protocol;
 pub mod sensors;
 pub mod shell_tool;
 pub mod transport;
 pub mod write_guard;
 
-pub use assembly::{HostConfig, HostError, HostExtensions, HostRuntime, McpHostBridge};
+pub use assembly::{
+    HostConfig, HostError, HostExtensions, HostRuntime, McpBridgeError, McpBridgeToolSpec,
+    McpHostBridge,
+};
+pub use js_runtime::{
+    BridgeError, BridgeNamespace, JsRunOutcome, NoBridge, SandboxAbort, SandboxBridge,
+    SandboxConfig, SandboxError, run_script,
+};
 pub use lockfile::HostLockInfo;
 pub use plugin_mount::{
     ControlPlane, EffectivePluginState, FiberSummary, MountDirective, MountScope,
     PluginCapabilityKind, PluginListSnapshot, PluginListTool, PluginMountDescriptor,
     PluginMountManager, PluginMountTool, PluginToolResolver,
+};
+pub use primitives::{
+    HostPrimitives, PrimitiveContext, PrimitiveError, PrimitiveLimits, TouchedFileEvent,
+    TouchedFileRecorder,
 };
 pub use protocol::{
     AttachThreadResponse, CONTEXT_DELTA_NAMESPACE, HostFrame, HostRequest, HostRequestEnvelope,

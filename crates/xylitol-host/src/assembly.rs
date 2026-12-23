@@ -44,7 +44,31 @@ pub enum HostError {
     PluginMount(String),
 }
 
+/// 已就绪 MCP 工具的纯数据描述（零 `xylitol-mcp` 类型泄漏）。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct McpBridgeToolSpec {
+    pub server_id: String,
+    pub tool_name: String,
+    pub description: String,
+    pub input_schema: serde_json::Value,
+}
+
+/// MCP 工具调用的纯数据错误载荷（零 `rmcp` / `xylitol-mcp` 类型泄漏）。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct McpBridgeError {
+    pub code: String,
+    pub server_id: String,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_code: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource_metadata_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rpc_code: Option<i64>,
+}
+
 /// 供 `xylitol-mcp` 挂载的极薄只读状态与 Turn 边界上下文增量桥（零 `rmcp` 类型泄漏）。
+#[async_trait]
 pub trait McpHostBridge: Send + Sync {
     /// 返回全部已配置 MCP Server 的当前状态摘要（无配置时返回空表）。
     fn statuses(&self) -> Vec<McpServerStatus>;
@@ -66,6 +90,29 @@ pub trait McpHostBridge: Send + Sync {
         _timeout: Duration,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
         Box::pin(async {})
+    }
+
+    /// 返回当前已就绪 Server 的完整工具目录（未实现时为空表）。
+    fn ready_tool_catalog(&self) -> Vec<McpBridgeToolSpec> {
+        Vec::new()
+    }
+
+    /// 调用已就绪 Server 上的工具；默认实现返回 `UNKNOWN_SERVER`。
+    async fn call_tool(
+        &self,
+        server_id: &str,
+        tool_name: &str,
+        arguments: serde_json::Value,
+    ) -> Result<serde_json::Value, McpBridgeError> {
+        let _ = (tool_name, arguments);
+        Err(McpBridgeError {
+            code: "UNKNOWN_SERVER".into(),
+            server_id: server_id.to_owned(),
+            message: format!("mcp server `{server_id}` not found"),
+            status_code: None,
+            resource_metadata_url: None,
+            rpc_code: None,
+        })
     }
 }
 

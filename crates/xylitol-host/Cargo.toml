@@ -12,7 +12,10 @@ async-trait = "0.1"
 axum = { version = "0.8", features = ["ws"] }
 blake3 = "1.8"
 futures-util = "0.3"
+globset = "0.4"
 libc = "0.2"
+quickjs-oxide = "0.5.0"
+regex = "1.13"
 # ~keep 依赖铁律 2：rutis 仅允许出现在唯一组合根 xylitol-host，严禁提升进根 [workspace.dependencies]。
 rutis = { version = "0.25.2", default-features = false }
 serde = { version = "1", features = ["derive"] }
@@ -22,6 +25,7 @@ tokio = { version = "1", features = ["full"] }
 tokio-util = "0.7"
 tracing = "0.1"
 uuid = { version = "1", features = ["v7"] }
+walkdir = "2.5"
 xylitol-core = { path = "../xylitol-core" }
 xylitol-providers = { path = "../xylitol-providers" }
 xylitol-sdk = { path = "../xylitol-sdk" }

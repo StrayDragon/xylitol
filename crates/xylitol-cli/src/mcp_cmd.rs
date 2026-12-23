@@ -4,9 +4,12 @@ use crate::client::{probe_existing_host, resolve_data_dir};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
-use xylitol_host::{McpHostBridge, McpServerPhase, McpServerStatus};
+use xylitol_host::{
+    McpBridgeError, McpBridgeToolSpec, McpHostBridge, McpServerPhase, McpServerStatus,
+};
 use xylitol_mcp::{
-    McpHub, McpPhase, McpServerStateSummary, render_capabilities_json, render_capabilities_markdown,
+    McpError, McpHub, McpPhase, McpServerStateSummary, render_capabilities_json,
+    render_capabilities_markdown,
 };
 
 /// `xylitol mcp capabilities` 输出格式。
@@ -71,6 +74,87 @@ impl McpHostBridge for McpHubHostBridge {
         Box::pin(async move {
             hub.wait_settled(timeout).await;
         })
+    }
+
+    fn ready_tool_catalog(&self) -> Vec<McpBridgeToolSpec> {
+        let mut catalog = Vec::new();
+        for snapshot in self.hub.server_snapshots() {
+            if snapshot.phase != McpPhase::Ready {
+                continue;
+            }
+            for tool in snapshot.tools {
+                catalog.push(McpBridgeToolSpec {
+                    server_id: snapshot.server_id.clone(),
+                    tool_name: tool.name,
+                    description: tool.description,
+                    input_schema: tool.input_schema,
+                });
+            }
+        }
+        catalog
+    }
+
+    fn call_tool<'life0, 'life1, 'life2, 'async_trait>(
+        &'life0 self,
+        server_id: &'life1 str,
+        tool_name: &'life2 str,
+        arguments: serde_json::Value,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<serde_json::Value, McpBridgeError>>
+                + Send
+                + 'async_trait,
+        >,
+    >
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+        Self: 'async_trait,
+    {
+        let hub = Arc::clone(&self.hub);
+        let server_id = server_id.to_owned();
+        let tool_name = tool_name.to_owned();
+        Box::pin(async move {
+            hub.call_tool(&server_id, &tool_name, arguments)
+                .await
+                .map_err(|error| map_mcp_error(&server_id, error))
+        })
+    }
+}
+
+fn map_mcp_error(server_id: &str, error: McpError) -> McpBridgeError {
+    let bridge_error = |code: &str, message: String| McpBridgeError {
+        code: code.into(),
+        server_id: server_id.to_owned(),
+        message,
+        status_code: None,
+        resource_metadata_url: None,
+        rpc_code: None,
+    };
+    match error {
+        McpError::AuthRequired { server_id, info } => McpBridgeError {
+            code: "AUTH_REQUIRED".into(),
+            server_id,
+            message: info.detail,
+            status_code: Some(info.status_code),
+            resource_metadata_url: info.resource_metadata_url,
+            rpc_code: None,
+        },
+        McpError::NotReady { server_id, phase } => bridge_error(
+            "TOOL_NOT_READY",
+            format!("mcp server `{server_id}` not ready (phase={phase})"),
+        ),
+        McpError::UnknownServer(server_id) => bridge_error(
+            "UNKNOWN_SERVER",
+            format!("mcp server `{server_id}` not found"),
+        ),
+        McpError::Protocol { code, message } => {
+            let mut mapped = bridge_error("MCP_PROTOCOL_ERROR", message);
+            mapped.rpc_code = Some(code);
+            mapped
+        }
+        McpError::Transport(message) => bridge_error("MCP_TRANSPORT_ERROR", message),
     }
 }
 

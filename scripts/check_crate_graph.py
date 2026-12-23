@@ -43,6 +43,8 @@ LEAF_FORBIDDEN = frozenset(
         "async-openai",
         "anthropic",
         "anthropic-sdk-rust",
+        "quickjs-oxide",
+        "quickjs-oxide-core",
     }
 )
 
