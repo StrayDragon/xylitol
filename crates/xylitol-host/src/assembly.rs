@@ -150,13 +150,14 @@ impl ContextWindowGuard for ProviderWindowGuardAdapter {
         &self,
         thread: &ThreadProjection,
         epoch: &ContextEpochProjection,
+        facts: &[FactEnvelope],
         config: &HarnessConfigSnapshot,
         req: &LlmRequest,
         cancel: CancellationToken,
     ) -> Result<Option<CompactionDecision>, CoreError> {
         let plan = self
             .0
-            .evaluate_and_compact(thread, epoch, config, req, cancel)
+            .evaluate_and_compact(thread, epoch, facts, config, req, cancel)
             .await?;
         Ok(plan.map(|p| CompactionDecision {
             strategy: p.strategy,

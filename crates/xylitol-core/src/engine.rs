@@ -214,6 +214,7 @@ pub trait ContextWindowGuard: Send + Sync {
         &self,
         thread: &ThreadProjection,
         epoch: &ContextEpochProjection,
+        facts: &[FactEnvelope],
         config: &HarnessConfigSnapshot,
         req: &LlmRequest,
         cancel: CancellationToken,
@@ -1620,7 +1621,14 @@ impl CoreEngine {
                     .clone();
                 if let Some(guard) = guard_opt
                     && let Some(decision) = guard
-                        .maybe_compact(&thread_now, &epoch, &config, &llm_req, cancel.clone())
+                        .maybe_compact(
+                            &thread_now,
+                            &epoch,
+                            &facts,
+                            &config,
+                            &llm_req,
+                            cancel.clone(),
+                        )
                         .await?
                 {
                     epoch = self

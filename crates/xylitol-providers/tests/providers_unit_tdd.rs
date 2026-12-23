@@ -5,12 +5,10 @@ use axum::response::IntoResponse;
 use axum::routing::post;
 use axum::{Json, Router};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 use tempfile::TempDir;
 use tokio::net::TcpListener;
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use xylitol_providers::*;
 use xylitol_sdk::*;
@@ -989,6 +987,15 @@ default_provider: local_gateway
 providers:
   local_gateway:
     dialect: openai_responses
+extensions:
+  plugin_a:
+    mode: top
+    keep: true
+  plugin_b:
+    enabled: true
+  shared:
+    top: 1
+    override: top
 profiles:
   frontier:
     context_mode: frontier
@@ -996,49 +1003,42 @@ profiles:
       include: ["bash", "read", "edit", "write"]
       wire_map:
         edit: "builtin.edit@latest"
-  k32_flash:
+  guided_base:
     context_mode: guided
     tools:
       include: ["bash", "read", "edit", "write", "glob", "grep"]
       exclude: ["plugin_mount"]
       wire_map:
         edit: "builtin.edit.guided@1.0"
-    governance:
-      effort_escalator:
-        base_effort: low
-        escalated_effort: high
-        consecutive_tool_errors: 2
-        escalate_on_hook_failure: true
-      reasoning_breaker:
+    extensions:
+      plugin_a:
+        mode: base
+        extra: 2
+      plugin_b:
         enabled: true
-        max_reasoning_chars_without_output: 4096
-        max_reflection_markers: 6
-        repeat_window_chars: 120
-        repeat_threshold: 3
-        convergence_max_output_tokens: 1024
-      scoped_budget_gate:
-        enabled: true
-        max_readonly_calls_per_turn: 12
-        allowed_extra_roots: []
-      prompt_compiler:
-        enabled: false
+      shared:
+        override: base
+        from_base: true
   child_profile:
-    like: k32_flash_base
+    like: guided_base
     tools:
       include: ["bash"]
+    extensions:
+      shared:
+        override: child
 models:
   frontier-model:
     profile: frontier
-  k32-model:
-    profile: k32_flash
-  inherited-model:
-    like: k32_flash_base
+  guided-model:
+    profile: guided_base
   child-model:
     profile: child_profile
+  inherited-model:
+    like: frontier-model
 "#;
 
 #[test]
-fn u9_profile_tools_governance_and_builtin_like_template_resolve() {
+fn u9_profile_tools_and_open_extensions_resolve() {
     let cfg = ProvidersConfigFile::from_yaml_str(PROFILE_SELECTION_YAML).expect("parse profiles");
     let catalog = ModelCatalog::builtin();
 
@@ -1055,119 +1055,67 @@ fn u9_profile_tools_governance_and_builtin_like_template_resolve() {
         frontier_tools.wire_map.get("edit").map(String::as_str),
         Some("builtin.edit@latest")
     );
-    assert!(
-        configured_governance(&frontier.snapshot)
-            .expect("frontier governance")
-            .effort_escalator
-            .is_none()
-    );
 
-    let k32 = cfg
-        .resolve_model("k32-model", &catalog)
-        .expect("resolve k32_flash");
-    assert_eq!(k32.profile_name, "k32_flash");
-    let k32_tools = configured_profile_tools(&k32.snapshot).expect("k32 tools");
+    let guided = cfg
+        .resolve_model("guided-model", &catalog)
+        .expect("resolve guided profile");
+    assert_eq!(guided.profile_name, "guided_base");
+    let guided_tools = configured_profile_tools(&guided.snapshot).expect("guided tools");
     assert_eq!(
-        k32_tools.include,
+        guided_tools.include,
         vec!["bash", "read", "edit", "write", "glob", "grep"]
     );
-    assert_eq!(k32_tools.exclude, vec!["plugin_mount"]);
+    assert_eq!(guided_tools.exclude, vec!["plugin_mount"]);
     assert_eq!(
-        k32_tools.wire_map.get("edit").map(String::as_str),
+        guided_tools.wire_map.get("edit").map(String::as_str),
         Some("builtin.edit.guided@1.0")
     );
-    let k32_governance = configured_governance(&k32.snapshot).expect("k32 governance");
-    let effort = k32_governance
-        .effort_escalator
-        .as_ref()
-        .expect("effort escalator");
-    assert_eq!(effort.base_effort, "low");
-    assert_eq!(effort.escalated_effort, "high");
-    assert_eq!(effort.consecutive_tool_errors, 2);
-    assert!(effort.escalate_on_hook_failure);
-    let breaker = k32_governance
-        .reasoning_breaker
-        .as_ref()
-        .expect("reasoning breaker");
-    assert!(breaker.enabled);
-    assert_eq!(breaker.max_reasoning_chars_without_output, 4096);
-    assert_eq!(breaker.max_reflection_markers, 6);
-    assert_eq!(breaker.repeat_window_chars, 120);
-    assert_eq!(breaker.repeat_threshold, 3);
-    assert_eq!(breaker.convergence_max_output_tokens, 1024);
-    let gate = k32_governance
-        .scoped_budget_gate
-        .as_ref()
-        .expect("scoped budget gate");
-    assert!(gate.enabled);
-    assert_eq!(gate.max_readonly_calls_per_turn, 12);
-    assert!(gate.allowed_extra_roots.is_empty());
-    assert!(
-        !k32_governance
-            .prompt_compiler
-            .as_ref()
-            .expect("prompt compiler config")
-            .enabled
-    );
-    assert_eq!(
-        k32.snapshot.extensions[PROVIDER_EXTENSIONS_NAMESPACE]["governance"]["reasoning_breaker"]["enabled"],
-        serde_json::json!(true)
-    );
+    assert_eq!(guided.snapshot.context_mode, ContextEvolutionMode::Guided);
+    assert_eq!(guided.snapshot.extensions["plugin_a"]["mode"], "base");
+    assert_eq!(guided.snapshot.extensions["plugin_a"]["keep"], true);
+    assert_eq!(guided.snapshot.extensions["plugin_a"]["extra"], 2);
+    assert_eq!(guided.snapshot.extensions["plugin_b"]["enabled"], true);
+    assert_eq!(guided.snapshot.extensions["shared"]["top"], 1);
+    assert_eq!(guided.snapshot.extensions["shared"]["override"], "base");
+    assert_eq!(guided.snapshot.extensions["shared"]["from_base"], true);
 
     let inherited = cfg
         .resolve_model("inherited-model", &catalog)
-        .expect("resolve builtin like");
-    assert_eq!(inherited.profile_name, BUILTIN_K32_FLASH_PROFILE);
+        .expect("resolve model like");
+    assert_eq!(inherited.profile_name, "frontier");
     assert_eq!(
         inherited.snapshot.context_mode,
-        ContextEvolutionMode::Guided
+        ContextEvolutionMode::Frontier
     );
-    assert!(inherited.system_preamble.contains("Draft-chain reasoning"));
-    assert!(inherited.system_preamble.contains("Hard exploration fence"));
     let inherited_tools = configured_profile_tools(&inherited.snapshot).expect("inherited tools");
-    assert!(inherited_tools.include.contains(&"grep".to_owned()));
-    assert!(inherited_tools.include.contains(&"glob".to_owned()));
-    let inherited_governance =
-        configured_governance(&inherited.snapshot).expect("inherited governance");
     assert_eq!(
-        inherited_governance
-            .effort_escalator
-            .expect("inherited effort escalator")
-            .base_effort,
-        "low"
+        inherited_tools.include,
+        vec!["bash", "read", "edit", "write"]
     );
-    assert!(
-        inherited_governance
-            .reasoning_breaker
-            .expect("inherited reasoning breaker")
-            .enabled
-    );
-    assert!(
-        inherited_governance
-            .scoped_budget_gate
-            .expect("inherited scoped gate")
-            .enabled
-    );
+    assert_eq!(inherited.snapshot.extensions["plugin_a"]["mode"], "top");
 
     let child = cfg
         .resolve_model("child-model", &catalog)
         .expect("resolve profile like");
     assert_eq!(child.profile_name, "child_profile");
     assert_eq!(child.snapshot.context_mode, ContextEvolutionMode::Guided);
-    assert!(child.system_preamble.contains("Reflection cap"));
     let child_tools = configured_profile_tools(&child.snapshot).expect("child tools");
     assert_eq!(child_tools.include, vec!["bash"]);
-    assert!(
-        configured_governance(&child.snapshot)
-            .expect("child governance")
-            .reasoning_breaker
-            .expect("inherited breaker")
-            .enabled
+    assert!(child_tools.exclude.is_empty());
+    assert!(child_tools.wire_map.is_empty());
+    assert_eq!(child.snapshot.extensions["plugin_a"]["mode"], "base");
+    assert_eq!(child.snapshot.extensions["plugin_a"]["extra"], 2);
+    assert_eq!(child.snapshot.extensions["shared"]["top"], 1);
+    assert_eq!(child.snapshot.extensions["shared"]["override"], "child");
+    assert_eq!(child.snapshot.extensions["shared"]["from_base"], true);
+    assert_eq!(
+        child.snapshot.extensions[PROVIDER_EXTENSIONS_NAMESPACE]["tools"]["include"],
+        serde_json::json!(["bash"])
     );
 }
 
 #[test]
-fn u9_invalid_tools_and_governance_config_are_explicit_errors() {
+fn u9_invalid_tools_config_is_explicit_error() {
     let bad_tools = r#"
 schema_version: 1
 default_provider: p1
@@ -1184,36 +1132,17 @@ profiles:
         "tools.include with wrong type must be rejected"
     );
 
-    let bad_governance = r#"
-schema_version: 1
-default_provider: p1
-providers:
-  p1:
-    dialect: openai_responses
-profiles:
-  broken:
-    governance:
-      reasoning_breaker:
-        max_reflection_markers: "six"
-"#;
-    assert!(
-        ProvidersConfigFile::from_yaml_str(bad_governance).is_err(),
-        "governance field with wrong type must be rejected"
-    );
-
     let cfg = ProvidersConfigFile::from_yaml_str(PROFILE_SELECTION_YAML).expect("parse profiles");
     let mut snapshot = cfg
-        .resolve_model("k32-model", &ModelCatalog::builtin())
-        .expect("resolve k32")
+        .resolve_model("guided-model", &ModelCatalog::builtin())
+        .expect("resolve guided")
         .snapshot;
     let providers_ext = snapshot
         .extensions
         .get_mut(PROVIDER_EXTENSIONS_NAMESPACE)
         .expect("providers extension");
     providers_ext["tools"] = serde_json::json!("not-an-object");
-    providers_ext["governance"] = serde_json::json!({"reasoning_breaker": "bad"});
     assert!(configured_profile_tools(&snapshot).is_err());
-    assert!(configured_governance(&snapshot).is_err());
 }
 
 fn context_delta_fact(seq: u64, ext_type: &str, data: serde_json::Value) -> FactEnvelope {
@@ -1233,7 +1162,7 @@ fn guided_config_with_tiny_window() -> HarnessConfigSnapshot {
     let mut config = HarnessConfigSnapshot {
         schema_version: 1,
         profile_name: "guided".into(),
-        model_id: "k32-test".into(),
+        model_id: "test-model".into(),
         context_mode: ContextEvolutionMode::Guided,
         budget: BudgetPolicy::default(),
         hooks: vec![],
@@ -1300,14 +1229,14 @@ async fn u1_same_epoch_context_delta_prefix_is_byte_stable_and_append_only() {
         )],
     );
     let meter = ResourceMeter::default();
-    let mut epoch = make_epoch("k32-test", 1, EpochRollup::default(), None);
+    let mut epoch = make_epoch("test-model", 1, EpochRollup::default(), None);
     epoch.epoch_id = EpochId::from("ep_u1");
     let open_fact = make_fact_env(
         2,
         Fact::ContextEpochOpened {
             epoch_id: epoch.epoch_id.clone(),
             epoch_index: 1,
-            model_id: "k32-test".into(),
+            model_id: "test-model".into(),
             manifest: epoch.manifest.clone(),
             start_seq: 1,
             handoff_cas_ref: None,
@@ -1340,7 +1269,7 @@ async fn u1_same_epoch_context_delta_prefix_is_byte_stable_and_append_only() {
             Fact::LlmCallCommitted {
                 step_index: 0,
                 epoch_id: epoch.epoch_id.clone(),
-                model_id: "k32-test".into(),
+                model_id: "test-model".into(),
                 assistant_text: PayloadOrCas::try_inline("step one").unwrap(),
                 reasoning: None,
                 tool_calls: vec![],
@@ -1459,7 +1388,7 @@ async fn u1_same_epoch_context_delta_prefix_is_byte_stable_and_append_only() {
 
 #[test]
 fn u2_cross_epoch_treeshake_keeps_latest_history_and_appends_current_region() {
-    let mut epoch = make_epoch("k32-test", 1, EpochRollup::default(), None);
+    let mut epoch = make_epoch("test-model", 1, EpochRollup::default(), None);
     epoch.epoch_id = EpochId::from("ep_u2_new");
     let legacy_one = serde_json::json!({"server": "docs", "note": "legacy one"});
     let legacy_two = serde_json::json!({"server": "legacy", "note": "legacy two"});
@@ -1515,7 +1444,7 @@ fn u2_cross_epoch_treeshake_keeps_latest_history_and_appends_current_region() {
             Fact::ContextEpochOpened {
                 epoch_id: epoch.epoch_id.clone(),
                 epoch_index: 2,
-                model_id: "k32-test".into(),
+                model_id: "test-model".into(),
                 manifest: epoch.manifest.clone(),
                 start_seq: 1,
                 handoff_cas_ref: None,
@@ -1599,7 +1528,7 @@ async fn u2_compaction_snapshots_surviving_context_delta_and_rehydrates() {
         )],
     );
     let mut epoch_old = make_epoch(
-        "k32-test",
+        "test-model",
         1,
         EpochRollup {
             goal: "ship snapshot".into(),
@@ -1614,7 +1543,7 @@ async fn u2_compaction_snapshots_surviving_context_delta_and_rehydrates() {
             Fact::ContextEpochOpened {
                 epoch_id: epoch_old.epoch_id.clone(),
                 epoch_index: 1,
-                model_id: "k32-test".into(),
+                model_id: "test-model".into(),
                 manifest: epoch_old.manifest.clone(),
                 start_seq: 1,
                 handoff_cas_ref: None,
@@ -1678,7 +1607,7 @@ async fn u2_compaction_snapshots_surviving_context_delta_and_rehydrates() {
     ];
     let req = LlmRequest {
         fingerprint: CachePrefixFingerprint {
-            model_id: "k32-test".into(),
+            model_id: "test-model".into(),
             manifest: epoch_old.manifest.clone(),
         },
         system_blocks: vec!["summarize me".into()],
@@ -1697,10 +1626,10 @@ async fn u2_compaction_snapshots_surviving_context_delta_and_rehydrates() {
         Arc::new(ModelCatalog::builtin()),
     );
     let plan = guard
-        .evaluate_and_compact_with_facts(
-            &facts,
+        .evaluate_and_compact(
             &make_thread(),
             &epoch_old,
+            &facts,
             &config,
             &req,
             CancellationToken::new(),
@@ -1734,7 +1663,7 @@ async fn u2_compaction_snapshots_surviving_context_delta_and_rehydrates() {
         .await
         .expect("put handoff");
     let mut epoch_new = make_epoch(
-        "k32-test",
+        "test-model",
         8,
         plan.next_rollup.clone(),
         Some(handoff_ref.blake3),
@@ -1747,7 +1676,7 @@ async fn u2_compaction_snapshots_surviving_context_delta_and_rehydrates() {
         Fact::ContextEpochOpened {
             epoch_id: epoch_new.epoch_id.clone(),
             epoch_index: 2,
-            model_id: "k32-test".into(),
+            model_id: "test-model".into(),
             manifest: epoch_new.manifest.clone(),
             start_seq: 8,
             handoff_cas_ref: None,
@@ -1781,7 +1710,7 @@ async fn u2_compaction_snapshots_surviving_context_delta_and_rehydrates() {
         Fact::ContextEpochOpened {
             epoch_id: epoch_old.epoch_id.clone(),
             epoch_index: 1,
-            model_id: "k32-test".into(),
+            model_id: "test-model".into(),
             manifest: epoch_old.manifest.clone(),
             start_seq: 1,
             handoff_cas_ref: None,
@@ -1821,7 +1750,7 @@ async fn u2_compaction_snapshots_surviving_context_delta_and_rehydrates() {
 }
 
 #[test]
-fn u10_anthropic_passes_thinking_and_output_config() {
+fn anthropic_wire_passes_thinking_and_output_config() {
     let req = LlmRequest {
         fingerprint: CachePrefixFingerprint {
             model_id: "claude-opus".into(),
@@ -1850,541 +1779,4 @@ fn u10_anthropic_passes_thinking_and_output_config() {
     assert_eq!(json["thinking"]["type"], "enabled");
     assert_eq!(json["thinking"]["budget_tokens"], 2048);
     assert_eq!(json["output_config"]["effort"], "high");
-}
-
-fn user_fact(seq: u64, text: &str) -> FactEnvelope {
-    make_fact_env(
-        seq,
-        Fact::UserInputAccepted {
-            content: PayloadOrCas::try_inline(text).unwrap(),
-            attachments: vec![],
-            source: "test".into(),
-        },
-    )
-}
-
-fn tool_completed_fact(seq: u64, tool_call_id: &str, is_error: bool) -> FactEnvelope {
-    make_fact_env(
-        seq,
-        Fact::ToolCallCompleted {
-            tool_call_id: ToolCallId::from(tool_call_id),
-            wire_name: "read".into(),
-            is_error,
-            output: PayloadOrCas::try_inline("output").unwrap(),
-            exit_code: Some(if is_error { 1 } else { 0 }),
-            duration_ms: 1,
-            recovered: false,
-        },
-    )
-}
-
-fn hook_fact(seq: u64, succeeded: bool) -> FactEnvelope {
-    make_fact_env(
-        seq,
-        Fact::ExtensionFact {
-            namespace: "hook".into(),
-            ext_type: "on_turn_settling".into(),
-            critical: false,
-            cas_refs: vec![],
-            data: serde_json::json!({"hook_id": "check", "succeeded": succeeded}),
-        },
-    )
-}
-
-fn governance_request(model_id: &str, governance: GovernanceConfig) -> LlmRequest {
-    LlmRequest {
-        fingerprint: CachePrefixFingerprint {
-            model_id: model_id.into(),
-            manifest: EpochManifest {
-                harness_config_hash: "a".repeat(64),
-                tool_manifest_hash: "b".repeat(64),
-            },
-        },
-        system_blocks: vec!["You are a coding agent.".into()],
-        messages: vec![ProviderMessage::User {
-            content: "solve the task".into(),
-        }],
-        tools: vec![make_tool_desc(
-            "test",
-            "read",
-            "1.0.0",
-            "read a file",
-            serde_json::json!({"type": "object"}),
-        )],
-        max_output_tokens: Some(2048),
-        temperature: None,
-        provider_options: BTreeMap::from([
-            (
-                "xylitol".into(),
-                serde_json::json!({
-                    "governance": serde_json::to_value(&governance).unwrap()
-                }),
-            ),
-            (
-                "openai".into(),
-                serde_json::json!({"reasoning": {"effort": "low"}}),
-            ),
-            (
-                "anthropic".into(),
-                serde_json::json!({
-                    "thinking": {"type": "enabled", "budget_tokens": 1024},
-                    "output_config": {"effort": "low"}
-                }),
-            ),
-        ]),
-    }
-}
-
-#[test]
-fn u10_effort_escalator_escalates_on_tail_errors_and_hook_failure() {
-    let cfg = EffortEscalatorConfig::default();
-    let mut options = BTreeMap::new();
-    let normal = vec![
-        user_fact(1, "work"),
-        hook_fact(2, true),
-        tool_completed_fact(3, "tc_ok_or_single_fail", true),
-    ];
-    assert!(!apply_effort_escalation(&cfg, &normal, &mut options));
-    assert_eq!(options["openai"]["reasoning"]["effort"], "low");
-    assert_eq!(options["anthropic"]["output_config"]["effort"], "low");
-
-    let mut options = BTreeMap::new();
-    let consecutive_errors = vec![
-        user_fact(1, "work"),
-        tool_completed_fact(2, "tc_err_1", true),
-        tool_completed_fact(3, "tc_err_2", true),
-    ];
-    assert!(apply_effort_escalation(
-        &cfg,
-        &consecutive_errors,
-        &mut options
-    ));
-    assert_eq!(options["openai"]["reasoning"]["effort"], "high");
-    assert_eq!(options["anthropic"]["output_config"]["effort"], "high");
-
-    let openai_req = LlmRequest {
-        provider_options: options.clone(),
-        ..governance_request("gpt-5.4", GovernanceConfig::default())
-    };
-    let openai_json = serde_json::to_value(build_create_response(&openai_req)).unwrap();
-    assert_eq!(openai_json["reasoning"]["effort"], "high");
-
-    let anthropic_req = LlmRequest {
-        provider_options: options,
-        ..governance_request("claude-opus", GovernanceConfig::default())
-    };
-    let anthropic_json = build_anthropic_wire_request(&anthropic_req)
-        .to_json_value()
-        .unwrap();
-    assert_eq!(anthropic_json["output_config"]["effort"], "high");
-
-    let mut options = BTreeMap::new();
-    let hook_failed = vec![user_fact(1, "work"), hook_fact(2, false)];
-    assert!(apply_effort_escalation(&cfg, &hook_failed, &mut options));
-    assert_eq!(options["openai"]["reasoning"]["effort"], "high");
-    assert_eq!(options["anthropic"]["output_config"]["effort"], "high");
-
-    let mut options = BTreeMap::new();
-    let previous_turn_errors = vec![
-        tool_completed_fact(1, "old_1", true),
-        tool_completed_fact(2, "old_2", true),
-        user_fact(3, "new turn"),
-        tool_completed_fact(4, "new_ok", false),
-    ];
-    assert!(!apply_effort_escalation(
-        &cfg,
-        &previous_turn_errors,
-        &mut options
-    ));
-    assert_eq!(options["openai"]["reasoning"]["effort"], "low");
-}
-
-#[derive(Clone)]
-enum EmittedDelta {
-    Reasoning(String),
-    Text(String),
-}
-
-enum FirstBehavior {
-    WaitForCancel {
-        deltas: Vec<EmittedDelta>,
-    },
-    ReturnOk {
-        deltas: Vec<EmittedDelta>,
-        assistant_text: String,
-    },
-}
-
-enum ConvergeBehavior {
-    Ok { text: String, usage: TokenUsage },
-    Fail,
-}
-
-struct LoopProviderState {
-    first: FirstBehavior,
-    converge: ConvergeBehavior,
-    calls: AtomicUsize,
-    converge_calls: AtomicUsize,
-    converge_req: Mutex<Option<LlmRequest>>,
-    started: Notify,
-}
-
-struct LoopProvider {
-    state: Arc<LoopProviderState>,
-}
-
-fn emitted_delta(delta: EmittedDelta) -> EphemeralDelta {
-    match delta {
-        EmittedDelta::Reasoning(text) => EphemeralDelta::ReasoningDelta {
-            thread_id: ThreadId::from(""),
-            correlation_id: CorrelationId::from(""),
-            step_index: 0,
-            delta: text,
-        },
-        EmittedDelta::Text(text) => EphemeralDelta::AssistantTextDelta {
-            thread_id: ThreadId::from(""),
-            correlation_id: CorrelationId::from(""),
-            step_index: 0,
-            delta: text,
-        },
-    }
-}
-
-#[async_trait]
-impl ModelProvider for LoopProvider {
-    fn provider_id(&self) -> &str {
-        "loop_provider"
-    }
-
-    async fn complete(
-        &self,
-        req: LlmRequest,
-        delta_tx: mpsc::Sender<EphemeralDelta>,
-        cancel: CancellationToken,
-    ) -> Result<LlmResponse, ProviderError> {
-        if self.state.calls.fetch_add(1, Ordering::SeqCst) == 0 {
-            match &self.state.first {
-                FirstBehavior::WaitForCancel { deltas } => {
-                    for delta in deltas {
-                        let _ = delta_tx.try_send(emitted_delta(delta.clone()));
-                    }
-                    self.state.started.notify_one();
-                    cancel.cancelled().await;
-                    return Err(ProviderError::Cancelled);
-                }
-                FirstBehavior::ReturnOk {
-                    deltas,
-                    assistant_text,
-                } => {
-                    for delta in deltas {
-                        let _ = delta_tx.try_send(emitted_delta(delta.clone()));
-                    }
-                    self.state.started.notify_one();
-                    return Ok(LlmResponse {
-                        model_id: req.fingerprint.model_id,
-                        assistant_text: assistant_text.clone(),
-                        reasoning: None,
-                        tool_calls: vec![],
-                        usage: TokenUsage {
-                            input_tokens: 100,
-                            output_tokens: 50,
-                            ..Default::default()
-                        },
-                        finish_reason: FinishReason::Stop,
-                    });
-                }
-            }
-        }
-        self.state.converge_calls.fetch_add(1, Ordering::SeqCst);
-        self.state.converge_req.lock().unwrap().replace(req.clone());
-        match &self.state.converge {
-            ConvergeBehavior::Ok { text, usage } => {
-                let _ = delta_tx.try_send(emitted_delta(EmittedDelta::Text(text.clone())));
-                Ok(LlmResponse {
-                    model_id: req.fingerprint.model_id,
-                    assistant_text: text.clone(),
-                    reasoning: None,
-                    tool_calls: vec![],
-                    usage: usage.clone(),
-                    finish_reason: FinishReason::Stop,
-                })
-            }
-            ConvergeBehavior::Fail => Err(ProviderError::Fatal("convergence failed".into())),
-        }
-    }
-}
-
-fn make_loop_provider(
-    first: FirstBehavior,
-    converge: ConvergeBehavior,
-) -> (Arc<LoopProvider>, Arc<LoopProviderState>) {
-    let state = Arc::new(LoopProviderState {
-        first,
-        converge,
-        calls: AtomicUsize::new(0),
-        converge_calls: AtomicUsize::new(0),
-        converge_req: Mutex::new(None),
-        started: Notify::new(),
-    });
-    (
-        Arc::new(LoopProvider {
-            state: Arc::clone(&state),
-        }),
-        state,
-    )
-}
-
-fn breaker_config() -> ReasoningBreakerConfig {
-    ReasoningBreakerConfig::default()
-}
-
-fn governance_with_breaker(config: ReasoningBreakerConfig) -> GovernanceConfig {
-    GovernanceConfig {
-        reasoning_breaker: Some(config),
-        ..Default::default()
-    }
-}
-
-#[tokio::test]
-async fn u11_reasoning_breaker_triggers_on_reflection_loop_and_conserves_budget() {
-    let req = governance_request("claude-opus", governance_with_breaker(breaker_config()));
-    let reasoning_chunk = "wait, actually, hold on, let me double-check, let me re-check, 等等, ";
-    let (provider, state) = make_loop_provider(
-        FirstBehavior::WaitForCancel {
-            deltas: vec![EmittedDelta::Reasoning(reasoning_chunk.into())],
-        },
-        ConvergeBehavior::Ok {
-            text: "converged answer".into(),
-            usage: TokenUsage {
-                input_tokens: 30,
-                output_tokens: 10,
-                cache_read_tokens: 5,
-                cache_write_tokens: 2,
-                cost_micros: 777,
-            },
-        },
-    );
-    let breaker = Arc::new(ReasoningBreakerProvider::new(
-        provider,
-        Arc::new(ModelCatalog::builtin()),
-    ));
-    let (tx, _rx) = mpsc::channel(128);
-    let response = tokio::time::timeout(
-        Duration::from_secs(5),
-        breaker.complete(req.clone(), tx, CancellationToken::new()),
-    )
-    .await
-    .expect("reasoning breaker timed out")
-    .expect("reasoning breaker must converge successfully");
-
-    assert_eq!(response.assistant_text, "converged answer");
-    assert_eq!(response.tool_calls.len(), 0);
-    assert_eq!(state.calls.load(Ordering::SeqCst), 2);
-    assert_eq!(state.converge_calls.load(Ordering::SeqCst), 1);
-    let converge_req = state
-        .converge_req
-        .lock()
-        .unwrap()
-        .clone()
-        .expect("converge request captured");
-    assert_eq!(converge_req.max_output_tokens, Some(1024));
-    assert_eq!(
-        converge_req.provider_options["openai"]["reasoning"]["effort"],
-        "none"
-    );
-    assert!(
-        converge_req.provider_options["anthropic"]
-            .get("thinking")
-            .is_none()
-    );
-    assert_eq!(
-        converge_req.provider_options["anthropic"]["output_config"]["effort"],
-        "none"
-    );
-    assert!(matches!(
-        converge_req.messages.last(),
-        Some(ProviderMessage::ReadOnlyHistoricalFact { label, .. })
-            if label == CONVERGENCE_INSTRUCTION_LABEL
-    ));
-
-    let initial_input = estimate_request_tokens(&req);
-    let initial_output = (reasoning_chunk.chars().count() as u64).div_ceil(3);
-    let mut expected_initial = TokenUsage {
-        input_tokens: initial_input,
-        output_tokens: initial_output,
-        ..Default::default()
-    };
-    expected_initial.cost_micros =
-        ModelCatalog::builtin().estimate_cost_micros("claude-opus", &expected_initial);
-    assert_eq!(response.usage.input_tokens, initial_input + 30);
-    assert_eq!(response.usage.output_tokens, initial_output + 10);
-    assert_eq!(response.usage.cache_read_tokens, 5);
-    assert_eq!(response.usage.cache_write_tokens, 2);
-    assert_eq!(
-        response.usage.cost_micros,
-        expected_initial.cost_micros + 777
-    );
-    assert!(response.usage.input_tokens > 30);
-    assert!(response.usage.output_tokens > 10);
-    assert!(response.usage.cost_micros > 777);
-}
-
-#[tokio::test]
-async fn u11_reasoning_breaker_triggers_on_long_and_repeating_reasoning() {
-    let long_reasoning = "x".repeat(4096);
-    let req = governance_request("claude-opus", governance_with_breaker(breaker_config()));
-    let (provider, state) = make_loop_provider(
-        FirstBehavior::WaitForCancel {
-            deltas: vec![EmittedDelta::Reasoning(long_reasoning)],
-        },
-        ConvergeBehavior::Ok {
-            text: "short answer".into(),
-            usage: TokenUsage::default(),
-        },
-    );
-    let breaker = Arc::new(ReasoningBreakerProvider::new(
-        provider,
-        Arc::new(ModelCatalog::builtin()),
-    ));
-    let (tx, _rx) = mpsc::channel(128);
-    let response = tokio::time::timeout(
-        Duration::from_secs(5),
-        breaker.complete(req, tx, CancellationToken::new()),
-    )
-    .await
-    .expect("long reasoning timed out")
-    .expect("long reasoning must converge");
-    assert_eq!(response.assistant_text, "short answer");
-    assert_eq!(state.converge_calls.load(Ordering::SeqCst), 1);
-
-    let repeated = "a".repeat(120).repeat(3);
-    let req = governance_request("claude-opus", governance_with_breaker(breaker_config()));
-    let (provider, state) = make_loop_provider(
-        FirstBehavior::WaitForCancel {
-            deltas: vec![EmittedDelta::Reasoning(repeated)],
-        },
-        ConvergeBehavior::Ok {
-            text: "repeat answer".into(),
-            usage: TokenUsage::default(),
-        },
-    );
-    let breaker = Arc::new(ReasoningBreakerProvider::new(
-        provider,
-        Arc::new(ModelCatalog::builtin()),
-    ));
-    let (tx, _rx) = mpsc::channel(128);
-    let response = tokio::time::timeout(
-        Duration::from_secs(5),
-        breaker.complete(req, tx, CancellationToken::new()),
-    )
-    .await
-    .expect("repeating reasoning timed out")
-    .expect("repeating reasoning must converge");
-    assert_eq!(response.assistant_text, "repeat answer");
-    assert_eq!(state.converge_calls.load(Ordering::SeqCst), 1);
-}
-
-#[tokio::test]
-async fn u11_assistant_output_prevents_false_break() {
-    let req = governance_request("claude-opus", governance_with_breaker(breaker_config()));
-    let (provider, state) = make_loop_provider(
-        FirstBehavior::ReturnOk {
-            deltas: vec![
-                EmittedDelta::Text("final answer".into()),
-                EmittedDelta::Reasoning("x".repeat(5000)),
-            ],
-            assistant_text: "final answer".into(),
-        },
-        ConvergeBehavior::Fail,
-    );
-    let breaker = Arc::new(ReasoningBreakerProvider::new(
-        provider,
-        Arc::new(ModelCatalog::builtin()),
-    ));
-    let (tx, mut rx) = mpsc::channel(128);
-    let response = tokio::time::timeout(
-        Duration::from_secs(5),
-        breaker.complete(req, tx, CancellationToken::new()),
-    )
-    .await
-    .expect("assistant output test timed out")
-    .expect("assistant output must not be killed");
-    assert_eq!(response.assistant_text, "final answer");
-    assert_eq!(state.calls.load(Ordering::SeqCst), 1);
-    assert_eq!(state.converge_calls.load(Ordering::SeqCst), 0);
-    let mut saw_text = false;
-    while let Ok(delta) = rx.try_recv() {
-        if let EphemeralDelta::AssistantTextDelta { delta, .. } = delta
-            && delta == "final answer"
-        {
-            saw_text = true;
-        }
-    }
-    assert!(saw_text, "assistant text delta must be forwarded");
-}
-
-#[tokio::test]
-async fn u11_external_cancel_is_not_swallowed() {
-    let req = governance_request("claude-opus", governance_with_breaker(breaker_config()));
-    let (provider, state) = make_loop_provider(
-        FirstBehavior::WaitForCancel {
-            deltas: vec![EmittedDelta::Reasoning("still thinking".into())],
-        },
-        ConvergeBehavior::Ok {
-            text: "should not happen".into(),
-            usage: TokenUsage::default(),
-        },
-    );
-    let breaker = Arc::new(ReasoningBreakerProvider::new(
-        provider,
-        Arc::new(ModelCatalog::builtin()),
-    ));
-    let cancel = CancellationToken::new();
-    let (tx, _rx) = mpsc::channel(128);
-    let task = {
-        let breaker = Arc::clone(&breaker);
-        let cancel = cancel.clone();
-        tokio::spawn(async move { breaker.complete(req, tx, cancel).await })
-    };
-    state.started.notified().await;
-    cancel.cancel();
-    let result = tokio::time::timeout(Duration::from_secs(5), task)
-        .await
-        .expect("external cancel timed out")
-        .expect("task join");
-    assert!(matches!(result, Err(ProviderError::Cancelled)));
-    assert_eq!(state.converge_calls.load(Ordering::SeqCst), 0);
-}
-
-#[tokio::test]
-async fn u11_convergence_failure_falls_back_without_turning_turn_cancelled() {
-    let reasoning_chunk = "wait, actually, hold on, wait, actually, hold on";
-    let req = governance_request("claude-opus", governance_with_breaker(breaker_config()));
-    let (provider, state) = make_loop_provider(
-        FirstBehavior::WaitForCancel {
-            deltas: vec![EmittedDelta::Reasoning(reasoning_chunk.into())],
-        },
-        ConvergeBehavior::Fail,
-    );
-    let breaker = Arc::new(ReasoningBreakerProvider::new(
-        provider,
-        Arc::new(ModelCatalog::builtin()),
-    ));
-    let (tx, _rx) = mpsc::channel(128);
-    let response = tokio::time::timeout(
-        Duration::from_secs(5),
-        breaker.complete(req.clone(), tx, CancellationToken::new()),
-    )
-    .await
-    .expect("fallback timed out")
-    .expect("convergence failure must degrade to Ok response");
-    assert!(!response.assistant_text.is_empty());
-    assert_eq!(response.finish_reason, FinishReason::Stop);
-    assert!(response.tool_calls.is_empty());
-    assert_eq!(state.converge_calls.load(Ordering::SeqCst), 1);
-    assert_eq!(response.usage.input_tokens, estimate_request_tokens(&req));
-    assert_eq!(
-        response.usage.output_tokens,
-        (reasoning_chunk.chars().count() as u64).div_ceil(3)
-    );
 }

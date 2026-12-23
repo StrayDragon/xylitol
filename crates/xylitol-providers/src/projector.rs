@@ -2,11 +2,9 @@
 
 use crate::catalog::ModelCatalog;
 use crate::config::{
-    GovernanceConfig, configured_context_window, configured_governance,
-    configured_max_output_tokens, configured_provider_options, configured_system_preamble,
-    configured_window_policy,
+    configured_context_window, configured_max_output_tokens, configured_provider_options,
+    configured_system_preamble, configured_window_policy,
 };
-use crate::governance::apply_effort_escalation;
 use async_trait::async_trait;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -405,28 +403,6 @@ impl ContextProjector for EpochProjector {
             provider_options: configured_provider_options(config),
         };
 
-        let governance = configured_governance(config)
-            .map_err(|err| CoreError::InvalidOperation(err.to_string()))?;
-        if let Some(effort) = governance.effort_escalator.as_ref() {
-            apply_effort_escalation(effort, facts, &mut req.provider_options);
-        }
-        if governance != GovernanceConfig::default() {
-            let xylitol = req
-                .provider_options
-                .entry("xylitol".into())
-                .or_insert_with(|| serde_json::json!({}));
-            if !xylitol.is_object() {
-                *xylitol = serde_json::json!({});
-            }
-            xylitol
-                .as_object_mut()
-                .expect("xylitol provider options object")
-                .insert(
-                    "governance".into(),
-                    serde_json::to_value(&governance).expect("governance serializable"),
-                );
-        }
-
         // ~keep Stage A 廉价大输出清理（0 LLM 调用）：仅在 Guided/Neutral 超出 clear_ratio 时收缩旧工具输出。
         if config.context_mode != ContextEvolutionMode::Frontier {
             let est = estimate_request_tokens(&req);
@@ -607,22 +583,9 @@ impl DefaultWindowGuard {
     /// 评估是否触发 Stage B 摘要压缩与稀疏 `[[EpochRollup]]` 回水。
     pub async fn evaluate_and_compact(
         &self,
-        thread: &ThreadProjection,
-        epoch: &ContextEpochProjection,
-        config: &HarnessConfigSnapshot,
-        req: &LlmRequest,
-        cancel: CancellationToken,
-    ) -> Result<Option<WindowCompactionPlan>, CoreError> {
-        self.evaluate_and_compact_with_facts(&[], thread, epoch, config, req, cancel)
-            .await
-    }
-
-    /// 携带当前纪元事实评估压缩，并把存活 `context.delta` 基线沉淀进 `next_rollup.extensions`。
-    pub async fn evaluate_and_compact_with_facts(
-        &self,
-        facts: &[FactEnvelope],
         _thread: &ThreadProjection,
         epoch: &ContextEpochProjection,
+        facts: &[FactEnvelope],
         config: &HarnessConfigSnapshot,
         req: &LlmRequest,
         cancel: CancellationToken,

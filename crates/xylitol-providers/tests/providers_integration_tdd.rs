@@ -787,13 +787,14 @@ models:
             &self,
             thread: &ThreadProjection,
             epoch: &ContextEpochProjection,
+            facts: &[FactEnvelope],
             config: &HarnessConfigSnapshot,
             req: &LlmRequest,
             cancel: CancellationToken,
         ) -> Result<Option<CompactionDecision>, CoreError> {
             let plan = self
                 .0
-                .evaluate_and_compact(thread, epoch, config, req, cancel)
+                .evaluate_and_compact(thread, epoch, facts, config, req, cancel)
                 .await?;
             Ok(plan.map(|p| CompactionDecision {
                 strategy: p.strategy,
@@ -824,6 +825,32 @@ models:
         .await
         .expect("create");
 
+    engine
+        .commit_fact(AppendFactCommand {
+            thread_id: thread.thread_id.clone(),
+            expected_thread_seq: thread.head_thread_seq,
+            fact_id: FactId::from("f_ctx_delta"),
+            schema_version: CURRENT_FACT_SCHEMA_VERSION,
+            causation_id: None,
+            correlation_id: CorrelationId::from("corr_ctx_delta"),
+            idempotency_key: None,
+            created_at_ms: 1_700_000_000_000,
+            payload: Fact::ExtensionFact {
+                namespace: "context.delta".into(),
+                ext_type: "file_drift".into(),
+                critical: false,
+                cas_refs: vec![],
+                data: serde_json::json!({
+                    "key": "file:src/demo.rs",
+                    "action": "update",
+                    "content_hash": "ctx-hash",
+                    "rendered_text": "active baseline from integration test"
+                }),
+            },
+        })
+        .await
+        .expect("commit context delta");
+
     let long_input = "very long prompt context ".repeat(40);
     engine
         .submit_input(SubmitInputRequest {
@@ -845,10 +872,26 @@ models:
     assert_eq!(active.epoch_index, 2);
     assert!(active.handoff_cas_hash.is_some());
     assert_eq!(active.rollup.goal, "stay within tiny window");
+    let snapshot = active
+        .rollup
+        .extensions
+        .get(CONTEXT_DELTA_SNAPSHOT_KEY)
+        .expect("context.delta snapshot must be persisted during compaction");
+    let snapshot_entries = snapshot.as_array().expect("snapshot array");
+    assert!(snapshot_entries.iter().any(|entry| {
+        entry.get("key").and_then(|v| v.as_str()) == Some("file:src/demo.rs")
+            && entry.get("rendered_text").and_then(|v| v.as_str())
+                == Some("active baseline from integration test")
+    }));
 
     let reqs = provider.seen();
     assert_eq!(reqs.len(), 2, "1 summary call + 1 compacted main call");
     let main_sys = reqs[1].system_blocks.join("\n");
     assert!(main_sys.contains("Summary: user requested long task"));
     assert!(main_sys.contains("stay within tiny window"));
+    assert!(main_sys.contains("Restored Environment Context"));
+    assert!(
+        main_sys
+            .contains("[context.delta:file:src/demo.rs]\nactive baseline from integration test")
+    );
 }
