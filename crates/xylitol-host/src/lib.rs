@@ -1,11 +1,12 @@
 //! 组合根与 CS 守护进程：全仓唯一允许依赖 `rutis` 的 crate。
 //!
 //! 承载 `rutis` 插件装配、同仓串行写保护（支持显式 Opt-in Worktree 并行）、
-//! CS 传输层（本地 UDS + 回环 HTTP/WebSocket），并为专题 03/04 预留纯 SDK 扩展插槽。
+//! CS 传输层（本地 UDS + 回环 HTTP/WebSocket）及纯 SDK 扩展插槽。
 
 mod assembly;
 pub mod lockfile;
 pub mod protocol;
+pub mod shell_tool;
 pub mod transport;
 pub mod write_guard;
 
@@ -16,6 +17,7 @@ pub use protocol::{
     MCP_CONTEXT_DELTA_EXT_TYPE, McpServerPhase, McpServerStatus, Principal, PrincipalRole,
     SURFACE_EXTENSION_NAMESPACE, SURFACE_EXTENSION_TYPE, SurfacePayload,
 };
+pub use shell_tool::ShellTool;
 #[cfg(unix)]
 pub use transport::UdsServer;
 pub use transport::{HostDispatcher, LoopbackHttpServer};

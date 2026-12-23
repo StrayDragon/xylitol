@@ -45,6 +45,9 @@ pub trait McpHostBridge: Send + Sync {
         user_input: &str,
     ) -> Option<serde_json::Value>;
 
+    /// 启动后台 MCP Server 非阻塞预热（由 `HostRuntime::boot` 装配完成后统一调用）。
+    fn start_warmup(&self) {}
+
     /// 有界等待后台 MCP Server 预热离开 `Connecting` 态（供 `xylitol print --wait-mcp` 使用）。
     fn wait_settled(
         &self,
@@ -435,6 +438,10 @@ impl HostRuntime {
         let core_svc = root_ctx
             .get::<CoreEngineService>()
             .ok_or_else(|| HostError::Assembly("CoreEngineService missing after boot".into()))?;
+
+        if let Some(bridge) = &mcp_bridge {
+            bridge.start_warmup();
+        }
 
         Ok(Self {
             root_ctx: Mutex::new(Some(root_ctx)),

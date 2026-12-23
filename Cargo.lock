@@ -6388,6 +6388,7 @@ name = "xylitol-cli"
 version = "0.0.0-pre"
 dependencies = [
  "async-trait",
+ "axum",
  "blake3",
  "clap",
  "nsh-platform-tui",

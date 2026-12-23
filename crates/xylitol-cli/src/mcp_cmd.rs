@@ -59,6 +59,10 @@ impl McpHostBridge for McpHubHostBridge {
             .and_then(|d| serde_json::to_value(d).ok())
     }
 
+    fn start_warmup(&self) {
+        self.hub.start_warmup();
+    }
+
     fn wait_settled(
         &self,
         timeout: std::time::Duration,

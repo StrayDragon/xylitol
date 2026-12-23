@@ -27,6 +27,7 @@ xylitol-sdk = { path = "../xylitol-sdk" }
 
 [dev-dependencies]
 async-trait = "0.1"
+axum = "0.8"
 tempfile = "3"
 
 [lib]

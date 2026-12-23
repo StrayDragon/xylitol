@@ -1,5 +1,6 @@
 //! 本地 UDS CS 客户端、默认数据目录解析与配置单加载辅助。
 
+use crate::mcp_cmd::McpHubHostBridge;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -8,7 +9,10 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 use tokio::sync::mpsc;
 use uuid::Uuid;
-use xylitol_host::{HostConfig, HostFrame, HostLockInfo, HostRequest, HostRequestEnvelope};
+use xylitol_host::{
+    HostConfig, HostFrame, HostLockInfo, HostRequest, HostRequestEnvelope, ShellTool,
+};
+use xylitol_mcp::{ClientCapBuildOptions, McpConfig, McpHub, build_gateway_tools};
 use xylitol_providers::ModelCatalog;
 
 /// 解析默认数据目录（`$XYLITOL_DATA_DIR` → `$HOME/.xylitol` → 当前目录下 `.xylitol`）。
@@ -61,7 +65,28 @@ pub fn build_host_config(
     } else if let Some(model) = model_override {
         cfg.default_config.model_id = model.to_owned();
     }
+    cfg.extensions.tools.push(Arc::new(ShellTool::new()));
+    mount_mcp_extensions(&mut cfg)?;
     Ok(cfg)
+}
+
+/// Configured-only MCP 装配（纯配置构造，零后台副作用；预热统一在 `HostRuntime::boot` 触发）。
+fn mount_mcp_extensions(cfg: &mut HostConfig) -> Result<(), String> {
+    let Some(raw) = cfg.default_config.extensions.get("mcp") else {
+        return Ok(());
+    };
+    let mcp_cfg = serde_json::from_value::<McpConfig>(raw.clone())
+        .map_err(|e| format!("解析 extensions.mcp 配置失败: {e}"))?;
+    if mcp_cfg.servers.is_empty() {
+        return Ok(());
+    }
+    let hub = McpHub::new(mcp_cfg, ClientCapBuildOptions::default());
+    cfg.extensions.mcp_bridge = Some(Arc::new(McpHubHostBridge::new(Arc::clone(&hub))));
+    // ~keep 默认仅挂载核心 3 个常驻 Gateway 元工具，避免未就绪前盲开 resources/prompts 占用模型工具槽。
+    cfg.extensions
+        .tools
+        .extend(build_gateway_tools(hub, false, false));
+    Ok(())
 }
 
 /// 尝试读取已有活跃的 `host.lock.json` 并通过 UDS `Health` 探活。
