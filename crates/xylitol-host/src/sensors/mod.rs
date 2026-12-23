@@ -25,7 +25,9 @@ use std::sync::{Arc, RwLock};
 use tracing::warn;
 use uuid::Uuid;
 use xylitol_core::CoreEngine;
-use xylitol_sdk::{AppendFactCommand, CURRENT_FACT_SCHEMA_VERSION, CorrelationId, Fact, FactId};
+use xylitol_sdk::{
+    AppendFactCommand, CURRENT_FACT_SCHEMA_VERSION, CasRef, CorrelationId, Fact, FactId,
+};
 
 /// 统一驱动已注册传感器采样并把增量落盘为 `context.delta` 扩展事实。
 pub struct ContextSensorRunner {
@@ -117,6 +119,7 @@ impl ContextSensorRunner {
                 }
             };
             for envelope in envelopes {
+                let cas_refs = envelope_cas_refs(&envelope);
                 let data = match serde_json::to_value(&envelope) {
                     Ok(data) => data,
                     Err(err) => {
@@ -141,7 +144,7 @@ impl ContextSensorRunner {
                         namespace: CONTEXT_DELTA_NAMESPACE.into(),
                         ext_type: sensor.id().into(),
                         critical: false,
-                        cas_refs: vec![],
+                        cas_refs,
                         data,
                     },
                 };
@@ -162,4 +165,27 @@ impl ContextSensorRunner {
         }
         Ok(())
     }
+}
+
+fn envelope_cas_refs(envelope: &ContextDeltaEnvelope) -> Vec<CasRef> {
+    let Some(content_cas) = envelope
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.get("content_cas"))
+    else {
+        return Vec::new();
+    };
+    let Some(blake3) = content_cas.get("blake3").and_then(|value| value.as_str()) else {
+        return Vec::new();
+    };
+    vec![CasRef {
+        blake3: blake3.to_owned(),
+        byte_len: content_cas
+            .get("byte_len")
+            .and_then(|value| value.as_u64())
+            .unwrap_or(0),
+        preview: String::new(),
+        content_type: "application/octet-stream".into(),
+        truncated: false,
+    }]
 }

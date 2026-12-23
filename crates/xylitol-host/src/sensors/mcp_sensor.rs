@@ -76,6 +76,11 @@ impl ContextSensor for McpContextSensor {
         else {
             return Ok(Vec::new());
         };
+        if let Some(last_hash) = last_hash.as_deref()
+            && raw_delta.get("content_hash").and_then(|v| v.as_str()) == Some(last_hash)
+        {
+            return Ok(Vec::new());
+        }
         let servers = raw_delta
             .get("servers")
             .and_then(|v| v.as_array())

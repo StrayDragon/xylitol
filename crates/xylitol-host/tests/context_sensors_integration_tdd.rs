@@ -775,6 +775,20 @@ async fn i2_prompt_cache_prefix_and_cross_epoch_treeshake_are_byte_stable() {
     .await;
     submit_input(&dispatcher, &thread.thread_id, "turn 3").await;
     runtime.engine().wait_turn_idle(&thread.thread_id).await;
+    let stored_facts = runtime
+        .engine()
+        .store()
+        .read_thread_facts(&thread.thread_id, 0, 500)
+        .await
+        .unwrap();
+    assert!(stored_facts.iter().any(|fact| {
+        fact.fact_type == "extension.fact"
+            && fact.payload_json["namespace"] == "context.delta"
+            && fact.payload_json["ext_type"] == "file_drift"
+            && fact.payload_json["cas_refs"]
+                .as_array()
+                .is_some_and(|refs| !refs.is_empty())
+    }));
 
     let seen = provider.seen_requests();
     assert_eq!(

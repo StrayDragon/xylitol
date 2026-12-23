@@ -63,15 +63,19 @@ impl ContextSensor for TimeContextSensor {
                     .and_then(|meta| meta.get("injected_at_ms"))
                     .and_then(|v| v.as_i64())
                     .or_else(|| data.get("injected_at_ms").and_then(|v| v.as_i64()))
-                    .or(fact_created_at_ms)
-                    .unwrap_or(now_ms);
-                let elapsed_ms = now_ms.saturating_sub(previous_ms);
-                let same_day = civil_date(previous_ms, self.config.tz_offset_secs)
-                    == civil_date(now_ms, self.config.tz_offset_secs);
-                if same_day && elapsed_ms < self.config.min_elapsed_ms {
-                    return Ok(Vec::new());
+                    .or(fact_created_at_ms);
+                match previous_ms {
+                    Some(previous_ms) => {
+                        let elapsed_ms = now_ms.saturating_sub(previous_ms);
+                        let same_day = civil_date(previous_ms, self.config.tz_offset_secs)
+                            == civil_date(now_ms, self.config.tz_offset_secs);
+                        if same_day && elapsed_ms < self.config.min_elapsed_ms {
+                            return Ok(Vec::new());
+                        }
+                        (DeltaAction::Supersede, Some(elapsed_ms))
+                    }
+                    None => (DeltaAction::Update, None),
                 }
-                (DeltaAction::Supersede, Some(elapsed_ms))
             }
         };
 

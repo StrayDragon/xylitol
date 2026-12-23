@@ -314,7 +314,8 @@ impl ContextSensor for FileDriftSensor {
                     ) else {
                         continue;
                     };
-                    ctx.cas
+                    let content_ref = ctx
+                        .cas
                         .put_bytes(&current_bytes, "application/octet-stream")
                         .await?;
                     envelopes.push(ContextDeltaEnvelope {
@@ -325,6 +326,10 @@ impl ContextSensor for FileDriftSensor {
                         meta: Some(serde_json::json!({
                             "path": rel_str,
                             "restored_from_ledger": true,
+                            "content_cas": {
+                                "blake3": content_ref.blake3,
+                                "byte_len": content_ref.byte_len,
+                            },
                         })),
                     });
                     state.initialized = true;
@@ -421,7 +426,8 @@ impl ContextSensor for FileDriftSensor {
             ) else {
                 continue;
             };
-            ctx.cas
+            let content_ref = ctx
+                .cas
                 .put_bytes(&current_bytes, "application/octet-stream")
                 .await?;
             envelopes.push(ContextDeltaEnvelope {
@@ -434,6 +440,10 @@ impl ContextSensor for FileDriftSensor {
                     "added_lines": added,
                     "removed_lines": removed,
                     "diff_truncated": diff_truncated,
+                    "content_cas": {
+                        "blake3": content_ref.blake3,
+                        "byte_len": content_ref.byte_len,
+                    },
                 })),
             });
             state.baseline_cas_ref = None;

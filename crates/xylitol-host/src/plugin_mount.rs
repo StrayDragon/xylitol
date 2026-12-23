@@ -312,8 +312,11 @@ impl PluginMountManager {
                 ));
             }
         }
-        let descriptor = self.resolve_descriptor(&directive)?;
-        if descriptor.control_plane != ControlPlane::AgentTogglable {
+        let descriptors = self.resolve_target_descriptors(&directive)?;
+        if descriptors
+            .iter()
+            .any(|descriptor| descriptor.control_plane != ControlPlane::AgentTogglable)
+        {
             return Err(HostError::PluginMount(format!(
                 "plugin `{}` is HumanOnly and cannot be toggled by an agent",
                 directive.plugin_id
@@ -625,40 +628,51 @@ impl PluginMountManager {
             || self.has_plugin(plugin_id, PluginCapabilityKind::Tool)
     }
 
-    fn resolve_descriptor(
+    fn resolve_target_descriptors(
         &self,
         directive: &MountDirective,
-    ) -> Result<PluginMountDescriptor, HostError> {
-        let mut descriptors: Vec<PluginMountDescriptor> = self
+    ) -> Result<Vec<PluginMountDescriptor>, HostError> {
+        let mut grouped: BTreeMap<PluginCapabilityKind, Vec<PluginMountDescriptor>> =
+            BTreeMap::new();
+        for descriptor in self
             .catalog()
             .into_iter()
             .filter(|descriptor| descriptor.plugin_id == directive.plugin_id)
-            .collect();
-        if descriptors.is_empty() {
+        {
+            grouped.entry(descriptor.kind).or_default().push(descriptor);
+        }
+        if grouped.is_empty() {
             return Err(HostError::PluginMount(format!(
                 "unknown plugin `{}`",
                 directive.plugin_id
             )));
         }
-        if let Some(version) = directive
+        let exact_version = directive
             .version_req
             .as_deref()
-            .filter(|version| !version.is_empty() && *version != "latest")
-        {
-            return descriptors
-                .into_iter()
-                .find(|descriptor| descriptor.version == version)
-                .ok_or_else(|| {
-                    HostError::PluginMount(format!(
-                        "plugin `{}` has no registered version `{version}`",
-                        directive.plugin_id
-                    ))
-                });
+            .filter(|version| !version.is_empty() && *version != "latest");
+        let mut targets = Vec::new();
+        for (_, mut descriptors) in grouped {
+            descriptors.sort_by(|a, b| version_cmp(&a.version, &b.version));
+            if let Some(version) = exact_version {
+                if let Some(descriptor) = descriptors
+                    .into_iter()
+                    .find(|descriptor| descriptor.version == version)
+                {
+                    targets.push(descriptor);
+                }
+            } else if let Some(descriptor) = descriptors.pop() {
+                targets.push(descriptor);
+            }
         }
-        descriptors.sort_by(|a, b| version_cmp(&a.version, &b.version));
-        descriptors.pop().ok_or_else(|| {
-            HostError::PluginMount(format!("unknown plugin `{}`", directive.plugin_id))
-        })
+        if targets.is_empty() {
+            return Err(HostError::PluginMount(format!(
+                "plugin `{}` has no registered version `{}`",
+                directive.plugin_id,
+                exact_version.unwrap_or("latest")
+            )));
+        }
+        Ok(targets)
     }
 
     fn effective_plugins(
@@ -697,16 +711,16 @@ impl PluginMountManager {
                 .iter()
                 .rev()
                 .find(|active| active.directive.plugin_id == plugin_id);
-            let selected_version = override_directive
+            let selected_version = match override_directive
                 .and_then(|active| active.directive.version_req.as_deref())
-                .filter(|version| *version != "latest")
-                .and_then(|version| {
-                    descriptors
-                        .iter()
-                        .find(|descriptor| descriptor.version == version)
-                })
-                .cloned()
-                .or_else(|| descriptors.last().cloned());
+                .filter(|version| !version.is_empty() && *version != "latest")
+            {
+                Some(version) => descriptors
+                    .iter()
+                    .find(|descriptor| descriptor.version == version)
+                    .cloned(),
+                None => descriptors.last().cloned(),
+            };
             let Some(descriptor) = selected_version else {
                 continue;
             };

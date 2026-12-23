@@ -1540,6 +1540,10 @@ async fn u3_file_drift_reports_changes_made_while_offline() {
     assert_eq!(changed.len(), 1);
     assert_eq!(changed[0].action, DeltaAction::Supersede);
     assert!(changed[0].rendered_text.contains("+three"));
+    assert_eq!(
+        changed[0].meta.as_ref().unwrap()["content_cas"]["blake3"],
+        changed[0].content_hash
+    );
 
     let changed_fact = envelope_fact(2, "file_drift", &changed[0]);
     let restarted_quiet = FileDriftSensor::new();
@@ -1885,4 +1889,158 @@ fn u8_plugin_mount_rejects_human_only_version_selection_in_mixed_catalog() {
             .is_ok()
     );
     assert_eq!(manager.pending_directive_count(&thread), 2);
+}
+
+#[tokio::test]
+async fn u5_time_context_snapshot_without_timestamp_emits_update() {
+    let dir = TempDir::new().unwrap();
+    let cas = test_cas(&dir);
+    let root = dir.path();
+    let thread = test_thread(root);
+    let config = test_config();
+    let (_manual, clock) = test_clock(1_704_067_200_000);
+    let epoch = test_epoch(EpochRollup {
+        extensions: BTreeMap::from([(
+            "context.delta.snapshot".into(),
+            serde_json::json!([{
+                "key": "time:clock",
+                "rendered_text": "stale clock",
+                "content_hash": "old-hash"
+            }]),
+        )]),
+        ..Default::default()
+    });
+    let sensor = TimeContextSensor::new();
+    let envelopes = sample_sensor_with_epoch(
+        &sensor,
+        &thread,
+        root,
+        Some(&epoch),
+        &[],
+        &cas,
+        &clock,
+        &config,
+    )
+    .await;
+    assert_eq!(envelopes.len(), 1);
+    assert_eq!(envelopes[0].action, DeltaAction::Update);
+    assert!(envelopes[0].rendered_text.contains("Current time:"));
+}
+
+#[tokio::test]
+async fn u7_mcp_sensor_dedups_same_content_hash_without_snapshot_meta() {
+    let dir = TempDir::new().unwrap();
+    let cas = test_cas(&dir);
+    let root = dir.path();
+    let thread = test_thread(root);
+    let config = test_config();
+    let (_manual, clock) = test_clock(1_000_000);
+    let raw = serde_json::json!({
+        "revision": 2,
+        "content_hash": "hash-two",
+        "servers": [{"server_id": "code", "phase": "ready"}]
+    });
+    let epoch = test_epoch(EpochRollup {
+        extensions: BTreeMap::from([(
+            "context.delta.snapshot".into(),
+            serde_json::json!([{
+                "key": "mcp:hub",
+                "rendered_text": "- MCP server 'code' phase=ready",
+                "content_hash": "hash-two"
+            }]),
+        )]),
+        ..Default::default()
+    });
+    let bridge = Arc::new(StubMcpBridge::new(vec![Some(raw)]));
+    let sensor = McpContextSensor::new(bridge.clone());
+    let envelopes = sample_sensor_with_epoch(
+        &sensor,
+        &thread,
+        root,
+        Some(&epoch),
+        &[],
+        &cas,
+        &clock,
+        &config,
+    )
+    .await;
+    assert!(envelopes.is_empty());
+    assert_eq!(
+        bridge.calls.lock().unwrap()[0],
+        (0, Some("hash-two".to_owned()), "test".to_owned())
+    );
+}
+
+#[test]
+fn u8_plugin_mount_rejects_human_only_when_same_plugin_id_spans_kinds() {
+    let manager = PluginMountManager::new();
+    manager
+        .register_sensor(PluginMountDescriptor {
+            plugin_id: "dual".into(),
+            version: "1.0.0".into(),
+            kind: PluginCapabilityKind::Sensor,
+            control_plane: ControlPlane::AgentTogglable,
+            default_enabled: false,
+            description: "dual sensor".into(),
+        })
+        .unwrap();
+    register_dummy_tool(
+        &manager,
+        "dual",
+        "1.0.0",
+        "dual",
+        ControlPlane::HumanOnly,
+        false,
+    );
+    manager
+        .register_sensor(PluginMountDescriptor {
+            plugin_id: "cross".into(),
+            version: "1.0.0".into(),
+            kind: PluginCapabilityKind::Sensor,
+            control_plane: ControlPlane::AgentTogglable,
+            default_enabled: false,
+            description: "cross sensor".into(),
+        })
+        .unwrap();
+    register_dummy_tool(
+        &manager,
+        "cross",
+        "2.0.0",
+        "cross",
+        ControlPlane::HumanOnly,
+        false,
+    );
+    let thread = ThreadId::from("th_dual");
+    let scope = MountScope::Thread {
+        thread_id: thread.clone(),
+    };
+    assert!(
+        manager
+            .schedule_agent_directive(
+                &thread,
+                MountDirective {
+                    plugin_id: "dual".into(),
+                    version_req: Some("1.0.0".into()),
+                    enabled: true,
+                    scope: scope.clone(),
+                },
+            )
+            .is_err(),
+        "any HumanOnly descriptor at the targeted version must block the directive"
+    );
+    assert!(
+        manager
+            .schedule_agent_directive(
+                &thread,
+                MountDirective {
+                    plugin_id: "cross".into(),
+                    version_req: None,
+                    enabled: true,
+                    scope,
+                },
+            )
+            .is_err(),
+        "latest selection must reject when any kind resolves to a HumanOnly descriptor"
+    );
+    assert_eq!(manager.pending_directive_count(&thread), 0);
 }
