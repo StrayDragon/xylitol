@@ -5,10 +5,12 @@ use axum::response::IntoResponse;
 use axum::routing::post;
 use axum::{Json, Router};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tempfile::TempDir;
 use tokio::net::TcpListener;
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 use tokio_util::sync::CancellationToken;
 use xylitol_providers::*;
 use xylitol_sdk::*;
@@ -1848,4 +1850,548 @@ fn u10_anthropic_passes_thinking_and_output_config() {
     assert_eq!(json["thinking"]["type"], "enabled");
     assert_eq!(json["thinking"]["budget_tokens"], 2048);
     assert_eq!(json["output_config"]["effort"], "high");
+}
+
+fn user_fact(seq: u64, text: &str) -> FactEnvelope {
+    make_fact_env(
+        seq,
+        Fact::UserInputAccepted {
+            content: PayloadOrCas::try_inline(text).unwrap(),
+            attachments: vec![],
+            source: "test".into(),
+        },
+    )
+}
+
+fn tool_completed_fact(seq: u64, tool_call_id: &str, is_error: bool) -> FactEnvelope {
+    make_fact_env(
+        seq,
+        Fact::ToolCallCompleted {
+            tool_call_id: ToolCallId::from(tool_call_id),
+            wire_name: "read".into(),
+            is_error,
+            output: PayloadOrCas::try_inline("output").unwrap(),
+            exit_code: Some(if is_error { 1 } else { 0 }),
+            duration_ms: 1,
+            recovered: false,
+        },
+    )
+}
+
+fn hook_fact(seq: u64, succeeded: bool) -> FactEnvelope {
+    make_fact_env(
+        seq,
+        Fact::ExtensionFact {
+            namespace: "hook".into(),
+            ext_type: "on_turn_settling".into(),
+            critical: false,
+            cas_refs: vec![],
+            data: serde_json::json!({"hook_id": "check", "succeeded": succeeded}),
+        },
+    )
+}
+
+fn governance_request(model_id: &str, governance: GovernanceConfig) -> LlmRequest {
+    LlmRequest {
+        fingerprint: CachePrefixFingerprint {
+            model_id: model_id.into(),
+            manifest: EpochManifest {
+                harness_config_hash: "a".repeat(64),
+                tool_manifest_hash: "b".repeat(64),
+            },
+        },
+        system_blocks: vec!["You are a coding agent.".into()],
+        messages: vec![ProviderMessage::User {
+            content: "solve the task".into(),
+        }],
+        tools: vec![make_tool_desc(
+            "test",
+            "read",
+            "1.0.0",
+            "read a file",
+            serde_json::json!({"type": "object"}),
+        )],
+        max_output_tokens: Some(2048),
+        temperature: None,
+        provider_options: BTreeMap::from([
+            (
+                "xylitol".into(),
+                serde_json::json!({
+                    "governance": serde_json::to_value(&governance).unwrap()
+                }),
+            ),
+            (
+                "openai".into(),
+                serde_json::json!({"reasoning": {"effort": "low"}}),
+            ),
+            (
+                "anthropic".into(),
+                serde_json::json!({
+                    "thinking": {"type": "enabled", "budget_tokens": 1024},
+                    "output_config": {"effort": "low"}
+                }),
+            ),
+        ]),
+    }
+}
+
+#[test]
+fn u10_effort_escalator_escalates_on_tail_errors_and_hook_failure() {
+    let cfg = EffortEscalatorConfig::default();
+    let mut options = BTreeMap::new();
+    let normal = vec![
+        user_fact(1, "work"),
+        hook_fact(2, true),
+        tool_completed_fact(3, "tc_ok_or_single_fail", true),
+    ];
+    assert!(!apply_effort_escalation(&cfg, &normal, &mut options));
+    assert_eq!(options["openai"]["reasoning"]["effort"], "low");
+    assert_eq!(options["anthropic"]["output_config"]["effort"], "low");
+
+    let mut options = BTreeMap::new();
+    let consecutive_errors = vec![
+        user_fact(1, "work"),
+        tool_completed_fact(2, "tc_err_1", true),
+        tool_completed_fact(3, "tc_err_2", true),
+    ];
+    assert!(apply_effort_escalation(
+        &cfg,
+        &consecutive_errors,
+        &mut options
+    ));
+    assert_eq!(options["openai"]["reasoning"]["effort"], "high");
+    assert_eq!(options["anthropic"]["output_config"]["effort"], "high");
+
+    let openai_json = serde_json::to_value(&build_create_response(&governance_request(
+        "gpt-5.4",
+        GovernanceConfig::default(),
+    )))
+    .unwrap();
+    assert_eq!(openai_json["reasoning"]["effort"], "low");
+    let mut escalated_options = options.clone();
+    let openai_req = LlmRequest {
+        provider_options: std::mem::take(&mut escalated_options),
+        ..governance_request("gpt-5.4", GovernanceConfig::default())
+    };
+    let openai_json = serde_json::to_value(&build_create_response(&openai_req)).unwrap();
+    assert_eq!(openai_json["reasoning"]["effort"], "high");
+
+    let anthropic_req = LlmRequest {
+        provider_options: options,
+        ..governance_request("claude-opus", GovernanceConfig::default())
+    };
+    let anthropic_json = build_anthropic_wire_request(&anthropic_req)
+        .to_json_value()
+        .unwrap();
+    assert_eq!(anthropic_json["output_config"]["effort"], "high");
+
+    let mut options = BTreeMap::new();
+    let hook_failed = vec![user_fact(1, "work"), hook_fact(2, false)];
+    assert!(apply_effort_escalation(&cfg, &hook_failed, &mut options));
+    assert_eq!(options["openai"]["reasoning"]["effort"], "high");
+    assert_eq!(options["anthropic"]["output_config"]["effort"], "high");
+
+    let mut options = BTreeMap::new();
+    let previous_turn_errors = vec![
+        tool_completed_fact(1, "old_1", true),
+        tool_completed_fact(2, "old_2", true),
+        user_fact(3, "new turn"),
+        tool_completed_fact(4, "new_ok", false),
+    ];
+    assert!(!apply_effort_escalation(
+        &cfg,
+        &previous_turn_errors,
+        &mut options
+    ));
+    assert_eq!(options["openai"]["reasoning"]["effort"], "low");
+}
+
+#[derive(Clone)]
+enum EmittedDelta {
+    Reasoning(String),
+    Text(String),
+}
+
+enum FirstBehavior {
+    WaitForCancel {
+        deltas: Vec<EmittedDelta>,
+    },
+    ReturnOk {
+        deltas: Vec<EmittedDelta>,
+        assistant_text: String,
+    },
+}
+
+enum ConvergeBehavior {
+    Ok { text: String, usage: TokenUsage },
+    Fail,
+}
+
+struct LoopProviderState {
+    first: FirstBehavior,
+    converge: ConvergeBehavior,
+    calls: AtomicUsize,
+    converge_calls: AtomicUsize,
+    converge_req: Mutex<Option<LlmRequest>>,
+    started: Notify,
+}
+
+struct LoopProvider {
+    state: Arc<LoopProviderState>,
+}
+
+fn emitted_delta(delta: EmittedDelta) -> EphemeralDelta {
+    match delta {
+        EmittedDelta::Reasoning(text) => EphemeralDelta::ReasoningDelta {
+            thread_id: ThreadId::from(""),
+            correlation_id: CorrelationId::from(""),
+            step_index: 0,
+            delta: text,
+        },
+        EmittedDelta::Text(text) => EphemeralDelta::AssistantTextDelta {
+            thread_id: ThreadId::from(""),
+            correlation_id: CorrelationId::from(""),
+            step_index: 0,
+            delta: text,
+        },
+    }
+}
+
+#[async_trait]
+impl ModelProvider for LoopProvider {
+    fn provider_id(&self) -> &str {
+        "loop_provider"
+    }
+
+    async fn complete(
+        &self,
+        req: LlmRequest,
+        delta_tx: mpsc::Sender<EphemeralDelta>,
+        cancel: CancellationToken,
+    ) -> Result<LlmResponse, ProviderError> {
+        if self.state.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+            match &self.state.first {
+                FirstBehavior::WaitForCancel { deltas } => {
+                    for delta in deltas {
+                        let _ = delta_tx.try_send(emitted_delta(delta.clone()));
+                    }
+                    self.state.started.notify_one();
+                    cancel.cancelled().await;
+                    return Err(ProviderError::Cancelled);
+                }
+                FirstBehavior::ReturnOk {
+                    deltas,
+                    assistant_text,
+                } => {
+                    for delta in deltas {
+                        let _ = delta_tx.try_send(emitted_delta(delta.clone()));
+                    }
+                    self.state.started.notify_one();
+                    return Ok(LlmResponse {
+                        model_id: req.fingerprint.model_id,
+                        assistant_text: assistant_text.clone(),
+                        reasoning: None,
+                        tool_calls: vec![],
+                        usage: TokenUsage {
+                            input_tokens: 100,
+                            output_tokens: 50,
+                            ..Default::default()
+                        },
+                        finish_reason: FinishReason::Stop,
+                    });
+                }
+            }
+        }
+        self.state.converge_calls.fetch_add(1, Ordering::SeqCst);
+        self.state.converge_req.lock().unwrap().replace(req.clone());
+        match &self.state.converge {
+            ConvergeBehavior::Ok { text, usage } => {
+                let _ = delta_tx.try_send(emitted_delta(EmittedDelta::Text(text.clone())));
+                Ok(LlmResponse {
+                    model_id: req.fingerprint.model_id,
+                    assistant_text: text.clone(),
+                    reasoning: None,
+                    tool_calls: vec![],
+                    usage: usage.clone(),
+                    finish_reason: FinishReason::Stop,
+                })
+            }
+            ConvergeBehavior::Fail => Err(ProviderError::Fatal("convergence failed".into())),
+        }
+    }
+}
+
+fn make_loop_provider(
+    first: FirstBehavior,
+    converge: ConvergeBehavior,
+) -> (Arc<LoopProvider>, Arc<LoopProviderState>) {
+    let state = Arc::new(LoopProviderState {
+        first,
+        converge,
+        calls: AtomicUsize::new(0),
+        converge_calls: AtomicUsize::new(0),
+        converge_req: Mutex::new(None),
+        started: Notify::new(),
+    });
+    (
+        Arc::new(LoopProvider {
+            state: Arc::clone(&state),
+        }),
+        state,
+    )
+}
+
+fn breaker_config() -> ReasoningBreakerConfig {
+    ReasoningBreakerConfig::default()
+}
+
+fn governance_with_breaker(config: ReasoningBreakerConfig) -> GovernanceConfig {
+    GovernanceConfig {
+        reasoning_breaker: Some(config),
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn u11_reasoning_breaker_triggers_on_reflection_loop_and_conserves_budget() {
+    let req = governance_request("claude-opus", governance_with_breaker(breaker_config()));
+    let reasoning_chunk = "wait, actually, hold on, let me double-check, let me re-check, 等等, ";
+    let (provider, state) = make_loop_provider(
+        FirstBehavior::WaitForCancel {
+            deltas: vec![EmittedDelta::Reasoning(reasoning_chunk.into())],
+        },
+        ConvergeBehavior::Ok {
+            text: "converged answer".into(),
+            usage: TokenUsage {
+                input_tokens: 30,
+                output_tokens: 10,
+                cache_read_tokens: 5,
+                cache_write_tokens: 2,
+                cost_micros: 777,
+            },
+        },
+    );
+    let breaker = Arc::new(ReasoningBreakerProvider::new(
+        provider,
+        Arc::new(ModelCatalog::builtin()),
+    ));
+    let (tx, _rx) = mpsc::channel(128);
+    let response = tokio::time::timeout(
+        Duration::from_secs(5),
+        breaker.complete(req.clone(), tx, CancellationToken::new()),
+    )
+    .await
+    .expect("reasoning breaker timed out")
+    .expect("reasoning breaker must converge successfully");
+
+    assert_eq!(response.assistant_text, "converged answer");
+    assert_eq!(response.tool_calls.len(), 0);
+    assert_eq!(state.calls.load(Ordering::SeqCst), 2);
+    assert_eq!(state.converge_calls.load(Ordering::SeqCst), 1);
+    let converge_req = state
+        .converge_req
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("converge request captured");
+    assert_eq!(converge_req.max_output_tokens, Some(1024));
+    assert_eq!(
+        converge_req.provider_options["openai"]["reasoning"]["effort"],
+        "none"
+    );
+    assert!(
+        converge_req.provider_options["anthropic"]
+            .get("thinking")
+            .is_none()
+    );
+    assert_eq!(
+        converge_req.provider_options["anthropic"]["output_config"]["effort"],
+        "none"
+    );
+    assert!(matches!(
+        converge_req.messages.last(),
+        Some(ProviderMessage::ReadOnlyHistoricalFact { label, .. })
+            if label == CONVERGENCE_INSTRUCTION_LABEL
+    ));
+
+    let initial_input = estimate_request_tokens(&req);
+    let initial_output = (reasoning_chunk.chars().count() as u64).div_ceil(3);
+    let mut expected_initial = TokenUsage {
+        input_tokens: initial_input,
+        output_tokens: initial_output,
+        ..Default::default()
+    };
+    expected_initial.cost_micros =
+        ModelCatalog::builtin().estimate_cost_micros("claude-opus", &expected_initial);
+    assert_eq!(response.usage.input_tokens, initial_input + 30);
+    assert_eq!(response.usage.output_tokens, initial_output + 10);
+    assert_eq!(response.usage.cache_read_tokens, 5);
+    assert_eq!(response.usage.cache_write_tokens, 2);
+    assert_eq!(
+        response.usage.cost_micros,
+        expected_initial.cost_micros + 777
+    );
+    assert!(response.usage.input_tokens > 30);
+    assert!(response.usage.output_tokens > 10);
+    assert!(response.usage.cost_micros > 777);
+}
+
+#[tokio::test]
+async fn u11_reasoning_breaker_triggers_on_long_and_repeating_reasoning() {
+    let long_reasoning = "x".repeat(4096);
+    let req = governance_request("claude-opus", governance_with_breaker(breaker_config()));
+    let (provider, state) = make_loop_provider(
+        FirstBehavior::WaitForCancel {
+            deltas: vec![EmittedDelta::Reasoning(long_reasoning)],
+        },
+        ConvergeBehavior::Ok {
+            text: "short answer".into(),
+            usage: TokenUsage::default(),
+        },
+    );
+    let breaker = Arc::new(ReasoningBreakerProvider::new(
+        provider,
+        Arc::new(ModelCatalog::builtin()),
+    ));
+    let (tx, _rx) = mpsc::channel(128);
+    let response = tokio::time::timeout(
+        Duration::from_secs(5),
+        breaker.complete(req, tx, CancellationToken::new()),
+    )
+    .await
+    .expect("long reasoning timed out")
+    .expect("long reasoning must converge");
+    assert_eq!(response.assistant_text, "short answer");
+    assert_eq!(state.converge_calls.load(Ordering::SeqCst), 1);
+
+    let repeated = "a".repeat(120).repeat(3);
+    let req = governance_request("claude-opus", governance_with_breaker(breaker_config()));
+    let (provider, state) = make_loop_provider(
+        FirstBehavior::WaitForCancel {
+            deltas: vec![EmittedDelta::Reasoning(repeated)],
+        },
+        ConvergeBehavior::Ok {
+            text: "repeat answer".into(),
+            usage: TokenUsage::default(),
+        },
+    );
+    let breaker = Arc::new(ReasoningBreakerProvider::new(
+        provider,
+        Arc::new(ModelCatalog::builtin()),
+    ));
+    let (tx, _rx) = mpsc::channel(128);
+    let response = tokio::time::timeout(
+        Duration::from_secs(5),
+        breaker.complete(req, tx, CancellationToken::new()),
+    )
+    .await
+    .expect("repeating reasoning timed out")
+    .expect("repeating reasoning must converge");
+    assert_eq!(response.assistant_text, "repeat answer");
+    assert_eq!(state.converge_calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn u11_assistant_output_prevents_false_break() {
+    let req = governance_request("claude-opus", governance_with_breaker(breaker_config()));
+    let (provider, state) = make_loop_provider(
+        FirstBehavior::ReturnOk {
+            deltas: vec![
+                EmittedDelta::Text("final answer".into()),
+                EmittedDelta::Reasoning("x".repeat(5000)),
+            ],
+            assistant_text: "final answer".into(),
+        },
+        ConvergeBehavior::Fail,
+    );
+    let breaker = Arc::new(ReasoningBreakerProvider::new(
+        provider,
+        Arc::new(ModelCatalog::builtin()),
+    ));
+    let (tx, mut rx) = mpsc::channel(128);
+    let response = tokio::time::timeout(
+        Duration::from_secs(5),
+        breaker.complete(req, tx, CancellationToken::new()),
+    )
+    .await
+    .expect("assistant output test timed out")
+    .expect("assistant output must not be killed");
+    assert_eq!(response.assistant_text, "final answer");
+    assert_eq!(state.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(state.converge_calls.load(Ordering::SeqCst), 0);
+    let mut saw_text = false;
+    while let Ok(delta) = rx.try_recv() {
+        if let EphemeralDelta::AssistantTextDelta { delta, .. } = delta
+            && delta == "final answer"
+        {
+            saw_text = true;
+        }
+    }
+    assert!(saw_text, "assistant text delta must be forwarded");
+}
+
+#[tokio::test]
+async fn u11_external_cancel_is_not_swallowed() {
+    let req = governance_request("claude-opus", governance_with_breaker(breaker_config()));
+    let (provider, state) = make_loop_provider(
+        FirstBehavior::WaitForCancel {
+            deltas: vec![EmittedDelta::Reasoning("still thinking".into())],
+        },
+        ConvergeBehavior::Ok {
+            text: "should not happen".into(),
+            usage: TokenUsage::default(),
+        },
+    );
+    let breaker = Arc::new(ReasoningBreakerProvider::new(
+        provider,
+        Arc::new(ModelCatalog::builtin()),
+    ));
+    let cancel = CancellationToken::new();
+    let (tx, _rx) = mpsc::channel(128);
+    let task = {
+        let breaker = Arc::clone(&breaker);
+        let cancel = cancel.clone();
+        tokio::spawn(async move { breaker.complete(req, tx, cancel).await })
+    };
+    state.started.notified().await;
+    cancel.cancel();
+    let result = tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .expect("external cancel timed out")
+        .expect("task join");
+    assert!(matches!(result, Err(ProviderError::Cancelled)));
+    assert_eq!(state.converge_calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn u11_convergence_failure_falls_back_without_turning_turn_cancelled() {
+    let reasoning_chunk = "wait, actually, hold on, wait, actually, hold on";
+    let req = governance_request("claude-opus", governance_with_breaker(breaker_config()));
+    let (provider, state) = make_loop_provider(
+        FirstBehavior::WaitForCancel {
+            deltas: vec![EmittedDelta::Reasoning(reasoning_chunk.into())],
+        },
+        ConvergeBehavior::Fail,
+    );
+    let breaker = Arc::new(ReasoningBreakerProvider::new(
+        provider,
+        Arc::new(ModelCatalog::builtin()),
+    ));
+    let (tx, _rx) = mpsc::channel(128);
+    let response = tokio::time::timeout(
+        Duration::from_secs(5),
+        breaker.complete(req.clone(), tx, CancellationToken::new()),
+    )
+    .await
+    .expect("fallback timed out")
+    .expect("convergence failure must degrade to Ok response");
+    assert!(!response.assistant_text.is_empty());
+    assert_eq!(response.finish_reason, FinishReason::Stop);
+    assert!(response.tool_calls.is_empty());
+    assert_eq!(state.converge_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(response.usage.input_tokens, estimate_request_tokens(&req));
+    assert_eq!(
+        response.usage.output_tokens,
+        (reasoning_chunk.chars().count() as u64).div_ceil(3)
+    );
 }

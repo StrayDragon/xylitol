@@ -26,7 +26,10 @@ pub use crate::config::{
     configured_max_output_tokens, configured_profile_tools, configured_provider_options,
     configured_system_preamble, configured_window_policy, native_defer_loading_enabled,
 };
-pub use crate::governance::apply_effort_escalation;
+pub use crate::governance::{
+    CONVERGENCE_INSTRUCTION_LABEL, CompiledPrompt, PromptCompiler, ReasoningBreakerProvider,
+    apply_effort_escalation,
+};
 pub use crate::manifest::{
     canonical_json_bytes, canonicalize_json_value, compute_tool_schema_digest, detect_epoch_drift,
     materialize_epoch_manifest,
