@@ -8,6 +8,7 @@ pub mod catalog;
 pub mod config;
 pub mod manifest;
 pub mod openai;
+pub mod profiles_builtin;
 pub mod projector;
 
 pub use crate::anthropic::{
@@ -17,17 +18,22 @@ pub use crate::catalog::{
     CatalogError, DEFAULT_FALLBACK_CONTEXT_WINDOW, ModelCatalog, ModelCatalogEntry,
 };
 pub use crate::config::{
-    ModelEntryConfig, PROVIDER_EXTENSIONS_NAMESPACE, ProfileConfig, ProviderConfigError,
-    ProviderDialect, ProviderEndpointConfig, ProvidersConfigFile, ResolvedModelConfig,
-    WindowPolicyConfig, configured_context_window, configured_max_output_tokens,
-    configured_provider_options, configured_system_preamble, configured_window_policy,
-    native_defer_loading_enabled,
+    EffortEscalatorConfig, GovernanceConfig, ModelEntryConfig, PROVIDER_EXTENSIONS_NAMESPACE,
+    ProfileConfig, ProfileToolsConfig, PromptCompilerConfig, ProviderConfigError, ProviderDialect,
+    ProviderEndpointConfig, ProvidersConfigFile, ReasoningBreakerConfig, ResolvedModelConfig,
+    ScopedBudgetGateConfig, WindowPolicyConfig, configured_context_window, configured_governance,
+    configured_max_output_tokens, configured_profile_tools, configured_provider_options,
+    configured_system_preamble, configured_window_policy, native_defer_loading_enabled,
 };
 pub use crate::manifest::{
     canonical_json_bytes, canonicalize_json_value, compute_tool_schema_digest, detect_epoch_drift,
     materialize_epoch_manifest,
 };
 pub use crate::openai::{OpenAiResponsesProvider, build_create_response};
+pub use crate::profiles_builtin::{
+    BUILTIN_K32_FLASH_PROFILE, builtin_k32_flash_governance, builtin_k32_flash_preamble,
+    builtin_k32_flash_tools, builtin_models, builtin_profiles,
+};
 pub use crate::projector::{
     DefaultWindowGuard, EpochProjector, WindowCompactionPlan, estimate_request_tokens,
     has_provider_native_compaction, project_messages_lossless,

@@ -1,8 +1,10 @@
 //! 极简扁平 YAML 配置单解析：原生 `&anchor`/`*alias`、`like` 单跳继承、零配置 `neutral` 兜底与开放 `extensions` 透传。
 
 use crate::catalog::ModelCatalog;
+use crate::profiles_builtin::{builtin_models, builtin_profiles};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use thiserror::Error;
 use xylitol_sdk::{BudgetPolicy, ContextEvolutionMode, HarnessConfigSnapshot, HookSpec};
 
@@ -71,6 +73,44 @@ pub fn configured_max_output_tokens(config: &HarnessConfigSnapshot) -> Option<u3
         .and_then(|n| u32::try_from(n).ok())
 }
 
+/// 读取配置快照中解析出的 Profile 工具选装配置（缺失时返回空配置）。
+pub fn configured_profile_tools(
+    config: &HarnessConfigSnapshot,
+) -> Result<ProfileToolsConfig, ProviderConfigError> {
+    match config
+        .extensions
+        .get(PROVIDER_EXTENSIONS_NAMESPACE)
+        .and_then(|v| v.get("tools"))
+    {
+        Some(value) => {
+            serde_json::from_value(value.clone()).map_err(|err| ProviderConfigError::InvalidField {
+                field: "tools".into(),
+                message: err.to_string(),
+            })
+        }
+        None => Ok(ProfileToolsConfig::default()),
+    }
+}
+
+/// 读取配置快照中解析出的治理套件配置（缺失时返回默认全关配置）。
+pub fn configured_governance(
+    config: &HarnessConfigSnapshot,
+) -> Result<GovernanceConfig, ProviderConfigError> {
+    match config
+        .extensions
+        .get(PROVIDER_EXTENSIONS_NAMESPACE)
+        .and_then(|v| v.get("governance"))
+    {
+        Some(value) => {
+            serde_json::from_value(value.clone()).map_err(|err| ProviderConfigError::InvalidField {
+                field: "governance".into(),
+                message: err.to_string(),
+            })
+        }
+        None => Ok(GovernanceConfig::default()),
+    }
+}
+
 /// 配置单解析错误。
 #[derive(Debug, Error)]
 pub enum ProviderConfigError {
@@ -80,6 +120,10 @@ pub enum ProviderConfigError {
     CyclicLike(String),
     #[error("unknown profile `{0}` referenced by model `{1}`")]
     UnknownProfile(String, String),
+    #[error("unsupported multi-hop `like` inheritance for profile `{0}`")]
+    LikeChain(String),
+    #[error("invalid provider configuration field `{field}`: {message}")]
+    InvalidField { field: String, message: String },
     #[error("provider endpoint `{0}` not configured")]
     MissingProvider(String),
     #[error("missing api key for provider `{0}` (env `{1}`)")]
@@ -125,6 +169,100 @@ pub struct WindowPolicyConfig {
     pub expose_meter: bool,
 }
 
+/// Profile 工具选装配置：按线协议名包含/排除并映射到底层插件版本。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProfileToolsConfig {
+    /// 允许暴露给模型的干净线协议工具名。
+    pub include: Vec<String>,
+    /// 显式排除的工具名，优先级高于 `include`。
+    pub exclude: Vec<String>,
+    /// `wire_name -> plugin_id@version|latest` 映射。
+    pub wire_map: BTreeMap<String, String>,
+}
+
+/// 推理档位升级策略配置。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EffortEscalatorConfig {
+    pub base_effort: String,
+    pub escalated_effort: String,
+    pub consecutive_tool_errors: u32,
+    pub escalate_on_hook_failure: bool,
+}
+
+impl Default for EffortEscalatorConfig {
+    fn default() -> Self {
+        Self {
+            base_effort: "low".into(),
+            escalated_effort: "high".into(),
+            consecutive_tool_errors: 2,
+            escalate_on_hook_failure: true,
+        }
+    }
+}
+
+/// 推理死循环熔断与降档补采配置。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReasoningBreakerConfig {
+    pub enabled: bool,
+    pub max_reasoning_chars_without_output: usize,
+    pub max_reflection_markers: usize,
+    pub repeat_window_chars: usize,
+    pub repeat_threshold: usize,
+    pub convergence_max_output_tokens: u32,
+}
+
+impl Default for ReasoningBreakerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_reasoning_chars_without_output: 4096,
+            max_reflection_markers: 6,
+            repeat_window_chars: 120,
+            repeat_threshold: 3,
+            convergence_max_output_tokens: 1024,
+        }
+    }
+}
+
+/// 只读探索配额与路径白名单配置。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScopedBudgetGateConfig {
+    pub enabled: bool,
+    pub max_readonly_calls_per_turn: usize,
+    pub allowed_extra_roots: Vec<PathBuf>,
+}
+
+impl Default for ScopedBudgetGateConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_readonly_calls_per_turn: 12,
+            allowed_extra_roots: Vec::new(),
+        }
+    }
+}
+
+/// 可选提示词编译扩展配置（默认关闭，零 RTT）。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PromptCompilerConfig {
+    pub enabled: bool,
+}
+
+/// Profile 级治理套件总开关组合。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GovernanceConfig {
+    pub effort_escalator: Option<EffortEscalatorConfig>,
+    pub reasoning_breaker: Option<ReasoningBreakerConfig>,
+    pub scoped_budget_gate: Option<ScopedBudgetGateConfig>,
+    pub prompt_compiler: Option<PromptCompilerConfig>,
+}
+
 fn default_clear_ratio() -> f64 {
     0.72
 }
@@ -157,6 +295,8 @@ impl Default for WindowPolicyConfig {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ProfileConfig {
     #[serde(default)]
+    pub like: Option<String>,
+    #[serde(default)]
     pub context_mode: Option<ContextEvolutionMode>,
     #[serde(default)]
     pub budget: Option<BudgetPolicy>,
@@ -166,6 +306,10 @@ pub struct ProfileConfig {
     pub window_policy: Option<WindowPolicyConfig>,
     #[serde(default)]
     pub provider_options: BTreeMap<String, serde_json::Value>,
+    #[serde(default)]
+    pub tools: Option<ProfileToolsConfig>,
+    #[serde(default)]
+    pub governance: Option<GovernanceConfig>,
 }
 
 /// 单模型条目配置（支持单跳 `like` 继承与局部覆写）。
@@ -238,18 +382,30 @@ impl ProvidersConfigFile {
         model_id: &str,
         catalog: &ModelCatalog,
     ) -> Result<ResolvedModelConfig, ProviderConfigError> {
-        let entry = self.models.get(model_id);
+        let builtin_models_map = builtin_models();
+        let entry = self
+            .models
+            .get(model_id)
+            .or_else(|| builtin_models_map.get(model_id));
         let base_entry = match entry.and_then(|e| e.like.as_deref()) {
             Some(target) => {
                 if target == model_id {
                     return Err(ProviderConfigError::CyclicLike(model_id.to_owned()));
                 }
-                if let Some(target_entry) = self.models.get(target)
+                if let Some(target_entry) = self
+                    .models
+                    .get(target)
+                    .or_else(|| builtin_models_map.get(target))
                     && target_entry.like.as_deref() == Some(model_id)
                 {
                     return Err(ProviderConfigError::CyclicLike(model_id.to_owned()));
                 }
-                Some((target, self.models.get(target)))
+                Some((
+                    target,
+                    self.models
+                        .get(target)
+                        .or_else(|| builtin_models_map.get(target)),
+                ))
             }
             None => None,
         };
@@ -262,16 +418,7 @@ impl ProvidersConfigFile {
             .or_else(|| like_entry.and_then(|e| e.profile.clone()))
             .unwrap_or_else(|| "neutral".to_owned());
 
-        let profile = if let Some(p) = self.profiles.get(&profile_name) {
-            p.clone()
-        } else if profile_name == "neutral" {
-            ProfileConfig::default()
-        } else {
-            return Err(ProviderConfigError::UnknownProfile(
-                profile_name,
-                model_id.to_owned(),
-            ));
-        };
+        let profile = self.resolve_profile(&profile_name, model_id)?;
 
         let provider_name = entry
             .and_then(|e| e.provider.clone())
@@ -307,6 +454,8 @@ impl ProvidersConfigFile {
         let budget = profile.budget.unwrap_or_default();
         let window_policy = profile.window_policy.unwrap_or_default();
         let system_preamble = profile.system_preamble.unwrap_or_default();
+        let tools = profile.tools.clone();
+        let governance = profile.governance.clone();
 
         // ~keep 将 providers 策略参数与 native_defer_loading 统一写入 extensions["xylitol.providers"]，零改动 SDK 且 10 分钟可删。
         let mut extensions = self.extensions.clone();
@@ -335,6 +484,18 @@ impl ProvidersConfigFile {
             provider_ext.insert(
                 "provider_options".into(),
                 serde_json::to_value(&provider_options).expect("provider_options serializable"),
+            );
+        }
+        if let Some(tools) = &tools {
+            provider_ext.insert(
+                "tools".into(),
+                serde_json::to_value(tools).expect("profile tools serializable"),
+            );
+        }
+        if let Some(governance) = &governance {
+            provider_ext.insert(
+                "governance".into(),
+                serde_json::to_value(governance).expect("profile governance serializable"),
             );
         }
         extensions.insert(
@@ -380,6 +541,68 @@ impl ProvidersConfigFile {
             }
         }
         routes
+    }
+
+    fn resolve_profile(
+        &self,
+        profile_name: &str,
+        model_id: &str,
+    ) -> Result<ProfileConfig, ProviderConfigError> {
+        let raw = match self
+            .profiles
+            .get(profile_name)
+            .cloned()
+            .or_else(|| builtin_profiles().remove(profile_name))
+        {
+            Some(profile) => profile,
+            None if profile_name == "neutral" => ProfileConfig::default(),
+            None => {
+                return Err(ProviderConfigError::UnknownProfile(
+                    profile_name.to_owned(),
+                    model_id.to_owned(),
+                ));
+            }
+        };
+        let Some(target_name) = raw.like.clone() else {
+            return Ok(raw);
+        };
+        if target_name == profile_name {
+            return Err(ProviderConfigError::CyclicLike(model_id.to_owned()));
+        }
+        let target = match self
+            .profiles
+            .get(&target_name)
+            .cloned()
+            .or_else(|| builtin_profiles().remove(&target_name))
+        {
+            Some(profile) => profile,
+            None if target_name == "neutral" => ProfileConfig::default(),
+            None => {
+                return Err(ProviderConfigError::UnknownProfile(
+                    target_name,
+                    model_id.to_owned(),
+                ));
+            }
+        };
+        if target.like.is_some() {
+            return Err(ProviderConfigError::LikeChain(profile_name.to_owned()));
+        }
+        Ok(merge_profile(target, raw))
+    }
+}
+
+fn merge_profile(base: ProfileConfig, overlay: ProfileConfig) -> ProfileConfig {
+    let mut provider_options = base.provider_options;
+    merge_json_maps(&mut provider_options, &overlay.provider_options);
+    ProfileConfig {
+        like: None,
+        context_mode: overlay.context_mode.or(base.context_mode),
+        budget: overlay.budget.or(base.budget),
+        system_preamble: overlay.system_preamble.or(base.system_preamble),
+        window_policy: overlay.window_policy.or(base.window_policy),
+        provider_options,
+        tools: overlay.tools.or(base.tools),
+        governance: overlay.governance.or(base.governance),
     }
 }
 

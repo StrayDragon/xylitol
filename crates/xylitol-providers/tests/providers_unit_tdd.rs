@@ -979,3 +979,236 @@ async fn anthropic_provider_streams_sse_and_router_dispatches_by_model() {
     assert_eq!(deltas.len(), 2);
     assert!(captured.lock().unwrap().is_some());
 }
+
+const PROFILE_SELECTION_YAML: &str = r#"
+schema_version: 1
+default_provider: local_gateway
+providers:
+  local_gateway:
+    dialect: openai_responses
+profiles:
+  frontier:
+    context_mode: frontier
+    tools:
+      include: ["bash", "read", "edit", "write"]
+      wire_map:
+        edit: "builtin.edit@latest"
+  k32_flash:
+    context_mode: guided
+    tools:
+      include: ["bash", "read", "edit", "write", "glob", "grep"]
+      exclude: ["plugin_mount"]
+      wire_map:
+        edit: "builtin.edit.guided@1.0"
+    governance:
+      effort_escalator:
+        base_effort: low
+        escalated_effort: high
+        consecutive_tool_errors: 2
+        escalate_on_hook_failure: true
+      reasoning_breaker:
+        enabled: true
+        max_reasoning_chars_without_output: 4096
+        max_reflection_markers: 6
+        repeat_window_chars: 120
+        repeat_threshold: 3
+        convergence_max_output_tokens: 1024
+      scoped_budget_gate:
+        enabled: true
+        max_readonly_calls_per_turn: 12
+        allowed_extra_roots: []
+      prompt_compiler:
+        enabled: false
+  child_profile:
+    like: k32_flash_base
+    tools:
+      include: ["bash"]
+models:
+  frontier-model:
+    profile: frontier
+  k32-model:
+    profile: k32_flash
+  inherited-model:
+    like: k32_flash_base
+  child-model:
+    profile: child_profile
+"#;
+
+#[test]
+fn u9_profile_tools_governance_and_builtin_like_template_resolve() {
+    let cfg = ProvidersConfigFile::from_yaml_str(PROFILE_SELECTION_YAML).expect("parse profiles");
+    let catalog = ModelCatalog::builtin();
+
+    let frontier = cfg
+        .resolve_model("frontier-model", &catalog)
+        .expect("resolve frontier");
+    let frontier_tools = configured_profile_tools(&frontier.snapshot).expect("read frontier tools");
+    assert_eq!(
+        frontier_tools.include,
+        vec!["bash", "read", "edit", "write"]
+    );
+    assert!(frontier_tools.exclude.is_empty());
+    assert_eq!(
+        frontier_tools.wire_map.get("edit").map(String::as_str),
+        Some("builtin.edit@latest")
+    );
+    assert!(
+        configured_governance(&frontier.snapshot)
+            .expect("frontier governance")
+            .effort_escalator
+            .is_none()
+    );
+
+    let k32 = cfg
+        .resolve_model("k32-model", &catalog)
+        .expect("resolve k32_flash");
+    assert_eq!(k32.profile_name, "k32_flash");
+    let k32_tools = configured_profile_tools(&k32.snapshot).expect("k32 tools");
+    assert_eq!(
+        k32_tools.include,
+        vec!["bash", "read", "edit", "write", "glob", "grep"]
+    );
+    assert_eq!(k32_tools.exclude, vec!["plugin_mount"]);
+    assert_eq!(
+        k32_tools.wire_map.get("edit").map(String::as_str),
+        Some("builtin.edit.guided@1.0")
+    );
+    let k32_governance = configured_governance(&k32.snapshot).expect("k32 governance");
+    let effort = k32_governance
+        .effort_escalator
+        .as_ref()
+        .expect("effort escalator");
+    assert_eq!(effort.base_effort, "low");
+    assert_eq!(effort.escalated_effort, "high");
+    assert_eq!(effort.consecutive_tool_errors, 2);
+    assert!(effort.escalate_on_hook_failure);
+    let breaker = k32_governance
+        .reasoning_breaker
+        .as_ref()
+        .expect("reasoning breaker");
+    assert!(breaker.enabled);
+    assert_eq!(breaker.max_reasoning_chars_without_output, 4096);
+    assert_eq!(breaker.max_reflection_markers, 6);
+    assert_eq!(breaker.repeat_window_chars, 120);
+    assert_eq!(breaker.repeat_threshold, 3);
+    assert_eq!(breaker.convergence_max_output_tokens, 1024);
+    let gate = k32_governance
+        .scoped_budget_gate
+        .as_ref()
+        .expect("scoped budget gate");
+    assert!(gate.enabled);
+    assert_eq!(gate.max_readonly_calls_per_turn, 12);
+    assert!(gate.allowed_extra_roots.is_empty());
+    assert!(
+        !k32_governance
+            .prompt_compiler
+            .as_ref()
+            .expect("prompt compiler config")
+            .enabled
+    );
+    assert_eq!(
+        k32.snapshot.extensions[PROVIDER_EXTENSIONS_NAMESPACE]["governance"]["reasoning_breaker"]["enabled"],
+        serde_json::json!(true)
+    );
+
+    let inherited = cfg
+        .resolve_model("inherited-model", &catalog)
+        .expect("resolve builtin like");
+    assert_eq!(inherited.profile_name, BUILTIN_K32_FLASH_PROFILE);
+    assert_eq!(
+        inherited.snapshot.context_mode,
+        ContextEvolutionMode::Guided
+    );
+    assert!(inherited.system_preamble.contains("Draft-chain reasoning"));
+    assert!(inherited.system_preamble.contains("Hard exploration fence"));
+    let inherited_tools = configured_profile_tools(&inherited.snapshot).expect("inherited tools");
+    assert!(inherited_tools.include.contains(&"grep".to_owned()));
+    assert!(inherited_tools.include.contains(&"glob".to_owned()));
+    let inherited_governance =
+        configured_governance(&inherited.snapshot).expect("inherited governance");
+    assert_eq!(
+        inherited_governance
+            .effort_escalator
+            .expect("inherited effort escalator")
+            .base_effort,
+        "low"
+    );
+    assert!(
+        inherited_governance
+            .reasoning_breaker
+            .expect("inherited reasoning breaker")
+            .enabled
+    );
+    assert!(
+        inherited_governance
+            .scoped_budget_gate
+            .expect("inherited scoped gate")
+            .enabled
+    );
+
+    let child = cfg
+        .resolve_model("child-model", &catalog)
+        .expect("resolve profile like");
+    assert_eq!(child.profile_name, "child_profile");
+    assert_eq!(child.snapshot.context_mode, ContextEvolutionMode::Guided);
+    assert!(child.system_preamble.contains("Reflection cap"));
+    let child_tools = configured_profile_tools(&child.snapshot).expect("child tools");
+    assert_eq!(child_tools.include, vec!["bash"]);
+    assert!(
+        configured_governance(&child.snapshot)
+            .expect("child governance")
+            .reasoning_breaker
+            .expect("inherited breaker")
+            .enabled
+    );
+}
+
+#[test]
+fn u9_invalid_tools_and_governance_config_are_explicit_errors() {
+    let bad_tools = r#"
+schema_version: 1
+default_provider: p1
+providers:
+  p1:
+    dialect: openai_responses
+profiles:
+  broken:
+    tools:
+      include: "bash"
+"#;
+    assert!(
+        ProvidersConfigFile::from_yaml_str(bad_tools).is_err(),
+        "tools.include with wrong type must be rejected"
+    );
+
+    let bad_governance = r#"
+schema_version: 1
+default_provider: p1
+providers:
+  p1:
+    dialect: openai_responses
+profiles:
+  broken:
+    governance:
+      reasoning_breaker:
+        max_reflection_markers: "six"
+"#;
+    assert!(
+        ProvidersConfigFile::from_yaml_str(bad_governance).is_err(),
+        "governance field with wrong type must be rejected"
+    );
+
+    let cfg = ProvidersConfigFile::from_yaml_str(PROFILE_SELECTION_YAML).expect("parse profiles");
+    let mut snapshot = cfg
+        .resolve_model("k32-model", &ModelCatalog::builtin())
+        .expect("resolve k32")
+        .snapshot;
+    let providers_ext = snapshot
+        .extensions
+        .get_mut(PROVIDER_EXTENSIONS_NAMESPACE)
+        .expect("providers extension");
+    providers_ext["tools"] = serde_json::json!("not-an-object");
+    providers_ext["governance"] = serde_json::json!({"reasoning_breaker": "bad"});
+    assert!(configured_profile_tools(&snapshot).is_err());
+    assert!(configured_governance(&snapshot).is_err());
+}
