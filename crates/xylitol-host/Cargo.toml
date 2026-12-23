@@ -20,6 +20,7 @@ serde_json = "1"
 thiserror = "2"
 tokio = { version = "1", features = ["full"] }
 tokio-util = "0.7"
+tracing = "0.1"
 uuid = { version = "1", features = ["v7"] }
 xylitol-core = { path = "../xylitol-core" }
 xylitol-providers = { path = "../xylitol-providers" }

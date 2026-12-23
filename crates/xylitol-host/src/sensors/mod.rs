@@ -22,6 +22,7 @@ pub use time_context::{TimeContextConfig, TimeContextSensor};
 use crate::assembly::HostError;
 use crate::plugin_mount::{PluginCapabilityKind, PluginMountManager};
 use std::sync::{Arc, RwLock};
+use tracing::warn;
 use uuid::Uuid;
 use xylitol_core::CoreEngine;
 use xylitol_sdk::{AppendFactCommand, CURRENT_FACT_SCHEMA_VERSION, CorrelationId, Fact, FactId};
@@ -73,16 +74,17 @@ impl ContextSensorRunner {
         let mut head_seq = match engine.store().get_thread(&ctx.thread.thread_id).await {
             Ok(Some(thread)) => thread.head_thread_seq,
             Ok(None) => {
-                eprintln!(
-                    "context sensor runner: thread {} disappeared before sampling",
-                    ctx.thread.thread_id
+                warn!(
+                    thread_id = %ctx.thread.thread_id,
+                    "context sensor runner: thread disappeared before sampling"
                 );
                 return Ok(());
             }
             Err(err) => {
-                eprintln!(
-                    "context sensor runner: failed to load thread {}: {err}",
-                    ctx.thread.thread_id
+                warn!(
+                    thread_id = %ctx.thread.thread_id,
+                    error = %err,
+                    "context sensor runner: failed to load thread"
                 );
                 return Ok(());
             }
@@ -106,7 +108,11 @@ impl ContextSensorRunner {
             let envelopes = match sensor.sample(ctx).await {
                 Ok(envelopes) => envelopes,
                 Err(err) => {
-                    eprintln!("context sensor '{}' failed: {err}", sensor.id());
+                    warn!(
+                        sensor = sensor.id(),
+                        error = %err,
+                        "context sensor failed; skipping"
+                    );
                     continue;
                 }
             };
@@ -114,9 +120,10 @@ impl ContextSensorRunner {
                 let data = match serde_json::to_value(&envelope) {
                     Ok(data) => data,
                     Err(err) => {
-                        eprintln!(
-                            "context sensor '{}' serialization failed: {err}",
-                            sensor.id()
+                        warn!(
+                            sensor = sensor.id(),
+                            error = %err,
+                            "context sensor serialization failed; skipping"
                         );
                         continue;
                     }
@@ -143,9 +150,10 @@ impl ContextSensorRunner {
                         head_seq = receipt.envelope.thread_seq;
                     }
                     Err(err) => {
-                        eprintln!(
-                            "context sensor '{}' failed to append context.delta: {err}",
-                            sensor.id()
+                        warn!(
+                            sensor = sensor.id(),
+                            error = %err,
+                            "context sensor failed to append context.delta; skipping"
                         );
                         continue;
                     }
