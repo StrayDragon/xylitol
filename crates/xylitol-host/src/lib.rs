@@ -5,17 +5,30 @@
 
 mod assembly;
 pub mod lockfile;
+pub mod plugin_mount;
 pub mod protocol;
+pub mod sensors;
 pub mod shell_tool;
 pub mod transport;
 pub mod write_guard;
 
 pub use assembly::{HostConfig, HostError, HostExtensions, HostRuntime, McpHostBridge};
 pub use lockfile::HostLockInfo;
+pub use plugin_mount::{
+    ControlPlane, EffectivePluginState, FiberSummary, MountDirective, MountScope,
+    PluginCapabilityKind, PluginListSnapshot, PluginListTool, PluginMountDescriptor,
+    PluginMountManager, PluginMountTool, PluginToolResolver,
+};
 pub use protocol::{
     AttachThreadResponse, CONTEXT_DELTA_NAMESPACE, HostFrame, HostRequest, HostRequestEnvelope,
     MCP_CONTEXT_DELTA_EXT_TYPE, McpServerPhase, McpServerStatus, Principal, PrincipalRole,
     SURFACE_EXTENSION_NAMESPACE, SURFACE_EXTENSION_TYPE, SurfacePayload,
+};
+pub use sensors::{
+    ContextDeltaEnvelope, ContextSensor, ContextSensorRunner, DeltaAction, FileDriftConfig,
+    FileDriftSensor, GitStateSensor, McpContextSensor, RulesDeltaConfig, RulesDeltaSensor,
+    SensorContext, SensorStage, SurfaceStateConfig, SurfaceStateSensor, TimeContextConfig,
+    TimeContextSensor,
 };
 pub use shell_tool::ShellTool;
 #[cfg(unix)]

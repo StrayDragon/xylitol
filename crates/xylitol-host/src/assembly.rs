@@ -1,6 +1,14 @@
 //! 私有 `rutis` 0.25 组合根装配层：所有 `rutis` 类型严格封锁在此模块内部，绝不向外泄漏。
 
+use crate::plugin_mount::{
+    ControlPlane, FiberSummary, MountDirective, PluginCapabilityKind, PluginListTool,
+    PluginMountDescriptor, PluginMountManager, PluginMountTool, PluginToolResolver,
+};
 use crate::protocol::McpServerStatus;
+use crate::sensors::{
+    ContextSensor, ContextSensorRunner, FileDriftSensor, GitStateSensor, McpContextSensor,
+    RulesDeltaSensor, SurfaceStateSensor, TimeContextSensor,
+};
 use crate::write_guard::ProjectWriteCoordinator;
 use async_trait::async_trait;
 use rutis::host::CtxHost;
@@ -30,6 +38,10 @@ pub enum HostError {
     Core(#[from] CoreError),
     #[error(transparent)]
     Storage(#[from] StorageError),
+    #[error("host sensor error: {0}")]
+    Sensor(String),
+    #[error("plugin mount error: {0}")]
+    PluginMount(String),
 }
 
 /// 供 `xylitol-mcp` 挂载的极薄只读状态与 Turn 边界上下文增量桥（零 `rmcp` 类型泄漏）。
@@ -71,6 +83,8 @@ pub struct HostExtensions {
     pub clock: Option<Arc<dyn Clock>>,
     pub tools: Vec<Arc<dyn Tool>>,
     pub mcp_bridge: Option<Arc<dyn McpHostBridge>>,
+    pub plugin_mount: Option<Arc<PluginMountManager>>,
+    pub sensors: Vec<Arc<dyn ContextSensor>>,
 }
 
 /// Host 启动配置。
@@ -374,6 +388,9 @@ pub struct HostRuntime {
     write_coordinator: ProjectWriteCoordinator,
     boot_report: BootReconcileReport,
     mcp_bridge: Option<Arc<dyn McpHostBridge>>,
+    plugin_mount: Arc<PluginMountManager>,
+    sensors: Arc<ContextSensorRunner>,
+    clock: Arc<dyn Clock>,
 }
 
 impl HostRuntime {
@@ -383,41 +400,114 @@ impl HostRuntime {
             .map_err(|e| HostError::Assembly(format!("tokio runtime required: {e}")))?;
         let root_ctx = Ctx::root_with(handle);
 
-        let mcp_bridge = config.extensions.mcp_bridge;
-        let storage_fiber = root_ctx.plugin(StoragePlugin {
-            data_dir: config.data_dir,
-        });
+        let HostConfig {
+            data_dir,
+            default_config,
+            extensions,
+            fact_bus_capacity,
+            delta_bus_capacity,
+            retry_base_backoff,
+        } = config;
+        let HostExtensions {
+            provider,
+            projector,
+            window_guard,
+            catalog,
+            exec_driver,
+            decision_gate,
+            hooks,
+            upcasters,
+            clock,
+            tools,
+            mcp_bridge,
+            plugin_mount,
+            sensors: extra_sensors,
+        } = extensions;
+        let mcp_bridge = mcp_bridge;
+        let clock = clock.unwrap_or_else(|| Arc::new(SystemClock));
+        let catalog = catalog.unwrap_or_else(|| Arc::new(ModelCatalog::builtin()));
+        let upcasters = upcasters.unwrap_or_else(|| Arc::new(UpcasterRegistry::new()));
+
+        let manager = plugin_mount.unwrap_or_else(|| Arc::new(PluginMountManager::new()));
+        let diagnostics_ctx = root_ctx.clone();
+        manager.set_diagnostics_provider(Arc::new(move || {
+            let diagnostics = diagnostics_ctx.diagnostics();
+            diagnostics
+                .plugins
+                .into_iter()
+                .map(|plugin| FiberSummary {
+                    name: plugin.row.unwrap_or(plugin.name),
+                    state: format!("{:?}", plugin.state).to_lowercase(),
+                })
+                .collect()
+        }));
+
+        let mut boot_tools = tools;
+        boot_tools.push(Arc::new(PluginListTool::new(Arc::clone(&manager))));
+        boot_tools.push(Arc::new(PluginMountTool::new(Arc::clone(&manager))));
+        for tool in &boot_tools {
+            let descriptor = tool.descriptor();
+            manager.register_tool(
+                PluginMountDescriptor {
+                    plugin_id: descriptor.plugin_id.clone(),
+                    version: descriptor.version.clone(),
+                    kind: PluginCapabilityKind::Tool,
+                    control_plane: ControlPlane::HumanOnly,
+                    default_enabled: true,
+                    description: descriptor.description.clone(),
+                },
+                Arc::clone(tool),
+            )?;
+        }
+
+        let mut sensors: Vec<Arc<dyn ContextSensor>> = vec![
+            Arc::new(FileDriftSensor::new()),
+            Arc::new(GitStateSensor::new()),
+            Arc::new(TimeContextSensor::new()),
+            Arc::new(RulesDeltaSensor::new()),
+            Arc::new(SurfaceStateSensor::new()),
+        ];
+        sensors.extend(extra_sensors);
+        if let Some(bridge) = &mcp_bridge {
+            sensors.push(Arc::new(McpContextSensor::new(Arc::clone(bridge))));
+        }
+        for sensor in &sensors {
+            if !manager.has_plugin(sensor.id(), PluginCapabilityKind::Sensor) {
+                manager.register_sensor(PluginMountDescriptor {
+                    plugin_id: sensor.id().to_owned(),
+                    version: "1.0.0".into(),
+                    kind: PluginCapabilityKind::Sensor,
+                    control_plane: ControlPlane::HumanOnly,
+                    default_enabled: true,
+                    description: format!("built-in context sensor `{}`", sensor.id()),
+                })?;
+            }
+        }
+        let sensor_runner = Arc::new(ContextSensorRunner::new(
+            sensors,
+            Some(Arc::clone(&manager)),
+        ));
+
+        let storage_fiber = root_ctx.plugin(StoragePlugin { data_dir });
         let seams_fiber = root_ctx.plugin(SeamsPlugin {
-            exec_driver: config.extensions.exec_driver,
-            decision_gate: config.extensions.decision_gate,
-            hooks: config.extensions.hooks,
+            exec_driver,
+            decision_gate,
+            hooks,
         });
         let exts_fiber = root_ctx.plugin(ExtensionsPlugin {
-            provider: config
-                .extensions
-                .provider
-                .unwrap_or_else(|| Arc::new(UnconfiguredProvider)),
-            projector: config.extensions.projector,
-            window_guard: config.extensions.window_guard,
-            catalog: config
-                .extensions
-                .catalog
-                .unwrap_or_else(|| Arc::new(ModelCatalog::builtin())),
-            upcasters: config
-                .extensions
-                .upcasters
-                .unwrap_or_else(|| Arc::new(UpcasterRegistry::new())),
-            clock: config
-                .extensions
-                .clock
-                .unwrap_or_else(|| Arc::new(SystemClock)),
-            tools: config.extensions.tools,
+            provider: provider.unwrap_or_else(|| Arc::new(UnconfiguredProvider)),
+            projector,
+            window_guard,
+            catalog,
+            upcasters,
+            clock: Arc::clone(&clock),
+            tools: boot_tools,
         });
         let core_fiber = root_ctx.plugin(CoreEnginePlugin {
-            default_config: config.default_config,
-            fact_bus_capacity: config.fact_bus_capacity,
-            delta_bus_capacity: config.delta_bus_capacity,
-            retry_base_backoff: config.retry_base_backoff,
+            default_config,
+            fact_bus_capacity,
+            delta_bus_capacity,
+            retry_base_backoff,
         });
 
         storage_fiber
@@ -440,6 +530,12 @@ impl HostRuntime {
             .get::<CoreEngineService>()
             .ok_or_else(|| HostError::Assembly("CoreEngineService missing after boot".into()))?;
 
+        manager.set_audit_sink(
+            storage_svc.storage.clone(),
+            core_svc.engine.event_bus().clone(),
+            Arc::clone(&clock),
+        );
+
         if let Some(bridge) = &mcp_bridge {
             bridge.start_warmup();
         }
@@ -452,12 +548,68 @@ impl HostRuntime {
             write_coordinator: ProjectWriteCoordinator::new(),
             boot_report: core_svc.boot_report.clone(),
             mcp_bridge,
+            plugin_mount: manager,
+            sensors: sensor_runner,
+            clock,
         })
     }
 
     /// 访问可选的 MCP 状态与 Turn 边界上下文增量桥。
     pub fn mcp_bridge(&self) -> Option<&Arc<dyn McpHostBridge>> {
         self.mcp_bridge.as_ref()
+    }
+
+    /// 访问统一插件挂载管理器。
+    pub fn plugin_mount(&self) -> &Arc<PluginMountManager> {
+        &self.plugin_mount
+    }
+
+    /// 访问环境传感器运行器。
+    pub fn sensors(&self) -> &Arc<ContextSensorRunner> {
+        &self.sensors
+    }
+
+    /// 访问宿主统一注入时钟。
+    pub fn clock(&self) -> &Arc<dyn Clock> {
+        &self.clock
+    }
+
+    /// 注册一个环境传感器及其目录描述符，供后续 TurnPrepare 自动拉取。
+    pub fn register_sensor(
+        &self,
+        descriptor: PluginMountDescriptor,
+        sensor: Arc<dyn ContextSensor>,
+    ) -> Result<(), HostError> {
+        self.plugin_mount.register_sensor(descriptor)?;
+        self.sensors.register_sensor(sensor);
+        Ok(())
+    }
+
+    /// 注册一个带版本的工具到插件池并同步注册进全局工具表。
+    pub fn register_tool(
+        &self,
+        descriptor: PluginMountDescriptor,
+        tool: Arc<dyn Tool>,
+    ) -> Result<(), HostError> {
+        self.plugin_mount
+            .register_tool(descriptor, Arc::clone(&tool))?;
+        self.engine.register_tool(tool);
+        Ok(())
+    }
+
+    /// 为指定 `[[Thread]]` 绑定独立配置快照（未设时回退全局默认配置）。
+    pub fn set_thread_config(&self, thread_id: &ThreadId, config: HarnessConfigSnapshot) {
+        self.engine.set_thread_config(thread_id, config);
+    }
+
+    /// 应用人类管理面插件指令（可操作 Global/Project/Thread/Ephemeral 叠层）。
+    pub fn apply_plugin_directive(&self, directive: MountDirective) -> Result<(), HostError> {
+        self.plugin_mount.apply_directive(directive)
+    }
+
+    /// 构造绑定当前运行时的 Profile 工具解析器。
+    pub fn plugin_tool_resolver(&self) -> PluginToolResolver {
+        PluginToolResolver::new(Arc::clone(&self.plugin_mount))
     }
 
     /// 访问微内核实例。

@@ -2,9 +2,9 @@
 
 use crate::assembly::{HostError, HostRuntime};
 use crate::protocol::{
-    AttachThreadResponse, CONTEXT_DELTA_NAMESPACE, HostFrame, HostRequest, HostRequestEnvelope,
-    MCP_CONTEXT_DELTA_EXT_TYPE, Principal,
+    AttachThreadResponse, HostFrame, HostRequest, HostRequestEnvelope, Principal,
 };
+use crate::sensors::SensorContext;
 use axum::body::Body;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path as AxumPath, Query, State};
@@ -24,7 +24,6 @@ use tokio::net::TcpListener;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
-use uuid::Uuid;
 use xylitol_core::{CreateThreadRequest, SubmitInputRequest};
 use xylitol_sdk::*;
 
@@ -172,10 +171,8 @@ impl HostDispatcher {
                     Some(Box::new(permit))
                 };
 
-                // ~keep Turn 边界幂等 McpContextDelta：仅在非 Running 新轮次入口触发，严禁在 Running steer 或 Turn 中途注入。
-                if !is_running
-                    && let Err(e) = self.maybe_commit_mcp_context_delta(&thread, &content).await
-                {
+                // ~keep Turn 边界统一准备：先同步插件挂载与 Ephemeral TTL，再统一采样全部环境传感器。
+                if !is_running && let Err(e) = self.prepare_turn(&thread, &content).await {
                     return HostFrame::err(req_id, e);
                 }
 
@@ -340,15 +337,20 @@ impl HostDispatcher {
         }
     }
 
-    async fn maybe_commit_mcp_context_delta(
+    async fn prepare_turn(
         &self,
         thread: &ThreadProjection,
         user_input: &str,
     ) -> Result<(), String> {
-        let Some(bridge) = self.runtime.mcp_bridge() else {
-            return Ok(());
-        };
-        let store = self.runtime.engine().store();
+        let engine = self.runtime.engine();
+        let effective_config = engine.effective_config(&thread.thread_id);
+        self.runtime
+            .plugin_mount()
+            .sync_turn_boundary(thread, &effective_config, engine)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        let store = engine.store();
         let active_epoch = store
             .get_active_epoch(&thread.thread_id)
             .await
@@ -357,74 +359,49 @@ impl HostDispatcher {
             .as_ref()
             .map(|e| e.start_seq.saturating_sub(1))
             .unwrap_or(0);
-        let facts = store
+        let stored_facts = store
             .read_thread_facts(&thread.thread_id, start_seq, 4_096)
             .await
             .map_err(|e| e.to_string())?;
-
-        let mut last_rev = 0_u64;
-        let mut last_hash: Option<String> = None;
-        for stored in facts.iter().rev() {
-            if stored.fact_type != "extension.fact" {
-                continue;
-            }
-            if stored
-                .payload_json
-                .get("namespace")
-                .and_then(|v| v.as_str())
-                == Some(CONTEXT_DELTA_NAMESPACE)
-                && stored.payload_json.get("ext_type").and_then(|v| v.as_str())
-                    == Some(MCP_CONTEXT_DELTA_EXT_TYPE)
-                && let Some(data) = stored.payload_json.get("data")
-            {
-                last_rev = data.get("revision").and_then(|v| v.as_u64()).unwrap_or(0);
-                last_hash = data
-                    .get("content_hash")
-                    .and_then(|v| v.as_str())
-                    .map(ToOwned::to_owned);
-                break;
-            }
-        }
-
-        let Some(delta_data) =
-            bridge.next_context_delta(last_rev, last_hash.as_deref(), user_input)
-        else {
-            return Ok(());
+        let epoch_facts: Vec<FactEnvelope> = stored_facts
+            .into_iter()
+            .filter_map(stored_fact_to_envelope)
+            .collect();
+        let project_root = thread.effective_local_dir().to_path_buf();
+        let sensor_ctx = SensorContext {
+            thread,
+            active_epoch: active_epoch.as_ref(),
+            effective_project_root: &project_root,
+            epoch_facts: &epoch_facts,
+            user_input,
+            cas: engine.cas(),
+            clock: self.runtime.clock(),
+            config: &effective_config,
         };
-
-        let latest_thread = store
-            .get_thread(&thread.thread_id)
-            .await
-            .map_err(|e| e.to_string())?
-            .unwrap_or_else(|| thread.clone());
-        let now_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as i64)
-            .unwrap_or(0);
-
         self.runtime
-            .engine()
-            .commit_fact(AppendFactCommand {
-                thread_id: thread.thread_id.clone(),
-                expected_thread_seq: latest_thread.head_thread_seq,
-                fact_id: FactId::from(format!("fact_{}", Uuid::now_v7())),
-                schema_version: CURRENT_FACT_SCHEMA_VERSION,
-                causation_id: None,
-                correlation_id: CorrelationId::from(format!("corr_{}", Uuid::now_v7())),
-                idempotency_key: None,
-                created_at_ms: now_ms,
-                payload: Fact::ExtensionFact {
-                    namespace: CONTEXT_DELTA_NAMESPACE.into(),
-                    ext_type: MCP_CONTEXT_DELTA_EXT_TYPE.into(),
-                    critical: false,
-                    cas_refs: vec![],
-                    data: delta_data,
-                },
-            })
+            .sensors()
+            .sample_turn_prepare(&sensor_ctx, engine)
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|err| err.to_string())?;
         Ok(())
     }
+}
+
+fn stored_fact_to_envelope(stored: StoredFact) -> Option<FactEnvelope> {
+    let payload = serde_json::from_value::<Fact>(stored.payload_json).ok()?;
+    Some(FactEnvelope {
+        global_seq: stored.global_seq,
+        thread_id: stored.thread_id,
+        thread_seq: stored.thread_seq,
+        fact_id: stored.fact_id,
+        fact_type: stored.fact_type,
+        schema_version: stored.schema_version,
+        causation_id: stored.causation_id,
+        correlation_id: stored.correlation_id,
+        idempotency_key: stored.idempotency_key,
+        created_at_ms: stored.created_at_ms,
+        payload,
+    })
 }
 
 /// 本地 UDS 守护进程监听器。

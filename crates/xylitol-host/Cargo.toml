@@ -10,6 +10,7 @@ publish = false
 [dependencies]
 async-trait = "0.1"
 axum = { version = "0.8", features = ["ws"] }
+blake3 = "1.8"
 futures-util = "0.3"
 libc = "0.2"
 # ~keep 依赖铁律 2：rutis 仅允许出现在唯一组合根 xylitol-host，严禁提升进根 [workspace.dependencies]。
