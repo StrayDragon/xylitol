@@ -10,7 +10,7 @@ use std::sync::{Arc, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 use xylitol_core::{Clock, CoreEngine, EventBus};
-use xylitol_providers::{ProfileToolsConfig, configured_profile_tools};
+use xylitol_providers::{ProfileToolsConfig, compute_tool_schema_digest, configured_profile_tools};
 use xylitol_sdk::*;
 
 /// 插件控制面：人类专属或允许 Agent 通过 `plugin_mount` 切换。
@@ -821,18 +821,20 @@ pub struct PluginListTool {
 impl PluginListTool {
     /// 构造 `plugin_list` 元工具。
     pub fn new(manager: Arc<PluginMountManager>) -> Self {
+        let description = "List rutis runtime fibers plus registered sensor/tool plugin catalog, versions, and current thread effective mount state.";
+        let json_schema = serde_json::json!({
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+        });
         Self {
             descriptor: ToolDescriptor {
                 plugin_id: "xylitol.builtin.plugin_list".into(),
                 wire_name: "plugin_list".into(),
                 version: "1.0.0".into(),
-                schema_digest: compute_schema_digest(),
-                description: "List rutis runtime fibers plus registered sensor/tool plugin catalog, versions, and current thread effective mount state.".into(),
-                json_schema: serde_json::json!({
-                    "type": "object",
-                    "properties": {},
-                    "additionalProperties": false
-                }),
+                schema_digest: compute_tool_schema_digest(description, &json_schema),
+                description: description.into(),
+                json_schema,
                 side_effect: SideEffectClass::ReadOnly,
                 idempotent_hint: true,
             },
@@ -880,38 +882,40 @@ pub struct PluginMountTool {
 impl PluginMountTool {
     /// 构造 `plugin_mount` 元工具。
     pub fn new(manager: Arc<PluginMountManager>) -> Self {
+        let description = "Schedule enable, disable, or select_version for an AgentTogglable plugin on the current thread or ephemeral scope; takes effect at the next turn boundary.";
+        let json_schema = serde_json::json!({
+            "type": "object",
+            "required": ["plugin_id"],
+            "properties": {
+                "plugin_id": { "type": "string" },
+                "action": { "type": "string", "enum": ["enable", "disable", "select_version"] },
+                "version": { "type": "string" },
+                "version_req": { "type": "string" },
+                "enabled": { "type": "boolean" },
+                "scope": {
+                    "oneOf": [
+                        { "type": "string", "enum": ["thread", "ephemeral"] },
+                        {
+                            "type": "object",
+                            "required": ["scope"],
+                            "properties": {
+                                "scope": { "type": "string", "enum": ["thread", "ephemeral"] },
+                                "ttl_turns": { "type": "integer", "minimum": 1 }
+                            }
+                        }
+                    ]
+                },
+                "ttl_turns": { "type": "integer", "minimum": 1 }
+            }
+        });
         Self {
             descriptor: ToolDescriptor {
                 plugin_id: "xylitol.builtin.plugin_mount".into(),
                 wire_name: "plugin_mount".into(),
                 version: "1.0.0".into(),
-                schema_digest: compute_schema_digest(),
-                description: "Schedule enable, disable, or select_version for an AgentTogglable plugin on the current thread or ephemeral scope; takes effect at the next turn boundary.".into(),
-                json_schema: serde_json::json!({
-                    "type": "object",
-                    "required": ["plugin_id"],
-                    "properties": {
-                        "plugin_id": { "type": "string" },
-                        "action": { "type": "string", "enum": ["enable", "disable", "select_version"] },
-                        "version": { "type": "string" },
-                        "version_req": { "type": "string" },
-                        "enabled": { "type": "boolean" },
-                        "scope": {
-                            "oneOf": [
-                                { "type": "string", "enum": ["thread", "ephemeral"] },
-                                {
-                                    "type": "object",
-                                    "required": ["scope"],
-                                    "properties": {
-                                        "scope": { "type": "string", "enum": ["thread", "ephemeral"] },
-                                        "ttl_turns": { "type": "integer", "minimum": 1 }
-                                    }
-                                }
-                            ]
-                        },
-                        "ttl_turns": { "type": "integer", "minimum": 1 }
-                    }
-                }),
+                schema_digest: compute_tool_schema_digest(description, &json_schema),
+                description: description.into(),
+                json_schema,
                 side_effect: SideEffectClass::ExternalSideEffect,
                 idempotent_hint: false,
             },
@@ -961,12 +965,6 @@ impl Tool for PluginMountTool {
             exit_code: Some(0),
         })
     }
-}
-
-fn compute_schema_digest() -> String {
-    blake3::hash(b"xylitol host plugin mount tool schema")
-        .to_hex()
-        .to_string()
 }
 
 fn parse_mount_arguments(
