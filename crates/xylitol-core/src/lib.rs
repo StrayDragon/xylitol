@@ -13,7 +13,8 @@ pub use defaults::{
     default_verify_resume, materialize_exec_output,
 };
 pub use engine::{
-    BootReconcileReport, Clock, CoreDependencies, CoreEngine, CreateThreadRequest, ManualClock,
-    ResolveDecisionOutcome, SubmitInputOutcome, SubmitInputRequest, SystemClock, TurnLease,
+    BootReconcileReport, Clock, CompactionDecision, ContextWindowGuard, CoreDependencies,
+    CoreEngine, CreateThreadRequest, ManualClock, ResolveDecisionOutcome, SubmitInputOutcome,
+    SubmitInputRequest, SystemClock, TurnLease,
 };
 pub use upcaster::{UpcastFn, UpcasterRegistry};

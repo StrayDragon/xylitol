@@ -4,12 +4,18 @@
 //! CS 传输层（本地 UDS + 回环 HTTP/WebSocket），并为专题 03/04 预留纯 SDK 扩展插槽。
 
 mod assembly;
+pub mod lockfile;
 pub mod protocol;
 pub mod transport;
 pub mod write_guard;
 
-pub use assembly::{HostConfig, HostError, HostExtensions, HostRuntime};
-pub use protocol::{AttachThreadResponse, HostFrame, HostRequest, HostRequestEnvelope};
+pub use assembly::{HostConfig, HostError, HostExtensions, HostRuntime, McpHostBridge};
+pub use lockfile::HostLockInfo;
+pub use protocol::{
+    AttachThreadResponse, CONTEXT_DELTA_NAMESPACE, HostFrame, HostRequest, HostRequestEnvelope,
+    MCP_CONTEXT_DELTA_EXT_TYPE, McpServerPhase, McpServerStatus, Principal, PrincipalRole,
+    SURFACE_EXTENSION_NAMESPACE, SURFACE_EXTENSION_TYPE, SurfacePayload,
+};
 #[cfg(unix)]
 pub use transport::UdsServer;
 pub use transport::{HostDispatcher, LoopbackHttpServer};

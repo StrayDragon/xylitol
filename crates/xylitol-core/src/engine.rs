@@ -194,6 +194,30 @@ struct ResumeContext {
     planned_calls: Vec<PlannedCallState>,
 }
 
+/// 可选 OT2 窗口压缩决策（由外部策略模块生成，内核本身不写死压缩策略）。
+#[derive(Debug, Clone)]
+pub struct CompactionDecision {
+    pub strategy: CompactionStrategy,
+    pub handoff_text: String,
+    pub next_rollup: EpochRollup,
+    pub tokens_before: u64,
+    pub tokens_after: u64,
+}
+
+/// 可选 OT2 窗口压力守卫端口（10 分钟可删，未挂载时零开销直通）。
+#[async_trait::async_trait]
+pub trait ContextWindowGuard: Send + Sync {
+    /// 在发起模型调用前检查当前投影请求是否需要触发纪元压缩与回水。
+    async fn maybe_compact(
+        &self,
+        thread: &ThreadProjection,
+        epoch: &ContextEpochProjection,
+        config: &HarnessConfigSnapshot,
+        req: &LlmRequest,
+        cancel: CancellationToken,
+    ) -> Result<Option<CompactionDecision>, CoreError>;
+}
+
 /// 事件驱动微内核主引擎。
 pub struct CoreEngine {
     store: Arc<dyn FactStore>,
@@ -209,6 +233,7 @@ pub struct CoreEngine {
     bus: EventBus,
     tools: RwLock<BTreeMap<String, Arc<dyn Tool>>>,
     default_config: RwLock<HarnessConfigSnapshot>,
+    window_guard: RwLock<Option<Arc<dyn ContextWindowGuard>>>,
     active_turns: Mutex<HashMap<ThreadId, ActiveTurnHandle>>,
     next_runtime_id: AtomicU64,
     retry_base_backoff: Duration,
@@ -255,6 +280,7 @@ impl CoreEngine {
             bus,
             tools: RwLock::new(BTreeMap::new()),
             default_config: RwLock::new(deps.default_config),
+            window_guard: RwLock::new(None),
             active_turns: Mutex::new(HashMap::new()),
             next_runtime_id: AtomicU64::new(1),
             retry_base_backoff: deps.retry_base_backoff,
@@ -268,6 +294,31 @@ impl CoreEngine {
             .write()
             .expect("tools lock poisoned")
             .insert(name, tool);
+    }
+
+    /// 注销指定线协议名的工具实现（下一次新轮次开启时自动触发新 `[[ContextEpoch]]`）。
+    pub fn unregister_tool(&self, wire_name: &str) {
+        self.tools
+            .write()
+            .expect("tools lock poisoned")
+            .remove(wire_name);
+    }
+
+    /// 原子替换全部已注册工具清单（用于跨模型/配置切换场景）。
+    pub fn replace_tools(&self, tools: Vec<Arc<dyn Tool>>) {
+        let mut next = BTreeMap::new();
+        for tool in tools {
+            next.insert(tool.descriptor().wire_name.clone(), tool);
+        }
+        *self.tools.write().expect("tools lock poisoned") = next;
+    }
+
+    /// 挂载可选 OT2 窗口压力守卫（未挂载则零开销直通）。
+    pub fn set_window_guard(&self, guard: Arc<dyn ContextWindowGuard>) {
+        *self
+            .window_guard
+            .write()
+            .expect("window_guard lock poisoned") = Some(guard);
     }
 
     /// 更新默认配置快照（新开启的 `[[ContextEpoch]]` 将绑定新哈希）。
@@ -449,10 +500,8 @@ impl CoreEngine {
         let config = self.default_config();
         let manifest_snap = self.build_tool_manifest();
 
-        let cfg_bytes =
-            serde_json::to_vec(&config).map_err(|e| CoreError::InvalidOperation(e.to_string()))?;
-        let manifest_bytes = serde_json::to_vec(&manifest_snap)
-            .map_err(|e| CoreError::InvalidOperation(e.to_string()))?;
+        let cfg_bytes = canonical_json_bytes(&config)?;
+        let manifest_bytes = canonical_json_bytes(&manifest_snap)?;
 
         let cfg_ref = self.cas.put_bytes(&cfg_bytes, "application/json").await?;
         let tool_ref = self
@@ -519,19 +568,11 @@ impl CoreEngine {
         let manifest_snap = self.build_tool_manifest();
         let cfg_ref = self
             .cas
-            .put_bytes(
-                &serde_json::to_vec(&config)
-                    .map_err(|e| CoreError::InvalidOperation(e.to_string()))?,
-                "application/json",
-            )
+            .put_bytes(&canonical_json_bytes(&config)?, "application/json")
             .await?;
         let tool_ref = self
             .cas
-            .put_bytes(
-                &serde_json::to_vec(&manifest_snap)
-                    .map_err(|e| CoreError::InvalidOperation(e.to_string()))?,
-                "application/json",
-            )
+            .put_bytes(&canonical_json_bytes(&manifest_snap)?, "application/json")
             .await?;
 
         let now = self.clock.now_ms();
@@ -1200,7 +1241,7 @@ impl CoreEngine {
                     )
                     .await?;
                 let latest = self.load_thread(&pending.thread_id).await?;
-                let meter = build_meter(&latest, &config.budget, 0);
+                let meter = build_meter(&latest, &config, 0, None);
                 self.commit_fact(AppendFactCommand {
                     thread_id: pending.thread_id.clone(),
                     expected_thread_seq: latest.head_thread_seq,
@@ -1430,8 +1471,8 @@ impl CoreEngine {
                 self.drain_steer_queue(&thread_id, &correlation_id, &steer_queue)
                     .await?;
 
-                let epoch = self
-                    .ensure_active_epoch(&thread_id, &correlation_id)
+                let mut epoch = self
+                    .ensure_active_epoch(&thread_id, &correlation_id, step_index == 0)
                     .await?;
                 let thread = self.load_thread(&thread_id).await?;
                 self.commit_fact(AppendFactCommand {
@@ -1452,25 +1493,68 @@ impl CoreEngine {
 
                 let config = self.default_config();
                 let manifest = self.build_tool_manifest();
-                let facts = self
+                let mut facts = self
                     .read_decoded_thread_facts_from(&thread_id, epoch.start_seq.saturating_sub(1))
                     .await?;
-                let thread_now = self.load_thread(&thread_id).await?;
-                let meter = build_meter(
+                let mut thread_now = self.load_thread(&thread_id).await?;
+                let active_est = estimate_active_context_tokens(&facts);
+                let mut meter = build_meter(
                     &thread_now,
-                    &config.budget,
+                    &config,
                     turn_started.elapsed().as_millis() as u64,
+                    Some(active_est),
                 );
-                let llm_req = self
+                let mut llm_req = self
                     .projector
                     .project(&thread_now, &epoch, &facts, &config, &manifest, &meter)
                     .await?;
+
+                let guard_opt = self
+                    .window_guard
+                    .read()
+                    .expect("window_guard lock poisoned")
+                    .clone();
+                if let Some(guard) = guard_opt
+                    && let Some(decision) = guard
+                        .maybe_compact(&thread_now, &epoch, &config, &llm_req, cancel.clone())
+                        .await?
+                {
+                    epoch = self
+                        .compact_active_epoch(
+                            &thread_id,
+                            &correlation_id,
+                            decision.strategy,
+                            &decision.handoff_text,
+                            decision.next_rollup,
+                            decision.tokens_before,
+                            decision.tokens_after,
+                        )
+                        .await?;
+                    facts = self
+                        .read_decoded_thread_facts_from(
+                            &thread_id,
+                            epoch.start_seq.saturating_sub(1),
+                        )
+                        .await?;
+                    thread_now = self.load_thread(&thread_id).await?;
+                    meter = build_meter(
+                        &thread_now,
+                        &config,
+                        turn_started.elapsed().as_millis() as u64,
+                        Some(decision.tokens_after),
+                    );
+                    llm_req = self
+                        .projector
+                        .project(&thread_now, &epoch, &facts, &config, &manifest, &meter)
+                        .await?;
+                }
 
                 let llm_resp = match self
                     .call_provider_with_retries(
                         llm_req,
                         &thread_id,
                         &correlation_id,
+                        step_index,
                         &config.budget,
                         &cancel,
                     )
@@ -1555,8 +1639,9 @@ impl CoreEngine {
                 let after_thread = self.load_thread(&thread_id).await?;
                 let after_meter = build_meter(
                     &after_thread,
-                    &config.budget,
+                    &config,
                     turn_started.elapsed().as_millis() as u64,
+                    Some(llm_resp.usage.input_tokens + llm_resp.usage.output_tokens),
                 );
                 self.bus.publish_delta(EphemeralDelta::MeterUpdated {
                     thread_id: thread_id.clone(),
@@ -2071,8 +2156,9 @@ impl CoreEngine {
     async fn call_provider_with_retries(
         &self,
         req: LlmRequest,
-        _thread_id: &ThreadId,
-        _correlation_id: &CorrelationId,
+        thread_id: &ThreadId,
+        correlation_id: &CorrelationId,
+        step_index: u32,
         budget: &BudgetPolicy,
         cancel: &CancellationToken,
     ) -> Result<LlmResponse, ProviderError> {
@@ -2083,8 +2169,30 @@ impl CoreEngine {
             }
             let (delta_tx, mut delta_rx) = mpsc::channel(128);
             let bus = self.bus.clone();
+            let auth_tid = thread_id.clone();
+            let auth_corr = correlation_id.clone();
+            // ~keep 由内核转发协程统一盖上权威路由元信息，保持 LlmRequest 纯函数且防止 Provider 伪造线程归属。
             let fwd = tokio::spawn(async move {
-                while let Some(d) = delta_rx.recv().await {
+                while let Some(mut d) = delta_rx.recv().await {
+                    match &mut d {
+                        EphemeralDelta::AssistantTextDelta {
+                            thread_id: tid,
+                            correlation_id: corr,
+                            step_index: step,
+                            ..
+                        }
+                        | EphemeralDelta::ReasoningDelta {
+                            thread_id: tid,
+                            correlation_id: corr,
+                            step_index: step,
+                            ..
+                        } => {
+                            *tid = auth_tid.clone();
+                            *corr = auth_corr.clone();
+                            *step = step_index;
+                        }
+                        _ => {}
+                    }
                     bus.publish_delta(d);
                 }
             });
@@ -2217,7 +2325,7 @@ impl CoreEngine {
     ) -> Result<(), CoreError> {
         let latest = self.load_thread(thread_id).await?;
         let config = self.default_config();
-        let meter = build_meter(&latest, &config.budget, elapsed_ms);
+        let meter = build_meter(&latest, &config, elapsed_ms, None);
         self.commit_fact(AppendFactCommand {
             thread_id: thread_id.clone(),
             expected_thread_seq: latest.head_thread_seq,
@@ -2302,8 +2410,59 @@ impl CoreEngine {
         &self,
         thread_id: &ThreadId,
         correlation_id: &CorrelationId,
+        check_drift: bool,
     ) -> Result<ContextEpochProjection, CoreError> {
         if let Some(ep) = self.store.get_active_epoch(thread_id).await? {
+            if !check_drift {
+                return Ok(ep);
+            }
+            let config = self.default_config();
+            let manifest_snap = self.build_tool_manifest();
+            let cur_cfg_hash = blake3::hash(&canonical_json_bytes(&config)?)
+                .to_hex()
+                .to_string();
+            let cur_tool_hash = blake3::hash(&canonical_json_bytes(&manifest_snap)?)
+                .to_hex()
+                .to_string();
+
+            let open_reason = if ep.model_id != config.model_id
+                || ep.manifest.harness_config_hash != cur_cfg_hash
+            {
+                Some(EpochOpenReason::ModelOrConfigSwitch)
+            } else if ep.manifest.tool_manifest_hash != cur_tool_hash {
+                Some(EpochOpenReason::ToolManifestChanged)
+            } else {
+                None
+            };
+
+            if let Some(reason) = open_reason {
+                let handoff_cas_ref = match &ep.handoff_cas_hash {
+                    Some(hash) => {
+                        let bytes = self.cas.get_bytes(hash).await?.unwrap_or_default();
+                        let (preview, truncated) = utf8_preview(&bytes, CAS_PREVIEW_MAX_BYTES);
+                        Some(CasRef {
+                            blake3: hash.clone(),
+                            byte_len: bytes.len() as u64,
+                            preview,
+                            content_type: "text/markdown".into(),
+                            truncated,
+                        })
+                    }
+                    None => None,
+                };
+                return self
+                    .open_new_epoch(
+                        thread_id,
+                        correlation_id,
+                        None,
+                        ep.epoch_index + 1,
+                        ep.start_seq,
+                        ep.rollup,
+                        handoff_cas_ref,
+                        reason,
+                    )
+                    .await;
+            }
             return Ok(ep);
         }
         let thread = self.load_thread(thread_id).await?;
@@ -2851,15 +3010,89 @@ fn check_resource_fuse(
     None
 }
 
-fn build_meter(thread: &ThreadProjection, budget: &BudgetPolicy, elapsed_ms: u64) -> ResourceMeter {
+fn canonicalize_json(value: &serde_json::Value) -> serde_json::Value {
+    match value {
+        serde_json::Value::Object(map) => {
+            let mut sorted: BTreeMap<&String, serde_json::Value> = BTreeMap::new();
+            for (k, v) in map {
+                sorted.insert(k, canonicalize_json(v));
+            }
+            let mut out = serde_json::Map::new();
+            for (k, v) in sorted {
+                out.insert(k.clone(), v);
+            }
+            serde_json::Value::Object(out)
+        }
+        serde_json::Value::Array(arr) => {
+            serde_json::Value::Array(arr.iter().map(canonicalize_json).collect())
+        }
+        other => other.clone(),
+    }
+}
+
+fn canonical_json_bytes<T: serde::Serialize>(value: &T) -> Result<Vec<u8>, CoreError> {
+    let val =
+        serde_json::to_value(value).map_err(|e| CoreError::InvalidOperation(e.to_string()))?;
+    serde_json::to_vec(&canonicalize_json(&val))
+        .map_err(|e| CoreError::InvalidOperation(e.to_string()))
+}
+
+fn estimate_active_context_tokens(facts: &[FactEnvelope]) -> u64 {
+    let mut last_usage_idx: Option<usize> = None;
+    let mut base_tokens: u64 = 0;
+    for (idx, env) in facts.iter().enumerate() {
+        if let Fact::LlmCallCommitted { usage, .. } = &env.payload
+            && usage.input_tokens > 0
+        {
+            last_usage_idx = Some(idx);
+            base_tokens = usage.input_tokens + usage.output_tokens;
+        }
+    }
+    let tail_start = last_usage_idx.map_or(0, |i| i + 1);
+    let mut tail_chars: usize = 0;
+    for env in &facts[tail_start..] {
+        match &env.payload {
+            Fact::UserInputAccepted { content, .. } => {
+                tail_chars += content.text_or_preview().chars().count();
+            }
+            Fact::LlmCallCommitted { assistant_text, .. } => {
+                tail_chars += assistant_text.text_or_preview().chars().count();
+            }
+            Fact::ToolCallCompleted { output, .. } => {
+                tail_chars += output.text_or_preview().chars().count();
+            }
+            Fact::ToolCallAborted {
+                partial_output: Some(p),
+                ..
+            } => {
+                tail_chars += p.text_or_preview().chars().count();
+            }
+            _ => {}
+        }
+    }
+    base_tokens + (tail_chars as u64).div_ceil(3)
+}
+
+fn build_meter(
+    thread: &ThreadProjection,
+    config: &HarnessConfigSnapshot,
+    elapsed_ms: u64,
+    active_context_tokens_est: Option<u64>,
+) -> ResourceMeter {
+    let budget = &config.budget;
     let total_tokens = thread.total_input_tokens + thread.total_output_tokens;
+    let context_window_limit = config
+        .extensions
+        .get("xylitol.providers")
+        .and_then(|v| v.get("context_window"))
+        .and_then(|v| v.as_u64());
     ResourceMeter {
         total_input_tokens: thread.total_input_tokens,
         total_output_tokens: thread.total_output_tokens,
         total_cached_tokens: thread.total_cached_tokens,
         total_cost_micros: thread.total_cost_micros,
-        active_context_tokens_est: total_tokens,
-        context_window_limit: budget.max_total_tokens,
+        active_context_tokens_est: active_context_tokens_est.unwrap_or(total_tokens),
+        context_window_limit,
         elapsed_ms,
         remaining_cost_micros: budget
             .max_cost_micros

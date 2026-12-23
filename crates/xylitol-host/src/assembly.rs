@@ -1,5 +1,6 @@
 //! 私有 `rutis` 0.25 组合根装配层：所有 `rutis` 类型严格封锁在此模块内部，绝不向外泄漏。
 
+use crate::protocol::McpServerStatus;
 use crate::write_guard::ProjectWriteCoordinator;
 use async_trait::async_trait;
 use rutis::host::CtxHost;
@@ -12,6 +13,9 @@ use thiserror::Error;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use xylitol_core::*;
+use xylitol_providers::{
+    DefaultWindowGuard, EpochProjector, ModelCatalog, ProviderRouter, ProvidersConfigFile,
+};
 use xylitol_sdk::*;
 use xylitol_storage::{DefaultSnapshotDriver, FtsCatchUpProjector, SqliteStorage};
 
@@ -28,17 +32,42 @@ pub enum HostError {
     Storage(#[from] StorageError),
 }
 
+/// 供 `xylitol-mcp` 挂载的极薄只读状态与 Turn 边界上下文增量桥（零 `rmcp` 类型泄漏）。
+pub trait McpHostBridge: Send + Sync {
+    /// 返回全部已配置 MCP Server 的当前状态摘要（无配置时返回空表）。
+    fn statuses(&self) -> Vec<McpServerStatus>;
+
+    /// 在新轮次入口（非 `Running` 态 steer）计算幂等 `McpContextDelta`；无需注入时返回 `None`。
+    fn next_context_delta(
+        &self,
+        last_injected_rev: u64,
+        last_injected_hash: Option<&str>,
+        user_input: &str,
+    ) -> Option<serde_json::Value>;
+
+    /// 有界等待后台 MCP Server 预热离开 `Connecting` 态（供 `xylitol print --wait-mcp` 使用）。
+    fn wait_settled(
+        &self,
+        _timeout: Duration,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
+        Box::pin(async {})
+    }
+}
+
 /// 供专题 03（Providers / Projector / Tools）与专题 04（MCP / 协议适配器）预留的纯 SDK 扩展插槽。
 #[derive(Default)]
 pub struct HostExtensions {
     pub provider: Option<Arc<dyn ModelProvider>>,
     pub projector: Option<Arc<dyn ContextProjector>>,
+    pub window_guard: Option<Arc<dyn ContextWindowGuard>>,
+    pub catalog: Option<Arc<ModelCatalog>>,
     pub exec_driver: Option<Arc<dyn ExecDriver>>,
     pub decision_gate: Option<Arc<dyn DecisionGate>>,
     pub hooks: Option<Arc<dyn HookRunner>>,
     pub upcasters: Option<Arc<UpcasterRegistry>>,
     pub clock: Option<Arc<dyn Clock>>,
     pub tools: Vec<Arc<dyn Tool>>,
+    pub mcp_bridge: Option<Arc<dyn McpHostBridge>>,
 }
 
 /// Host 启动配置。
@@ -74,6 +103,65 @@ impl HostConfig {
             delta_bus_capacity: 2048,
             retry_base_backoff: Duration::from_millis(100),
         }
+    }
+
+    /// 从扁平 YAML 配置单装配 `ProviderRouter`、默认 `HarnessConfigSnapshot` 与 OT2 `ContextWindowGuard`。
+    pub fn configure_providers_yaml<F>(
+        &mut self,
+        yaml: &str,
+        model_override: Option<&str>,
+        catalog: Arc<ModelCatalog>,
+        env_lookup: F,
+    ) -> Result<(), HostError>
+    where
+        F: Fn(&str) -> Option<String>,
+    {
+        let cfg = ProvidersConfigFile::from_yaml_str(yaml)
+            .map_err(|e| HostError::Assembly(e.to_string()))?;
+        let model_id = model_override
+            .or(cfg.default_model.as_deref())
+            .unwrap_or("unconfigured");
+        let resolved = cfg
+            .resolve_model(model_id, &catalog)
+            .map_err(|e| HostError::Assembly(e.to_string()))?;
+        let router: Arc<dyn ModelProvider> = Arc::new(
+            ProviderRouter::from_config(&cfg, Arc::clone(&catalog), env_lookup)
+                .map_err(|e| HostError::Assembly(e.to_string()))?,
+        );
+        let guard: Arc<dyn ContextWindowGuard> = Arc::new(ProviderWindowGuardAdapter(
+            DefaultWindowGuard::new(Arc::clone(&router), Arc::clone(&catalog)),
+        ));
+        self.default_config = resolved.snapshot;
+        self.extensions.provider = Some(router);
+        self.extensions.window_guard = Some(guard);
+        self.extensions.catalog = Some(catalog);
+        Ok(())
+    }
+}
+
+struct ProviderWindowGuardAdapter(DefaultWindowGuard);
+
+#[async_trait]
+impl ContextWindowGuard for ProviderWindowGuardAdapter {
+    async fn maybe_compact(
+        &self,
+        thread: &ThreadProjection,
+        epoch: &ContextEpochProjection,
+        config: &HarnessConfigSnapshot,
+        req: &LlmRequest,
+        cancel: CancellationToken,
+    ) -> Result<Option<CompactionDecision>, CoreError> {
+        let plan = self
+            .0
+            .evaluate_and_compact(thread, epoch, config, req, cancel)
+            .await?;
+        Ok(plan.map(|p| CompactionDecision {
+            strategy: p.strategy,
+            handoff_text: p.handoff_text,
+            next_rollup: p.next_rollup,
+            tokens_before: p.tokens_before,
+            tokens_after: p.tokens_after,
+        }))
     }
 }
 
@@ -112,7 +200,9 @@ struct SeamsService {
 
 struct ExtensionSlotsService {
     provider: Arc<dyn ModelProvider>,
-    projector: Arc<dyn ContextProjector>,
+    projector: Option<Arc<dyn ContextProjector>>,
+    window_guard: Option<Arc<dyn ContextWindowGuard>>,
+    catalog: Arc<ModelCatalog>,
     upcasters: Arc<UpcasterRegistry>,
     clock: Arc<dyn Clock>,
     tools: Vec<Arc<dyn Tool>>,
@@ -184,7 +274,9 @@ impl Plugin for SeamsPlugin {
 
 struct ExtensionsPlugin {
     provider: Arc<dyn ModelProvider>,
-    projector: Arc<dyn ContextProjector>,
+    projector: Option<Arc<dyn ContextProjector>>,
+    window_guard: Option<Arc<dyn ContextWindowGuard>>,
+    catalog: Arc<ModelCatalog>,
     upcasters: Arc<UpcasterRegistry>,
     clock: Arc<dyn Clock>,
     tools: Vec<Arc<dyn Tool>>,
@@ -196,7 +288,9 @@ impl Plugin for ExtensionsPlugin {
     async fn apply(&self, ctx: &Ctx, _: ()) -> rutis::Result {
         ctx.provide(ExtensionSlotsService {
             provider: Arc::clone(&self.provider),
-            projector: Arc::clone(&self.projector),
+            projector: self.projector.clone(),
+            window_guard: self.window_guard.clone(),
+            catalog: Arc::clone(&self.catalog),
             upcasters: Arc::clone(&self.upcasters),
             clock: Arc::clone(&self.clock),
             tools: self.tools.clone(),
@@ -220,6 +314,12 @@ impl Plugin for CoreEnginePlugin {
     );
 
     async fn apply(&self, ctx: &Ctx, (storage, seams, exts): Self::Deps) -> rutis::Result {
+        let projector: Arc<dyn ContextProjector> = exts.projector.clone().unwrap_or_else(|| {
+            Arc::new(EpochProjector::new(
+                storage.storage.clone(),
+                Arc::clone(&exts.catalog),
+            ))
+        });
         let engine = CoreEngine::new(CoreDependencies {
             store: storage.storage.clone(),
             cas: storage.storage.clone(),
@@ -227,7 +327,7 @@ impl Plugin for CoreEnginePlugin {
             exec_driver: Some(Arc::clone(&seams.exec_driver)),
             decision_gate: Some(Arc::clone(&seams.decision_gate)),
             provider: Arc::clone(&exts.provider),
-            projector: Some(Arc::clone(&exts.projector)),
+            projector: Some(projector),
             hooks: Some(Arc::clone(&seams.hooks)),
             upcasters: Some(Arc::clone(&exts.upcasters)),
             clock: Some(Arc::clone(&exts.clock)),
@@ -236,6 +336,10 @@ impl Plugin for CoreEnginePlugin {
             delta_bus_capacity: self.delta_bus_capacity,
             retry_base_backoff: self.retry_base_backoff,
         });
+
+        if let Some(guard) = &exts.window_guard {
+            engine.set_window_guard(Arc::clone(guard));
+        }
 
         for tool in &exts.tools {
             engine.register_tool(Arc::clone(tool));
@@ -265,6 +369,7 @@ pub struct HostRuntime {
     fts_projector: Arc<FtsCatchUpProjector>,
     write_coordinator: ProjectWriteCoordinator,
     boot_report: BootReconcileReport,
+    mcp_bridge: Option<Arc<dyn McpHostBridge>>,
 }
 
 impl HostRuntime {
@@ -274,6 +379,7 @@ impl HostRuntime {
             .map_err(|e| HostError::Assembly(format!("tokio runtime required: {e}")))?;
         let root_ctx = Ctx::root_with(handle);
 
+        let mcp_bridge = config.extensions.mcp_bridge;
         let storage_fiber = root_ctx.plugin(StoragePlugin {
             data_dir: config.data_dir,
         });
@@ -287,10 +393,12 @@ impl HostRuntime {
                 .extensions
                 .provider
                 .unwrap_or_else(|| Arc::new(UnconfiguredProvider)),
-            projector: config
+            projector: config.extensions.projector,
+            window_guard: config.extensions.window_guard,
+            catalog: config
                 .extensions
-                .projector
-                .unwrap_or_else(|| Arc::new(MinimalContextProjector)),
+                .catalog
+                .unwrap_or_else(|| Arc::new(ModelCatalog::builtin())),
             upcasters: config
                 .extensions
                 .upcasters
@@ -335,7 +443,13 @@ impl HostRuntime {
             fts_projector: Arc::clone(&storage_svc.fts_projector),
             write_coordinator: ProjectWriteCoordinator::new(),
             boot_report: core_svc.boot_report.clone(),
+            mcp_bridge,
         })
+    }
+
+    /// 访问可选的 MCP 状态与 Turn 边界上下文增量桥。
+    pub fn mcp_bridge(&self) -> Option<&Arc<dyn McpHostBridge>> {
+        self.mcp_bridge.as_ref()
     }
 
     /// 访问微内核实例。

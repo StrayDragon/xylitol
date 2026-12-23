@@ -608,6 +608,17 @@ impl ContextProjector for MinimalContextProjector {
                         body: data.to_string(),
                     });
                 }
+                Fact::ExtensionFact {
+                    namespace,
+                    ext_type,
+                    data,
+                    ..
+                } if namespace == "context.delta" => {
+                    messages.push(ProviderMessage::ReadOnlyHistoricalFact {
+                        label: format!("context.delta:{ext_type}"),
+                        body: data.to_string(),
+                    });
+                }
                 _ => {}
             }
         }

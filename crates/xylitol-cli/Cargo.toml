@@ -8,11 +8,30 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+blake3 = "1.8"
 clap = { version = "4.6", features = ["derive"] }
 # ~keep nsh-* 只能出现在本 crate 与 app/（scripts/check_crate_graph.py 强制），不得提升进根 [workspace.dependencies]。
 nsh-platform-tui = { version = "0.10.1", default-features = false, features = ["js"] }
 # ~keep 终端会话（raw mode / 交替屏 / kitty 键盘协议 / 能力探测）与事件循环复用 nsh 官方内嵌宿主，不手写第二份。
 nsh-tui-host = "0.10.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+tokio-util = "0.7"
+uuid = { version = "1", features = ["v7"] }
+xylitol-core = { path = "../xylitol-core" }
+xylitol-host = { path = "../xylitol-host" }
+xylitol-mcp = { path = "../xylitol-mcp" }
+xylitol-providers = { path = "../xylitol-providers" }
+xylitol-sdk = { path = "../xylitol-sdk" }
+
+[dev-dependencies]
+async-trait = "0.1"
+tempfile = "3"
+
+[lib]
+name = "xylitol_cli"
+path = "src/lib.rs"
 
 [[bin]]
 name = "xylitol"

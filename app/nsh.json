@@ -2,5 +2,16 @@
   "name": "xylitol",
   "id": "com.straydragon.xylitol",
   "version": "0.0.0",
-  "build": 1
+  "build": 1,
+  "capabilities": {
+    "host": [
+      "thread.attach",
+      "thread.submit",
+      "thread.cancel",
+      "decision.resolve",
+      "session.get",
+      "stream.subscribe",
+      "mcp.status"
+    ]
+  }
 }

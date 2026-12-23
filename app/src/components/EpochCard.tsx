@@ -1,12 +1,11 @@
 // ~keep
-// 可折叠 [[ContextEpoch]] 里程碑卡片：OT3「默认静默 + 可按需审视」。
-// 折叠状态是纯本地 signal，不落任何事实表。
+// 可折叠 [[ContextEpoch]] 里程碑卡片（OT3 默认静默 + 可按需审视 [[EpochRollup]]）。
 
 import { signal, Text, View } from "nsh";
 import { Collapsible } from "nsh/base";
-import type { MockEpoch } from "../mock";
+import type { ContextEpochProjection } from "../protocol";
 
-export function EpochCard(props: { epoch: MockEpoch }) {
+export function EpochCard(props: { epoch: ContextEpochProjection; label: string }) {
   const open = signal(false);
   return (
     <Collapsible
@@ -15,14 +14,27 @@ export function EpochCard(props: { epoch: MockEpoch }) {
       class="rounded-md border border-border"
       content={
         <View class="gap-1 px-3 pb-2">
-          <Text class="text-xs text-muted-foreground">{`压缩策略 ${props.epoch.strategy}`}</Text>
-          <Text class="text-xs text-muted-foreground">{`目标 ${props.epoch.artifacts.goal}`}</Text>
-          {props.epoch.artifacts.decisions.map((decision) => (
-            <Text class="text-xs text-foreground">{`· ${decision}`}</Text>
-          ))}
-          {props.epoch.artifacts.evidence.map((evidence) => (
-            <Text class="text-xs text-foreground">{`✓ ${evidence}`}</Text>
-          ))}
+          <If when={props.epoch.rollup.goal.length > 0}>
+            {() => (
+              <Text class="text-xs text-muted-foreground">
+                {`目标 ${props.epoch.rollup.goal}`}
+              </Text>
+            )}
+          </If>
+          <Each of={props.epoch.rollup.decisions} key={(d) => d.id}>
+            {(decision) => (
+              <Text class="text-xs text-foreground">
+                {`· ${decision().title}：${decision().rationale}`}
+              </Text>
+            )}
+          </Each>
+          <Each of={props.epoch.rollup.verifications} key={(v) => v.id}>
+            {(ver) => (
+              <Text class="text-xs text-foreground">
+                {`${ver().status.state === "valid" ? "✓" : "✗"} ${ver().summary}`}
+              </Text>
+            )}
+          </Each>
         </View>
       }
     >
@@ -36,9 +48,9 @@ export function EpochCard(props: { epoch: MockEpoch }) {
       >
         <Text class="text-xs text-muted-foreground">{open() ? "▾" : "▸"}</Text>
         <Text testID="epoch-title" class="text-sm text-foreground">
-          {`[[ContextEpoch]] ${props.epoch.id} · seq ${props.epoch.startSeq}–${props.epoch.endSeq}`}
+          {`[[ContextEpoch]] ${props.epoch.epoch_id} · seq ${props.epoch.start_seq}–${props.epoch.end_seq ?? "now"}`}
         </Text>
-        <Text class="text-xs text-muted-foreground">上下文已压缩</Text>
+        <Text class="text-xs text-muted-foreground">{props.label}</Text>
       </View>
     </Collapsible>
   );

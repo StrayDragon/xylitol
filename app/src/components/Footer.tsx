@@ -1,11 +1,10 @@
 // ~keep
-// 底部 1 行常驻 Footer：[[Workstream]] 状态、MCP 计数与 Meter 摘要。
-// 高度钉成 16 点（= 终端一个 Cell），保证 TUI 下永远只占一行。
+// 底部 1 行常驻 Footer：[[Thread]] 状态、MCP 计数与 ResourceMeter 摘要；高度钉成 16pt = 终端 1 Cell。
 
 import { Text, View } from "nsh";
-import { footerLine, type MockHarness } from "../mock";
+import { formatFooterLine, type AppStore } from "../store";
 
-export function Footer(props: { harness: MockHarness }) {
+export function Footer(props: { store: AppStore }) {
   return (
     <View
       testID="footer"
@@ -13,7 +12,7 @@ export function Footer(props: { harness: MockHarness }) {
       style={{ height: 16, paddingHorizontal: 8 }}
     >
       <Text testID="footer-summary" class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
-        {footerLine(props.harness)}
+        {formatFooterLine(props.store)}
       </Text>
     </View>
   );

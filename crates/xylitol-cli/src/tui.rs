@@ -1,35 +1,109 @@
-//! 把 `[[app]]` 的 `bundle.js` 挂进本进程的终端。
+//! 把 `app/` 的 `bundle.js`（或开发期 `--dev-server`）挂进本进程的终端，并通过 `AppOptions.host` 直通本机 `xylitol-host`。
 //!
 //! 终端会话（raw mode、交替屏、kitty 键盘协议、能力探测、帧同步输出、信号与 panic 还原）
-//! 全部交给 `nsh-tui-host`：它是 `nsh` 官方的内嵌宿主，其 `Args` 把「embedding program」
-//! 列为使用者。本模块只负责找到 bundle 并把 `AppOptions` 交过去，不手写第二份终端循环。
+//! 全部交给 `nsh-tui-host`，本模块不手写第二份终端循环，也不自行注册 SIGINT/SIGTERM/SIGHUP。
 
-use std::{
-    path::{Path, PathBuf},
-    process::ExitCode,
+#[cfg(unix)]
+use crate::bridge::configure_host_channel;
+use crate::client::{
+    build_host_config, default_lock_path, default_socket_path, probe_existing_host,
+    resolve_data_dir,
 };
-
-use nsh_platform_tui::AppOptions;
+use crate::serve::RunningHostStack;
+use clap::Parser;
+use nsh_platform_tui::{AppOptions, HostChannel};
 use nsh_tui_host::Args;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
-/// 找不到产物时给出的自助提示：开发期与打包期各一条正路。
-const BUILD_HINT: &str = "先构建前端产物：\n  \
-     cd app && nsh build                 # 开发：app/.nsh/out/bundle.js\n  \
-     cd app && nsh run --target tui      # 开发：带 TSX 热重载\n  \
-     cd app && nsh package --target tui  # 打包：可执行文件旁的 nsh/ 目录";
+/// 找不到产物时给出的自助提示：开发期热重载与构建产物各一条正路。
+const BUILD_HINT: &str = "先构建前端产物或启动热重载服务器：\n  \
+     cd app && nsh build                 # 生成 app/.nsh/out/bundle.js\n  \
+     cd app && nsh run --target tui      # 开发期 TSX 热重载（配合 xylitol --dev-server）";
 
-pub fn run(explicit: Option<&Path>) -> ExitCode {
-    let bundle = match locate(explicit) {
-        Ok(path) => path,
-        Err(message) => {
-            eprintln!("xylitol: {message}\n{BUILD_HINT}");
+/// 内嵌 TUI 启动选项。
+#[derive(Debug, Clone, Default)]
+pub struct TuiOptions {
+    pub bundle: Option<PathBuf>,
+    pub dev_server: Option<String>,
+    pub data_dir: Option<PathBuf>,
+    pub config_path: Option<PathBuf>,
+    pub model: Option<String>,
+}
+
+pub fn run(opts: TuiOptions) -> ExitCode {
+    // ~keep 统一使用 Args::try_parse_from(["xylitol"]) 规避与外层 clap 抢占 std::env::args() 及 Args #[non_exhaustive] 约束。
+    let mut args = match Args::try_parse_from(["xylitol"]) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("xylitol: 初始化 nsh-tui-host 参数失败: {e}");
             return ExitCode::FAILURE;
         }
     };
-    // ~keep `Args` 是 `#[non_exhaustive]`：外部只能取默认值再改字段，不能用结构体字面量。
-    let mut args = Args::default();
-    args.bundle = Some(bundle);
-    match nsh_tui_host::main_with_args(AppOptions::default(), args) {
+
+    if let Some(dev_url) = opts.dev_server {
+        args.dev_server = Some(dev_url);
+    } else {
+        match locate_bundle(opts.bundle.as_deref()) {
+            Ok(path) => args.bundle = Some(path),
+            Err(message) => {
+                eprintln!("xylitol: {message}\n{BUILD_HINT}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+
+    let rt = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(e) => {
+            eprintln!("xylitol: 创建异步运行时失败: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let data_dir = resolve_data_dir(opts.data_dir.as_deref());
+    let project_root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+
+    #[cfg(unix)]
+    let (uds_path, owned_stack): (PathBuf, Option<RunningHostStack>) = rt
+        .block_on(async {
+            if let Some(existing) = probe_existing_host(&data_dir).await {
+                return Ok((existing.uds_path, None));
+            }
+            let host_cfg = build_host_config(
+                &data_dir,
+                opts.config_path.as_deref(),
+                opts.model.as_deref(),
+            )?;
+            let sock = default_socket_path(&data_dir);
+            let lock = default_lock_path(&data_dir);
+            let stack = RunningHostStack::start(host_cfg, sock.clone(), lock, 0, None).await?;
+            Ok::<_, String>((sock, Some(stack)))
+        })
+        .unwrap_or_else(|err| {
+            eprintln!("xylitol: 启动本机 Host 失败: {err}");
+            std::process::exit(1);
+        });
+
+    let mut options = AppOptions::default();
+    #[cfg(unix)]
+    {
+        let channel = HostChannel::new();
+        configure_host_channel(&channel, uds_path, &project_root, rt.handle().clone());
+        options.host = channel;
+    }
+
+    let result = nsh_tui_host::main_with_args(options, args);
+
+    #[cfg(unix)]
+    if let Some(stack) = owned_stack {
+        let _ = rt.block_on(stack.shutdown());
+    }
+
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("xylitol: {error}");
@@ -38,9 +112,23 @@ pub fn run(explicit: Option<&Path>) -> ExitCode {
     }
 }
 
-/// bundle 的查找顺序：显式参数 → `XYLITOL_APP_BUNDLE` → 可执行文件旁（打包布局）
+/// 将内嵌字节（如发布期 `include_bytes!` 产物）按 BLAKE3 内容哈希原子落盘到缓存目录。
+pub fn materialize_embedded_bundle(cache_dir: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(cache_dir).map_err(|e| format!("创建缓存目录失败: {e}"))?;
+    let hash = blake3::hash(bytes).to_hex();
+    let target = cache_dir.join(format!("bundle-{}.js", &hash[..16]));
+    if target.is_file() {
+        return Ok(target);
+    }
+    let tmp = cache_dir.join(format!("bundle-{}.{}.tmp", &hash[..16], std::process::id()));
+    std::fs::write(&tmp, bytes).map_err(|e| format!("写入 bundle 缓存失败: {e}"))?;
+    std::fs::rename(&tmp, &target).map_err(|e| format!("替换 bundle 缓存失败: {e}"))?;
+    Ok(target)
+}
+
+/// `bundle.js` 的查找顺序：显式参数 → `XYLITOL_APP_BUNDLE` → 可执行文件旁
 /// → 当前目录向上（在仓库里跑）→ 编译期 manifest 目录向上（`cargo run` 的典型布局）。
-fn locate(explicit: Option<&Path>) -> Result<PathBuf, String> {
+pub fn locate_bundle(explicit: Option<&Path>) -> Result<PathBuf, String> {
     if let Some(path) = explicit {
         return existing(path);
     }
