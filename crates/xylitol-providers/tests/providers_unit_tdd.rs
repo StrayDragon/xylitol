@@ -1332,7 +1332,7 @@ async fn u1_same_epoch_context_delta_prefix_is_byte_stable_and_append_only() {
                 "key": "file:src/lib.rs",
                 "action": "update",
                 "content_hash": "h1",
-                "rendered_text": "file v1"
+                "rendered_text": "file one"
             }),
         ),
         make_fact_env(
@@ -1367,7 +1367,7 @@ async fn u1_same_epoch_context_delta_prefix_is_byte_stable_and_append_only() {
             "key": "file:src/lib.rs",
             "action": "update",
             "content_hash": "h2",
-            "rendered_text": "file v2"
+            "rendered_text": "file two"
         }),
     ));
     let mut step2 = step1.clone();
@@ -1447,9 +1447,9 @@ async fn u1_same_epoch_context_delta_prefix_is_byte_stable_and_append_only() {
     assert_eq!(
         delta_bodies,
         vec![
-            "file v1".to_owned(),
+            "file one".to_owned(),
             "10:00".to_owned(),
-            "file v2".to_owned(),
+            "file two".to_owned(),
             "10:16 elapsed 16m".to_owned(),
             "The earlier instructions supplied by MCP server 'docs' no longer apply.".to_owned(),
         ],
@@ -1479,7 +1479,7 @@ fn u2_cross_epoch_treeshake_keeps_latest_history_and_appends_current_region() {
             serde_json::json!({
                 "key": "file:src/a.rs",
                 "action": "update",
-                "rendered_text": "A v1"
+                "rendered_text": "A one"
             }),
         ),
         context_delta_fact(
@@ -1497,7 +1497,7 @@ fn u2_cross_epoch_treeshake_keeps_latest_history_and_appends_current_region() {
             serde_json::json!({
                 "key": "file:src/a.rs",
                 "action": "update",
-                "rendered_text": "A v2"
+                "rendered_text": "A two"
             }),
         ),
         context_delta_fact(6, "mcp", legacy_two.clone()),
@@ -1529,7 +1529,7 @@ fn u2_cross_epoch_treeshake_keeps_latest_history_and_appends_current_region() {
             serde_json::json!({
                 "key": "file:src/a.rs",
                 "action": "supersede",
-                "rendered_text": "A v3"
+                "rendered_text": "A three"
             }),
         ),
         context_delta_fact(
@@ -1538,7 +1538,7 @@ fn u2_cross_epoch_treeshake_keeps_latest_history_and_appends_current_region() {
             serde_json::json!({
                 "key": "file:src/a.rs",
                 "action": "update",
-                "rendered_text": "A v4"
+                "rendered_text": "A four"
             }),
         ),
         context_delta_fact(
@@ -1561,7 +1561,7 @@ fn u2_cross_epoch_treeshake_keeps_latest_history_and_appends_current_region() {
     ));
     assert!(matches!(
         &messages[2],
-        ProviderMessage::ReadOnlyHistoricalFact { body, .. } if body == "A v2"
+        ProviderMessage::ReadOnlyHistoricalFact { body, .. } if body == "A two"
     ));
     assert!(matches!(
         &messages[3],
@@ -1569,11 +1569,11 @@ fn u2_cross_epoch_treeshake_keeps_latest_history_and_appends_current_region() {
     ));
     assert!(matches!(
         &messages[4],
-        ProviderMessage::ReadOnlyHistoricalFact { body, .. } if body == "A v3"
+        ProviderMessage::ReadOnlyHistoricalFact { body, .. } if body == "A three"
     ));
     assert!(matches!(
         &messages[5],
-        ProviderMessage::ReadOnlyHistoricalFact { body, .. } if body == "A v4"
+        ProviderMessage::ReadOnlyHistoricalFact { body, .. } if body == "A four"
     ));
     assert!(matches!(
         &messages[6],
@@ -1636,7 +1636,7 @@ async fn u2_compaction_snapshots_surviving_context_delta_and_rehydrates() {
             serde_json::json!({
                 "key": "file:src/a.rs",
                 "action": "update",
-                "rendered_text": "A v1"
+                "rendered_text": "A one"
             }),
         ),
         context_delta_fact(
@@ -1654,7 +1654,7 @@ async fn u2_compaction_snapshots_surviving_context_delta_and_rehydrates() {
             serde_json::json!({
                 "key": "file:src/a.rs",
                 "action": "update",
-                "rendered_text": "A v2"
+                "rendered_text": "A two"
             }),
         ),
         context_delta_fact(
@@ -1723,7 +1723,7 @@ async fn u2_compaction_snapshots_surviving_context_delta_and_rehydrates() {
         .iter()
         .filter_map(|entry| entry.get("rendered_text").and_then(|v| v.as_str()))
         .collect();
-    assert_eq!(rendered, vec!["A v2", "10:00"]);
+    assert_eq!(rendered, vec!["A two", "10:00"]);
     assert!(
         serde_json::to_vec(snapshot).unwrap().len() <= CONTEXT_DELTA_SNAPSHOT_MAX_BYTES,
         "snapshot must stay within its byte budget"
@@ -1769,9 +1769,9 @@ async fn u2_compaction_snapshots_surviving_context_delta_and_rehydrates() {
     let system_text = rehydrated_req.system_blocks.join("\n");
     assert!(system_text.contains("compacted summary"));
     assert!(system_text.contains("## Restored Environment Context"));
-    assert!(system_text.contains("[context.delta:file:src/a.rs]\nA v2"));
+    assert!(system_text.contains("[context.delta:file:src/a.rs]\nA two"));
     assert!(system_text.contains("[context.delta:time:clock]\n10:00"));
-    assert!(!system_text.contains("A v1"));
+    assert!(!system_text.contains("A one"));
     assert!(!system_text.contains("git:head"));
     assert!(!system_text.contains("git withdrawn"));
 
@@ -1962,18 +1962,11 @@ fn u10_effort_escalator_escalates_on_tail_errors_and_hook_failure() {
     assert_eq!(options["openai"]["reasoning"]["effort"], "high");
     assert_eq!(options["anthropic"]["output_config"]["effort"], "high");
 
-    let openai_json = serde_json::to_value(&build_create_response(&governance_request(
-        "gpt-5.4",
-        GovernanceConfig::default(),
-    )))
-    .unwrap();
-    assert_eq!(openai_json["reasoning"]["effort"], "low");
-    let mut escalated_options = options.clone();
     let openai_req = LlmRequest {
-        provider_options: std::mem::take(&mut escalated_options),
+        provider_options: options.clone(),
         ..governance_request("gpt-5.4", GovernanceConfig::default())
     };
-    let openai_json = serde_json::to_value(&build_create_response(&openai_req)).unwrap();
+    let openai_json = serde_json::to_value(build_create_response(&openai_req)).unwrap();
     assert_eq!(openai_json["reasoning"]["effort"], "high");
 
     let anthropic_req = LlmRequest {

@@ -364,11 +364,9 @@ fn observe_delta(
             *reasoning_chars += delta.chars().count();
             state.reasoning.push_str(delta);
         }
-        EphemeralDelta::AssistantTextDelta { delta, .. } => {
-            if !delta.is_empty() {
-                *assistant_chars += delta.chars().count();
-                state.has_assistant_output = true;
-            }
+        EphemeralDelta::AssistantTextDelta { delta, .. } if !delta.is_empty() => {
+            *assistant_chars += delta.chars().count();
+            state.has_assistant_output = true;
         }
         _ => {}
     }

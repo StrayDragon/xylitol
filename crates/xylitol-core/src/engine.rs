@@ -76,6 +76,8 @@ struct QueuedSteer {
 
 type SteerQueue = Arc<Mutex<VecDeque<QueuedSteer>>>;
 
+type ThreadToolMap = BTreeMap<String, Arc<dyn Tool>>;
+
 struct ActiveTurnHandle {
     runtime_id: TurnRuntimeId,
     correlation_id: CorrelationId,
@@ -234,7 +236,7 @@ pub struct CoreEngine {
     tools: RwLock<BTreeMap<String, Arc<dyn Tool>>>,
     default_config: RwLock<HarnessConfigSnapshot>,
     thread_configs: RwLock<HashMap<ThreadId, HarnessConfigSnapshot>>,
-    thread_tools: RwLock<HashMap<ThreadId, BTreeMap<String, Arc<dyn Tool>>>>,
+    thread_tools: RwLock<HashMap<ThreadId, ThreadToolMap>>,
     window_guard: RwLock<Option<Arc<dyn ContextWindowGuard>>>,
     active_turns: Mutex<HashMap<ThreadId, ActiveTurnHandle>>,
     next_runtime_id: AtomicU64,
@@ -369,7 +371,7 @@ impl CoreEngine {
 
     /// 为指定 `[[Thread]]` 绑定独立工具集，未设时透明回退全局工具表。
     pub fn set_thread_tools(&self, thread_id: &ThreadId, tools: Vec<Arc<dyn Tool>>) {
-        let mut next = BTreeMap::new();
+        let mut next = ThreadToolMap::new();
         for tool in tools {
             next.insert(tool.descriptor().wire_name.clone(), tool);
         }
