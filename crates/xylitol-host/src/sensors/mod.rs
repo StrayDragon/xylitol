@@ -5,6 +5,7 @@ pub mod file_drift;
 pub mod git_state;
 pub mod mcp_sensor;
 pub mod rules_delta;
+pub mod skill_index;
 pub mod surface_state;
 pub mod time_context;
 
@@ -16,6 +17,10 @@ pub use file_drift::{FileDriftConfig, FileDriftSensor};
 pub use git_state::GitStateSensor;
 pub use mcp_sensor::McpContextSensor;
 pub use rules_delta::{RulesDeltaConfig, RulesDeltaSensor};
+pub use skill_index::{
+    SKILL_INDEX_EXT_TYPE, SKILL_INDEX_KEY, SKILL_INDEX_MAX_BYTES, SKILL_TRIGGER_EXT_TYPE,
+    SkillIndexSensor,
+};
 pub use surface_state::{SurfaceStateConfig, SurfaceStateSensor};
 pub use time_context::{TimeContextConfig, TimeContextSensor};
 
@@ -119,6 +124,14 @@ impl ContextSensorRunner {
                 }
             };
             for envelope in envelopes {
+                // ~keep 单个传感器可产出多种扩展类型（如目录索引与触发指引），由信封 meta.ext_type 覆盖默认 id。
+                let ext_type = envelope
+                    .meta
+                    .as_ref()
+                    .and_then(|meta| meta.get("ext_type"))
+                    .and_then(|value| value.as_str())
+                    .map(ToOwned::to_owned)
+                    .unwrap_or_else(|| sensor.id().to_owned());
                 let cas_refs = envelope_cas_refs(&envelope);
                 let data = match serde_json::to_value(&envelope) {
                     Ok(data) => data,
@@ -142,7 +155,7 @@ impl ContextSensorRunner {
                     created_at_ms: ctx.clock.now_ms(),
                     payload: Fact::ExtensionFact {
                         namespace: CONTEXT_DELTA_NAMESPACE.into(),
-                        ext_type: sensor.id().into(),
+                        ext_type,
                         critical: false,
                         cas_refs,
                         data,

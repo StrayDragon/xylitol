@@ -9,9 +9,11 @@ use crate::plugin_mount::{
 };
 use crate::primitives::{HostPrimitives, TouchedFileEvent};
 use crate::protocol::McpServerStatus;
+use crate::protocol::PendingThreadSwitch;
 use crate::sensors::{
-    ContextSensor, ContextSensorRunner, FileDriftSensor, GitStateSensor, McpContextSensor,
-    RulesDeltaSensor, SurfaceStateSensor, TimeContextSensor,
+    ContextDeltaEnvelope, ContextSensor, ContextSensorRunner, DeltaAction, FileDriftSensor,
+    GitStateSensor, McpContextSensor, RulesDeltaSensor, SkillIndexSensor, SurfaceStateSensor,
+    TimeContextSensor,
 };
 use crate::surface::SurfaceTool;
 use crate::transport::PresenceRegistry;
@@ -19,19 +21,24 @@ use crate::write_guard::ProjectWriteCoordinator;
 use async_trait::async_trait;
 use rutis::host::CtxHost;
 use rutis::{Ctx, Plugin};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use thiserror::Error;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
 use xylitol_core::*;
 use xylitol_providers::{
-    DefaultWindowGuard, EpochProjector, ModelCatalog, ProviderRouter, ProvidersConfigFile,
+    DefaultWindowGuard, EpochProjector, ModelCatalog, ProviderAvailability, ProviderRouter,
+    ProvidersConfigFile, unavailable_provider_hint,
 };
 use xylitol_sdk::*;
 use xylitol_storage::{DefaultSnapshotDriver, FtsCatchUpProjector, SqliteStorage};
+
+/// 运行时工具指导增量使用的 `Fact::ExtensionFact.ext_type`。
+pub const TOOL_GUIDANCE_EXT_TYPE: &str = "tool_guidance";
 
 /// Host 装配与运行错误（不含任何 `rutis` 内部错误类型泄漏）。
 #[derive(Debug, Error)]
@@ -153,6 +160,10 @@ pub struct HostConfig {
     pub fact_bus_capacity: usize,
     pub delta_bus_capacity: usize,
     pub retry_base_backoff: Duration,
+    /// 运行时保留的 Provider 配置单（含合并后的预设与用户 YAML）。
+    pub providers_config: Arc<ProvidersConfigFile>,
+    /// 各 Provider 的可用性（缺 Key 的 Provider 记录原因而不阻断启动）。
+    pub provider_availability: BTreeMap<String, ProviderAvailability>,
 }
 
 impl HostConfig {
@@ -173,7 +184,41 @@ impl HostConfig {
             fact_bus_capacity: 1024,
             delta_bus_capacity: 2048,
             retry_base_backoff: Duration::from_millis(100),
+            providers_config: Arc::new(ProvidersConfigFile::default()),
+            provider_availability: BTreeMap::new(),
         }
+    }
+
+    /// 以已合并的配置单装配宽松 `ProviderRouter`、默认快照与窗口守卫。
+    pub fn configure_providers<F>(
+        &mut self,
+        cfg: ProvidersConfigFile,
+        model_override: Option<&str>,
+        catalog: Arc<ModelCatalog>,
+        env_lookup: F,
+    ) -> Result<(), HostError>
+    where
+        F: Fn(&str) -> Option<String>,
+    {
+        let model_id = model_override
+            .or(cfg.default_model.as_deref())
+            .unwrap_or("unconfigured");
+        let resolved = cfg
+            .resolve_model(model_id, &catalog)
+            .map_err(|e| HostError::Assembly(e.to_string()))?;
+        let router = ProviderRouter::from_config_lenient(&cfg, Arc::clone(&catalog), env_lookup)
+            .map_err(|e| HostError::Assembly(e.to_string()))?;
+        self.provider_availability = router.availability().clone();
+        let router: Arc<dyn ModelProvider> = Arc::new(router);
+        let guard: Arc<dyn ContextWindowGuard> = Arc::new(ProviderWindowGuardAdapter(
+            DefaultWindowGuard::new(Arc::clone(&router), Arc::clone(&catalog)),
+        ));
+        self.default_config = resolved.snapshot;
+        self.extensions.provider = Some(router);
+        self.extensions.window_guard = Some(guard);
+        self.extensions.catalog = Some(catalog);
+        self.providers_config = Arc::new(cfg);
+        Ok(())
     }
 
     /// 从扁平 YAML 配置单装配 `ProviderRouter`、默认 `HarnessConfigSnapshot` 与 OT2 `ContextWindowGuard`。
@@ -189,24 +234,20 @@ impl HostConfig {
     {
         let cfg = ProvidersConfigFile::from_yaml_str(yaml)
             .map_err(|e| HostError::Assembly(e.to_string()))?;
-        let model_id = model_override
-            .or(cfg.default_model.as_deref())
-            .unwrap_or("unconfigured");
-        let resolved = cfg
-            .resolve_model(model_id, &catalog)
-            .map_err(|e| HostError::Assembly(e.to_string()))?;
-        let router: Arc<dyn ModelProvider> = Arc::new(
-            ProviderRouter::from_config(&cfg, Arc::clone(&catalog), env_lookup)
-                .map_err(|e| HostError::Assembly(e.to_string()))?,
-        );
-        let guard: Arc<dyn ContextWindowGuard> = Arc::new(ProviderWindowGuardAdapter(
-            DefaultWindowGuard::new(Arc::clone(&router), Arc::clone(&catalog)),
-        ));
-        self.default_config = resolved.snapshot;
-        self.extensions.provider = Some(router);
-        self.extensions.window_guard = Some(guard);
-        self.extensions.catalog = Some(catalog);
-        Ok(())
+        self.configure_providers(cfg, model_override, catalog, env_lookup)
+    }
+
+    /// 返回默认模型所属 Provider 缺 Key 时的可复制指引；可用时返回 `None`。
+    pub fn default_model_unavailable_hint(&self) -> Option<String> {
+        let model_id = self.default_config.model_id.as_str();
+        let provider = self
+            .providers_config
+            .model_routes()
+            .get(model_id)
+            .cloned()
+            .unwrap_or_else(|| self.providers_config.default_provider.clone());
+        let availability = self.provider_availability.get(&provider)?;
+        unavailable_provider_hint(&provider, availability)
     }
 }
 
@@ -451,6 +492,12 @@ pub struct HostRuntime {
     invites: Arc<InviteStore>,
     frame_tickets: Arc<FrameTicketStore>,
     presence: Arc<PresenceRegistry>,
+    providers_config: Arc<ProvidersConfigFile>,
+    provider_availability: BTreeMap<String, ProviderAvailability>,
+    catalog: Arc<ModelCatalog>,
+    provider: Arc<dyn ModelProvider>,
+    pending_switches: Mutex<HashMap<ThreadId, PendingThreadSwitch>>,
+    restored_threads: Mutex<HashSet<ThreadId>>,
 }
 
 impl HostRuntime {
@@ -467,6 +514,8 @@ impl HostRuntime {
             fact_bus_capacity,
             delta_bus_capacity,
             retry_base_backoff,
+            providers_config,
+            provider_availability,
         } = config;
         let HostExtensions {
             provider,
@@ -494,6 +543,8 @@ impl HostRuntime {
         let frame_tickets = Arc::new(FrameTicketStore::new(Arc::clone(&clock)));
         let presence = Arc::new(PresenceRegistry::new());
         let catalog = catalog.unwrap_or_else(|| Arc::new(ModelCatalog::builtin()));
+        let catalog_for_runtime = Arc::clone(&catalog);
+        let provider_for_runtime = provider.unwrap_or_else(|| Arc::new(UnconfiguredProvider));
         let upcasters = upcasters.unwrap_or_else(|| Arc::new(UpcasterRegistry::new()));
 
         let manager = plugin_mount.unwrap_or_else(|| Arc::new(PluginMountManager::new()));
@@ -573,6 +624,12 @@ impl HostRuntime {
             Arc::new(RulesDeltaSensor::new()),
             Arc::new(SurfaceStateSensor::new()),
         ];
+        if !extra_sensors
+            .iter()
+            .any(|sensor| sensor.id() == crate::sensors::SKILL_INDEX_EXT_TYPE)
+        {
+            sensors.push(Arc::new(SkillIndexSensor::from_env()));
+        }
         sensors.extend(extra_sensors);
         if let Some(bridge) = &mcp_bridge {
             sensors.push(Arc::new(McpContextSensor::new(Arc::clone(bridge))));
@@ -601,7 +658,7 @@ impl HostRuntime {
             hooks,
         });
         let exts_fiber = root_ctx.plugin(ExtensionsPlugin {
-            provider: provider.unwrap_or_else(|| Arc::new(UnconfiguredProvider)),
+            provider: Arc::clone(&provider_for_runtime),
             projector,
             window_guard,
             catalog,
@@ -697,6 +754,15 @@ impl HostRuntime {
                 Arc::clone(&run_code_tool),
             )?;
         }
+        let factory_engine = Arc::clone(&core_svc.engine);
+        let factory_mcp = mcp_bridge.clone();
+        manager.set_run_code_factory(Arc::new(move |descriptors| {
+            Arc::new(RunCodeTool::new(
+                Arc::clone(&factory_engine),
+                factory_mcp.clone(),
+                descriptors,
+            )) as Arc<dyn Tool>
+        }));
         let boot_wire_names: BTreeSet<String> = boot_mounts
             .iter()
             .map(|(_, tool)| tool.descriptor().wire_name.clone())
@@ -733,7 +799,181 @@ impl HostRuntime {
             invites,
             frame_tickets,
             presence,
+            providers_config,
+            provider_availability,
+            catalog: catalog_for_runtime,
+            provider: provider_for_runtime,
+            pending_switches: Mutex::new(HashMap::new()),
+            restored_threads: Mutex::new(HashSet::new()),
         })
+    }
+
+    /// 运行时保留的 Provider 配置单。
+    pub fn providers_config(&self) -> &Arc<ProvidersConfigFile> {
+        &self.providers_config
+    }
+
+    /// 返回各 Provider 的可用性（缺 Key 原因为 `MissingApiKey`）。
+    pub fn provider_availability(&self) -> &BTreeMap<String, ProviderAvailability> {
+        &self.provider_availability
+    }
+
+    /// 运行时保留的模型目录。
+    pub fn catalog(&self) -> &Arc<ModelCatalog> {
+        &self.catalog
+    }
+
+    /// 当前装配的模型 Provider（交接摘要失败时调用方自行降级）。
+    pub fn provider(&self) -> &Arc<dyn ModelProvider> {
+        &self.provider
+    }
+
+    /// 将一次线程级模型切换排入下轮次边界生效队列。
+    pub fn queue_pending_switch(&self, thread_id: ThreadId, switch: PendingThreadSwitch) {
+        self.pending_switches
+            .lock()
+            .expect("pending_switches lock poisoned")
+            .insert(thread_id, switch);
+    }
+
+    /// 以尾部 `context.delta:tool_guidance` 追加运行时工具指导，不修改同纪元前缀。
+    pub async fn append_tool_guidance(
+        &self,
+        thread_id: &ThreadId,
+        key: impl Into<String>,
+        text: impl Into<String>,
+    ) -> Result<(), HostError> {
+        let rendered_text = text.into();
+        let envelope = ContextDeltaEnvelope {
+            key: key.into(),
+            action: DeltaAction::Update,
+            content_hash: blake3::hash(rendered_text.as_bytes()).to_hex().to_string(),
+            rendered_text,
+            meta: Some(serde_json::json!({ "ext_type": TOOL_GUIDANCE_EXT_TYPE })),
+        };
+        let latest = self
+            .engine
+            .store()
+            .get_thread(thread_id)
+            .await?
+            .ok_or_else(|| HostError::Assembly(format!("thread {thread_id} not found")))?;
+        self.engine
+            .commit_fact(AppendFactCommand {
+                thread_id: thread_id.clone(),
+                expected_thread_seq: latest.head_thread_seq,
+                fact_id: FactId::from(format!("f_{}", Uuid::now_v7())),
+                schema_version: CURRENT_FACT_SCHEMA_VERSION,
+                causation_id: None,
+                correlation_id: CorrelationId::from(format!("corr_{}", Uuid::now_v7())),
+                idempotency_key: None,
+                created_at_ms: self.clock.now_ms(),
+                payload: Fact::ExtensionFact {
+                    namespace: "context.delta".into(),
+                    ext_type: TOOL_GUIDANCE_EXT_TYPE.into(),
+                    critical: false,
+                    cas_refs: vec![],
+                    data: serde_json::to_value(&envelope)
+                        .map_err(|err| HostError::Assembly(err.to_string()))?,
+                },
+            })
+            .await?;
+        Ok(())
+    }
+
+    /// 取出并移除线程的待生效切换。
+    pub fn take_pending_switch(&self, thread_id: &ThreadId) -> Option<PendingThreadSwitch> {
+        self.pending_switches
+            .lock()
+            .expect("pending_switches lock poisoned")
+            .remove(thread_id)
+    }
+
+    /// 标记线程已完成本会话的模型配置恢复/应用。
+    pub fn mark_thread_restored(&self, thread_id: &ThreadId) {
+        self.restored_threads
+            .lock()
+            .expect("restored_threads lock poisoned")
+            .insert(thread_id.clone());
+    }
+
+    /// 解析目标模型的生效配置；`profile_name` 可覆盖模型配置的默认 Profile。
+    pub fn resolve_target_config(
+        &self,
+        model_id: &str,
+        profile_name: Option<&str>,
+    ) -> Result<xylitol_providers::ResolvedModelConfig, HostError> {
+        let known = self.providers_config.models.contains_key(model_id)
+            || self.providers_config.default_model.as_deref() == Some(model_id)
+            || self.catalog.get(model_id).is_some();
+        if !known {
+            return Err(HostError::Assembly(format!(
+                "unknown model `{model_id}`; check providers config or model catalog"
+            )));
+        }
+        let cfg = match profile_name {
+            Some(profile) => {
+                let mut cfg = (*self.providers_config).clone();
+                cfg.models.entry(model_id.to_owned()).or_default().profile =
+                    Some(profile.to_owned());
+                cfg
+            }
+            None => (*self.providers_config).clone(),
+        };
+        cfg.resolve_model(model_id, &self.catalog)
+            .map_err(|err| HostError::Assembly(err.to_string()))
+    }
+
+    /// 重启后首次触达线程时按 `active_epoch.model_id` 自动恢复线程级模型配置。
+    pub async fn restore_thread_config_on_first_touch(
+        &self,
+        thread_id: &ThreadId,
+    ) -> Result<(), HostError> {
+        {
+            let restored = self
+                .restored_threads
+                .lock()
+                .expect("restored_threads lock poisoned");
+            if restored.contains(thread_id) {
+                return Ok(());
+            }
+        }
+        // ~keep 当前进程已显式设置的线程级配置优先，不能被尚未配置的纪元模型名误清空。
+        let effective = self.engine.effective_config(thread_id);
+        let default_config = self.engine.default_config();
+        if serde_json::to_value(&effective).ok() != serde_json::to_value(&default_config).ok() {
+            return Ok(());
+        }
+        let active_epoch = self.engine.store().get_active_epoch(thread_id).await?;
+        let Some(epoch) = active_epoch else {
+            self.restored_threads
+                .lock()
+                .expect("restored_threads lock poisoned")
+                .insert(thread_id.clone());
+            return Ok(());
+        };
+        let model_id = epoch.model_id;
+        if self.providers_config.models.contains_key(&model_id)
+            || self.providers_config.default_model.as_deref() == Some(model_id.as_str())
+        {
+            let resolved = self
+                .providers_config
+                .resolve_model(&model_id, &self.catalog)
+                .map_err(|err| HostError::Assembly(err.to_string()))?;
+            self.engine.set_thread_config(thread_id, resolved.snapshot);
+        } else {
+            tracing::warn!(
+                thread_id = %thread_id,
+                model_id = %model_id,
+                "active epoch model is no longer configured; falling back to default config"
+            );
+            self.engine.clear_thread_config(thread_id);
+        }
+        // ~keep 恢复失败时不得提前标记，确保下次触达可重试。
+        self.restored_threads
+            .lock()
+            .expect("restored_threads lock poisoned")
+            .insert(thread_id.clone());
+        Ok(())
     }
 
     /// 访问可选的 MCP 状态与 Turn 边界上下文增量桥。

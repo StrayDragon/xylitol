@@ -1121,6 +1121,7 @@ fn u8_plugin_mount_layers_version_selection_and_profile_tool_resolution() {
         include: vec!["gamma".into(), "beta".into()],
         exclude: vec!["beta".into()],
         wire_map: BTreeMap::from([("gamma".into(), "alpha@1.0.0".into())]),
+        ..ProfileToolsConfig::default()
     };
     let mapped = manager
         .resolve_tools_for(&thread_b, &root_b, &mapped_profile)

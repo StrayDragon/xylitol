@@ -10,7 +10,10 @@ use std::sync::{Arc, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 use xylitol_core::{Clock, CoreEngine, EventBus};
-use xylitol_providers::{ProfileToolsConfig, compute_tool_schema_digest, configured_profile_tools};
+use xylitol_providers::{
+    ProfileToolsConfig, ToolCopyOverride, canonical_json_bytes, compute_tool_schema_digest,
+    configured_profile_tools,
+};
 use xylitol_sdk::*;
 
 /// 插件控制面：人类专属或允许 Agent 通过 `plugin_mount` 切换。
@@ -94,6 +97,15 @@ struct RegisteredTool {
     tool: Arc<dyn Tool>,
 }
 
+/// 按线程非 `run_code` 工具描述符派生线程级 `run_code` 的工厂。
+pub type RunCodeFactory = Arc<dyn Fn(Vec<ToolDescriptor>) -> Arc<dyn Tool> + Send + Sync>;
+
+#[derive(Clone)]
+struct CachedRunCode {
+    descriptors_hash: String,
+    tool: Arc<dyn Tool>,
+}
+
 #[derive(Debug, Clone)]
 struct ActiveDirective {
     directive: MountDirective,
@@ -121,6 +133,8 @@ pub struct PluginMountManager {
     pending: RwLock<HashMap<ThreadId, Vec<MountDirective>>>,
     diagnostics: RwLock<Option<DiagnosticsProvider>>,
     audit: RwLock<Option<AuditSink>>,
+    run_code_factory: RwLock<Option<RunCodeFactory>>,
+    run_code_cache: RwLock<HashMap<ThreadId, CachedRunCode>>,
 }
 
 impl Default for PluginMountManager {
@@ -139,7 +153,17 @@ impl PluginMountManager {
             pending: RwLock::new(HashMap::new()),
             diagnostics: RwLock::new(None),
             audit: RwLock::new(None),
+            run_code_factory: RwLock::new(None),
+            run_code_cache: RwLock::new(HashMap::new()),
         }
+    }
+
+    /// 注入线程级 `run_code` 工厂（由组合根在启动期装配）。
+    pub fn set_run_code_factory(&self, factory: RunCodeFactory) {
+        *self
+            .run_code_factory
+            .write()
+            .expect("plugin run_code_factory lock poisoned") = Some(factory);
     }
 
     /// 注册传感器目录条目（同 plugin_id/version 覆盖）。
@@ -435,6 +459,7 @@ impl PluginMountManager {
             thread.effective_local_dir(),
             &profile_tools,
         )?;
+        let resolved = self.apply_run_code_derivation(&thread.thread_id, resolved);
         let mut descriptors: Vec<ToolDescriptor> = resolved
             .iter()
             .map(|tool| tool.descriptor().clone())
@@ -446,6 +471,87 @@ impl PluginMountManager {
             engine.set_thread_tools(&thread.thread_id, resolved);
         }
         Ok(())
+    }
+
+    /// 纯读预览指定线程在给定 Profile 工具配置下的最终工具清单（含线程级 `run_code` `.d.ts`）。
+    pub fn preview_thread_manifest(
+        &self,
+        thread_id: &ThreadId,
+        project_root: &Path,
+        profile_tools: &ProfileToolsConfig,
+    ) -> Result<ToolManifestSnapshot, HostError> {
+        let resolved = self.resolve_tools_with_config(thread_id, project_root, profile_tools)?;
+        let resolved = self.apply_run_code_derivation(thread_id, resolved);
+        let mut descriptors: Vec<ToolDescriptor> = resolved
+            .iter()
+            .map(|tool| tool.descriptor().clone())
+            .collect();
+        descriptors.sort_by(|a, b| a.wire_name.cmp(&b.wire_name));
+        Ok(ToolManifestSnapshot::canonical(1, descriptors))
+    }
+
+    fn apply_run_code_derivation(
+        &self,
+        thread_id: &ThreadId,
+        tools: Vec<Arc<dyn Tool>>,
+    ) -> Vec<Arc<dyn Tool>> {
+        let factory = self
+            .run_code_factory
+            .read()
+            .expect("plugin run_code_factory lock poisoned")
+            .clone();
+        let Some(factory) = factory else {
+            return tools;
+        };
+        let has_run_code = tools
+            .iter()
+            .any(|tool| tool.descriptor().wire_name == "run_code");
+        if !has_run_code {
+            return tools;
+        }
+        let mut non_run_code: Vec<ToolDescriptor> = tools
+            .iter()
+            .filter(|tool| tool.descriptor().wire_name != "run_code")
+            .map(|tool| tool.descriptor().clone())
+            .collect();
+        non_run_code.sort_by(|a, b| a.wire_name.cmp(&b.wire_name));
+        let descriptors_hash = blake3::hash(&canonical_json_bytes(&non_run_code))
+            .to_hex()
+            .to_string();
+        let cached = {
+            let cache = self
+                .run_code_cache
+                .read()
+                .expect("plugin run_code_cache lock poisoned");
+            cache.get(thread_id).cloned()
+        };
+        let derived = match cached {
+            Some(cached) if cached.descriptors_hash == descriptors_hash => cached.tool,
+            _ => {
+                let tool = factory(non_run_code);
+                self.run_code_cache
+                    .write()
+                    .expect("plugin run_code_cache lock poisoned")
+                    .insert(
+                        thread_id.clone(),
+                        CachedRunCode {
+                            descriptors_hash,
+                            tool: Arc::clone(&tool),
+                        },
+                    );
+                tool
+            }
+        };
+        tools
+            .into_iter()
+            .map(|tool| {
+                if tool.descriptor().wire_name == "run_code" {
+                    Arc::clone(&derived)
+                } else {
+                    tool
+                }
+            })
+            .collect()
     }
 
     /// 解析指定线程在当前叠层与 Profile 工具选装下的最终工具集。
@@ -853,8 +959,10 @@ impl PluginMountManager {
                 (include.is_empty() || include.contains(wire_name.as_str()))
                     && !exclude.contains(wire_name.as_str())
             })
-            .map(|(_, tool)| tool)
-            .collect();
+            .map(|(wire_name, tool)| {
+                apply_tool_copy_override(&wire_name, tool, profile.overrides.get(&wire_name))
+            })
+            .collect::<Result<Vec<_>, HostError>>()?;
         Ok(tools)
     }
 }
@@ -1249,4 +1357,74 @@ fn alias_tool(inner: Arc<dyn Tool>, wire_name: &str) -> Arc<dyn Tool> {
     let mut descriptor = inner.descriptor().clone();
     descriptor.wire_name = wire_name.to_owned();
     Arc::new(AliasedTool { descriptor, inner })
+}
+
+struct CopyOverrideTool {
+    descriptor: ToolDescriptor,
+    inner: Arc<dyn Tool>,
+}
+
+#[async_trait]
+impl Tool for CopyOverrideTool {
+    fn descriptor(&self) -> &ToolDescriptor {
+        &self.descriptor
+    }
+
+    async fn execute(
+        &self,
+        ctx: ToolExecContext,
+        arguments: serde_json::Value,
+    ) -> Result<ToolExecOutput, ToolError> {
+        self.inner.execute(ctx, arguments).await
+    }
+}
+
+fn apply_tool_copy_override(
+    wire_name: &str,
+    tool: Arc<dyn Tool>,
+    copy: Option<&ToolCopyOverride>,
+) -> Result<Arc<dyn Tool>, HostError> {
+    let Some(copy) = copy else {
+        return Ok(tool);
+    };
+    let mut descriptor = tool.descriptor().clone();
+    if let Some(description) = &copy.description {
+        descriptor.description = description.clone();
+    }
+    if let Some(append) = &copy.description_append {
+        descriptor.description.push_str(append);
+    }
+    if !copy.param_descriptions.is_empty() {
+        let Some(properties) = descriptor
+            .json_schema
+            .get_mut("properties")
+            .and_then(serde_json::Value::as_object_mut)
+        else {
+            return Err(HostError::PluginMount(format!(
+                "tools.overrides `{wire_name}`: tool schema has no `properties` object"
+            )));
+        };
+        for (param, description) in &copy.param_descriptions {
+            let Some(property) = properties.get_mut(param) else {
+                return Err(HostError::PluginMount(format!(
+                    "tools.overrides `{wire_name}`: unknown parameter `{param}` in param_descriptions"
+                )));
+            };
+            let Some(property) = property.as_object_mut() else {
+                return Err(HostError::PluginMount(format!(
+                    "tools.overrides `{wire_name}`: parameter `{param}` schema must be an object"
+                )));
+            };
+            property.insert(
+                "description".into(),
+                serde_json::Value::String(description.clone()),
+            );
+        }
+    }
+    descriptor.schema_digest =
+        compute_tool_schema_digest(&descriptor.description, &descriptor.json_schema);
+    Ok(Arc::new(CopyOverrideTool {
+        descriptor,
+        inner: tool,
+    }))
 }

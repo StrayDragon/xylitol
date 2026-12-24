@@ -1,11 +1,20 @@
 //! CS 传输层：本地 UDS（`0600` + 同 UID 校验）与回环 HTTP/WebSocket，以及多客户端事件广播。
 
 use crate::assembly::{HostError, HostRuntime};
+use crate::handoff::{
+    build_explicit_handoff, build_fork_handoff, build_manual_handoff,
+    collect_workspace_anchors_with_facts, estimate_facts_tokens, execute_explicit_handoff,
+    recent_transcript,
+};
 use crate::protocol::{
-    AttachThreadResponse, HostFrame, HostRequest, HostRequestEnvelope, Principal, PrincipalRole,
-    PrincipalScope,
+    AttachThreadResponse, CompactEpochResponse, HostFrame, HostRequest, HostRequestEnvelope,
+    LIST_PROJECT_FILES_HARD_CAP, ListModelsResponse, ListSkillsResponse, ListThreadsResponse,
+    ModelCatalogView, PendingThreadSwitch, Principal, PrincipalRole, PrincipalScope,
+    ProjectFilesResponse, READ_CAS_BLOB_MAX_BYTES, ReadCasBlobResponse, SkillSummary, SwitchMode,
+    SwitchModelResponse, ThreadSummary,
 };
 use crate::sensors::SensorContext;
+use crate::skills::discover_skills;
 use axum::body::Body;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{ConnectInfo, Path as AxumPath, Query, State};
@@ -15,10 +24,11 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::net::SocketAddr;
 use std::path::{Component, Path, PathBuf};
+use std::process::Stdio;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -28,7 +38,12 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
+use walkdir::WalkDir;
 use xylitol_core::{CreateThreadRequest, SubmitInputRequest};
+use xylitol_providers::{
+    FRONTIER_MINIMAL_PROFILE_NAME, NEUTRAL_PROFILE_ALIAS, UNIVERSAL_PROFILE_NAME,
+    canonical_json_bytes, configured_profile_tools, unavailable_provider_hint,
+};
 use xylitol_sdk::*;
 
 fn role_label(role: PrincipalRole) -> &'static str {
@@ -175,6 +190,30 @@ impl Drop for PresenceGuard {
 #[derive(Clone)]
 pub struct HostDispatcher {
     runtime: Arc<HostRuntime>,
+}
+
+struct CreateThreadArgs {
+    project_root: PathBuf,
+    worktree_path: Option<PathBuf>,
+    session_id: Option<SessionId>,
+    parent_thread_id: Option<ThreadId>,
+    fork_at_seq: Option<u64>,
+    title: Option<String>,
+    initial_goal: Option<String>,
+    model_id: Option<String>,
+    profile_name: Option<String>,
+}
+
+struct ModelSwitchPreview {
+    target: xylitol_providers::ResolvedModelConfig,
+    target_wire_names: BTreeSet<String>,
+    tool_manifest_changed: bool,
+    cold_cache_est_tokens: u64,
+    active_epoch: Option<ContextEpochProjection>,
+    active_facts: Vec<FactEnvelope>,
+    active_tool_calls: BTreeSet<String>,
+    old_model_id: String,
+    recommended_mode: &'static str,
 }
 
 impl HostDispatcher {
@@ -375,6 +414,13 @@ impl HostDispatcher {
                     }
                 };
 
+                if let Err(err) = self
+                    .runtime
+                    .restore_thread_config_on_first_touch(&thread.thread_id)
+                    .await
+                {
+                    return HostFrame::err(req_id, err.to_string());
+                }
                 let active_epoch = self
                     .runtime
                     .engine()
@@ -694,6 +740,125 @@ impl HostDispatcher {
                     "SubscribeFacts requires a streaming transport (UDS or WS)",
                 )
             }
+            HostRequest::ListThreads {
+                project_root,
+                session_id,
+                include_archived,
+                limit,
+            } => match self
+                .list_threads_as(principal, project_root, session_id, include_archived, limit)
+                .await
+            {
+                Ok(response) => HostFrame::ok(req_id, response),
+                Err(err) => HostFrame::err(req_id, err),
+            },
+            HostRequest::CreateThread {
+                project_root,
+                worktree_path,
+                session_id,
+                parent_thread_id,
+                fork_at_seq,
+                title,
+                initial_goal,
+                model_id,
+                profile_name,
+            } => match self
+                .create_thread_as(
+                    principal,
+                    CreateThreadArgs {
+                        project_root,
+                        worktree_path,
+                        session_id,
+                        parent_thread_id,
+                        fork_at_seq,
+                        title,
+                        initial_goal,
+                        model_id,
+                        profile_name,
+                    },
+                )
+                .await
+            {
+                Ok(response) => HostFrame::ok(req_id, response),
+                Err(err) => HostFrame::err(req_id, err),
+            },
+            HostRequest::ListModels { thread_id } => {
+                match self.list_models_as(principal, thread_id).await {
+                    Ok(response) => HostFrame::ok(req_id, response),
+                    Err(err) => HostFrame::err(req_id, err),
+                }
+            }
+            HostRequest::SwitchModel {
+                thread_id,
+                model_id,
+                profile_name,
+                mode,
+                dry_run,
+            } => {
+                match self
+                    .switch_model_as(
+                        principal,
+                        &thread_id,
+                        &model_id,
+                        profile_name.as_deref(),
+                        mode.unwrap_or(SwitchMode::Auto),
+                        dry_run,
+                    )
+                    .await
+                {
+                    Ok(response) => HostFrame::ok(req_id, response),
+                    Err(err) => HostFrame::err(req_id, err),
+                }
+            }
+            HostRequest::CompactEpoch {
+                thread_id,
+                instructions,
+            } => {
+                match self
+                    .compact_epoch_as(principal, &thread_id, instructions.as_deref())
+                    .await
+                {
+                    Ok(response) => HostFrame::ok(req_id, response),
+                    Err(err) => HostFrame::err(req_id, err),
+                }
+            }
+            HostRequest::ListProjectFiles {
+                thread_id,
+                project_root,
+                query,
+                limit,
+            } => match self
+                .list_project_files_as(principal, thread_id, project_root, query, limit)
+                .await
+            {
+                Ok(response) => HostFrame::ok(req_id, response),
+                Err(err) => HostFrame::err(req_id, err),
+            },
+            HostRequest::ListSkills {
+                thread_id,
+                project_root,
+            } => match self
+                .list_skills_as(principal, thread_id, project_root)
+                .await
+            {
+                Ok(response) => HostFrame::ok(req_id, response),
+                Err(err) => HostFrame::err(req_id, err),
+            },
+            HostRequest::ReadCasBlob {
+                blake3,
+                thread_id,
+                offset,
+                tail_bytes,
+                max_bytes,
+            } => {
+                match self
+                    .read_cas_blob_as(principal, &blake3, thread_id, offset, tail_bytes, max_bytes)
+                    .await
+                {
+                    Ok(response) => HostFrame::ok(req_id, response),
+                    Err(err) => HostFrame::err(req_id, err),
+                }
+            }
         }
     }
 
@@ -749,12 +914,879 @@ impl HostDispatcher {
         Ok(thread)
     }
 
+    async fn list_threads_as(
+        &self,
+        principal: &Principal,
+        project_root: Option<PathBuf>,
+        session_id: Option<SessionId>,
+        include_archived: bool,
+        limit: Option<u32>,
+    ) -> Result<ListThreadsResponse, String> {
+        let store = self.runtime.engine().store();
+        let limit = limit.unwrap_or(100).clamp(1, 200) as usize;
+        let filter = ThreadFilter {
+            project_root: project_root.map(canonicalize_or_self),
+            session_id,
+            include_archived,
+            limit: 100_000,
+        };
+        let mut threads = store
+            .list_threads(filter)
+            .await
+            .map_err(|err| err.to_string())?;
+        match &principal.scope {
+            PrincipalScope::All => {}
+            PrincipalScope::Session { session_id } => {
+                threads.retain(|thread| thread.session_id.as_ref() == Some(session_id));
+            }
+            PrincipalScope::Thread { thread_id } => {
+                threads.retain(|thread| &thread.thread_id == thread_id);
+            }
+        }
+        threads.truncate(limit);
+        let mut summaries = Vec::with_capacity(threads.len());
+        for thread in threads {
+            let active_model_id = store
+                .get_active_epoch(&thread.thread_id)
+                .await
+                .map_err(|err| err.to_string())?
+                .map(|epoch| epoch.model_id);
+            summaries.push(ThreadSummary {
+                thread_id: thread.thread_id,
+                session_id: thread.session_id,
+                project_root: thread.project_root,
+                parent_thread_id: thread.parent_thread_id,
+                status: thread.status,
+                head_thread_seq: thread.head_thread_seq,
+                active_model_id,
+                title: thread.title,
+                updated_at_ms: thread.updated_at_ms,
+            });
+        }
+        Ok(ListThreadsResponse { threads: summaries })
+    }
+
+    async fn create_thread_as(
+        &self,
+        principal: &Principal,
+        args: CreateThreadArgs,
+    ) -> Result<AttachThreadResponse, String> {
+        if !matches!(principal.role, PrincipalRole::Admin) {
+            return Err("forbidden: admin principal required to create threads".into());
+        }
+        let engine = self.runtime.engine();
+        let parent = match &args.parent_thread_id {
+            Some(parent_id) => Some(self.authorize_thread(principal, parent_id).await?),
+            None => None,
+        };
+        let project_root = canonicalize_or_self(args.project_root);
+        let fork_at_seq = match &parent {
+            Some(parent) => Some(args.fork_at_seq.unwrap_or(parent.head_thread_seq)),
+            None => args.fork_at_seq,
+        };
+        let child = engine
+            .create_thread(CreateThreadRequest {
+                thread_id: None,
+                session_id: args
+                    .session_id
+                    .clone()
+                    .or_else(|| parent.as_ref().and_then(|p| p.session_id.clone())),
+                project_root,
+                worktree_path: args
+                    .worktree_path
+                    .clone()
+                    .or_else(|| parent.as_ref().and_then(|p| p.worktree_path.clone())),
+                parent_thread_id: args.parent_thread_id.clone(),
+                fork_at_seq,
+                title: args
+                    .title
+                    .clone()
+                    .or_else(|| parent.as_ref().and_then(|p| p.title.clone())),
+                initial_goal: args.initial_goal.clone(),
+            })
+            .await
+            .map_err(|err| err.to_string())?;
+
+        let explicit_target = match &args.model_id {
+            Some(model_id) => Some(
+                self.runtime
+                    .resolve_target_config(model_id, args.profile_name.as_deref())
+                    .map_err(|err| err.to_string())?
+                    .snapshot,
+            ),
+            None => match &args.profile_name {
+                Some(profile) => {
+                    let base_model = engine.effective_config(&child.thread_id).model_id;
+                    Some(
+                        self.runtime
+                            .resolve_target_config(&base_model, Some(profile))
+                            .map_err(|err| err.to_string())?
+                            .snapshot,
+                    )
+                }
+                None => None,
+            },
+        };
+
+        match (&parent, explicit_target) {
+            (Some(parent), explicit) => {
+                let target_snapshot = match explicit {
+                    Some(explicit) => explicit,
+                    None => {
+                        self.runtime
+                            .restore_thread_config_on_first_touch(&parent.thread_id)
+                            .await
+                            .map_err(|err| err.to_string())?;
+                        engine.effective_config(&parent.thread_id)
+                    }
+                };
+                let fork_seq = fork_at_seq.unwrap_or(parent.head_thread_seq);
+                self.seed_forked_thread(&child, parent, fork_seq, &target_snapshot)
+                    .await?;
+            }
+            (None, Some(target_snapshot)) => {
+                engine.set_thread_config(&child.thread_id, target_snapshot.clone());
+                self.runtime.mark_thread_restored(&child.thread_id);
+                self.runtime
+                    .plugin_mount()
+                    .sync_turn_boundary(&child, &target_snapshot, engine)
+                    .await
+                    .map_err(|err| err.to_string())?;
+                self.open_aligned_epoch(&child, None).await?;
+            }
+            (None, None) => {}
+        }
+        self.runtime.mark_thread_restored(&child.thread_id);
+        self.attach_response(&child.thread_id).await
+    }
+
+    async fn attach_response(&self, thread_id: &ThreadId) -> Result<AttachThreadResponse, String> {
+        let store = self.runtime.engine().store();
+        let thread = store
+            .get_thread(thread_id)
+            .await
+            .map_err(|err| err.to_string())?
+            .ok_or_else(|| format!("thread {thread_id} not found"))?;
+        let active_epoch = store
+            .get_active_epoch(thread_id)
+            .await
+            .map_err(|err| err.to_string())?;
+        let pending_decisions = store
+            .list_pending_decisions(Some(thread_id))
+            .await
+            .unwrap_or_default();
+        Ok(AttachThreadResponse {
+            thread,
+            active_epoch,
+            pending_decisions,
+        })
+    }
+
+    async fn open_aligned_epoch(
+        &self,
+        thread: &ThreadProjection,
+        preserved_start_seq: Option<u64>,
+    ) -> Result<(), String> {
+        let engine = self.runtime.engine();
+        let store = engine.store();
+        let active_epoch = store
+            .get_active_epoch(&thread.thread_id)
+            .await
+            .map_err(|err| err.to_string())?;
+        let (epoch_index, start_seq, rollup, handoff) = match active_epoch {
+            Some(epoch) => {
+                let handoff = epoch.handoff_cas_hash.clone().map(|hash| CasRef {
+                    blake3: hash,
+                    byte_len: 0,
+                    preview: String::new(),
+                    content_type: "text/markdown".into(),
+                    truncated: false,
+                });
+                (
+                    epoch.epoch_index + 1,
+                    preserved_start_seq.unwrap_or(thread.head_thread_seq + 1),
+                    epoch.rollup,
+                    handoff,
+                )
+            }
+            None => (
+                1,
+                preserved_start_seq.unwrap_or(thread.head_thread_seq + 1),
+                EpochRollup::default(),
+                None,
+            ),
+        };
+        let correlation_id = CorrelationId::from(format!("corr_{}", Uuid::now_v7()));
+        engine
+            .open_new_epoch(
+                &thread.thread_id,
+                &correlation_id,
+                None,
+                epoch_index,
+                start_seq,
+                rollup,
+                handoff,
+                EpochOpenReason::ModelOrConfigSwitch,
+            )
+            .await
+            .map_err(|err| err.to_string())?;
+        Ok(())
+    }
+
+    async fn seed_forked_thread(
+        &self,
+        child: &ThreadProjection,
+        parent: &ThreadProjection,
+        fork_at_seq: u64,
+        target_snapshot: &HarnessConfigSnapshot,
+    ) -> Result<(), String> {
+        let engine = self.runtime.engine();
+        engine.set_thread_config(&child.thread_id, target_snapshot.clone());
+        self.runtime.mark_thread_restored(&child.thread_id);
+        self.runtime
+            .plugin_mount()
+            .sync_turn_boundary(child, target_snapshot, engine)
+            .await
+            .map_err(|err| err.to_string())?;
+        let store = engine.store();
+        let parent_epoch = store
+            .get_active_epoch(&parent.thread_id)
+            .await
+            .map_err(|err| err.to_string())?;
+        let mut parent_facts = match &parent_epoch {
+            Some(epoch) => read_epoch_facts(store, &parent.thread_id, epoch).await?,
+            None => Vec::new(),
+        };
+        parent_facts.retain(|fact| fact.thread_seq <= fork_at_seq);
+        let anchors = collect_workspace_anchors_with_facts(
+            parent.effective_local_dir(),
+            parent_epoch.as_ref(),
+            &parent_facts,
+        )
+        .await;
+        let transcript = recent_transcript(&parent_facts);
+        let tokens_before = estimate_facts_tokens(&parent_facts);
+        let handoff = build_fork_handoff(
+            &parent.thread_id,
+            fork_at_seq,
+            &anchors,
+            &transcript,
+            parent_epoch.as_ref(),
+            tokens_before,
+        );
+        execute_explicit_handoff(engine, &child.thread_id, handoff)
+            .await
+            .map_err(|err| err.to_string())?;
+        Ok(())
+    }
+
+    async fn preview_model_switch(
+        &self,
+        thread: &ThreadProjection,
+        model_id: &str,
+        profile_name: Option<&str>,
+    ) -> Result<ModelSwitchPreview, String> {
+        let target = self
+            .runtime
+            .resolve_target_config(model_id, profile_name)
+            .map_err(|err| err.to_string())?;
+        let profile_tools =
+            configured_profile_tools(&target.snapshot).map_err(|err| err.to_string())?;
+        let target_manifest = self
+            .runtime
+            .plugin_mount()
+            .preview_thread_manifest(
+                &thread.thread_id,
+                thread.effective_local_dir(),
+                &profile_tools,
+            )
+            .map_err(|err| err.to_string())?;
+        let target_manifest_hash = blake3::hash(&canonical_json_bytes(&target_manifest))
+            .to_hex()
+            .to_string();
+        let target_wire_names: BTreeSet<String> = target_manifest
+            .tools
+            .iter()
+            .map(|descriptor| descriptor.wire_name.clone())
+            .collect();
+        let store = self.runtime.engine().store();
+        let active_epoch = store
+            .get_active_epoch(&thread.thread_id)
+            .await
+            .map_err(|err| err.to_string())?;
+        let active_facts = match &active_epoch {
+            Some(epoch) => read_epoch_facts(store, &thread.thread_id, epoch).await?,
+            None => Vec::new(),
+        };
+        let active_tool_calls: BTreeSet<String> = active_facts
+            .iter()
+            .filter_map(|fact| match &fact.payload {
+                Fact::ToolCallPlanned { wire_name, .. } => Some(wire_name.clone()),
+                _ => None,
+            })
+            .collect();
+        let tool_manifest_changed = active_epoch
+            .as_ref()
+            .map(|epoch| epoch.manifest.tool_manifest_hash != target_manifest_hash)
+            .unwrap_or(true);
+        let old_model_id = active_epoch
+            .as_ref()
+            .map(|epoch| epoch.model_id.clone())
+            .unwrap_or_else(|| {
+                self.runtime
+                    .engine()
+                    .effective_config(&thread.thread_id)
+                    .model_id
+            });
+        let recommended_mode = if tool_manifest_changed {
+            "handoff"
+        } else {
+            "in_place"
+        };
+        Ok(ModelSwitchPreview {
+            cold_cache_est_tokens: estimate_facts_tokens(&active_facts),
+            target,
+            target_wire_names,
+            tool_manifest_changed,
+            active_epoch,
+            active_facts,
+            active_tool_calls,
+            old_model_id,
+            recommended_mode,
+        })
+    }
+
+    fn missing_tools_for_in_place(&self, preview: &ModelSwitchPreview) -> Vec<String> {
+        let mut missing: Vec<String> = preview
+            .active_tool_calls
+            .iter()
+            .filter(|wire_name| !preview.target_wire_names.contains(*wire_name))
+            .cloned()
+            .collect();
+        missing.sort();
+        missing
+    }
+
+    async fn list_models_as(
+        &self,
+        principal: &Principal,
+        thread_id: Option<ThreadId>,
+    ) -> Result<ListModelsResponse, String> {
+        let thread = match thread_id {
+            Some(thread_id) => Some(self.authorize_thread(principal, &thread_id).await?),
+            None => None,
+        };
+        let engine = self.runtime.engine();
+        let catalog = self.runtime.catalog();
+        let cfg = self.runtime.providers_config();
+        let default_model_id = cfg
+            .default_model
+            .clone()
+            .unwrap_or_else(|| engine.default_config().model_id);
+        let mut model_ids: BTreeSet<String> = cfg.models.keys().cloned().collect();
+        model_ids.insert(default_model_id.clone());
+        let mut profiles: BTreeSet<String> = cfg.profiles.keys().cloned().collect();
+        profiles.insert(UNIVERSAL_PROFILE_NAME.into());
+        profiles.insert(FRONTIER_MINIMAL_PROFILE_NAME.into());
+        profiles.insert(NEUTRAL_PROFILE_ALIAS.into());
+        let active_epoch = match &thread {
+            Some(thread) => engine
+                .store()
+                .get_active_epoch(&thread.thread_id)
+                .await
+                .map_err(|err| err.to_string())?,
+            None => None,
+        };
+        let mut models = Vec::with_capacity(model_ids.len());
+        for model_id in model_ids {
+            match cfg.resolve_model(&model_id, catalog) {
+                Ok(resolved) => {
+                    let provider_name = resolved.provider_name.clone();
+                    let availability = self.runtime.provider_availability().get(&provider_name);
+                    let available = availability.is_none_or(|availability| availability.is_ready());
+                    let unavailable_reason = availability.and_then(|availability| {
+                        unavailable_provider_hint(&provider_name, availability)
+                    });
+                    let context_window = resolved
+                        .context_window
+                        .or_else(|| Some(catalog.effective_window(&model_id, None)));
+                    let matches_active_tool_manifest = match (&thread, &active_epoch) {
+                        (Some(thread), Some(epoch)) => configured_profile_tools(&resolved.snapshot)
+                            .ok()
+                            .and_then(|profile_tools| {
+                                self.runtime
+                                    .plugin_mount()
+                                    .preview_thread_manifest(
+                                        &thread.thread_id,
+                                        thread.effective_local_dir(),
+                                        &profile_tools,
+                                    )
+                                    .ok()
+                            })
+                            .map(|manifest| {
+                                let hash = blake3::hash(&canonical_json_bytes(&manifest))
+                                    .to_hex()
+                                    .to_string();
+                                hash == epoch.manifest.tool_manifest_hash
+                            }),
+                        _ => None,
+                    };
+                    models.push(ModelCatalogView {
+                        model_id,
+                        provider_name: (!provider_name.is_empty()).then_some(provider_name),
+                        profile_name: resolved.profile_name,
+                        context_window,
+                        available,
+                        unavailable_reason,
+                        matches_active_tool_manifest,
+                    });
+                }
+                Err(_) => models.push(ModelCatalogView {
+                    model_id,
+                    provider_name: None,
+                    profile_name: String::new(),
+                    context_window: None,
+                    available: true,
+                    unavailable_reason: None,
+                    matches_active_tool_manifest: None,
+                }),
+            }
+        }
+        Ok(ListModelsResponse {
+            default_model_id,
+            profiles: profiles.into_iter().collect(),
+            models,
+        })
+    }
+
+    async fn switch_model_as(
+        &self,
+        principal: &Principal,
+        thread_id: &ThreadId,
+        model_id: &str,
+        profile_name: Option<&str>,
+        mode: SwitchMode,
+        dry_run: bool,
+    ) -> Result<SwitchModelResponse, String> {
+        match mode {
+            SwitchMode::Fork => {
+                if !matches!(principal.role, PrincipalRole::Admin) {
+                    return Err("forbidden: admin principal required for fork mode".into());
+                }
+            }
+            _ => {
+                if !can_edit(principal.role) {
+                    return Err(
+                        "forbidden: editor or admin principal required to switch models".into(),
+                    );
+                }
+            }
+        }
+        let thread = self.authorize_thread(principal, thread_id).await?;
+        let preview = self
+            .preview_model_switch(&thread, model_id, profile_name)
+            .await?;
+        if dry_run {
+            return Ok(SwitchModelResponse {
+                thread_id: thread.thread_id.clone(),
+                forked_thread_id: None,
+                previous_model_id: preview.old_model_id.clone(),
+                target_model_id: preview.target.model_id.clone(),
+                profile_name: preview.target.profile_name.clone(),
+                recommended_mode: preview.recommended_mode.to_owned(),
+                resolved_mode: preview.recommended_mode.to_owned(),
+                dry_run: true,
+                applied_immediately: false,
+                effective_at: "none".into(),
+                tool_manifest_changed: preview.tool_manifest_changed,
+                cold_cache_est_tokens: preview.cold_cache_est_tokens,
+            });
+        }
+        if mode == SwitchMode::InPlace {
+            let missing = self.missing_tools_for_in_place(&preview);
+            if !missing.is_empty() {
+                return Err(format!(
+                    "cannot switch in place: current epoch tool call(s) {} are not provided by the target tool manifest; use mode `handoff` or `fork`",
+                    missing.join(", ")
+                ));
+            }
+        }
+        let resolved_mode = match mode {
+            SwitchMode::Auto => preview.recommended_mode,
+            SwitchMode::InPlace => "in_place",
+            SwitchMode::Handoff => "handoff",
+            SwitchMode::Fork => "fork",
+        };
+        if thread.status == ThreadStatus::Running && mode != SwitchMode::Fork {
+            self.runtime.queue_pending_switch(
+                thread.thread_id.clone(),
+                PendingThreadSwitch {
+                    model_id: model_id.to_owned(),
+                    profile_name: profile_name.map(ToOwned::to_owned),
+                    mode,
+                    dry_run: false,
+                },
+            );
+            return Ok(SwitchModelResponse {
+                thread_id: thread.thread_id.clone(),
+                forked_thread_id: None,
+                previous_model_id: preview.old_model_id.clone(),
+                target_model_id: preview.target.model_id.clone(),
+                profile_name: preview.target.profile_name.clone(),
+                recommended_mode: preview.recommended_mode.to_owned(),
+                resolved_mode: resolved_mode.to_owned(),
+                dry_run: false,
+                applied_immediately: false,
+                effective_at: "next_turn".into(),
+                tool_manifest_changed: preview.tool_manifest_changed,
+                cold_cache_est_tokens: preview.cold_cache_est_tokens,
+            });
+        }
+        self.apply_model_switch(&thread, preview, mode).await
+    }
+
+    async fn apply_model_switch(
+        &self,
+        thread: &ThreadProjection,
+        preview: ModelSwitchPreview,
+        mode: SwitchMode,
+    ) -> Result<SwitchModelResponse, String> {
+        let engine = self.runtime.engine();
+        let resolved_mode = match mode {
+            SwitchMode::Auto => preview.recommended_mode,
+            SwitchMode::InPlace => "in_place",
+            SwitchMode::Handoff => "handoff",
+            SwitchMode::Fork => "fork",
+        };
+        if resolved_mode == "fork" {
+            let child = engine
+                .create_thread(CreateThreadRequest {
+                    thread_id: None,
+                    session_id: thread.session_id.clone(),
+                    project_root: thread.project_root.clone(),
+                    worktree_path: thread.worktree_path.clone(),
+                    parent_thread_id: Some(thread.thread_id.clone()),
+                    fork_at_seq: Some(thread.head_thread_seq),
+                    title: thread.title.clone(),
+                    initial_goal: None,
+                })
+                .await
+                .map_err(|err| err.to_string())?;
+            self.seed_forked_thread(
+                &child,
+                thread,
+                thread.head_thread_seq,
+                &preview.target.snapshot,
+            )
+            .await?;
+            return Ok(SwitchModelResponse {
+                thread_id: thread.thread_id.clone(),
+                forked_thread_id: Some(child.thread_id),
+                previous_model_id: preview.old_model_id.clone(),
+                target_model_id: preview.target.model_id.clone(),
+                profile_name: preview.target.profile_name.clone(),
+                recommended_mode: preview.recommended_mode.to_owned(),
+                resolved_mode: "fork".into(),
+                dry_run: false,
+                applied_immediately: true,
+                effective_at: "immediate".into(),
+                tool_manifest_changed: preview.tool_manifest_changed,
+                cold_cache_est_tokens: preview.cold_cache_est_tokens,
+            });
+        }
+        if resolved_mode == "in_place" {
+            let missing = self.missing_tools_for_in_place(&preview);
+            if !missing.is_empty() {
+                return Err(format!(
+                    "cannot switch in place: current epoch tool call(s) {} are not provided by the target tool manifest; use mode `handoff` or `fork`",
+                    missing.join(", ")
+                ));
+            }
+            engine.set_thread_config(&thread.thread_id, preview.target.snapshot.clone());
+            self.runtime.mark_thread_restored(&thread.thread_id);
+            self.runtime
+                .plugin_mount()
+                .sync_turn_boundary(thread, &preview.target.snapshot, engine)
+                .await
+                .map_err(|err| err.to_string())?;
+            let preserved_start = preview.active_epoch.as_ref().map(|epoch| epoch.start_seq);
+            self.open_aligned_epoch(thread, preserved_start).await?;
+        } else {
+            engine.set_thread_config(&thread.thread_id, preview.target.snapshot.clone());
+            self.runtime.mark_thread_restored(&thread.thread_id);
+            self.runtime
+                .plugin_mount()
+                .sync_turn_boundary(thread, &preview.target.snapshot, engine)
+                .await
+                .map_err(|err| err.to_string())?;
+            let Some(active_epoch) = &preview.active_epoch else {
+                return Err("thread has no active epoch to hand off from".into());
+            };
+            let anchors = collect_workspace_anchors_with_facts(
+                thread.effective_local_dir(),
+                Some(active_epoch),
+                &preview.active_facts,
+            )
+            .await;
+            let transcript = recent_transcript(&preview.active_facts);
+            let handoff = build_explicit_handoff(
+                self.runtime.provider(),
+                &preview.target.model_id,
+                &anchors,
+                &transcript,
+                Some(active_epoch),
+                preview.cold_cache_est_tokens,
+            )
+            .await;
+            execute_explicit_handoff(engine, &thread.thread_id, handoff)
+                .await
+                .map_err(|err| err.to_string())?;
+        }
+        Ok(SwitchModelResponse {
+            thread_id: thread.thread_id.clone(),
+            forked_thread_id: None,
+            previous_model_id: preview.old_model_id,
+            target_model_id: preview.target.model_id,
+            profile_name: preview.target.profile_name,
+            recommended_mode: preview.recommended_mode.to_owned(),
+            resolved_mode: resolved_mode.into(),
+            dry_run: false,
+            applied_immediately: true,
+            effective_at: "immediate".into(),
+            tool_manifest_changed: preview.tool_manifest_changed,
+            cold_cache_est_tokens: preview.cold_cache_est_tokens,
+        })
+    }
+
+    async fn compact_epoch_as(
+        &self,
+        principal: &Principal,
+        thread_id: &ThreadId,
+        instructions: Option<&str>,
+    ) -> Result<CompactEpochResponse, String> {
+        if !can_edit(principal.role) {
+            return Err("forbidden: editor or admin principal required to compact epochs".into());
+        }
+        let thread = self.authorize_thread(principal, thread_id).await?;
+        if thread.status == ThreadStatus::Running {
+            return Err(
+                "thread is running; wait for the current turn to finish or cancel it before compacting"
+                    .into(),
+            );
+        }
+        self.runtime
+            .restore_thread_config_on_first_touch(&thread.thread_id)
+            .await
+            .map_err(|err| err.to_string())?;
+        let engine = self.runtime.engine();
+        let effective_config = engine.effective_config(&thread.thread_id);
+        self.runtime
+            .plugin_mount()
+            .sync_turn_boundary(&thread, &effective_config, engine)
+            .await
+            .map_err(|err| err.to_string())?;
+        let store = engine.store();
+        let active_epoch = store
+            .get_active_epoch(&thread.thread_id)
+            .await
+            .map_err(|err| err.to_string())?
+            .ok_or_else(|| "thread has no active epoch to compact".to_owned())?;
+        let facts = read_epoch_facts(store, &thread.thread_id, &active_epoch).await?;
+        let anchors = collect_workspace_anchors_with_facts(
+            thread.effective_local_dir(),
+            Some(&active_epoch),
+            &facts,
+        )
+        .await;
+        let transcript = recent_transcript(&facts);
+        let tokens_before = estimate_facts_tokens(&facts);
+        let handoff = build_manual_handoff(
+            &anchors,
+            instructions,
+            &transcript,
+            Some(&active_epoch),
+            tokens_before,
+        );
+        let tokens_after = handoff.tokens_after;
+        let new_epoch = execute_explicit_handoff(engine, &thread.thread_id, handoff)
+            .await
+            .map_err(|err| err.to_string())?;
+        Ok(CompactEpochResponse {
+            closed_epoch_id: active_epoch.epoch_id,
+            new_epoch_id: new_epoch.epoch_id,
+            tokens_before,
+            tokens_after,
+        })
+    }
+
+    async fn resolve_project_scope(
+        &self,
+        principal: &Principal,
+        thread_id: Option<ThreadId>,
+        project_root: Option<PathBuf>,
+    ) -> Result<PathBuf, String> {
+        match thread_id {
+            Some(thread_id) => {
+                let thread = self.authorize_thread(principal, &thread_id).await?;
+                let thread_root = canonicalize_or_self(thread.project_root.clone());
+                let effective_dir =
+                    canonicalize_or_self(thread.effective_local_dir().to_path_buf());
+                match (&principal.scope, project_root) {
+                    (PrincipalScope::All, Some(root)) => Ok(canonicalize_or_self(root)),
+                    (PrincipalScope::All, None) => Ok(effective_dir),
+                    (_, Some(root)) => {
+                        let root = canonicalize_or_self(root);
+                        if root != thread_root && root != effective_dir {
+                            return Err("forbidden: project_root outside thread scope".into());
+                        }
+                        Ok(root)
+                    }
+                    (_, None) => Ok(effective_dir),
+                }
+            }
+            None => {
+                if !matches!(principal.scope, PrincipalScope::All) {
+                    return Err("forbidden: thread_id required for scoped principal".into());
+                }
+                let root =
+                    project_root.ok_or_else(|| "project_root or thread_id required".to_owned())?;
+                Ok(canonicalize_or_self(root))
+            }
+        }
+    }
+
+    async fn list_project_files_as(
+        &self,
+        principal: &Principal,
+        thread_id: Option<ThreadId>,
+        project_root: Option<PathBuf>,
+        query: Option<String>,
+        limit: Option<u32>,
+    ) -> Result<ProjectFilesResponse, String> {
+        let root = self
+            .resolve_project_scope(principal, thread_id, project_root)
+            .await?;
+        let mut files = match git_ls_files(&root).await {
+            Some(files) => files,
+            None => walk_project_files(&root),
+        };
+        if let Some(query) = query.filter(|query| !query.is_empty()) {
+            let needle = query.to_lowercase();
+            files.retain(|file| file.to_lowercase().contains(&needle));
+        }
+        files.sort();
+        files.dedup();
+        let cap = LIST_PROJECT_FILES_HARD_CAP;
+        let requested = limit.unwrap_or(cap as u32).clamp(1, cap as u32) as usize;
+        let truncated = files.len() > requested;
+        files.truncate(requested);
+        Ok(ProjectFilesResponse {
+            project_root: root,
+            files,
+            truncated,
+        })
+    }
+
+    async fn list_skills_as(
+        &self,
+        principal: &Principal,
+        thread_id: Option<ThreadId>,
+        project_root: Option<PathBuf>,
+    ) -> Result<ListSkillsResponse, String> {
+        let root = self
+            .resolve_project_scope(principal, thread_id, project_root)
+            .await?;
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let skills: Vec<SkillSummary> = discover_skills(&root, home.as_deref());
+        Ok(ListSkillsResponse { skills })
+    }
+
+    async fn read_cas_blob_as(
+        &self,
+        principal: &Principal,
+        blake3: &str,
+        thread_id: Option<ThreadId>,
+        offset: Option<u64>,
+        tail_bytes: Option<u64>,
+        max_bytes: Option<u64>,
+    ) -> Result<ReadCasBlobResponse, String> {
+        if offset.is_some() && tail_bytes.is_some() {
+            return Err("offset and tail_bytes are mutually exclusive".into());
+        }
+        let engine = self.runtime.engine();
+        if !matches!(principal.scope, PrincipalScope::All) {
+            let Some(thread_id) = thread_id else {
+                return Err("forbidden: thread_id required for scoped principal".into());
+            };
+            self.authorize_thread(principal, &thread_id).await?;
+            if !verify_thread_cas_ownership(engine.store(), &thread_id, blake3).await? {
+                return Err("forbidden: cas blob not owned by thread".into());
+            }
+        } else if let Some(thread_id) = &thread_id {
+            self.authorize_thread(principal, thread_id).await?;
+        }
+        let bytes = engine
+            .cas()
+            .get_bytes(blake3)
+            .await
+            .map_err(|err| err.to_string())?
+            .ok_or_else(|| format!("cas blob `{blake3}` not found"))?;
+        let byte_len = bytes.len() as u64;
+        let cap = max_bytes
+            .unwrap_or(READ_CAS_BLOB_MAX_BYTES as u64)
+            .clamp(1, READ_CAS_BLOB_MAX_BYTES as u64) as usize;
+        let start = if let Some(offset) = offset {
+            offset.min(byte_len) as usize
+        } else if let Some(tail) = tail_bytes {
+            let tail = tail.min(cap as u64).min(byte_len) as usize;
+            bytes.len() - tail
+        } else {
+            0
+        };
+        let end = (start + cap).min(bytes.len());
+        let slice = &bytes[start..end];
+        let is_utf8 = std::str::from_utf8(slice).is_ok();
+        let content = String::from_utf8_lossy(slice).into_owned();
+        Ok(ReadCasBlobResponse {
+            blake3: blake3.to_owned(),
+            content,
+            is_utf8,
+            byte_len,
+            offset: start as u64,
+            truncated: if tail_bytes.is_some() {
+                start > 0
+            } else {
+                end < bytes.len()
+            },
+        })
+    }
+
+    async fn apply_pending_switch(
+        &self,
+        thread: &ThreadProjection,
+        pending: PendingThreadSwitch,
+    ) -> Result<(), String> {
+        let preview = self
+            .preview_model_switch(thread, &pending.model_id, pending.profile_name.as_deref())
+            .await?;
+        self.apply_model_switch(thread, preview, pending.mode)
+            .await
+            .map(|_| ())
+    }
+
     async fn prepare_turn(
         &self,
         thread: &ThreadProjection,
         user_input: &str,
     ) -> Result<(), String> {
         let engine = self.runtime.engine();
+        self.runtime
+            .restore_thread_config_on_first_touch(&thread.thread_id)
+            .await
+            .map_err(|err| err.to_string())?;
+        if let Some(pending) = self.runtime.take_pending_switch(&thread.thread_id) {
+            self.apply_pending_switch(thread, pending).await?;
+        }
         let effective_config = engine.effective_config(&thread.thread_id);
         self.runtime
             .plugin_mount()
@@ -797,6 +1829,113 @@ impl HostDispatcher {
             .map_err(|err| err.to_string())?;
         Ok(())
     }
+}
+
+fn canonicalize_or_self(path: PathBuf) -> PathBuf {
+    fs::canonicalize(&path).unwrap_or(path)
+}
+
+async fn read_epoch_facts(
+    store: &Arc<dyn FactStore>,
+    thread_id: &ThreadId,
+    epoch: &ContextEpochProjection,
+) -> Result<Vec<FactEnvelope>, String> {
+    let stored = store
+        .read_thread_facts(thread_id, epoch.start_seq.saturating_sub(1), 4_096)
+        .await
+        .map_err(|err| err.to_string())?;
+    Ok(stored
+        .into_iter()
+        .filter_map(stored_fact_to_envelope)
+        .collect())
+}
+
+/// 校验指定 CAS 对象是否归属该线程：命中任一事实的 `cas_refs` 或活跃纪元清单哈希。
+pub(crate) async fn verify_thread_cas_ownership(
+    store: &Arc<dyn FactStore>,
+    thread_id: &ThreadId,
+    blake3: &str,
+) -> Result<bool, String> {
+    let mut after = 0u64;
+    loop {
+        let page = store
+            .read_thread_facts(thread_id, after, 512)
+            .await
+            .map_err(|err| err.to_string())?;
+        if page.is_empty() {
+            break;
+        }
+        for fact in &page {
+            if fact.cas_refs.iter().any(|hash| hash == blake3) {
+                return Ok(true);
+            }
+        }
+        let Some(last) = page.last().map(|fact| fact.thread_seq) else {
+            break;
+        };
+        if last <= after {
+            break;
+        }
+        after = last;
+        if page.len() < 512 {
+            break;
+        }
+    }
+    if let Some(epoch) = store
+        .get_active_epoch(thread_id)
+        .await
+        .map_err(|err| err.to_string())?
+        && (epoch.manifest.harness_config_hash == blake3
+            || epoch.manifest.tool_manifest_hash == blake3
+            || epoch.handoff_cas_hash.as_deref() == Some(blake3))
+    {
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+async fn git_ls_files(root: &Path) -> Option<Vec<String>> {
+    let mut command = tokio::process::Command::new("git");
+    command
+        .arg("-C")
+        .arg(root)
+        .args(["ls-files", "--cached", "--others", "--exclude-standard"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    match tokio::time::timeout(Duration::from_secs(3), command.output()).await {
+        Ok(Ok(output)) if output.status.success() => Some(
+            String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .map(ToOwned::to_owned)
+                .collect(),
+        ),
+        _ => None,
+    }
+}
+
+fn walk_project_files(root: &Path) -> Vec<String> {
+    WalkDir::new(root)
+        .into_iter()
+        .filter_entry(|entry| {
+            if entry.depth() == 0 {
+                return true;
+            }
+            let name = entry.file_name().to_string_lossy();
+            !matches!(name.as_ref(), ".git" | "target" | "node_modules")
+        })
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_file())
+        .filter_map(|entry| {
+            entry
+                .path()
+                .strip_prefix(root)
+                .ok()
+                .map(|path| path.to_string_lossy().replace('\\', "/"))
+        })
+        .collect()
 }
 
 fn stored_fact_to_envelope(stored: StoredFact) -> Option<FactEnvelope> {

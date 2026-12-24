@@ -7,14 +7,22 @@ use crate::client::UdsClient;
 use nsh_platform_tui::HostChannel;
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
-use xylitol_host::{HostFrame, HostRequest, SurfacePatchInput};
+use xylitol_host::{HostFrame, HostRequest, SurfacePatchInput, SwitchMode};
 use xylitol_sdk::{DecisionOutcome, DecisionToken, IdempotencyKey, SessionId, ThreadId};
 
 /// 允许 TSX 侧调用的受控 `nsh/host` 动词白名单（与 `app/nsh.json` 的 `capabilities.host` 对齐）。
 pub const ALLOWED_HOST_METHODS: &[&str] = &[
     "thread.attach",
+    "thread.list",
+    "thread.create",
     "thread.submit",
     "thread.cancel",
+    "model.list",
+    "model.switch",
+    "epoch.compact",
+    "project.files",
+    "skill.list",
+    "cas.read",
     "surface.patch",
     "decision.resolve",
     "session.get",
@@ -170,6 +178,216 @@ pub fn configure_host_channel(
         Ok(HostRequest::GetSessionView { session_id })
     });
 
+    register_unary_handler(channel, "thread.list", &uds_path, &rt, |data| {
+        let project_root = data
+            .get("project_root")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from);
+        let session_id = data
+            .get("session_id")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(SessionId::from);
+        let include_archived = data
+            .get("include_archived")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let limit = data
+            .get("limit")
+            .and_then(Value::as_u64)
+            .and_then(|value| u32::try_from(value).ok());
+        Ok(HostRequest::ListThreads {
+            project_root,
+            session_id,
+            include_archived,
+            limit,
+        })
+    });
+
+    register_unary_handler(channel, "thread.create", &uds_path, &rt, |data| {
+        let project_root = data
+            .get("project_root")
+            .and_then(Value::as_str)
+            .map(PathBuf::from)
+            .ok_or_else(|| "missing project_root".to_owned())?;
+        let worktree_path = data
+            .get("worktree_path")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from);
+        let session_id = data
+            .get("session_id")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(SessionId::from);
+        let parent_thread_id = data
+            .get("parent_thread_id")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(ThreadId::from);
+        let fork_at_seq = data.get("fork_at_seq").and_then(Value::as_u64);
+        let title = data
+            .get("title")
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned);
+        let initial_goal = data
+            .get("initial_goal")
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned);
+        let model_id = data
+            .get("model_id")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(ToOwned::to_owned);
+        let profile_name = data
+            .get("profile_name")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(ToOwned::to_owned);
+        Ok(HostRequest::CreateThread {
+            project_root,
+            worktree_path,
+            session_id,
+            parent_thread_id,
+            fork_at_seq,
+            title,
+            initial_goal,
+            model_id,
+            profile_name,
+        })
+    });
+
+    register_unary_handler(channel, "model.list", &uds_path, &rt, |data| {
+        let thread_id = data
+            .get("thread_id")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(ThreadId::from);
+        Ok(HostRequest::ListModels { thread_id })
+    });
+
+    register_unary_handler(channel, "model.switch", &uds_path, &rt, |data| {
+        let thread_id = data
+            .get("thread_id")
+            .and_then(Value::as_str)
+            .map(ThreadId::from)
+            .ok_or_else(|| "missing thread_id".to_owned())?;
+        let model_id = data
+            .get("model_id")
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned)
+            .ok_or_else(|| "missing model_id".to_owned())?;
+        let profile_name = data
+            .get("profile_name")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(ToOwned::to_owned);
+        let mode = match data.get("mode").and_then(Value::as_str) {
+            None => None,
+            Some("auto") => Some(SwitchMode::Auto),
+            Some("in_place") => Some(SwitchMode::InPlace),
+            Some("handoff") => Some(SwitchMode::Handoff),
+            Some("fork") => Some(SwitchMode::Fork),
+            Some(other) => return Err(format!("invalid switch mode `{other}`")),
+        };
+        let dry_run = data
+            .get("dry_run")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        Ok(HostRequest::SwitchModel {
+            thread_id,
+            model_id,
+            profile_name,
+            mode,
+            dry_run,
+        })
+    });
+
+    register_unary_handler(channel, "epoch.compact", &uds_path, &rt, |data| {
+        let thread_id = data
+            .get("thread_id")
+            .and_then(Value::as_str)
+            .map(ThreadId::from)
+            .ok_or_else(|| "missing thread_id".to_owned())?;
+        let instructions = data
+            .get("instructions")
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned);
+        Ok(HostRequest::CompactEpoch {
+            thread_id,
+            instructions,
+        })
+    });
+
+    register_unary_handler(channel, "project.files", &uds_path, &rt, |data| {
+        let thread_id = data
+            .get("thread_id")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(ThreadId::from);
+        let project_root = data
+            .get("project_root")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from);
+        let query = data
+            .get("query")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(ToOwned::to_owned);
+        let limit = data
+            .get("limit")
+            .and_then(Value::as_u64)
+            .and_then(|value| u32::try_from(value).ok());
+        Ok(HostRequest::ListProjectFiles {
+            thread_id,
+            project_root,
+            query,
+            limit,
+        })
+    });
+
+    register_unary_handler(channel, "skill.list", &uds_path, &rt, |data| {
+        let thread_id = data
+            .get("thread_id")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(ThreadId::from);
+        let project_root = data
+            .get("project_root")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from);
+        Ok(HostRequest::ListSkills {
+            thread_id,
+            project_root,
+        })
+    });
+
+    register_unary_handler(channel, "cas.read", &uds_path, &rt, |data| {
+        let blake3 = data
+            .get("blake3")
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned)
+            .ok_or_else(|| "missing blake3".to_owned())?;
+        let thread_id = data
+            .get("thread_id")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(ThreadId::from);
+        let offset = data.get("offset").and_then(Value::as_u64);
+        let tail_bytes = data.get("tail_bytes").and_then(Value::as_u64);
+        let max_bytes = data.get("max_bytes").and_then(Value::as_u64);
+        Ok(HostRequest::ReadCasBlob {
+            blake3,
+            thread_id,
+            offset,
+            tail_bytes,
+            max_bytes,
+        })
+    });
+
     register_unary_handler(channel, "mcp.status", &uds_path, &rt, |_data| {
         Ok(HostRequest::GetMcpStatus)
     });
@@ -203,17 +421,17 @@ pub fn configure_host_channel(
                     return;
                 }
             };
-            let mut rx = match client
-                .into_subscription(from_global_seq, thread_id, include_ephemeral)
+            let (mut rx, ack_result) = match client
+                .into_subscription_with_ack(from_global_seq, thread_id, include_ephemeral)
                 .await
             {
-                Ok(rx) => rx,
+                Ok(result) => result,
                 Err(e) => {
                     call.reject(e);
                     return;
                 }
             };
-            call.resolve(serde_json::json!({ "subscribed": true }));
+            call.resolve(ack_result);
 
             while let Some(frame) = rx.recv().await {
                 if sender.is_closed() {

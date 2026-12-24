@@ -3095,9 +3095,6 @@ async fn reload_js_tools_preserves_boot_tool_precedence() {
     let project = TempDir::new().unwrap();
     let mut cfg = HostConfig::new(data.path().to_path_buf());
     cfg.extensions.js_tools = Some(Arc::new(JsToolRegistry::new()));
-    cfg.extensions
-        .tools
-        .push(Arc::new(xylitol_host::shell_tool::ShellTool::new()));
     let runtime = HostRuntime::boot(cfg).await.unwrap();
 
     let thread_id = ThreadId::from("thr_reload_precedence");
@@ -3126,7 +3123,7 @@ async fn reload_js_tools_preserves_boot_tool_precedence() {
         .engine()
         .resolve_tool_for(&thread_id, "bash")
         .expect("bash tool present");
-    assert_eq!(bash.descriptor().plugin_id, "xylitol.builtin.shell");
+    assert_eq!(bash.descriptor().plugin_id, "xylitol.builtin.bash");
     runtime.shutdown().await.unwrap();
 }
 

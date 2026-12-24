@@ -226,7 +226,7 @@ async fn boot_engine(
 }
 
 #[tokio::test]
-async fn scenario_1_model_switch_zero_llm_folds_removed_tools_and_restores_on_switch_back() {
+async fn scenario_1_model_switch_preserves_native_tools_and_restores_on_switch_back() {
     let data_dir = TempDir::new().expect("data dir");
     let proj_dir = TempDir::new().expect("proj dir");
     let cfg_file = ProvidersConfigFile::from_yaml_str(INTEGRATION_YAML).expect("yaml");
@@ -446,21 +446,30 @@ async fn scenario_1_model_switch_zero_llm_folds_removed_tools_and_restores_on_sw
     let opus_reqs = anthropic_provider.seen();
     assert_eq!(opus_reqs.len(), 1, "zero summary LLM call on switch");
     let opus_req = &opus_reqs[0];
-    assert!(opus_req.messages.iter().all(|m| match m {
-        ProviderMessage::Assistant { tool_calls, .. } => tool_calls.is_empty(),
-        ProviderMessage::ToolResult { .. } => false,
-        _ => true,
-    }));
     assert!(opus_req.messages.iter().any(|m| matches!(
         m,
-        ProviderMessage::ReadOnlyHistoricalFact { label, .. }
-            if label == "historical_tool_result:read"
+        ProviderMessage::Assistant { tool_calls, .. }
+            if tool_calls.iter().any(|call| call.wire_name == "read")
     )));
+    assert!(opus_req.messages.iter().any(|m| matches!(
+        m,
+        ProviderMessage::ToolResult { wire_name, .. } if wire_name == "read"
+    )));
+    assert!(opus_req.messages.iter().all(|m| match m {
+        ProviderMessage::Assistant { content, .. } => {
+            !content.contains("[historical_tool_call")
+        }
+        ProviderMessage::ReadOnlyHistoricalFact { label, .. } => {
+            !label.starts_with("historical_tool")
+        }
+        _ => true,
+    }));
     // ~keep 确认可合法构造 Anthropic 线协议请求，零未知工具名且连续 user 已合并。
     let wire = build_anthropic_wire_request(opus_req)
         .to_json_value()
         .expect("valid anthropic wire");
     assert!(wire["messages"].as_array().is_some_and(|a| !a.is_empty()));
+    assert!(!wire.to_string().contains("[historical_tool_call"));
 
     // ~keep 双向切回本地小模型与原工具集：facts 不可变且自动恢复原生 read/edit 工具交互视图。
     engine.set_default_config(local_cfg.snapshot.clone());

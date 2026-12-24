@@ -1,6 +1,6 @@
 //! `xylitol print`（别名 `exec`）：无头一次性执行，支持 `text` 与 `stream-json` NDJSON 输出。
 
-use crate::client::{build_host_config, resolve_data_dir};
+use crate::client::{build_host_config_for_project, resolve_data_dir};
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -67,7 +67,8 @@ pub fn run(opts: PrintOptions) -> ExitCode {
 
     let code = rt.block_on(async move {
         let data_dir = resolve_data_dir(opts.data_dir.as_deref());
-        let host_cfg = match build_host_config(
+        let host_cfg = match build_host_config_for_project(
+            &opts.project,
             &data_dir,
             opts.config_path.as_deref(),
             opts.model.as_deref(),
@@ -78,6 +79,10 @@ pub fn run(opts: PrintOptions) -> ExitCode {
                 return exit_codes::ERROR;
             }
         };
+        if let Some(hint) = host_cfg.default_model_unavailable_hint() {
+            eprintln!("xylitol print: {hint}");
+            return exit_codes::ERROR;
+        }
         let runtime = match HostRuntime::boot(host_cfg).await {
             Ok(r) => Arc::new(r),
             Err(e) => {

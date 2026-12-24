@@ -1,20 +1,42 @@
 //! `xylitol share create|list|revoke` 经 UDS 走通邀请生命周期的集成测试。
 
 use tempfile::TempDir;
-use xylitol_cli::client::{build_host_config, default_lock_path, default_socket_path};
+use xylitol_cli::client::{
+    HostConfigInputs, build_host_config_injected, default_lock_path, default_socket_path,
+};
 use xylitol_cli::serve::RunningHostStack;
 use xylitol_cli::share::{ShareAction, ShareOptions, run_async};
-use xylitol_host::PrincipalRole;
+use xylitol_host::{HostConfig, PrincipalRole};
 
 fn share_data_dir(dir: &TempDir) -> std::path::PathBuf {
     dir.path().join("data")
+}
+
+fn isolated_host_config(dir: &TempDir) -> HostConfig {
+    let data_dir = share_data_dir(dir);
+    let project = dir.path().join("project");
+    let cwd = dir.path().join("cwd");
+    build_host_config_injected(
+        HostConfigInputs {
+            data_dir: &data_dir,
+            project_root: &project,
+            explicit_config: None,
+            env_config: None,
+            model_override: None,
+            cwd: &cwd,
+            xdg_config_home: None,
+            home: None,
+        },
+        |_| None,
+    )
+    .expect("isolated host config")
 }
 
 #[tokio::test]
 async fn share_cli_create_list_revoke_roundtrip() {
     let dir = TempDir::new().unwrap();
     let data_dir = share_data_dir(&dir);
-    let host_cfg = build_host_config(&data_dir, None, None).unwrap();
+    let host_cfg = isolated_host_config(&dir);
     let sock = default_socket_path(&data_dir);
     let lock = default_lock_path(&data_dir);
     let stack = RunningHostStack::start(host_cfg, sock, lock, 0, None)
@@ -92,7 +114,7 @@ async fn share_cli_create_list_revoke_roundtrip() {
 async fn share_cli_rejects_admin_and_invalid_scope() {
     let dir = TempDir::new().unwrap();
     let data_dir = share_data_dir(&dir);
-    let host_cfg = build_host_config(&data_dir, None, None).unwrap();
+    let host_cfg = isolated_host_config(&dir);
     let sock = default_socket_path(&data_dir);
     let lock = default_lock_path(&data_dir);
     let stack = RunningHostStack::start(host_cfg, sock, lock, 0, None)

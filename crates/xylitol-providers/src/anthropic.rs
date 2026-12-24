@@ -1,7 +1,8 @@
 //! Anthropic Messages API 基类适配（基于官方 `anthropic` crate，`anthropics/anthropic-sdk-rust`）。
 
 use crate::catalog::ModelCatalog;
-use crate::config::ProviderConfigError;
+use crate::config::{ProviderConfigError, ProviderDialect};
+use crate::normalize::{normalize_messages_for_dialect, strip_foreign_provider_options};
 use anthropic::Client;
 use anthropic::error::{CallError, StreamError};
 use anthropic::types::messages::{
@@ -72,6 +73,10 @@ impl AnthropicMessagesProvider {
 
 /// 将纯函数投影产物 `LlmRequest` 映射为 Anthropic Messages 线协议请求（含缓存断点、`defer_loading` 与合并同角色消息）。
 pub fn build_anthropic_wire_request(req: &LlmRequest) -> AnthropicWireRequest {
+    let normalized_messages =
+        normalize_messages_for_dialect(&req.messages, ProviderDialect::AnthropicMessages);
+    let provider_options =
+        strip_foreign_provider_options(&req.provider_options, ProviderDialect::AnthropicMessages);
     let mut role_groups: Vec<(bool, Vec<ContentBlockParam>)> = Vec::new();
     let mut push_block = |is_user: bool, block: ContentBlockParam| {
         if let Some((last_is_user, blocks)) = role_groups.last_mut()
@@ -83,7 +88,7 @@ pub fn build_anthropic_wire_request(req: &LlmRequest) -> AnthropicWireRequest {
         role_groups.push((is_user, vec![block]));
     };
 
-    for msg in &req.messages {
+    for msg in &normalized_messages {
         match msg {
             ProviderMessage::User { content } => {
                 push_block(true, ContentBlockParam::Text(TextBlockParam::new(content)));
@@ -174,12 +179,12 @@ pub fn build_anthropic_wire_request(req: &LlmRequest) -> AnthropicWireRequest {
         params = params.system(MessageCreateSystem::Blocks(sys_blocks));
     }
 
-    let anthropic_opts = req.provider_options.get("anthropic");
+    let anthropic_opts = provider_options.get("anthropic");
     let native_defer_loading = anthropic_opts
         .and_then(|v| v.get("native_defer_loading"))
         .and_then(|v| v.as_bool())
         .or_else(|| {
-            req.provider_options
+            provider_options
                 .get("native_defer_loading")
                 .and_then(|v| v.as_bool())
         })

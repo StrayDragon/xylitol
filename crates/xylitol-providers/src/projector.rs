@@ -1,57 +1,31 @@
-//! `[[ContextEpoch]]` 纯函数投影器（20 行防 HTTP 400 折叠 + OT2 窗口压力守卫，10 分钟可删）。
+//! `[[ContextEpoch]]` 纯函数投影器（原生工具消息投影 + OT2 窗口压力守卫，10 分钟可删）。
 
 use crate::catalog::ModelCatalog;
 use crate::config::{
     configured_context_window, configured_max_output_tokens, configured_provider_options,
     configured_system_preamble, configured_window_policy,
 };
+use crate::manifest::canonical_json_bytes;
 use async_trait::async_trait;
+use std::collections::HashMap;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use xylitol_sdk::*;
 
-/// 20 行核心纯函数投影：仅保留「纪元内已提出且闭合、且 `wire_name` 仍在当前工具集」的原生工具配对，
-/// 其余历史调用与孤儿调用一律折叠为只读文本历史块，确保跨模型切换永不触发上游 HTTP 400。
+/// 纯函数投影：纪元内工具调用、结果与中止全部保留为原生结构化消息，绝不折叠成伪工具文本块。
 pub fn project_messages_lossless(
     facts: &[FactEnvelope],
     epoch: &ContextEpochProjection,
-    active_tools: &BTreeSet<&str>,
+    _active_tools: &BTreeSet<&str>,
     clear_before_seq: u64,
 ) -> Vec<ProviderMessage> {
     let in_epoch = |f: &FactEnvelope| {
         f.thread_seq >= epoch.start_seq && epoch.end_seq.is_none_or(|end| f.thread_seq <= end)
     };
     let treeshake_before = treeshake_before_seq(facts, epoch);
-
-    let mut proposed: BTreeSet<&ToolCallId> = BTreeSet::new();
-    let mut closed: BTreeSet<&ToolCallId> = BTreeSet::new();
-    for f in facts.iter().filter(|f| in_epoch(f)) {
-        match &f.payload {
-            Fact::LlmCallCommitted { tool_calls, .. } => {
-                for tc in tool_calls {
-                    if active_tools.contains(tc.wire_name.as_str()) {
-                        proposed.insert(&tc.tool_call_id);
-                    }
-                }
-            }
-            Fact::ToolCallCompleted {
-                tool_call_id,
-                wire_name,
-                ..
-            }
-            | Fact::ToolCallAborted {
-                tool_call_id,
-                wire_name,
-                ..
-            } if active_tools.contains(wire_name.as_str()) => {
-                closed.insert(tool_call_id);
-            }
-            _ => {}
-        }
-    }
-    let live_ids: BTreeSet<&ToolCallId> = proposed.intersection(&closed).copied().collect();
 
     let mut history_last_by_key: BTreeMap<String, u64> = BTreeMap::new();
     for f in facts.iter().filter(|f| in_epoch(f)) {
@@ -79,24 +53,28 @@ pub fn project_messages_lossless(
                 tool_calls,
                 ..
             } => {
-                let (live, folded): (Vec<_>, Vec<_>) = tool_calls
-                    .iter()
-                    .partition(|tc| live_ids.contains(&tc.tool_call_id));
-                let mut text = assistant_text.text_or_preview().to_owned();
-                for tc in folded {
-                    text.push_str(&format!(
-                        "\n[historical_tool_call {} args={}]",
-                        tc.wire_name,
-                        preview_compact(tc.arguments.text_or_preview(), 512)
-                    ));
-                }
-                if !text.is_empty() || !live.is_empty() {
+                let text = assistant_text.text_or_preview().to_owned();
+                let calls: Vec<ProviderToolCall> = tool_calls.iter().map(to_provider_tc).collect();
+                if !text.is_empty() || !calls.is_empty() {
                     out.push(ProviderMessage::Assistant {
                         content: text,
-                        tool_calls: live.into_iter().map(to_provider_tc).collect(),
+                        tool_calls: calls,
                     });
                 }
             }
+            Fact::ToolCallPlanned {
+                tool_call_id,
+                wire_name,
+                arguments,
+                ..
+            } => append_native_tool_call(
+                &mut out,
+                ProviderToolCall {
+                    tool_call_id: tool_call_id.clone(),
+                    wire_name: wire_name.clone(),
+                    arguments_json: arguments.text_or_preview().to_owned(),
+                },
+            ),
             Fact::ToolCallCompleted {
                 tool_call_id,
                 wire_name,
@@ -105,19 +83,12 @@ pub fn project_messages_lossless(
                 ..
             } => {
                 let body = render_tool_body(output, f.thread_seq < clear_before_seq);
-                if live_ids.contains(tool_call_id) {
-                    out.push(ProviderMessage::ToolResult {
-                        tool_call_id: tool_call_id.clone(),
-                        wire_name: wire_name.clone(),
-                        is_error: *is_error,
-                        content: body,
-                    });
-                } else {
-                    out.push(ProviderMessage::ReadOnlyHistoricalFact {
-                        label: format!("historical_tool_result:{wire_name}"),
-                        body,
-                    });
-                }
+                out.push(ProviderMessage::ToolResult {
+                    tool_call_id: tool_call_id.clone(),
+                    wire_name: wire_name.clone(),
+                    is_error: *is_error,
+                    content: body,
+                });
             }
             Fact::ToolCallAborted {
                 tool_call_id,
@@ -126,25 +97,12 @@ pub fn project_messages_lossless(
                 partial_output,
                 ..
             } => {
-                let body = format!(
-                    "aborted({reason:?}): {}",
-                    partial_output
-                        .as_ref()
-                        .map_or("", PayloadOrCas::text_or_preview)
-                );
-                if live_ids.contains(tool_call_id) {
-                    out.push(ProviderMessage::ToolResult {
-                        tool_call_id: tool_call_id.clone(),
-                        wire_name: wire_name.clone(),
-                        is_error: true,
-                        content: body,
-                    });
-                } else {
-                    out.push(ProviderMessage::ReadOnlyHistoricalFact {
-                        label: format!("historical_tool_aborted:{wire_name}"),
-                        body,
-                    });
-                }
+                out.push(ProviderMessage::ToolResult {
+                    tool_call_id: tool_call_id.clone(),
+                    wire_name: wire_name.clone(),
+                    is_error: true,
+                    content: render_abort_body(reason, partial_output.as_ref()),
+                });
             }
             Fact::ProjectRewound {
                 to_checkpoint_id,
@@ -190,6 +148,37 @@ pub fn project_messages_lossless(
         }
     }
     out
+}
+
+fn append_native_tool_call(out: &mut Vec<ProviderMessage>, call: ProviderToolCall) {
+    if let Some(ProviderMessage::Assistant { tool_calls, .. }) = out.last_mut() {
+        if tool_calls
+            .iter()
+            .any(|existing| existing.tool_call_id == call.tool_call_id)
+        {
+            return;
+        }
+        tool_calls.push(call);
+        return;
+    }
+    out.push(ProviderMessage::Assistant {
+        content: String::new(),
+        tool_calls: vec![call],
+    });
+}
+
+fn render_abort_body(reason: &AbortReason, partial_output: Option<&PayloadOrCas>) -> String {
+    let reason_text = serde_json::to_value(reason)
+        .ok()
+        .and_then(|value| value.as_str().map(ToOwned::to_owned))
+        .unwrap_or_else(|| format!("{reason:?}"));
+    match partial_output {
+        Some(partial) => format!(
+            "tool execution aborted: {reason_text}\npartial output: {}",
+            partial.text_or_preview()
+        ),
+        None => format!("tool execution aborted: {reason_text}"),
+    }
 }
 
 fn treeshake_before_seq(facts: &[FactEnvelope], epoch: &ContextEpochProjection) -> u64 {
@@ -289,17 +278,108 @@ pub fn estimate_request_tokens(req: &LlmRequest) -> u64 {
     (chars as u64).div_ceil(3)
 }
 
+#[derive(Debug, Clone)]
+struct EpochPrefixAnchor {
+    static_prefix_hash: [u8; 32],
+    message_hashes: Vec<[u8; 32]>,
+}
+
 /// 完整纯函数 `[[ContextEpoch]]` 投影器（实现 `ContextProjector`）。
 pub struct EpochProjector {
     cas: Arc<dyn CasStore>,
     catalog: Arc<ModelCatalog>,
+    anchors: Mutex<HashMap<EpochId, EpochPrefixAnchor>>,
+    drift_warnings: AtomicU64,
 }
 
 impl EpochProjector {
     /// 构造投影器。
     pub fn new(cas: Arc<dyn CasStore>, catalog: Arc<ModelCatalog>) -> Self {
-        Self { cas, catalog }
+        Self {
+            cas,
+            catalog,
+            anchors: Mutex::new(HashMap::new()),
+            drift_warnings: AtomicU64::new(0),
+        }
     }
+
+    /// 读取同纪元前缀漂移告警累计次数，供单测与观测断言。
+    pub fn drift_warning_count(&self) -> u64 {
+        self.drift_warnings.load(Ordering::Relaxed)
+    }
+
+    fn check_prefix_anchor(&self, epoch: &ContextEpochProjection, req: &LlmRequest) {
+        let static_prefix_hash = static_prefix_hash(&req.system_blocks, &req.tools);
+        let message_hashes = anchored_message_hashes(&req.messages);
+        let mut anchors = self
+            .anchors
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(anchor) = anchors.get_mut(&epoch.epoch_id) else {
+            anchors.insert(
+                epoch.epoch_id.clone(),
+                EpochPrefixAnchor {
+                    static_prefix_hash,
+                    message_hashes,
+                },
+            );
+            return;
+        };
+        if anchor.static_prefix_hash != static_prefix_hash {
+            self.drift_warnings.fetch_add(1, Ordering::Relaxed);
+            tracing::warn!(
+                epoch_id = %epoch.epoch_id,
+                model_id = %epoch.model_id,
+                drift_kind = "static_prefix",
+                "epoch prefix drift: system/tools static prefix changed"
+            );
+        }
+        if message_prefix_drifted(&anchor.message_hashes, &message_hashes) {
+            self.drift_warnings.fetch_add(1, Ordering::Relaxed);
+            tracing::warn!(
+                epoch_id = %epoch.epoch_id,
+                model_id = %epoch.model_id,
+                drift_kind = "message_prefix",
+                "epoch prefix drift: anchored message prefix changed"
+            );
+        } else if message_hashes.len() > anchor.message_hashes.len() {
+            // ~keep 纯追加的历史消息纳入新前缀锚点，后续步骤继续校验其内容不被改写。
+            anchor.message_hashes = message_hashes;
+        }
+    }
+}
+
+fn static_prefix_hash(system_blocks: &[String], tools: &[ToolDescriptor]) -> [u8; 32] {
+    let payload = serde_json::json!({
+        "system_blocks": system_blocks,
+        "tools": tools,
+    });
+    *blake3::hash(&canonical_json_bytes(&payload)).as_bytes()
+}
+
+fn anchored_message_hashes(messages: &[ProviderMessage]) -> Vec<[u8; 32]> {
+    messages
+        .iter()
+        // ~keep 尾部瞬态 [meter] 每步变化，不纳入不可变前缀锚点。
+        .filter(|message| {
+            !matches!(
+                message,
+                ProviderMessage::ReadOnlyHistoricalFact { label, .. } if label == "meter"
+            )
+        })
+        .map(|message| {
+            let bytes = serde_json::to_vec(message).unwrap_or_default();
+            *blake3::hash(&bytes).as_bytes()
+        })
+        .collect()
+}
+
+fn message_prefix_drifted(anchored: &[[u8; 32]], current: &[[u8; 32]]) -> bool {
+    current.len() < anchored.len()
+        || anchored
+            .iter()
+            .zip(current.iter())
+            .any(|(left, right)| left != right)
 }
 
 #[async_trait]
@@ -421,6 +501,7 @@ impl ContextProjector for EpochProjector {
             }
         }
 
+        self.check_prefix_anchor(epoch, &req);
         Ok(req)
     }
 }
@@ -465,6 +546,9 @@ pub fn has_provider_native_compaction(req: &LlmRequest) -> bool {
 
 /// 压缩回水时持久化活跃 `context.delta` 基线的扩展键。
 pub const CONTEXT_DELTA_SNAPSHOT_KEY: &str = "context.delta.snapshot";
+
+/// `[[EpochRollup]]` 中记录连续压缩次数与最近用户输入序号的扩展键。
+pub const COMPACTION_STREAK_KEY: &str = "xylitol.compaction_streak";
 
 /// 压缩快照的总序列化字节上限。
 pub const CONTEXT_DELTA_SNAPSHOT_MAX_BYTES: usize = 8 * 1024;
@@ -695,6 +779,39 @@ impl DefaultWindowGuard {
             return Ok(None);
         }
 
+        let latest_user_seq = facts
+            .iter()
+            .filter(|fact| {
+                fact.thread_seq >= epoch.start_seq
+                    && epoch.end_seq.is_none_or(|end| fact.thread_seq <= end)
+            })
+            .filter_map(|fact| {
+                matches!(fact.payload, Fact::UserInputAccepted { .. }).then_some(fact.thread_seq)
+            })
+            .max()
+            .unwrap_or(0);
+        let (previous_count, previous_last_user_seq) =
+            read_compaction_streak(&epoch.rollup.extensions);
+        let has_new_user_input = latest_user_seq > previous_last_user_seq;
+        let mut streak_count = if has_new_user_input {
+            0
+        } else {
+            previous_count
+        };
+        if !has_new_user_input {
+            streak_count = streak_count.saturating_add(1);
+            if streak_count >= policy.max_consecutive_compactions {
+                tracing::warn!(
+                    epoch_id = %epoch.epoch_id,
+                    model_id = %epoch.model_id,
+                    streak = streak_count,
+                    max = policy.max_consecutive_compactions,
+                    "compaction streak cap reached without new user input"
+                );
+                return Ok(None);
+            }
+        }
+
         let transcript = render_compact_transcript(req);
         let summary_req = LlmRequest {
             fingerprint: req.fingerprint.clone(),
@@ -727,6 +844,28 @@ impl DefaultWindowGuard {
                 serde_json::Value::Array(snapshot),
             );
         }
+        let tokens_after = (handoff_text.chars().count() as u64).div_ceil(3);
+        if has_new_user_input && tokens_after >= threshold.saturating_mul(85) / 100 {
+            // ~keep 压缩后仍逼近阈值时同样计入连续压缩，阻断「压缩 → 重读 → 再爆窗」自诱循环。
+            streak_count = streak_count.saturating_add(1);
+            if streak_count >= policy.max_consecutive_compactions {
+                tracing::warn!(
+                    epoch_id = %epoch.epoch_id,
+                    model_id = %epoch.model_id,
+                    streak = streak_count,
+                    max = policy.max_consecutive_compactions,
+                    "compaction streak cap reached after insufficient reduction"
+                );
+                return Ok(None);
+            }
+        }
+        extensions.insert(
+            COMPACTION_STREAK_KEY.into(),
+            serde_json::json!({
+                "count": streak_count,
+                "last_user_seq": latest_user_seq.max(previous_last_user_seq),
+            }),
+        );
 
         // ~keep 稀疏继承 Rollup：只保留 goal、仍为 Valid 的验证证据与扩展段，绝不造重型工作记忆提取器。
         let next_rollup = EpochRollup {
@@ -741,7 +880,6 @@ impl DefaultWindowGuard {
             extensions,
             ..Default::default()
         };
-        let tokens_after = (handoff_text.chars().count() as u64).div_ceil(3);
 
         Ok(Some(WindowCompactionPlan {
             strategy: CompactionStrategy::SummaryAndRehydrate,
@@ -751,6 +889,22 @@ impl DefaultWindowGuard {
             tokens_after,
         }))
     }
+}
+
+fn read_compaction_streak(extensions: &BTreeMap<String, serde_json::Value>) -> (u32, u64) {
+    let Some(value) = extensions.get(COMPACTION_STREAK_KEY) else {
+        return (0, 0);
+    };
+    let count = value
+        .get("count")
+        .and_then(|value| value.as_u64())
+        .and_then(|value| u32::try_from(value).ok())
+        .unwrap_or(0);
+    let last_user_seq = value
+        .get("last_user_seq")
+        .and_then(|value| value.as_u64())
+        .unwrap_or(0);
+    (count, last_user_seq)
 }
 
 fn render_compact_transcript(req: &LlmRequest) -> String {

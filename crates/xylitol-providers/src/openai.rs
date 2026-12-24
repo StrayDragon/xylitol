@@ -1,7 +1,9 @@
 //! OpenAI Responses API 基类适配（基于 `async-openai`）。
 
 use crate::catalog::ModelCatalog;
+use crate::config::ProviderDialect;
 use crate::manifest::canonical_json_bytes;
+use crate::normalize::{normalize_messages_for_dialect, strip_foreign_provider_options};
 use async_openai::Client;
 use async_openai::config::OpenAIConfig;
 use async_openai::error::OpenAIError;
@@ -46,6 +48,10 @@ impl OpenAiResponsesProvider {
 
 /// 将纯函数投影得到的 `LlmRequest` 映射为 `async-openai` 的 `CreateResponse` 线协议载荷。
 pub fn build_create_response(req: &LlmRequest) -> CreateResponse {
+    let normalized_messages =
+        normalize_messages_for_dialect(&req.messages, ProviderDialect::OpenAiResponses);
+    let provider_options =
+        strip_foreign_provider_options(&req.provider_options, ProviderDialect::OpenAiResponses);
     let instructions = if req.system_blocks.is_empty() {
         None
     } else {
@@ -53,7 +59,7 @@ pub fn build_create_response(req: &LlmRequest) -> CreateResponse {
     };
 
     let mut items = Vec::new();
-    for msg in &req.messages {
+    for msg in &normalized_messages {
         match msg {
             ProviderMessage::User { content } => {
                 items.push(InputItem::EasyMessage(EasyInputMessage {
@@ -117,13 +123,12 @@ pub fn build_create_response(req: &LlmRequest) -> CreateResponse {
         }
     }
 
-    let native_defer = req
-        .provider_options
+    let native_defer = provider_options
         .get("openai")
         .and_then(|v| v.get("native_defer_loading"))
         .and_then(|b| b.as_bool())
         .or_else(|| {
-            req.provider_options
+            provider_options
                 .get("native_defer_loading")
                 .and_then(|b| b.as_bool())
         })
@@ -161,8 +166,7 @@ pub fn build_create_response(req: &LlmRequest) -> CreateResponse {
         .to_string();
     let prompt_cache_key = Some(format!("xylitol:{}", &cache_hash[..32]));
 
-    let reasoning = req
-        .provider_options
+    let reasoning = provider_options
         .get("openai")
         .and_then(|v| {
             v.get("reasoning")

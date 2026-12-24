@@ -213,17 +213,27 @@ async fn v1_e2e_openai_responses_bash_tool_and_stream_json() {
         cfg.extensions.mcp_bridge.is_none(),
         "未配置 extensions.mcp 时不得挂载 MCP 桥"
     );
-    assert_eq!(
-        cfg.extensions
-            .tools
-            .iter()
-            .map(|t| t.descriptor().wire_name.clone())
-            .collect::<Vec<_>>(),
-        vec!["bash".to_owned()],
-        "未配置 MCP 时应只挂载极简 bash 工具"
+    assert!(
+        cfg.extensions.tools.is_empty(),
+        "未配置 MCP 时 Rust 侧不再预挂载任何业务工具"
     );
 
     let runtime = Arc::new(HostRuntime::boot(cfg).await.unwrap());
+    assert!(
+        runtime
+            .js_tools()
+            .descriptors()
+            .iter()
+            .any(|descriptor| descriptor.wire_name == "bash"
+                && descriptor.plugin_id == "xylitol.builtin.bash"),
+        "bash 必须在 HostRuntime::boot 后经 JsToolRegistry 挂载"
+    );
+    assert!(
+        runtime
+            .plugin_mount()
+            .has_tool_entry("xylitol.builtin.bash", "1.0.0", "bash"),
+        "JS bash 必须注册进插件挂载目录"
+    );
     let dispatcher = HostDispatcher::new(Arc::clone(&runtime));
 
     let mut out = Vec::new();
@@ -518,10 +528,21 @@ async fn v1_e2e_anthropic_messages_mcp_stdio_wait_and_call() {
         .iter()
         .map(|t| t.descriptor().wire_name.clone())
         .collect();
-    assert!(wire_names.iter().any(|n| n == "bash"));
+    assert!(
+        !wire_names.iter().any(|n| n == "bash"),
+        "bash 已收口到 JS 工具层，不再由 Rust 侧预挂载"
+    );
     assert!(wire_names.iter().any(|n| n == "mcp_call_tool"));
 
     let runtime = Arc::new(HostRuntime::boot(cfg).await.unwrap());
+    assert!(
+        runtime
+            .js_tools()
+            .descriptors()
+            .iter()
+            .any(|descriptor| descriptor.wire_name == "bash"),
+        "boot 后 JS bash 必须可用"
+    );
     let dispatcher = HostDispatcher::new(Arc::clone(&runtime));
 
     let mut out = Vec::new();

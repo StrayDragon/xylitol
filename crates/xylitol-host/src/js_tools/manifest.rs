@@ -12,7 +12,7 @@ pub const JS_TOOL_SCHEMA_VERSION: u32 = 1;
 /// 单个 JS 工具默认墙钟超时（毫秒）。
 pub const DEFAULT_JS_TOOL_TIMEOUT_MS: u64 = 15_000;
 /// 单个 JS 工具允许的最大墙钟超时（毫秒）。
-pub const MAX_JS_TOOL_TIMEOUT_MS: u64 = 120_000;
+pub const MAX_JS_TOOL_TIMEOUT_MS: u64 = 300_000;
 /// 单个 JS 工具默认堆上限（MiB）。
 pub const DEFAULT_JS_TOOL_HEAP_MB: u32 = 16;
 /// 单个 JS 工具允许的最大堆上限（MiB）。

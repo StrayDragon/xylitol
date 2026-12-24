@@ -349,7 +349,7 @@ async fn epoch_manifest_detects_tool_upgrade_and_config_drift() {
 }
 
 #[tokio::test]
-async fn lossless_projector_folds_missing_and_orphan_tools_handles_extensions_and_rewind() {
+async fn lossless_projector_preserves_native_tools_handles_extensions_and_rewind() {
     let dir = TempDir::new().expect("temp dir");
     let storage = Arc::new(SqliteStorage::open(dir.path()).expect("open storage"));
 
@@ -494,25 +494,39 @@ async fn lossless_projector_folds_missing_and_orphan_tools_handles_extensions_an
             content,
             tool_calls,
         } => {
-            assert_eq!(tool_calls.len(), 1);
-            assert_eq!(tool_calls[0].tool_call_id, ToolCallId::from("tc_bash_live"));
-            assert!(content.contains("[historical_tool_call read "));
-            assert!(content.contains("[historical_tool_call bash "));
+            assert_eq!(content, "reading file");
+            let ids: Vec<&ToolCallId> = tool_calls.iter().map(|call| &call.tool_call_id).collect();
+            assert_eq!(
+                ids,
+                vec![
+                    &ToolCallId::from("tc_read"),
+                    &ToolCallId::from("tc_bash_orphan"),
+                    &ToolCallId::from("tc_bash_live"),
+                ]
+            );
         }
         other => panic!("expected assistant message, got {other:?}"),
     }
     match &msgs[2] {
-        ProviderMessage::ReadOnlyHistoricalFact { label, body } => {
-            assert_eq!(label, "historical_tool_result:read");
-            assert!(body.contains("[cleared tool output"));
-            assert!(body.contains(&big_ref.blake3[..12]));
+        ProviderMessage::ToolResult {
+            tool_call_id,
+            wire_name,
+            content,
+            ..
+        } => {
+            assert_eq!(tool_call_id, &ToolCallId::from("tc_read"));
+            assert_eq!(wire_name, "read");
+            assert!(content.contains("[cleared tool output"));
+            assert!(content.contains(&big_ref.blake3[..12]));
         }
-        other => panic!("expected cleared historical tool result, got {other:?}"),
+        other => panic!("expected native tool result, got {other:?}"),
     }
     assert!(matches!(
         &msgs[3],
-        ProviderMessage::ToolResult { tool_call_id, .. }
+        ProviderMessage::ToolResult { tool_call_id, wire_name, content, .. }
             if tool_call_id == &ToolCallId::from("tc_bash_live")
+                && wire_name == "bash"
+                && content == "Cargo.toml\nsrc"
     ));
     assert!(matches!(
         &msgs[4],
@@ -526,6 +540,10 @@ async fn lossless_projector_folds_missing_and_orphan_tools_handles_extensions_an
         &msgs[6],
         ProviderMessage::ReadOnlyHistoricalFact { label, .. } if label == "context.delta:mcp"
     ));
+    let rendered = serde_json::to_string(&msgs).expect("serialize projected messages");
+    assert!(!rendered.contains("[historical_tool_call"));
+    assert!(!rendered.contains("historical_tool_result:"));
+    assert!(!rendered.contains("historical_tool_aborted:"));
 
     let cfg = ProvidersConfigFile::from_yaml_str(SAMPLE_YAML)
         .expect("yaml")
@@ -600,7 +618,8 @@ async fn lossless_projector_folds_missing_and_orphan_tools_handles_extensions_an
 }
 
 #[test]
-fn openai_wire_mapping_sets_prompt_cache_key_store_false_and_folds_historical_fact() {
+fn openai_wire_mapping_sets_prompt_cache_key_store_false_and_preserves_structured_tools() {
+    let long_id = "call_".repeat(10);
     let req = LlmRequest {
         fingerprint: CachePrefixFingerprint {
             model_id: "gpt-5.4".into(),
@@ -614,9 +633,19 @@ fn openai_wire_mapping_sets_prompt_cache_key_store_false_and_folds_historical_fa
             ProviderMessage::User {
                 content: "hi".into(),
             },
-            ProviderMessage::ReadOnlyHistoricalFact {
-                label: "historical_tool_result:read".into(),
-                body: "fn main() {}".into(),
+            ProviderMessage::Assistant {
+                content: "calling bash".into(),
+                tool_calls: vec![ProviderToolCall {
+                    tool_call_id: ToolCallId::from(long_id.as_str()),
+                    wire_name: "bash".into(),
+                    arguments_json: r#"{"cmd":"ls"}"#.into(),
+                }],
+            },
+            ProviderMessage::ToolResult {
+                tool_call_id: ToolCallId::from(long_id.as_str()),
+                wire_name: "bash".into(),
+                is_error: false,
+                content: "ok".into(),
             },
         ],
         tools: vec![make_tool_desc(
@@ -649,12 +678,21 @@ fn openai_wire_mapping_sets_prompt_cache_key_store_false_and_folds_historical_fa
     );
     let json = serde_json::to_value(&body).expect("serialize responses req");
     let input_arr = json["input"].as_array().expect("input items array");
-    assert_eq!(input_arr.len(), 2);
-    assert!(
-        input_arr[1]["content"]
-            .as_str()
-            .is_some_and(|s| s.contains("[historical_fact:historical_tool_result:read]"))
-    );
+    let function_call = input_arr
+        .iter()
+        .find(|item| item["type"] == "function_call")
+        .expect("native function_call item");
+    let function_output = input_arr
+        .iter()
+        .find(|item| item["type"] == "function_call_output")
+        .expect("native function_call_output item");
+    let call_id = function_call["call_id"].as_str().expect("call id");
+    assert_eq!(call_id, function_output["call_id"].as_str().unwrap());
+    assert_eq!(call_id.len(), 19);
+    assert!(call_id.starts_with("tc_"));
+    let rendered = serde_json::to_string(&body).expect("serialize body");
+    assert!(!rendered.contains("[historical_tool_call"));
+    assert!(!rendered.contains("historical_tool_result:"));
 }
 
 #[test]

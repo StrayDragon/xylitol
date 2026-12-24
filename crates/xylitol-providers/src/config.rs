@@ -144,6 +144,8 @@ pub struct WindowPolicyConfig {
     pub emergency_compact_ratio: f64,
     #[serde(default = "default_keep_recent_steps")]
     pub keep_recent_steps: usize,
+    #[serde(default = "default_max_consecutive_compactions")]
+    pub max_consecutive_compactions: u32,
     #[serde(default)]
     pub expose_meter: bool,
 }
@@ -158,6 +160,88 @@ pub struct ProfileToolsConfig {
     pub exclude: Vec<String>,
     /// `wire_name -> plugin_id@version|latest` 映射。
     pub wire_map: BTreeMap<String, String>,
+    /// `wire_name -> 纯文案覆写` 映射，严禁修改工具 Schema 结构。
+    pub overrides: BTreeMap<String, ToolCopyOverride>,
+}
+
+/// 受控工具文案覆写：仅允许替换/追加描述与更新既有参数描述。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ToolCopyOverride {
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub description_append: Option<String>,
+    #[serde(default)]
+    pub param_descriptions: BTreeMap<String, String>,
+}
+
+/// 内置默认预设名（`neutral` 作为同义别名保留）。
+pub const UNIVERSAL_PROFILE_NAME: &str = "universal";
+/// 内置默认预设的同义别名。
+pub const NEUTRAL_PROFILE_ALIAS: &str = "neutral";
+/// 内置极简前沿预设名。
+pub const FRONTIER_MINIMAL_PROFILE_NAME: &str = "frontier-minimal";
+/// 零配置默认 Anthropic 模型。
+pub const DEFAULT_ANTHROPIC_MODEL: &str = "claude-sonnet-4-6";
+/// 零配置默认 OpenAI 模型。
+pub const DEFAULT_OPENAI_MODEL: &str = "gpt-5.4";
+
+fn universal_profile() -> ProfileConfig {
+    ProfileConfig {
+        context_mode: Some(ContextEvolutionMode::Neutral),
+        window_policy: Some(WindowPolicyConfig::default()),
+        ..ProfileConfig::default()
+    }
+}
+
+fn frontier_minimal_profile() -> ProfileConfig {
+    ProfileConfig {
+        context_mode: Some(ContextEvolutionMode::Frontier),
+        window_policy: Some(WindowPolicyConfig {
+            expose_meter: true,
+            emergency_compact_ratio: 0.92,
+            ..WindowPolicyConfig::default()
+        }),
+        ..ProfileConfig::default()
+    }
+}
+
+/// 返回内置通用/极简预设（零模型版本特定调参矩阵）。
+pub fn builtin_profiles() -> BTreeMap<String, ProfileConfig> {
+    let mut profiles = BTreeMap::new();
+    profiles.insert(UNIVERSAL_PROFILE_NAME.to_owned(), universal_profile());
+    profiles.insert(
+        FRONTIER_MINIMAL_PROFILE_NAME.to_owned(),
+        frontier_minimal_profile(),
+    );
+    profiles
+}
+
+/// 解析内置预设名；`neutral` 作为 `universal` 的同义别名。
+pub fn builtin_profile(profile_name: &str) -> Option<ProfileConfig> {
+    match profile_name {
+        UNIVERSAL_PROFILE_NAME | NEUTRAL_PROFILE_ALIAS => Some(universal_profile()),
+        FRONTIER_MINIMAL_PROFILE_NAME => Some(frontier_minimal_profile()),
+        _ => None,
+    }
+}
+
+/// 按模型名前缀推断零配置默认 Provider（`claude-*` → anthropic，`gpt-*`/`o*` → openai）。
+pub fn infer_provider_for_model(model_id: &str) -> &'static str {
+    let trimmed = model_id.trim();
+    let normalized = trimmed
+        .rsplit_once('/')
+        .map(|(_, suffix)| suffix)
+        .unwrap_or(trimmed)
+        .to_ascii_lowercase();
+    if normalized.starts_with("claude-") {
+        "anthropic"
+    } else if normalized.starts_with("gpt-") || normalized.starts_with('o') {
+        "openai"
+    } else {
+        "anthropic"
+    }
 }
 
 fn default_clear_ratio() -> f64 {
@@ -176,6 +260,10 @@ fn default_keep_recent_steps() -> usize {
     4
 }
 
+fn default_max_consecutive_compactions() -> u32 {
+    3
+}
+
 impl Default for WindowPolicyConfig {
     fn default() -> Self {
         Self {
@@ -183,6 +271,7 @@ impl Default for WindowPolicyConfig {
             compact_ratio: default_compact_ratio(),
             emergency_compact_ratio: default_emergency_compact_ratio(),
             keep_recent_steps: default_keep_recent_steps(),
+            max_consecutive_compactions: default_max_consecutive_compactions(),
             expose_meter: false,
         }
     }
@@ -271,6 +360,110 @@ impl ProvidersConfigFile {
     pub fn from_yaml_str(raw: &str) -> Result<Self, ProviderConfigError> {
         let cfg: Self = serde_yaml_ng::from_str(raw)?;
         Ok(cfg)
+    }
+
+    /// 构造内置零配置默认单：声明 anthropic/openai 两端点并按环境 Key 与显式模型选择默认模型。
+    pub fn zero_config_default<F>(env_lookup: F, model_override: Option<&str>) -> Self
+    where
+        F: Fn(&str) -> Option<String>,
+    {
+        let mut providers = BTreeMap::new();
+        providers.insert(
+            "anthropic".to_owned(),
+            ProviderEndpointConfig {
+                dialect: ProviderDialect::AnthropicMessages,
+                base_url: None,
+                api_key: None,
+                api_key_env: Some("ANTHROPIC_API_KEY".to_owned()),
+            },
+        );
+        providers.insert(
+            "openai".to_owned(),
+            ProviderEndpointConfig {
+                dialect: ProviderDialect::OpenAiResponses,
+                base_url: None,
+                api_key: None,
+                api_key_env: Some("OPENAI_API_KEY".to_owned()),
+            },
+        );
+
+        let mut models = BTreeMap::new();
+        models.insert(
+            DEFAULT_ANTHROPIC_MODEL.to_owned(),
+            ModelEntryConfig {
+                provider: Some("anthropic".to_owned()),
+                profile: Some(UNIVERSAL_PROFILE_NAME.to_owned()),
+                ..ModelEntryConfig::default()
+            },
+        );
+        models.insert(
+            DEFAULT_OPENAI_MODEL.to_owned(),
+            ModelEntryConfig {
+                provider: Some("openai".to_owned()),
+                profile: Some(UNIVERSAL_PROFILE_NAME.to_owned()),
+                ..ModelEntryConfig::default()
+            },
+        );
+
+        let has_key = |name: &str| env_lookup(name).is_some_and(|key| !key.trim().is_empty());
+        let (default_model, default_provider) = match model_override
+            .map(str::trim)
+            .filter(|model| !model.is_empty())
+        {
+            Some(model) => {
+                let provider = infer_provider_for_model(model);
+                models
+                    .entry(model.to_owned())
+                    .or_insert_with(|| ModelEntryConfig {
+                        provider: Some(provider.to_owned()),
+                        profile: Some(UNIVERSAL_PROFILE_NAME.to_owned()),
+                        ..ModelEntryConfig::default()
+                    });
+                (model.to_owned(), provider.to_owned())
+            }
+            None if has_key("ANTHROPIC_API_KEY") => {
+                (DEFAULT_ANTHROPIC_MODEL.to_owned(), "anthropic".to_owned())
+            }
+            None if has_key("OPENAI_API_KEY") => {
+                (DEFAULT_OPENAI_MODEL.to_owned(), "openai".to_owned())
+            }
+            None => (DEFAULT_ANTHROPIC_MODEL.to_owned(), "anthropic".to_owned()),
+        };
+
+        Self {
+            schema_version: 1,
+            default_provider,
+            default_model: Some(default_model),
+            providers,
+            profiles: builtin_profiles(),
+            models,
+            hooks: Vec::new(),
+            extensions: BTreeMap::new(),
+        }
+    }
+
+    /// 以更高优先级配置层覆盖当前配置单：容器按 key 覆盖、hooks 追加、extensions 深合并。
+    pub fn merge_layer(&mut self, overlay: &ProvidersConfigFile) {
+        if overlay.schema_version != 0 {
+            self.schema_version = overlay.schema_version;
+        }
+        if !overlay.default_provider.is_empty() {
+            self.default_provider = overlay.default_provider.clone();
+        }
+        if overlay.default_model.is_some() {
+            self.default_model = overlay.default_model.clone();
+        }
+        for (name, endpoint) in &overlay.providers {
+            self.providers.insert(name.clone(), endpoint.clone());
+        }
+        for (name, profile) in &overlay.profiles {
+            self.profiles.insert(name.clone(), profile.clone());
+        }
+        for (model_id, model) in &overlay.models {
+            self.models.insert(model_id.clone(), model.clone());
+        }
+        self.hooks.extend(overlay.hooks.clone());
+        merge_json_maps(&mut self.extensions, &overlay.extensions);
     }
 
     /// 解析指定 `model_id` 的完整生效配置；未收录模型零报错落入 `neutral` 档。
@@ -429,7 +622,9 @@ impl ProvidersConfigFile {
     ) -> Result<ProfileConfig, ProviderConfigError> {
         let raw = match self.profiles.get(profile_name).cloned() {
             Some(profile) => profile,
-            None if profile_name == "neutral" => ProfileConfig::default(),
+            None if builtin_profile(profile_name).is_some() => {
+                builtin_profile(profile_name).expect("checked builtin profile")
+            }
             None => {
                 return Err(ProviderConfigError::UnknownProfile(
                     profile_name.to_owned(),
@@ -445,7 +640,9 @@ impl ProvidersConfigFile {
         }
         let target = match self.profiles.get(&target_name).cloned() {
             Some(profile) => profile,
-            None if target_name == "neutral" => ProfileConfig::default(),
+            None if builtin_profile(&target_name).is_some() => {
+                builtin_profile(&target_name).expect("checked builtin profile")
+            }
             None => {
                 return Err(ProviderConfigError::UnknownProfile(
                     target_name,

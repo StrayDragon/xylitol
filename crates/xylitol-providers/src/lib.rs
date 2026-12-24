@@ -7,7 +7,9 @@ pub mod anthropic;
 pub mod catalog;
 pub mod config;
 pub mod manifest;
+pub mod normalize;
 pub mod openai;
+pub mod packages;
 pub mod projector;
 
 pub use crate::anthropic::{
@@ -17,21 +19,28 @@ pub use crate::catalog::{
     CatalogError, DEFAULT_FALLBACK_CONTEXT_WINDOW, ModelCatalog, ModelCatalogEntry,
 };
 pub use crate::config::{
-    ModelEntryConfig, PROVIDER_EXTENSIONS_NAMESPACE, ProfileConfig, ProfileToolsConfig,
+    DEFAULT_ANTHROPIC_MODEL, DEFAULT_OPENAI_MODEL, FRONTIER_MINIMAL_PROFILE_NAME, ModelEntryConfig,
+    NEUTRAL_PROFILE_ALIAS, PROVIDER_EXTENSIONS_NAMESPACE, ProfileConfig, ProfileToolsConfig,
     ProviderConfigError, ProviderDialect, ProviderEndpointConfig, ProvidersConfigFile,
-    ResolvedModelConfig, WindowPolicyConfig, configured_context_window,
-    configured_max_output_tokens, configured_profile_tools, configured_provider_options,
-    configured_system_preamble, configured_window_policy, native_defer_loading_enabled,
+    ResolvedModelConfig, ToolCopyOverride, UNIVERSAL_PROFILE_NAME, WindowPolicyConfig,
+    builtin_profile, builtin_profiles, configured_context_window, configured_max_output_tokens,
+    configured_profile_tools, configured_provider_options, configured_system_preamble,
+    configured_window_policy, infer_provider_for_model, native_defer_loading_enabled,
 };
 pub use crate::manifest::{
     canonical_json_bytes, canonicalize_json_value, compute_tool_schema_digest, detect_epoch_drift,
     materialize_epoch_manifest,
 };
+pub use crate::normalize::{normalize_messages_for_dialect, strip_foreign_provider_options};
 pub use crate::openai::{OpenAiResponsesProvider, build_create_response};
+pub use crate::packages::{
+    MODEL_PACKAGE_SCHEMA_VERSION, ModelPluginPackage, PackageError, apply_packages,
+    discover_model_packages, package_tools_dirs,
+};
 pub use crate::projector::{
-    CONTEXT_DELTA_SNAPSHOT_KEY, CONTEXT_DELTA_SNAPSHOT_MAX_BYTES, DefaultWindowGuard,
-    EpochProjector, WindowCompactionPlan, build_context_delta_snapshot, estimate_request_tokens,
-    has_provider_native_compaction, project_messages_lossless,
+    COMPACTION_STREAK_KEY, CONTEXT_DELTA_SNAPSHOT_KEY, CONTEXT_DELTA_SNAPSHOT_MAX_BYTES,
+    DefaultWindowGuard, EpochProjector, WindowCompactionPlan, build_context_delta_snapshot,
+    estimate_request_tokens, has_provider_native_compaction, project_messages_lossless,
 };
 
 use async_trait::async_trait;
@@ -41,11 +50,40 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use xylitol_sdk::{EphemeralDelta, LlmRequest, LlmResponse, ModelProvider, ProviderError};
 
+/// Provider 后端可用性：缺 Key 时仅记录原因，不阻断宿主启动。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum ProviderAvailability {
+    Ready,
+    MissingApiKey { env_var: String },
+}
+
+impl ProviderAvailability {
+    /// 后端是否可直接调用。
+    pub fn is_ready(&self) -> bool {
+        matches!(self, Self::Ready)
+    }
+}
+
+/// 为不可用 Provider 生成可复制的一行配置指引；可用时返回 `None`。
+pub fn unavailable_provider_hint(
+    provider_name: &str,
+    availability: &ProviderAvailability,
+) -> Option<String> {
+    match availability {
+        ProviderAvailability::Ready => None,
+        ProviderAvailability::MissingApiKey { env_var } => Some(format!(
+            "provider {provider_name} is unavailable: missing {env_var}; run: export {env_var}=<your-key> or set providers.{provider_name}.api_key in ~/.xylitol/config.yaml"
+        )),
+    }
+}
+
 /// 极薄动态模型路由器：按 `req.fingerprint.model_id` 分发至对应基类 Provider，切模型无需重建内核。
 pub struct ProviderRouter {
     backends: BTreeMap<String, Arc<dyn ModelProvider>>,
     model_routes: BTreeMap<String, String>,
     default_provider: String,
+    availability: BTreeMap<String, ProviderAvailability>,
 }
 
 impl ProviderRouter {
@@ -55,10 +93,15 @@ impl ProviderRouter {
         model_routes: BTreeMap<String, String>,
         default_provider: impl Into<String>,
     ) -> Self {
+        let availability = backends
+            .keys()
+            .map(|name| (name.clone(), ProviderAvailability::Ready))
+            .collect();
         Self {
             backends,
             model_routes,
             default_provider: default_provider.into(),
+            availability,
         }
     }
 
@@ -71,13 +114,45 @@ impl ProviderRouter {
     where
         F: Fn(&str) -> Option<String>,
     {
+        let router = Self::from_config_lenient(cfg, catalog, env_lookup)?;
+        for (name, availability) in &router.availability {
+            if let ProviderAvailability::MissingApiKey { env_var } = availability {
+                return Err(ProviderConfigError::MissingApiKey(
+                    name.clone(),
+                    env_var.clone(),
+                ));
+            }
+        }
+        Ok(router)
+    }
+
+    /// 宽松构造：缺 Key 的 Provider 记录在 `availability()` 中并跳过后端装配。
+    pub fn from_config_lenient<F>(
+        cfg: &ProvidersConfigFile,
+        catalog: Arc<ModelCatalog>,
+        env_lookup: F,
+    ) -> Result<Self, ProviderConfigError>
+    where
+        F: Fn(&str) -> Option<String>,
+    {
         let mut backends: BTreeMap<String, Arc<dyn ModelProvider>> = BTreeMap::new();
+        let mut availability: BTreeMap<String, ProviderAvailability> = BTreeMap::new();
         for (name, ep) in &cfg.providers {
             let api_key = match (&ep.api_key, &ep.api_key_env) {
                 (Some(direct), _) => direct.clone(),
-                (None, Some(env_name)) => env_lookup(env_name).ok_or_else(|| {
-                    ProviderConfigError::MissingApiKey(name.clone(), env_name.clone())
-                })?,
+                (None, Some(env_name)) => {
+                    let Some(key) = env_lookup(env_name).filter(|key| !key.trim().is_empty())
+                    else {
+                        availability.insert(
+                            name.clone(),
+                            ProviderAvailability::MissingApiKey {
+                                env_var: env_name.clone(),
+                            },
+                        );
+                        continue;
+                    };
+                    key
+                }
                 (None, None) => String::new(),
             };
             let provider: Arc<dyn ModelProvider> = match ep.dialect {
@@ -107,13 +182,20 @@ impl ProviderRouter {
                 }
             };
             backends.insert(name.clone(), provider);
+            availability.insert(name.clone(), ProviderAvailability::Ready);
         }
 
         Ok(Self {
             backends,
             model_routes: cfg.model_routes(),
             default_provider: cfg.default_provider.clone(),
+            availability,
         })
+    }
+
+    /// 返回各 Provider 的可用性（含缺 Key 原因）。
+    pub fn availability(&self) -> &BTreeMap<String, ProviderAvailability> {
+        &self.availability
     }
 
     /// 解析目标模型将路由到的 Provider 名称。
@@ -138,11 +220,16 @@ impl ModelProvider for ProviderRouter {
         cancel: CancellationToken,
     ) -> Result<LlmResponse, ProviderError> {
         let target = self.resolve_backend_name(&req.fingerprint.model_id);
-        let backend = self.backends.get(target).ok_or_else(|| {
-            ProviderError::Fatal(format!(
-                "no provider backend registered for `{target}` (model `{}`)",
+        let backend = self.backends.get(target).ok_or_else(|| match self.availability.get(target) {
+            Some(availability @ ProviderAvailability::MissingApiKey { .. }) => ProviderError::Fatal(
+                unavailable_provider_hint(target, availability).unwrap_or_else(|| {
+                    format!("provider `{target}` is unavailable")
+                }),
+            ),
+            _ => ProviderError::Fatal(format!(
+                "no provider backend registered for `{target}` (model `{}`); configure providers.{target} in ~/.xylitol/config.yaml",
                 req.fingerprint.model_id
-            ))
+            )),
         })?;
         backend.complete(req, delta_tx, cancel).await
     }

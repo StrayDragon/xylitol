@@ -18,5 +18,5 @@
   "side_effect": "external_side_effect",
   "idempotent_hint": false,
   "control_plane": "human_only",
-  "limits": { "timeout_ms": 15000, "heap_mb": 16 }
+  "limits": { "timeout_ms": 300000, "heap_mb": 16 }
 }

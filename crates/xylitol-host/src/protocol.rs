@@ -321,6 +321,216 @@ pub enum HostRequest {
         #[serde(default)]
         include_ephemeral: bool,
     },
+    ListThreads {
+        #[serde(default)]
+        project_root: Option<PathBuf>,
+        #[serde(default)]
+        session_id: Option<SessionId>,
+        #[serde(default)]
+        include_archived: bool,
+        #[serde(default)]
+        limit: Option<u32>,
+    },
+    CreateThread {
+        project_root: PathBuf,
+        #[serde(default)]
+        worktree_path: Option<PathBuf>,
+        #[serde(default)]
+        session_id: Option<SessionId>,
+        #[serde(default)]
+        parent_thread_id: Option<ThreadId>,
+        #[serde(default)]
+        fork_at_seq: Option<u64>,
+        #[serde(default)]
+        title: Option<String>,
+        #[serde(default)]
+        initial_goal: Option<String>,
+        #[serde(default)]
+        model_id: Option<String>,
+        #[serde(default)]
+        profile_name: Option<String>,
+    },
+    ListModels {
+        #[serde(default)]
+        thread_id: Option<ThreadId>,
+    },
+    SwitchModel {
+        thread_id: ThreadId,
+        model_id: String,
+        #[serde(default)]
+        profile_name: Option<String>,
+        #[serde(default)]
+        mode: Option<SwitchMode>,
+        #[serde(default)]
+        dry_run: bool,
+    },
+    CompactEpoch {
+        thread_id: ThreadId,
+        #[serde(default)]
+        instructions: Option<String>,
+    },
+    ListProjectFiles {
+        #[serde(default)]
+        thread_id: Option<ThreadId>,
+        #[serde(default)]
+        project_root: Option<PathBuf>,
+        #[serde(default)]
+        query: Option<String>,
+        #[serde(default)]
+        limit: Option<u32>,
+    },
+    ListSkills {
+        #[serde(default)]
+        thread_id: Option<ThreadId>,
+        #[serde(default)]
+        project_root: Option<PathBuf>,
+    },
+    ReadCasBlob {
+        blake3: String,
+        #[serde(default)]
+        thread_id: Option<ThreadId>,
+        #[serde(default)]
+        offset: Option<u64>,
+        #[serde(default)]
+        tail_bytes: Option<u64>,
+        #[serde(default)]
+        max_bytes: Option<u64>,
+    },
+}
+
+/// 单次硬顶读取的 CAS 字节数。
+pub const READ_CAS_BLOB_MAX_BYTES: usize = 65_536;
+/// `project.files` 返回文件数硬顶。
+pub const LIST_PROJECT_FILES_HARD_CAP: usize = 50;
+
+/// 模型切换模式：`auto` 按工具契约哈希双轨分流。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SwitchMode {
+    Auto,
+    InPlace,
+    Handoff,
+    Fork,
+}
+
+impl SwitchMode {
+    /// 返回线协议动词值。
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::InPlace => "in_place",
+            Self::Handoff => "handoff",
+            Self::Fork => "fork",
+        }
+    }
+}
+
+/// `thread.list` 的单条线程摘要。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ThreadSummary {
+    pub thread_id: ThreadId,
+    pub session_id: Option<SessionId>,
+    pub project_root: PathBuf,
+    pub parent_thread_id: Option<ThreadId>,
+    pub status: ThreadStatus,
+    pub head_thread_seq: u64,
+    pub active_model_id: Option<String>,
+    pub title: Option<String>,
+    pub updated_at_ms: i64,
+}
+
+/// `thread.list` 响应。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ListThreadsResponse {
+    pub threads: Vec<ThreadSummary>,
+}
+
+/// `model.list` 的单条模型视图。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModelCatalogView {
+    pub model_id: String,
+    pub provider_name: Option<String>,
+    pub profile_name: String,
+    pub context_window: Option<u64>,
+    pub available: bool,
+    pub unavailable_reason: Option<String>,
+    pub matches_active_tool_manifest: Option<bool>,
+}
+
+/// `model.list` 响应。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ListModelsResponse {
+    pub default_model_id: String,
+    pub profiles: Vec<String>,
+    pub models: Vec<ModelCatalogView>,
+}
+
+/// `model.switch` 响应（含预检与排队语义）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SwitchModelResponse {
+    pub thread_id: ThreadId,
+    pub forked_thread_id: Option<ThreadId>,
+    pub previous_model_id: String,
+    pub target_model_id: String,
+    pub profile_name: String,
+    pub recommended_mode: String,
+    pub resolved_mode: String,
+    pub dry_run: bool,
+    pub applied_immediately: bool,
+    pub effective_at: String,
+    pub tool_manifest_changed: bool,
+    pub cold_cache_est_tokens: u64,
+}
+
+/// `epoch.compact` 响应。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CompactEpochResponse {
+    pub closed_epoch_id: EpochId,
+    pub new_epoch_id: EpochId,
+    pub tokens_before: u64,
+    pub tokens_after: u64,
+}
+
+/// `project.files` 响应。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectFilesResponse {
+    pub project_root: PathBuf,
+    pub files: Vec<String>,
+    pub truncated: bool,
+}
+
+/// `skill.list` 的极简技能摘要（绝不包含正文）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillSummary {
+    pub name: String,
+    pub description: String,
+    pub path: String,
+}
+
+/// `skill.list` 响应。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ListSkillsResponse {
+    pub skills: Vec<SkillSummary>,
+}
+
+/// `cas.read` 响应。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReadCasBlobResponse {
+    pub blake3: String,
+    pub content: String,
+    pub is_utf8: bool,
+    pub byte_len: u64,
+    pub offset: u64,
+    pub truncated: bool,
+}
+
+/// 排队待下个轮次边界生效的线程级模型切换。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PendingThreadSwitch {
+    pub model_id: String,
+    pub profile_name: Option<String>,
+    pub mode: SwitchMode,
+    pub dry_run: bool,
 }
 
 /// `open_or_attach_thread` 返回的完整附着视图。

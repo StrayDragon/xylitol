@@ -19,6 +19,7 @@ serde_yaml_ng = "0.10"
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 tokio-util = "0.7"
+tracing = "0.1"
 xylitol-sdk = { path = "../xylitol-sdk" }
 
 [dev-dependencies]

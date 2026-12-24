@@ -6,8 +6,16 @@
   "capabilities": {
     "host": [
       "thread.attach",
+      "thread.list",
+      "thread.create",
       "thread.submit",
       "thread.cancel",
+      "model.list",
+      "model.switch",
+      "epoch.compact",
+      "project.files",
+      "skill.list",
+      "cas.read",
       "surface.patch",
       "decision.resolve",
       "session.get",

@@ -80,6 +80,8 @@ const HOST_PRIMITIVES: &[&str] = &[
     "cas.put",
 ];
 
+const TOOL_RESULT_ENVELOPE_KEY: &str = "__xylitol_tool_result";
+
 /// 已注册 JS 工具条目：挂载描述符与适配器实例。
 pub type RegisteredJsTool = (PluginMountDescriptor, Arc<dyn Tool>);
 
@@ -118,6 +120,8 @@ fn embedded_packages() -> Vec<Arc<JsToolPackage>> {
 pub struct JsToolRegistry {
     embedded: Vec<Arc<JsToolPackage>>,
     home_tools_dir: Option<PathBuf>,
+    home_packages_root: Option<PathBuf>,
+    default_project_root: Option<PathBuf>,
     packages: RwLock<Vec<Arc<JsToolPackage>>>,
 }
 
@@ -135,26 +139,47 @@ impl JsToolRegistry {
         Self {
             embedded,
             home_tools_dir: None,
+            home_packages_root: None,
+            default_project_root: None,
             packages,
         }
     }
 
     /// 附加用户级工具目录（通常为 `~/.xylitol/tools`）。
     pub fn with_home_tools_dir(home_tools_dir: Option<PathBuf>) -> Self {
+        Self::with_roots(home_tools_dir, None)
+    }
+
+    /// 附加用户级工具目录与默认项目根（无显式项目根时自动扫描其包工具）。
+    pub fn with_roots(
+        home_tools_dir: Option<PathBuf>,
+        default_project_root: Option<PathBuf>,
+    ) -> Self {
         let mut registry = Self::new();
+        registry.home_packages_root = home_tools_dir
+            .as_ref()
+            .and_then(|dir| dir.parent())
+            .map(|root| root.join("packages"));
         registry.home_tools_dir = home_tools_dir;
+        registry.default_project_root = default_project_root;
         registry
     }
 
     /// 重新扫描用户与项目本地工具目录并重建确定性包池。
     pub fn reload_local(&self, project_root: Option<&Path>) -> Result<(), JsToolError> {
+        let project_root = project_root.or(self.default_project_root.as_deref());
         let mut local: BTreeMap<(String, String), Arc<JsToolPackage>> = BTreeMap::new();
+        if let Some(home_packages) = &self.home_packages_root {
+            scan_package_tools_roots(home_packages, &mut local)?;
+        }
         if let Some(home) = &self.home_tools_dir
             && home.exists()
         {
             scan_tools_root(home, &mut local)?;
         }
         if let Some(project_root) = project_root {
+            let project_packages = project_root.join(".xylitol").join("packages");
+            scan_package_tools_roots(&project_packages, &mut local)?;
             let project_tools = project_root.join(".xylitol").join("tools");
             if project_tools.exists() {
                 scan_tools_root(&project_tools, &mut local)?;
@@ -260,6 +285,34 @@ impl JsToolRegistry {
         }
         Ok(registered)
     }
+}
+
+fn scan_package_tools_roots(
+    packages_root: &Path,
+    out: &mut BTreeMap<(String, String), Arc<JsToolPackage>>,
+) -> Result<(), JsToolError> {
+    if !packages_root.is_dir() {
+        return Ok(());
+    }
+    let entries = fs::read_dir(packages_root)
+        .map_err(|err| JsToolError::Io(format!("read `{}`: {err}", packages_root.display())))?;
+    let mut package_dirs = Vec::new();
+    for entry in entries {
+        let entry = entry
+            .map_err(|err| JsToolError::Io(format!("read `{}`: {err}", packages_root.display())))?;
+        let path = entry.path();
+        if path.is_dir() {
+            package_dirs.push(path);
+        }
+    }
+    package_dirs.sort();
+    for package_dir in package_dirs {
+        let tools_dir = package_dir.join("tools");
+        if tools_dir.is_dir() {
+            scan_tools_root(&tools_dir, out)?;
+        }
+    }
+    Ok(())
 }
 
 fn scan_tools_root(
@@ -389,13 +442,14 @@ impl Tool for JsToolAdapter {
         let outcome = run_script(config, &source, bridge, ctx.cancel.clone()).await;
         match outcome.result {
             Ok(value) => {
-                let rendered = serde_json::to_string(&value)
+                let (is_error, exit_code, output_value) = unwrap_tool_result_envelope(value);
+                let rendered = serde_json::to_string(&output_value)
                     .map_err(|err| ToolError::Execution(err.to_string()))?;
                 let output = payload_or_cas(&ctx, &rendered, "application/json").await?;
                 Ok(ToolExecOutput::Completed {
-                    is_error: false,
+                    is_error,
                     output,
-                    exit_code: Some(0),
+                    exit_code,
                 })
             }
             Err(error) => {
@@ -432,6 +486,27 @@ impl Tool for JsToolAdapter {
             }
         }
     }
+}
+
+/// 解包通用可选信封；普通 JS 返回值保持原有 `is_error=false` / `exit_code=0` 语义。
+fn unwrap_tool_result_envelope(value: Value) -> (bool, Option<i32>, Value) {
+    let Some(envelope) = value
+        .as_object()
+        .and_then(|object| object.get(TOOL_RESULT_ENVELOPE_KEY))
+        .and_then(|envelope| envelope.as_object())
+    else {
+        return (false, Some(0), value);
+    };
+    let is_error = envelope
+        .get("is_error")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let exit_code = envelope
+        .get("exit_code")
+        .and_then(Value::as_i64)
+        .and_then(|code| i32::try_from(code).ok());
+    let output = envelope.get("output").cloned().unwrap_or(Value::Null);
+    (is_error, exit_code, output)
 }
 
 async fn payload_or_cas(
