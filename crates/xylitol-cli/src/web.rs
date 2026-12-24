@@ -1,7 +1,8 @@
 //! `xylitol web`：在同一回环源同时托管 `app/` Web 静态产物与 `/api/bootstrap`、`/rpc`、`/ws`。
 
 use crate::client::{build_host_config, default_lock_path, default_socket_path, resolve_data_dir};
-use crate::serve::RunningHostStack;
+use crate::serve::{RunningHostStack, warn_non_loopback};
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use tokio_util::sync::CancellationToken;
@@ -12,6 +13,7 @@ pub struct WebOptions {
     pub web_dir: Option<PathBuf>,
     pub data_dir: Option<PathBuf>,
     pub port: u16,
+    pub bind: IpAddr,
     pub config_path: Option<PathBuf>,
     pub model: Option<String>,
 }
@@ -104,12 +106,14 @@ pub fn run(opts: WebOptions) -> ExitCode {
             }
         };
 
-        let stack = match RunningHostStack::start(
+        warn_non_loopback(opts.bind);
+        let stack = match RunningHostStack::start_with_bind(
             host_cfg,
             socket_path,
             lock_path,
             opts.port,
             Some(web_dir),
+            opts.bind,
         )
         .await
         {

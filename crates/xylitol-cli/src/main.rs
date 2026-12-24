@@ -2,12 +2,13 @@
 //!
 //! 只有本 crate 与 `app/` 允许依赖 `nsh-*`。
 
-use std::{path::PathBuf, process::ExitCode};
+use std::{net::IpAddr, path::PathBuf, process::ExitCode};
 
 use clap::{Parser, Subcommand};
 use xylitol_cli::mcp_cmd::CapabilitiesFormat;
 use xylitol_cli::print::{OutputFormat, PrintOptions};
 use xylitol_cli::serve::ServeOptions;
+use xylitol_cli::share::{ShareAction, ShareOptions};
 use xylitol_cli::tui::TuiOptions;
 use xylitol_cli::web::WebOptions;
 
@@ -20,7 +21,7 @@ const NOT_WIRED: u8 = 2;
     version,
     about = "面向个人开发者的开箱即用 coding agent",
     long_about = "XYlitol 是单二进制的 coding agent harness。不带子命令时进入内嵌 nsh TUI；\
-                  提供 serve / print / web / mcp / acp 子命令。"
+                  提供 serve / print / web / share / mcp / acp 子命令。"
 )]
 struct Cli {
     /// 直接指定 `nsh build` 产出的 `bundle.js`，跳过自动查找。
@@ -57,6 +58,9 @@ enum Command {
         /// 回环监听端口（0 表示自动分配）
         #[arg(long, default_value_t = 0)]
         port: u16,
+        /// 监听网卡地址（默认仅回环；非回环监听会在 stderr 提示风险）
+        #[arg(long, default_value = "127.0.0.1")]
+        bind: IpAddr,
     },
     /// Host 守护进程（UDS / 回环 HTTP+WS + 0600 锁文件）
     Serve {
@@ -66,6 +70,9 @@ enum Command {
         /// 回环 HTTP/WS 端口（0 表示自动分配）
         #[arg(long, default_value_t = 0)]
         port: u16,
+        /// 监听网卡地址（默认仅回环；非回环监听会在 stderr 提示风险）
+        #[arg(long, default_value = "127.0.0.1")]
+        bind: IpAddr,
         /// 可选同源挂载的 Web 静态产物目录
         #[arg(long, value_name = "DIR")]
         web_dir: Option<PathBuf>,
@@ -87,6 +94,11 @@ enum Command {
         /// 有界等待已配置 MCP Server 就绪的毫秒上限
         #[arg(long, default_value_t = 0)]
         wait_mcp: u64,
+    },
+    /// 零中继协作邀请管理（create / list / revoke）
+    Share {
+        #[command(subcommand)]
+        action: ShareAction,
     },
     /// ACP v1 stdio 入口（Tier 2）
     Acp,
@@ -120,21 +132,28 @@ fn main() -> ExitCode {
             config_path: cli.config,
             model: cli.model,
         }),
-        Some(Command::Web { web_dir, port }) => xylitol_cli::web::run(WebOptions {
+        Some(Command::Web {
+            web_dir,
+            port,
+            bind,
+        }) => xylitol_cli::web::run(WebOptions {
             web_dir,
             data_dir: cli.data_dir,
             port,
+            bind,
             config_path: cli.config,
             model: cli.model,
         }),
         Some(Command::Serve {
             socket,
             port,
+            bind,
             web_dir,
         }) => xylitol_cli::serve::run(ServeOptions {
             data_dir: cli.data_dir,
             socket_path: socket,
             port,
+            bind,
             config_path: cli.config,
             model: cli.model,
             web_dir,
@@ -160,6 +179,10 @@ fn main() -> ExitCode {
                 wait_mcp_ms: wait_mcp,
             })
         }
+        Some(Command::Share { action }) => xylitol_cli::share::run(ShareOptions {
+            data_dir: cli.data_dir,
+            action,
+        }),
         Some(Command::Acp) => not_wired("acp", "ACP v1 适配器属 Tier 2 独立增量"),
         Some(Command::Mcp {
             action: McpCommand::Capabilities { format, live },

@@ -5,6 +5,7 @@ pub mod client;
 pub mod mcp_cmd;
 pub mod print;
 pub mod serve;
+pub mod share;
 pub mod term_status;
 pub mod tui;
 pub mod web;

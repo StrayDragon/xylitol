@@ -7,7 +7,7 @@ use crate::client::UdsClient;
 use nsh_platform_tui::HostChannel;
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
-use xylitol_host::{HostFrame, HostRequest};
+use xylitol_host::{HostFrame, HostRequest, SurfacePatchInput};
 use xylitol_sdk::{DecisionOutcome, DecisionToken, IdempotencyKey, SessionId, ThreadId};
 
 /// 允许 TSX 侧调用的受控 `nsh/host` 动词白名单（与 `app/nsh.json` 的 `capabilities.host` 对齐）。
@@ -15,6 +15,7 @@ pub const ALLOWED_HOST_METHODS: &[&str] = &[
     "thread.attach",
     "thread.submit",
     "thread.cancel",
+    "surface.patch",
     "decision.resolve",
     "session.get",
     "stream.subscribe",
@@ -96,6 +97,35 @@ pub fn configure_host_channel(
             .map(ThreadId::from)
             .ok_or_else(|| "missing thread_id".to_owned())?;
         Ok(HostRequest::CancelTurn { thread_id })
+    });
+
+    register_unary_handler(channel, "surface.patch", &uds_path, &rt, |data| {
+        let thread_id = data
+            .get("thread_id")
+            .and_then(Value::as_str)
+            .map(ThreadId::from)
+            .ok_or_else(|| "missing thread_id".to_owned())?;
+        let surface_id = data
+            .get("surface_id")
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned)
+            .ok_or_else(|| "missing surface_id".to_owned())?;
+        let expected_revision = data
+            .get("expected_revision")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let patch: SurfacePatchInput = serde_json::from_value(
+            data.get("patch")
+                .cloned()
+                .ok_or_else(|| "missing patch".to_owned())?,
+        )
+        .map_err(|e| format!("invalid patch: {e}"))?;
+        Ok(HostRequest::SurfacePatch {
+            thread_id,
+            surface_id,
+            expected_revision,
+            patch,
+        })
     });
 
     register_unary_handler(channel, "decision.resolve", &uds_path, &rt, |data| {

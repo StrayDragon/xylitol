@@ -14,6 +14,16 @@ export function Footer(props: { store: AppStore }) {
       <Text testID="footer-summary" class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
         {formatFooterLine(props.store)}
       </Text>
+      <Text testID="footer-online" class="ml-2 text-xs text-muted-foreground">
+        {`在线 ${props.store.presences().length}`}
+      </Text>
+      <If when={props.store.isReadOnly()}>
+        {() => (
+          <Text testID="viewer-badge" class="ml-2 rounded bg-muted px-1 text-xs text-muted-foreground">
+            只读围观
+          </Text>
+        )}
+      </If>
     </View>
   );
 }

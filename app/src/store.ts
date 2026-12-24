@@ -1,8 +1,9 @@
 // ~keep
 // 实例级响应式前端状态仓库：严格消费 FactEnvelope + EphemeralDelta，带 Watermark 去重水位。
 
-import { signal, type Signal } from "nsh";
+import { Storage, signal, type Signal } from "nsh";
 import {
+  normalizeSurfacePayload,
   payloadText,
   type ContextEpochProjection,
   type DecisionOutcome,
@@ -10,8 +11,13 @@ import {
   type FactEnvelope,
   type McpServerStatus,
   type PendingDecisionProjection,
+  type PresenceEntry,
+  type Principal,
+  type PrincipalRole,
   type ProjectSummary,
   type ResourceMeter,
+  type SurfaceAction,
+  type SurfacePatchInput,
   type SurfacePayload,
   type ThreadProjection,
   type ThreadStatus,
@@ -33,6 +39,8 @@ export interface AppStore {
   readonly activeEpoch: Signal<ContextEpochProjection | null>;
   readonly pendingDecisions: Signal<PendingDecisionProjection[]>;
   readonly mcpStatuses: Signal<McpServerStatus[]>;
+  readonly principal: Signal<Principal>;
+  readonly presences: Signal<PresenceEntry[]>;
   readonly meter: Signal<ResourceMeter>;
   readonly transcript: Signal<TranscriptItem[]>;
   readonly streamingText: Signal<string>;
@@ -41,9 +49,21 @@ export interface AppStore {
   readonly compactionLabel: Signal<string>;
   readonly lastGlobalSeq: Signal<number>;
   bootstrap(): Promise<void>;
+  isReadOnly(): boolean;
   submit(text: string): void;
   cancel(): void;
   resolveDecision(token: string, approve: boolean): void;
+  patchSurface(
+    surfaceId: string,
+    patch: SurfacePatchInput,
+    expectedRevision?: number,
+  ): Promise<SurfacePayload | null>;
+  triggerSurfaceAction(
+    surface: SurfacePayload,
+    action: SurfaceAction,
+    pendingPatch?: SurfacePatchInput,
+  ): void;
+  openRichView(surface: SurfacePayload): Promise<void>;
   applyFact(env: FactEnvelope): void;
   applyDelta(delta: EphemeralDelta): void;
   dispose(): void;
@@ -62,6 +82,87 @@ function basename(path: string): string {
   const clean = path.replace(/\/+$/, "");
   const parts = clean.split("/");
   return parts[parts.length - 1] || clean || "project";
+}
+
+function parsePresenceRole(clientKind: string): PrincipalRole | undefined {
+  const role = clientKind.split(":")[1];
+  if (role === "viewer" || role === "participant" || role === "editor" || role === "admin") {
+    return role;
+  }
+  return undefined;
+}
+
+const PREVIEW_PRINCIPAL_STORAGE_KEY = "xylitol.preview.principal";
+
+async function readPreviewPrincipal(): Promise<Principal | null> {
+  try {
+    const raw = await Storage.getItem(PREVIEW_PRINCIPAL_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<Principal>;
+    if (typeof parsed.actor_id !== "string") return null;
+    if (
+      parsed.role !== "viewer" &&
+      parsed.role !== "participant" &&
+      parsed.role !== "editor" &&
+      parsed.role !== "admin"
+    ) {
+      return null;
+    }
+    return {
+      actor_id: parsed.actor_id,
+      role: parsed.role,
+      scope: parsed.scope,
+      invite_id: parsed.invite_id ?? null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+const PREVIEW_SURFACES_STORAGE_KEY = "xylitol.preview.surfaces";
+
+async function readPreviewSurfaces(): Promise<SurfacePayload[] | null> {
+  try {
+    const raw = await Storage.getItem(PREVIEW_SURFACES_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return null;
+    const rows: SurfacePayload[] = [];
+    for (const item of parsed) {
+      const payload = normalizeSurfacePayload(item as Partial<SurfacePayload>);
+      if (payload) rows.push(payload);
+    }
+    return rows;
+  } catch {
+    return null;
+  }
+}
+
+function upsertSurface(list: SurfacePayload[], next: SurfacePayload): SurfacePayload[] {
+  const filtered = list.filter((surface) => surface.surface_id !== next.surface_id);
+  return [...filtered, next];
+}
+
+interface RichOverlayOpenOptions {
+  surfaceId: string;
+  frameUrl: string;
+  title?: string;
+  role: PrincipalRole;
+  state: SurfacePayload;
+  onPatch?: (patch: SurfacePatchInput) => void;
+  onAction?: (actionId: string, prompt?: string) => void;
+  onClose?: () => void;
+}
+
+interface RichOverlayApi {
+  open(options: RichOverlayOpenOptions): void;
+  update(options: { surfaceId: string; state: SurfacePayload }): void;
+  close(surfaceId: string): void;
+}
+
+function richOverlayApi(): RichOverlayApi | null {
+  const parent = (globalThis as { parent?: { __xylitolOverlay?: RichOverlayApi } }).parent;
+  return parent?.__xylitolOverlay ?? null;
 }
 
 export function createAppStore(customTransport?: HostTransport): AppStore {
@@ -86,6 +187,13 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   const activeEpoch = signal<ContextEpochProjection | null>(null);
   const pendingDecisions = signal<PendingDecisionProjection[]>([]);
   const mcpStatuses = signal<McpServerStatus[]>([]);
+  const principal = signal<Principal>({
+    actor_id: "local",
+    role: "admin",
+    scope: { kind: "all" },
+    invite_id: null,
+  });
+  const presences = signal<PresenceEntry[]>([]);
   const meter = signal<ResourceMeter>({
     total_input_tokens: 0,
     total_output_tokens: 0,
@@ -104,9 +212,24 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   const seenGlobalSeqs = new Set<number>();
   let unsubscribe: (() => void) | null = null;
   let localCounter = 1;
+  const richOpen = new Set<string>();
 
   const pushItem = (item: Omit<TranscriptItem, "id">) => {
     transcript.update((rows) => [...rows, { ...item, id: `item_${localCounter++}` }]);
+  };
+
+  const syncRichOverlay = () => {
+    const api = richOverlayApi();
+    if (!api) return;
+    for (const surfaceId of Array.from(richOpen)) {
+      const current = surfaces().find((surface) => surface.surface_id === surfaceId);
+      if (!current) {
+        richOpen.delete(surfaceId);
+        api.close(surfaceId);
+      } else {
+        api.update({ surfaceId, state: current });
+      }
+    }
   };
 
   const applyFact = (env: FactEnvelope) => {
@@ -230,13 +353,24 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
         break;
       case "extension_fact":
         if (p.namespace === "ui.surface") {
-          const data = p.data as unknown as SurfacePayload;
-          if (typeof data?.surface_id === "string" && typeof data?.fallback_text === "string") {
-            surfaces.update((list) => {
-              const filtered = list.filter((s) => s.surface_id !== data.surface_id);
-              return [...filtered, data];
-            });
+          const extType = typeof p.ext_type === "string" ? p.ext_type : "";
+          const data = normalizeSurfacePayload(p.data as Partial<SurfacePayload>);
+          if (extType === "close") {
+            const surfaceId =
+              data?.surface_id ??
+              (typeof p.data?.surface_id === "string" ? p.data.surface_id : null);
+            if (surfaceId) {
+              surfaces.update((list) =>
+                list.filter((surface) => surface.surface_id !== surfaceId),
+              );
+            }
+          } else if (
+            data &&
+            (extType === "surface.present" || extType === "upsert" || extType === "patch")
+          ) {
+            surfaces.update((list) => upsertSurface(list, data));
           }
+          syncRichOverlay();
         }
         break;
       default:
@@ -249,10 +383,44 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       streamingText.update((s) => s + delta.delta);
     } else if (delta.kind === "meter_updated" && delta.meter) {
       meter.set(delta.meter as ResourceMeter);
+    } else if (delta.kind === "client_presence") {
+      if (delta.status === "attached") {
+        const actorId = delta.client_id.includes("@")
+          ? delta.client_id.split("@")[0]
+          : delta.client_id;
+        presences.update((list) => {
+          const filtered = list.filter((entry) => entry.client_id !== delta.client_id);
+          return [
+            ...filtered,
+            {
+              client_id: delta.client_id,
+              client_kind: delta.client_kind,
+              actor_id: actorId,
+              role: parsePresenceRole(delta.client_kind),
+              thread_id: delta.thread_id,
+            },
+          ];
+        });
+      } else {
+        presences.update((list) => list.filter((entry) => entry.client_id !== delta.client_id));
+      }
     }
   };
 
+  const isReadOnly = () => principal().role === "viewer";
+
   const bootstrap = async () => {
+    let sessionPrincipal = await transport.getPrincipal();
+    // ~keep 无头离线预览可用 Storage 注入只读主体；真实连接模式永远以服务端鉴权结果为准。
+    if (transport.mode === "mock") {
+      const preview = await readPreviewPrincipal();
+      if (preview) sessionPrincipal = preview;
+    }
+    principal.set(sessionPrincipal);
+    if (transport.mode === "mock") {
+      const previewSurfaces = await readPreviewSurfaces();
+      if (previewSurfaces) surfaces.set(previewSurfaces);
+    }
     const attached = await transport.attachThread(transport.projectRoot);
     project.set({
       name: basename(attached.thread.project_root),
@@ -280,12 +448,21 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     unsubscribe = await transport.subscribe(lastGlobalSeq(), attached.thread.thread_id, {
       onFact: applyFact,
       onDelta: applyDelta,
+      onPresenceSnapshot: (entries) => {
+        presences.set(
+          entries.map((entry) => ({
+            ...entry,
+            thread_id: entry.thread_id ?? attached.thread.thread_id,
+          })),
+        );
+      },
     });
   };
 
   const submit = (text: string) => {
     const trimmed = text.trim();
     if (trimmed === "") return;
+    if (isReadOnly()) return;
     // ~keep 同帧退场：首条输入提交即隐藏空态，空态本身永不落入历史流。
     started.set(true);
     const tid = thread().thread_id || "th_local_1";
@@ -294,21 +471,127 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   };
 
   const cancel = () => {
+    if (isReadOnly()) return;
     const tid = thread().thread_id;
     if (!tid) return;
     void transport.cancelTurn(tid);
   };
 
   const resolveDecision = (token: string, approve: boolean) => {
+    if (isReadOnly()) return;
     const outcome: DecisionOutcome = approve ? { status: "approved" } : { status: "denied" };
     const actor = transport.mode === "web-ws" ? "web" : "tui";
     const key = `resolve:${token}:${actor}`;
     void transport.resolveDecision(token, outcome, actor, key);
   };
 
+  const patchSurface = async (
+    surfaceId: string,
+    patch: SurfacePatchInput,
+    expectedRevision?: number,
+  ): Promise<SurfacePayload | null> => {
+    if (isReadOnly()) return null;
+    const current = surfaces().find((surface) => surface.surface_id === surfaceId);
+    if (!current) return null;
+    const tid = thread().thread_id;
+    if (!tid) return null;
+    const revision = expectedRevision ?? current.revision ?? 0;
+    try {
+      const updated = await transport.patchSurface(tid, surfaceId, revision, patch);
+      if (updated) {
+        surfaces.update((list) => upsertSurface(list, updated));
+        syncRichOverlay();
+      }
+      return updated;
+    } catch (err) {
+      pushItem({
+        role: "system",
+        text: `Surface 更新失败：${err instanceof Error ? err.message : String(err)}`,
+        isError: true,
+      });
+      return null;
+    }
+  };
+
+  const triggerSurfaceAction = (
+    surface: SurfacePayload,
+    action: SurfaceAction,
+    pendingPatch?: SurfacePatchInput,
+  ) => {
+    if (isReadOnly()) return;
+    const run = async () => {
+      let revision = surface.revision ?? 0;
+      if (pendingPatch) {
+        const updated = await patchSurface(surface.surface_id, pendingPatch, revision);
+        if (updated) revision = updated.revision ?? revision + 1;
+      } else {
+        const current = surfaces().find((item) => item.surface_id === surface.surface_id);
+        if (current) revision = current.revision ?? revision;
+      }
+      const prompt = (action.prompt ?? action.label ?? "").trim();
+      const content = `[surface:${surface.surface_id}@rev${revision}] ${prompt}`.trimEnd();
+      started.set(true);
+      const tid = thread().thread_id || "th_local_1";
+      const key = `surface:${surface.surface_id}:${action.id}:${Date.now()}:${localCounter++}`;
+      await transport.submitInput(tid, content, key);
+    };
+    void run();
+  };
+
+  const openRichView = async (surface: SurfacePayload) => {
+    const api = richOverlayApi();
+    if (!api) return;
+    const tid = thread().thread_id;
+    if (!tid) return;
+    try {
+      const ticket = await transport.requestFrameTicket(tid, surface.surface_id);
+      richOpen.add(surface.surface_id);
+      api.open({
+        surfaceId: surface.surface_id,
+        frameUrl: ticket.frame_url,
+        title: surface.title ?? surface.kind,
+        role: principal().role,
+        state: surface,
+        onPatch: (patch) => {
+          const current = surfaces().find((item) => item.surface_id === surface.surface_id);
+          if (current) void patchSurface(current.surface_id, patch, current.revision ?? 0);
+        },
+        onAction: (actionId, prompt) => {
+          const current = surfaces().find((item) => item.surface_id === surface.surface_id);
+          if (!current) return;
+          const existing = (current.actions ?? []).find((action) => action.id === actionId);
+          const action: SurfaceAction =
+            existing ??
+            {
+              id: actionId,
+              label: prompt && prompt.trim() ? prompt : actionId,
+              prompt: prompt && prompt.trim() ? prompt : actionId,
+            };
+          triggerSurfaceAction(current, action);
+        },
+        onClose: () => {
+          richOpen.delete(surface.surface_id);
+        },
+      });
+    } catch (err) {
+      pushItem({
+        role: "system",
+        text: `打开富视图失败：${err instanceof Error ? err.message : String(err)}`,
+        isError: true,
+      });
+    }
+  };
+
   const dispose = () => {
     unsubscribe?.();
     unsubscribe = null;
+    const api = richOverlayApi();
+    if (api) {
+      for (const surfaceId of Array.from(richOpen)) {
+        api.close(surfaceId);
+      }
+    }
+    richOpen.clear();
   };
 
   return {
@@ -318,6 +601,8 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     activeEpoch,
     pendingDecisions,
     mcpStatuses,
+    principal,
+    presences,
     meter,
     transcript,
     streamingText,
@@ -326,9 +611,13 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     compactionLabel,
     lastGlobalSeq,
     bootstrap,
+    isReadOnly,
     submit,
     cancel,
     resolveDecision,
+    patchSurface,
+    triggerSurfaceAction,
+    openRichView,
     applyFact,
     applyDelta,
     dispose,

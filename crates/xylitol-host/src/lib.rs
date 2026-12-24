@@ -4,6 +4,7 @@
 //! CS 传输层（本地 UDS + 回环 HTTP/WebSocket）及纯 SDK 扩展插槽。
 
 mod assembly;
+pub mod auth;
 pub mod codemode;
 pub mod js_runtime;
 pub mod js_tools;
@@ -13,6 +14,7 @@ pub mod primitives;
 pub mod protocol;
 pub mod sensors;
 pub mod shell_tool;
+pub mod surface;
 pub mod transport;
 pub mod write_guard;
 
@@ -20,6 +22,7 @@ pub use assembly::{
     HostConfig, HostError, HostExtensions, HostRuntime, McpBridgeError, McpBridgeToolSpec,
     McpHostBridge,
 };
+pub use auth::{FrameTicketStore, InviteStore};
 pub use codemode::{
     AuditCommitOutcome, DEFAULT_INLINE_MCP_DTS_MAX_TOOLS, DEFAULT_MAX_NESTED_CALLS,
     DEFAULT_MAX_NESTED_CONCURRENCY, DTS_STATIC_BUDGET_BYTES, NestedCallAuditEntry,
@@ -41,9 +44,12 @@ pub use primitives::{
     TouchedFileRecorder,
 };
 pub use protocol::{
-    AttachThreadResponse, CONTEXT_DELTA_NAMESPACE, HostFrame, HostRequest, HostRequestEnvelope,
-    MCP_CONTEXT_DELTA_EXT_TYPE, McpServerPhase, McpServerStatus, Principal, PrincipalRole,
-    SURFACE_EXTENSION_NAMESPACE, SURFACE_EXTENSION_TYPE, SurfacePayload,
+    AttachThreadResponse, CONTEXT_DELTA_NAMESPACE, ChecklistItem, CreatedInviteResponse, HostFrame,
+    HostRequest, HostRequestEnvelope, InviteSummary, MCP_CONTEXT_DELTA_EXT_TYPE, McpServerPhase,
+    McpServerStatus, Principal, PrincipalRole, PrincipalScope, SURFACE_EXT_CLOSE,
+    SURFACE_EXT_PATCH, SURFACE_EXT_UPSERT, SURFACE_EXTENSION_NAMESPACE, SURFACE_EXTENSION_TYPE,
+    SURFACE_INLINE_HTML_LIMIT, SURFACE_STATE_TEXT_MAX_BYTES, SelectOption, SurfaceAction,
+    SurfaceBlock, SurfacePatchInput, SurfacePayload,
 };
 pub use sensors::{
     ContextDeltaEnvelope, ContextSensor, ContextSensorRunner, DeltaAction, FileDriftConfig,
@@ -52,7 +58,13 @@ pub use sensors::{
     TimeContextSensor,
 };
 pub use shell_tool::ShellTool;
+pub use surface::{
+    SurfaceTool, apply_surface_patch, commit_surface_fact, load_latest_surface,
+    render_blocks_state_text, truncate_surface_text,
+};
 #[cfg(unix)]
 pub use transport::UdsServer;
-pub use transport::{HostDispatcher, LoopbackHttpServer};
+pub use transport::{
+    HostDispatcher, LoopbackHttpServer, PresenceEntry, PresenceGuard, PresenceRegistry,
+};
 pub use write_guard::{ProjectWriteCoordinator, ProjectWritePermit};

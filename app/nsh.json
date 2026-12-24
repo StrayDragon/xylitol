@@ -8,6 +8,7 @@
       "thread.attach",
       "thread.submit",
       "thread.cancel",
+      "surface.patch",
       "decision.resolve",
       "session.get",
       "stream.subscribe",

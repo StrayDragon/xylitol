@@ -1,5 +1,6 @@
 //! 私有 `rutis` 0.25 组合根装配层：所有 `rutis` 类型严格封锁在此模块内部，绝不向外泄漏。
 
+use crate::auth::{FrameTicketStore, InviteStore};
 use crate::codemode::RunCodeTool;
 use crate::js_tools::JsToolRegistry;
 use crate::plugin_mount::{
@@ -12,6 +13,8 @@ use crate::sensors::{
     ContextSensor, ContextSensorRunner, FileDriftSensor, GitStateSensor, McpContextSensor,
     RulesDeltaSensor, SurfaceStateSensor, TimeContextSensor,
 };
+use crate::surface::SurfaceTool;
+use crate::transport::PresenceRegistry;
 use crate::write_guard::ProjectWriteCoordinator;
 use async_trait::async_trait;
 use rutis::host::CtxHost;
@@ -445,6 +448,9 @@ pub struct HostRuntime {
     js_tools: Arc<JsToolRegistry>,
     boot_mounts: Vec<(PluginMountDescriptor, Arc<dyn Tool>)>,
     clock: Arc<dyn Clock>,
+    invites: Arc<InviteStore>,
+    frame_tickets: Arc<FrameTicketStore>,
+    presence: Arc<PresenceRegistry>,
 }
 
 impl HostRuntime {
@@ -480,6 +486,13 @@ impl HostRuntime {
         } = extensions;
         let mcp_bridge = mcp_bridge;
         let clock = clock.unwrap_or_else(|| Arc::new(SystemClock));
+        let invites_dir = data_dir.clone();
+        let invites = Arc::new(
+            InviteStore::open(&invites_dir, Arc::clone(&clock))
+                .map_err(|e| HostError::Assembly(format!("open invite store: {e}")))?,
+        );
+        let frame_tickets = Arc::new(FrameTicketStore::new(Arc::clone(&clock)));
+        let presence = Arc::new(PresenceRegistry::new());
         let catalog = catalog.unwrap_or_else(|| Arc::new(ModelCatalog::builtin()));
         let upcasters = upcasters.unwrap_or_else(|| Arc::new(UpcasterRegistry::new()));
 
@@ -635,6 +648,25 @@ impl HostRuntime {
         js_tools
             .reload_local(None)
             .map_err(|err| HostError::Assembly(format!("load js tools: {err}")))?;
+        let surface_tool: Arc<dyn Tool> = Arc::new(SurfaceTool::new(Arc::clone(&core_svc.engine)));
+        let surface_descriptor = surface_tool.descriptor().clone();
+        let surface_mount = PluginMountDescriptor {
+            plugin_id: surface_descriptor.plugin_id.clone(),
+            version: surface_descriptor.version.clone(),
+            kind: PluginCapabilityKind::Tool,
+            control_plane: ControlPlane::HumanOnly,
+            default_enabled: true,
+            description: surface_descriptor.description.clone(),
+        };
+        if !manager.has_tool_entry(
+            &surface_descriptor.plugin_id,
+            &surface_descriptor.version,
+            &surface_descriptor.wire_name,
+        ) {
+            manager.register_tool(surface_mount.clone(), Arc::clone(&surface_tool))?;
+        }
+        core_svc.engine.register_tool(Arc::clone(&surface_tool));
+        boot_mounts.push((surface_mount, Arc::clone(&surface_tool)));
         let js_adapters = js_tools.register_into_plugin_mount(
             &manager,
             Arc::clone(&host_primitives),
@@ -698,6 +730,9 @@ impl HostRuntime {
             js_tools,
             boot_mounts,
             clock,
+            invites,
+            frame_tickets,
+            presence,
         })
     }
 
@@ -747,6 +782,21 @@ impl HostRuntime {
     /// 访问宿主统一注入时钟。
     pub fn clock(&self) -> &Arc<dyn Clock> {
         &self.clock
+    }
+
+    /// 访问邀请令牌仓库。
+    pub fn invites(&self) -> &Arc<InviteStore> {
+        &self.invites
+    }
+
+    /// 访问 HTML Overlay 单次帧票证仓库。
+    pub fn frame_tickets(&self) -> &Arc<FrameTicketStore> {
+        &self.frame_tickets
+    }
+
+    /// 访问跨连接共享的在线状态注册表。
+    pub fn presence(&self) -> &Arc<PresenceRegistry> {
+        &self.presence
     }
 
     /// 注册一个环境传感器及其目录描述符，供后续 TurnPrepare 自动拉取。

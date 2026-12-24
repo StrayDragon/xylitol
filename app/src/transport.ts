@@ -2,20 +2,29 @@
 // 同源双传输封装：内嵌 TUI 经 nsh/host 6 动词直通 UDS，浏览器 Web 经同源 /ws 复用同一套 HostFrame，
 // 无头 nsh test 注入 MemoryMockTransport 保持确定性。
 
-import { host } from "nsh";
-import type {
-  AttachThreadResponse,
-  DecisionOutcome,
-  EphemeralDelta,
-  FactEnvelope,
-  HostFrame,
-  McpServerStatus,
-  SessionView,
+import { Storage, host } from "nsh";
+import {
+  normalizeSurfacePayload,
+  type AuthExchangeResponse,
+  type AttachThreadResponse,
+  type DecisionOutcome,
+  type EphemeralDelta,
+  type FactEnvelope,
+  type FrameTicketResponse,
+  type HostFrame,
+  type McpServerStatus,
+  type PresenceEntry,
+  type Principal,
+  type SessionView,
+  type SurfaceBlock,
+  type SurfacePatchInput,
+  type SurfacePayload,
 } from "./protocol";
 
 export interface StreamHandlers {
   onFact: (env: FactEnvelope) => void;
   onDelta: (delta: EphemeralDelta) => void;
+  onPresenceSnapshot?: (entries: PresenceEntry[]) => void;
 }
 
 export interface HostTransport {
@@ -32,7 +41,55 @@ export interface HostTransport {
   ): Promise<void>;
   getSessionView(sessionId: string): Promise<SessionView>;
   getMcpStatus(): Promise<McpServerStatus[]>;
+  getPrincipal(): Promise<Principal>;
+  patchSurface(
+    threadId: string,
+    surfaceId: string,
+    expectedRevision: number,
+    patch: SurfacePatchInput,
+  ): Promise<SurfacePayload | null>;
+  requestFrameTicket(threadId: string, surfaceId: string): Promise<FrameTicketResponse>;
   subscribe(fromGlobalSeq: number, threadId: string, handlers: StreamHandlers): Promise<() => void>;
+}
+
+const DEFAULT_ADMIN_PRINCIPAL: Principal = {
+  actor_id: "local",
+  role: "admin",
+  scope: { kind: "all" },
+  invite_id: null,
+};
+
+interface BrowserLocationLike {
+  hash: string;
+  pathname: string;
+  search: string;
+  protocol: string;
+  host: string;
+}
+
+interface BrowserHistoryLike {
+  replaceState: (data: unknown, title: string, url: string) => void;
+}
+
+function browserGlobals(): {
+  location?: BrowserLocationLike;
+  history?: BrowserHistoryLike;
+} {
+  return globalThis as unknown as {
+    location?: BrowserLocationLike;
+    history?: BrowserHistoryLike;
+  };
+}
+
+function takeInviteTokenFromHash(): string | null {
+  const { location, history } = browserGlobals();
+  if (!location) return null;
+  const hash = location.hash || "";
+  if (!hash.startsWith("#invite=")) return null;
+  const token = decodeURIComponent(hash.slice("#invite=".length));
+  // ~keep 令牌只在 fragment 中短暂存在，读取后立刻清地址栏避免进入日志/Referer。
+  history?.replaceState(null, "", location.pathname + location.search);
+  return token;
 }
 
 export function createDefaultTransport(): HostTransport {
@@ -101,6 +158,29 @@ class NshHostTransport implements HostTransport {
     return (await host.call("mcp.status", {})) as unknown as McpServerStatus[];
   }
 
+  async getPrincipal(): Promise<Principal> {
+    return DEFAULT_ADMIN_PRINCIPAL;
+  }
+
+  async patchSurface(
+    threadId: string,
+    surfaceId: string,
+    expectedRevision: number,
+    patch: SurfacePatchInput,
+  ): Promise<SurfacePayload | null> {
+    const result = await host.call("surface.patch", {
+      thread_id: threadId,
+      surface_id: surfaceId,
+      expected_revision: expectedRevision,
+      patch,
+    });
+    return normalizeSurfacePayload(result as Partial<SurfacePayload>);
+  }
+
+  async requestFrameTicket(_threadId: string, _surfaceId: string): Promise<FrameTicketResponse> {
+    throw new Error("rich surface overlay is only available in web");
+  }
+
   async subscribe(
     fromGlobalSeq: number,
     threadId: string,
@@ -127,6 +207,9 @@ class WebSocketTransport implements HostTransport {
   readonly projectRoot = ".";
   private ws: WebSocket | null = null;
   private nextReq = 1;
+  private principal: Principal = DEFAULT_ADMIN_PRINCIPAL;
+  private inviteToken: string | null = null;
+  private bearerToken: string | null = null;
   private pending = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   private handlers: StreamHandlers | null = null;
   private readyPromise: Promise<void> | null = null;
@@ -150,28 +233,82 @@ class WebSocketTransport implements HostTransport {
     }
     this.readyPromise = (async () => {
       try {
-        const resp = await fetch("/api/bootstrap", { cache: "no-store" });
-        if (!resp.ok) {
-          throw new Error(`bootstrap failed: ${resp.status}`);
+        const hashToken = takeInviteTokenFromHash();
+        if (hashToken) {
+          this.inviteToken = hashToken;
         }
-        const boot = (await resp.json()) as { ws_url: string; token: string };
-        const url = `${boot.ws_url}?token=${encodeURIComponent(boot.token)}`;
+        const inviteToken = this.inviteToken;
+        let wsUrl: string;
+        let firstFrameToken: string | null = null;
+        if (inviteToken) {
+          const resp = await fetch("/api/auth/exchange", {
+            method: "POST",
+            headers: { Authorization: `Bearer ${inviteToken}` },
+            cache: "no-store",
+          });
+          if (!resp.ok) {
+            throw new Error(`auth exchange failed: ${resp.status}`);
+          }
+          const exchange = (await resp.json()) as AuthExchangeResponse;
+          this.principal = exchange.principal;
+          this.bearerToken = inviteToken;
+          const loc = browserGlobals().location;
+          const scheme = loc?.protocol === "https:" ? "wss:" : "ws:";
+          const host = loc?.host ?? "127.0.0.1";
+          wsUrl = `${scheme}//${host}${exchange.ws_path || "/ws"}`;
+          firstFrameToken = inviteToken;
+        } else {
+          const resp = await fetch("/api/bootstrap", { cache: "no-store" });
+          if (!resp.ok) {
+            throw new Error(`bootstrap failed: ${resp.status}`);
+          }
+          const boot = (await resp.json()) as {
+            ws_url: string;
+            token: string;
+            principal?: Principal;
+          };
+          if (boot.principal) this.principal = boot.principal;
+          this.bearerToken = boot.token;
+          wsUrl = `${boot.ws_url}?token=${encodeURIComponent(boot.token)}`;
+        }
         await new Promise<void>((resolve, reject) => {
-          const ws = new WebSocket(url);
+          const ws = new WebSocket(wsUrl);
           let settled = false;
-          ws.onopen = () => {
+          let authRequestId: string | null = null;
+          const fail = (message: string) => {
+            this.resetConnection(message);
+            if (!settled) {
+              settled = true;
+              reject(new Error(message));
+            }
+          };
+          const finishOpen = () => {
+            if (settled) return;
             settled = true;
             this.ws = ws;
             resolve();
           };
-          ws.onerror = () => {
-            this.resetConnection("websocket connection failed");
-            if (!settled) {
-              settled = true;
-              reject(new Error("websocket connection failed"));
+          ws.onopen = () => {
+            if (firstFrameToken) {
+              authRequestId = `web_auth_${this.nextReq++}`;
+              ws.send(
+                JSON.stringify({
+                  request_id: authRequestId,
+                  request: { method: "authenticate", token: firstFrameToken },
+                }),
+              );
+            } else {
+              finishOpen();
             }
           };
+          ws.onerror = () => {
+            fail("websocket connection failed");
+          };
           ws.onclose = () => {
+            if (authRequestId) {
+              fail("websocket authentication failed");
+              return;
+            }
             this.resetConnection("websocket closed");
             if (!settled) {
               settled = true;
@@ -181,6 +318,16 @@ class WebSocketTransport implements HostTransport {
           ws.onmessage = (ev) => {
             const frame = JSON.parse(String(ev.data)) as HostFrame;
             if (frame.frame === "response") {
+              if (authRequestId && frame.request_id === authRequestId) {
+                if (!frame.ok) {
+                  ws.close();
+                  fail(frame.error ?? "websocket authentication failed");
+                  return;
+                }
+                authRequestId = null;
+                finishOpen();
+                return;
+              }
               const waiter = this.pending.get(frame.request_id);
               if (!waiter) return;
               this.pending.delete(frame.request_id);
@@ -262,18 +409,56 @@ class WebSocketTransport implements HostTransport {
     return this.rpc<McpServerStatus[]>({ method: "get_mcp_status" });
   }
 
+  async getPrincipal(): Promise<Principal> {
+    await this.ensureConnected();
+    return this.principal;
+  }
+
+  patchSurface(
+    threadId: string,
+    surfaceId: string,
+    expectedRevision: number,
+    patch: SurfacePatchInput,
+  ): Promise<SurfacePayload | null> {
+    return this.rpc<SurfacePayload | null>({
+      method: "surface_patch",
+      thread_id: threadId,
+      surface_id: surfaceId,
+      expected_revision: expectedRevision,
+      patch,
+    }).then((value) => normalizeSurfacePayload(value as Partial<SurfacePayload>));
+  }
+
+  async requestFrameTicket(threadId: string, surfaceId: string): Promise<FrameTicketResponse> {
+    await this.ensureConnected();
+    if (!this.bearerToken) throw new Error("missing bearer token");
+    const resp = await fetch(
+      `/api/surfaces/${encodeURIComponent(threadId)}/${encodeURIComponent(surfaceId)}/frame-ticket`,
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${this.bearerToken}` },
+        cache: "no-store",
+      },
+    );
+    if (!resp.ok) throw new Error(`frame ticket failed: ${resp.status}`);
+    return (await resp.json()) as FrameTicketResponse;
+  }
+
   async subscribe(
     fromGlobalSeq: number,
     threadId: string,
     handlers: StreamHandlers,
   ): Promise<() => void> {
     this.handlers = handlers;
-    await this.rpc({
+    const result = await this.rpc<{ subscribed: boolean; active_presences?: PresenceEntry[] }>({
       method: "subscribe_facts",
       from_global_seq: fromGlobalSeq,
       thread_id: threadId,
       include_ephemeral: true,
     });
+    if (result?.active_presences) {
+      handlers.onPresenceSnapshot?.(result.active_presences);
+    }
     return () => {
       this.handlers = null;
     };
@@ -286,8 +471,16 @@ export class MemoryMockTransport implements HostTransport {
   readonly projectRoot = "~/Projects/xylitol";
   private handlers: StreamHandlers | null = null;
   private seq = 10;
+  private principal: Principal;
+  private surfaces = new Map<string, SurfacePayload>();
+  private surfacesLoaded = false;
+
+  constructor(principal?: Principal) {
+    this.principal = principal ?? DEFAULT_ADMIN_PRINCIPAL;
+  }
 
   async attachThread(projectRoot: string): Promise<AttachThreadResponse> {
+    await this.ensureSurfacesLoaded();
     return {
       thread: {
         thread_id: "th_local_1",
@@ -445,12 +638,64 @@ export class MemoryMockTransport implements HostTransport {
     ];
   }
 
+  async getPrincipal(): Promise<Principal> {
+    return this.principal;
+  }
+
+  async patchSurface(
+    _threadId: string,
+    surfaceId: string,
+    expectedRevision: number,
+    patch: SurfacePatchInput,
+  ): Promise<SurfacePayload | null> {
+    await this.ensureSurfacesLoaded();
+    const current = this.surfaces.get(surfaceId);
+    if (!current) throw new Error(`surface ${surfaceId} not found`);
+    if ((current.revision ?? 0) !== expectedRevision) {
+      throw new Error(`surface ${surfaceId} revision conflict`);
+    }
+    const next = applySurfacePatchLocally(current, patch, this.principal.actor_id);
+    this.surfaces.set(surfaceId, next);
+    this.emitFact({
+      global_seq: ++this.seq,
+      thread_id: _threadId,
+      thread_seq: this.seq,
+      fact_id: `fact_${this.seq}`,
+      fact_type: "extension.fact",
+      schema_version: 1,
+      correlation_id: "corr_mock",
+      created_at_ms: Date.now(),
+      payload: {
+        kind: "extension_fact",
+        namespace: "ui.surface",
+        ext_type: "patch",
+        data: next as unknown as Record<string, unknown>,
+      },
+    });
+    return next;
+  }
+
+  async requestFrameTicket(threadId: string, surfaceId: string): Promise<FrameTicketResponse> {
+    return {
+      frame_url: `mock://surface/${encodeURIComponent(threadId)}/${encodeURIComponent(surfaceId)}`,
+    };
+  }
+
   async subscribe(
     _fromGlobalSeq: number,
-    _threadId: string,
+    threadId: string,
     handlers: StreamHandlers,
   ): Promise<() => void> {
     this.handlers = handlers;
+    handlers.onPresenceSnapshot?.([
+      {
+        client_id: `${this.principal.actor_id}@mock`,
+        client_kind: `mock:${this.principal.role}`,
+        actor_id: this.principal.actor_id,
+        role: this.principal.role,
+        thread_id: threadId,
+      },
+    ]);
     return () => {
       this.handlers = null;
     };
@@ -463,4 +708,106 @@ export class MemoryMockTransport implements HostTransport {
   emitDelta(delta: EphemeralDelta): void {
     this.handlers?.onDelta(delta);
   }
+
+  private async ensureSurfacesLoaded(): Promise<void> {
+    if (this.surfacesLoaded) return;
+    this.surfacesLoaded = true;
+    try {
+      const raw = await Storage.getItem("xylitol.preview.surfaces");
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as unknown;
+      if (!Array.isArray(parsed)) return;
+      for (const item of parsed) {
+        const payload = normalizeSurfacePayload(item as Partial<SurfacePayload>);
+        if (payload) this.surfaces.set(payload.surface_id, payload);
+      }
+    } catch {
+      // ~keep 预览存储损坏时保持空表面集合，真实服务端仍是唯一真源。
+    }
+  }
+}
+
+function renderBlocksStateText(title: string | null | undefined, blocks: SurfaceBlock[]): string {
+  const lines: string[] = [];
+  if (title && title.trim()) lines.push(title.trim());
+  for (const block of blocks) {
+    switch (block.type) {
+      case "markdown":
+        lines.push(block.text.trimEnd());
+        break;
+      case "kv":
+        for (const [key, value] of block.items) lines.push(`${key}: ${value}`);
+        break;
+      case "checklist":
+        for (const item of block.items) lines.push(`- [${item.checked ? "x" : " "}] ${item.text}`);
+        break;
+      case "select":
+        lines.push(`${block.label}: ${block.selected ?? ""}`);
+        break;
+      case "input":
+        lines.push(`${block.label}: ${block.value}`);
+        break;
+      case "table":
+        if (block.headers.length > 0) lines.push(block.headers.join(" | "));
+        for (const row of block.rows) lines.push(row.join(" | "));
+        break;
+    }
+  }
+  return lines.join("\n").slice(0, 4096);
+}
+
+function applySurfacePatchLocally(
+  surface: SurfacePayload,
+  patch: SurfacePatchInput,
+  actor: string,
+): SurfacePayload {
+  const blocks: SurfaceBlock[] = (surface.blocks ?? []).map((block) => {
+    if (block.type === "checklist") {
+      return { ...block, items: block.items.map((item) => ({ ...item })) };
+    }
+    if (block.type === "select") {
+      return { ...block, options: block.options.map((option) => ({ ...option })) };
+    }
+    return { ...block };
+  });
+  let stateText = surface.state_text;
+  let data = surface.data ?? {};
+  let track1 = false;
+  if (patch.type === "toggle_checklist") {
+    for (const block of blocks) {
+      if (block.type === "checklist" && block.id === patch.block_id) {
+        for (const item of block.items) {
+          if (item.id === patch.item_id) item.checked = patch.checked;
+        }
+        track1 = true;
+      }
+    }
+  } else if (patch.type === "set_select") {
+    for (const block of blocks) {
+      if (block.type === "select" && block.id === patch.block_id) {
+        block.selected = patch.value;
+        track1 = true;
+      }
+    }
+  } else if (patch.type === "set_input") {
+    for (const block of blocks) {
+      if (block.type === "input" && block.id === patch.block_id) {
+        block.value = patch.value;
+        track1 = true;
+      }
+    }
+  } else if (patch.type === "raw") {
+    if (patch.data_patch) data = { ...data, ...patch.data_patch };
+    if (patch.state_text && patch.state_text.trim()) stateText = patch.state_text;
+  }
+  if (track1) stateText = renderBlocksStateText(surface.title, blocks);
+  return {
+    ...surface,
+    blocks,
+    data,
+    state_text: stateText,
+    fallback_text: surface.fallback_text || stateText,
+    revision: (surface.revision ?? 0) + 1,
+    updated_by: actor,
+  };
 }

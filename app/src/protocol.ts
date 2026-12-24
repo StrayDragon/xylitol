@@ -19,6 +19,35 @@ export interface McpServerStatus {
   last_error?: string | null;
 }
 
+export type PrincipalRole = "viewer" | "participant" | "editor" | "admin";
+
+export type PrincipalScope =
+  | { kind: "all" }
+  | { kind: "session"; session_id: string }
+  | { kind: "thread"; thread_id: string };
+
+export interface Principal {
+  actor_id: string;
+  role: PrincipalRole;
+  scope?: PrincipalScope;
+  invite_id?: string | null;
+}
+
+export interface AuthExchangeResponse {
+  principal: Principal;
+  scope?: PrincipalScope;
+  ws_path: string;
+  rpc_path: string;
+}
+
+export interface PresenceEntry {
+  client_id: string;
+  client_kind: string;
+  actor_id?: string;
+  role?: PrincipalRole;
+  thread_id?: string;
+}
+
 export interface ProjectSummary {
   name: string;
   root: string;
@@ -195,16 +224,74 @@ export type EphemeralDelta =
   | { kind: "assistant_text_delta"; thread_id: string; correlation_id: string; step_index: number; delta: string }
   | { kind: "tool_output_chunk"; thread_id: string; tool_call_id: string; stream: string; chunk: string }
   | { kind: "meter_updated"; thread_id: string; meter: ResourceMeter }
+  | { kind: "client_presence"; thread_id: string; client_id: string; client_kind: string; status: "attached" | "detached" }
   | { kind: "unknown"; [key: string]: unknown };
 
 export interface SurfacePayload {
   surface_id: string;
   kind: string;
   schema_version: number;
+  revision?: number;
   title?: string | null;
   state_text: string;
   fallback_text: string;
+  blocks?: SurfaceBlock[];
+  actions?: SurfaceAction[];
+  html?: PayloadOrCas | null;
   data?: Record<string, unknown>;
+  updated_by?: string | null;
+}
+
+export interface ChecklistItem {
+  id: string;
+  text: string;
+  checked: boolean;
+}
+
+export interface SelectOption {
+  value: string;
+  label: string;
+}
+
+export type SurfaceBlock =
+  | { type: "markdown"; text: string }
+  | { type: "kv"; items: [string, string][] }
+  | { type: "checklist"; id: string; items: ChecklistItem[] }
+  | {
+      type: "select";
+      id: string;
+      label: string;
+      options: SelectOption[];
+      selected?: string | null;
+    }
+  | {
+      type: "input";
+      id: string;
+      label: string;
+      value: string;
+      placeholder?: string | null;
+    }
+  | { type: "table"; headers: string[]; rows: string[][] };
+
+export interface SurfaceAction {
+  id: string;
+  label: string;
+  style?: string | null;
+  prompt?: string | null;
+}
+
+export type SurfacePatchInput =
+  | { type: "toggle_checklist"; block_id: string; item_id: string; checked: boolean }
+  | { type: "set_select"; block_id: string; value: string }
+  | { type: "set_input"; block_id: string; value: string }
+  | {
+      type: "raw";
+      data_patch?: Record<string, unknown>;
+      state_text?: string | null;
+    };
+
+export interface FrameTicketResponse {
+  frame_url: string;
 }
 
 export interface HostRequestEnvelope {
@@ -220,4 +307,25 @@ export type HostFrame =
 export function payloadText(payload: PayloadOrCas | undefined): string {
   if (!payload) return "";
   return payload.storage === "inline" ? payload.text : payload.preview;
+}
+
+export function normalizeSurfacePayload(
+  data: Partial<SurfacePayload> | null | undefined,
+): SurfacePayload | null {
+  if (!data || typeof data.surface_id !== "string") return null;
+  const stateText = typeof data.state_text === "string" ? data.state_text : "";
+  return {
+    surface_id: data.surface_id,
+    kind: typeof data.kind === "string" ? data.kind : "schema",
+    schema_version: typeof data.schema_version === "number" ? data.schema_version : 1,
+    revision: typeof data.revision === "number" ? data.revision : 0,
+    title: data.title ?? null,
+    state_text: stateText,
+    fallback_text: typeof data.fallback_text === "string" ? data.fallback_text : stateText,
+    blocks: Array.isArray(data.blocks) ? data.blocks : [],
+    actions: Array.isArray(data.actions) ? data.actions : [],
+    html: data.html ?? null,
+    data: data.data ?? {},
+    updated_by: data.updated_by ?? null,
+  };
 }

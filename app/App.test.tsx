@@ -1,9 +1,11 @@
 // ~keep
 // 无头单测覆盖：空态同帧退场（零旧 Mock 词）、EpochRollup 折叠、DecisionGate 批准与外端消隐、SurfacePayload 降级与 Watermark 去重。
 
-import { expect, open, test } from "nsh/test";
+import { expect, open, test, type App } from "nsh/test";
+import { shouldShowConversation } from "./src/App";
 import { createAppStore } from "./src/store";
 import { MemoryMockTransport } from "./src/transport";
+import type { AttachThreadResponse, SurfacePayload } from "./src/protocol";
 
 const GOAL = "目标 跑通 nsh TUI 与 Web 同源最小链路";
 
@@ -126,4 +128,447 @@ test("store 归约：外部 Fact::DecisionResolved 消隐、SurfacePayload 降�
   expect(store.surfaces().length).toBe(1);
   expect(store.surfaces()[0].fallback_text).toBe("TUI 文本降级摘要");
   store.dispose();
+});
+
+test("store 归约 ClientPresence：Attached 入场、Detached 离场与在线快照", async () => {
+  const transport = new MemoryMockTransport();
+  const store = createAppStore(transport);
+  await store.bootstrap();
+  expect(store.principal().role).toBe("admin");
+  expect(store.isReadOnly()).toBe(false);
+  expect(store.presences().length).toBe(1);
+
+  transport.emitDelta({
+    kind: "client_presence",
+    thread_id: "th_local_1",
+    client_id: "invite:inv_1@abcd1234",
+    client_kind: "web:viewer",
+    status: "attached",
+  });
+  expect(store.presences().length).toBe(2);
+  const viewerEntry = store
+    .presences()
+    .find((entry) => entry.client_id === "invite:inv_1@abcd1234");
+  expect(viewerEntry?.role).toBe("viewer");
+  expect(viewerEntry?.actor_id).toBe("invite:inv_1");
+
+  transport.emitDelta({
+    kind: "client_presence",
+    thread_id: "th_local_1",
+    client_id: "invite:inv_1@abcd1234",
+    client_kind: "web:viewer",
+    status: "detached",
+  });
+  expect(store.presences().length).toBe(1);
+  expect(
+    store.presences().some((entry) => entry.client_id === "invite:inv_1@abcd1234"),
+  ).toBe(false);
+  store.dispose();
+});
+
+test("Viewer 主体只读：isReadOnly 且提交与审批不触发传输", async () => {
+  const transport = new MemoryMockTransport({
+    actor_id: "invite:inv_1",
+    role: "viewer",
+    scope: { kind: "all" },
+    invite_id: "inv_1",
+  });
+  const store = createAppStore(transport);
+  await store.bootstrap();
+  expect(store.isReadOnly()).toBe(true);
+  expect(store.principal().role).toBe("viewer");
+
+  store.submit("不应提交");
+  store.resolveDecision("dec_tok_1", true);
+  expect(store.pendingDecisions().length).toBe(1);
+  expect(store.transcript().length).toBe(0);
+  store.dispose();
+});
+
+test("Admin 界面展示在线人数且不出现只读徽章", async () => {
+  const app = await open("./App.tsx");
+  expect(app.shows("id:footer-online")).toBe(true);
+  expect(app.shows("id:viewer-badge")).toBe(false);
+  expect(app.texts()).toContain("在线 1");
+});
+
+test("Viewer 界面展示只读徽章并隐藏输入与决策操作", async () => {
+  const app = await open("./App.tsx", {
+    storage: {
+      "xylitol.preview.principal": JSON.stringify({
+        actor_id: "invite:inv_ui",
+        role: "viewer",
+        scope: { kind: "all" },
+        invite_id: "inv_ui",
+      }),
+    },
+  });
+  expect(app.shows("id:viewer-badge")).toBe(true);
+  expect(app.shows("id:decision-card-dec_tok_1")).toBe(true);
+  expect(app.shows("id:decision-approve-dec_tok_1")).toBe(false);
+  expect(app.shows("id:decision-deny-dec_tok_1")).toBe(false);
+  expect(app.shows("id:composer-input")).toBe(false);
+  expect(app.shows("id:empty-input")).toBe(false);
+  expect(app.texts()).toContain("只读围观");
+});
+
+// ---- F4：声明式 SurfaceCard 交互、Viewer 禁用与 TUI 富视图降级 ---- ~keep
+
+const SURFACE_FIXTURE = {
+  surface_id: "surf_ui",
+  kind: "schema",
+  schema_version: 1,
+  revision: 1,
+  title: "发布清单",
+  state_text: "发布清单\n- [ ] 写测试\n优先级: high\n备注: ",
+  fallback_text: "发布清单降级",
+  blocks: [
+    { type: "markdown", text: "发布前确认" },
+    { type: "kv", items: [["负责人", "alice"]] },
+    {
+      type: "checklist",
+      id: "todo",
+      items: [{ id: "a", text: "写测试", checked: false }],
+    },
+    {
+      type: "select",
+      id: "prio",
+      label: "优先级",
+      options: [
+        { value: "high", label: "高" },
+        { value: "low", label: "低" },
+      ],
+      selected: "high",
+    },
+    { type: "input", id: "note", label: "备注", value: "", placeholder: "补充说明" },
+    {
+      type: "table",
+      headers: ["阶段", "状态"],
+      rows: [["实现", "进行中"]],
+    },
+  ],
+  actions: [{ id: "submit", label: "提交", prompt: "按清单继续" }],
+  html: { storage: "inline", text: "<!doctype html><html><body>rich</body></html>" },
+  data: {},
+};
+
+function surfaceStorage(principal?: Record<string, unknown>): Record<string, string> {
+  const storage: Record<string, string> = {
+    "xylitol.preview.surfaces": JSON.stringify([SURFACE_FIXTURE]),
+  };
+  if (principal) storage["xylitol.preview.principal"] = JSON.stringify(principal);
+  return storage;
+}
+
+test("SurfaceCard 声明式交互：清单/选择/输入静默补丁并带修订锚点提交动作", async () => {
+  const app = await open("./App.tsx", { storage: surfaceStorage() });
+  await app.type("id:empty-input", "开始");
+  await app.submit("id:empty-input");
+
+  expect(app.shows("id:surface-card-surf_ui")).toBe(true);
+  expect(app.texts()).toContain("发布清单");
+  expect(app.texts()).toContain("发布前确认");
+  expect(app.texts()).toContain("负责人: alice");
+  expect(app.texts()).toContain("阶段 | 状态");
+  expect(app.texts()).toContain("实现 | 进行中");
+
+  await app.press("id:surface-check-surf_ui-todo-a");
+  expect(app.texts().some((text) => text.includes("- [x] 写测试"))).toBe(true);
+
+  await app.press("id:surface-select-surf_ui-prio-low");
+  expect(app.texts().some((text) => text.includes("优先级: low"))).toBe(true);
+
+  await app.type("id:surface-input-surf_ui-note", "已补充");
+  await app.submit("id:surface-input-surf_ui-note");
+  expect(app.texts().some((text) => text.includes("备注: 已补充"))).toBe(true);
+
+  await app.press("id:surface-action-surf_ui-submit");
+  expect(
+    app.texts().some((text) => text.includes("[surface:surf_ui@rev4] 按清单继续")),
+  ).toBe(true);
+});
+
+test("Viewer 的 SurfaceCard 全部交互控件禁用并展示只读徽章", async () => {
+  const app = await open("./App.tsx", {
+    storage: surfaceStorage({
+      actor_id: "invite:inv_ui",
+      role: "viewer",
+      scope: { kind: "all" },
+      invite_id: "inv_ui",
+    }),
+  });
+  expect(app.shows("id:surface-card-surf_ui")).toBe(true);
+  expect(app.shows("id:surface-viewer-badge-surf_ui")).toBe(true);
+  expect(app.shows("id:surface-check-surf_ui-todo-a")).toBe(true);
+  expect(app.enabled("id:surface-check-surf_ui-todo-a")).toBe(false);
+  expect(app.enabled("id:surface-select-surf_ui-prio-low")).toBe(false);
+  expect(app.enabled("id:surface-input-surf_ui-note")).toBe(false);
+  expect(app.enabled("id:surface-action-surf_ui-submit")).toBe(false);
+});
+
+test("含 html 的 Surface 在 TUI 降级为状态文本、动作与提示且不展示富视图入口", async () => {
+  const app = await open("./App.tsx", { storage: surfaceStorage() });
+  await app.type("id:empty-input", "看看富视图");
+  await app.submit("id:empty-input");
+
+  expect(app.shows("id:surface-rich-surf_ui")).toBe(true);
+  expect(app.shows("id:surface-rich-fallback-notice-surf_ui")).toBe(true);
+  expect(app.shows("id:surface-state-text-surf_ui")).toBe(true);
+  expect(app.texts().some((text) => text.includes("发布清单"))).toBe(true);
+  expect(app.shows("id:surface-action-surf_ui-submit")).toBe(true);
+  expect(app.shows("id:surface-rich-open-surf_ui")).toBe(false);
+});
+
+class EmptyDecisionsTransport extends MemoryMockTransport {
+  async attachThread(projectRoot: string): Promise<AttachThreadResponse> {
+    const base = await super.attachThread(projectRoot);
+    return { ...base, pending_decisions: [] };
+  }
+}
+
+test("Viewer 待审批为零但收到 Surface 事实时仍应进入会话视图", async () => {
+  const transport = new EmptyDecisionsTransport({
+    actor_id: "invite:inv_surface",
+    role: "viewer",
+    scope: { kind: "all" },
+    invite_id: "inv_surface",
+  });
+  const store = createAppStore(transport);
+  await store.bootstrap();
+  expect(store.pendingDecisions().length).toBe(0);
+  expect(store.surfaces().length).toBe(0);
+  expect(store.transcript().length).toBe(0);
+  expect(store.isReadOnly()).toBe(true);
+  expect(shouldShowConversation(store)).toBe(false);
+
+  const surface: SurfacePayload = {
+    surface_id: "surf_viewer",
+    kind: "schema",
+    schema_version: 1,
+    revision: 1,
+    title: "只读面板",
+    state_text: "只读状态",
+    fallback_text: "只读降级",
+    blocks: [],
+    actions: [],
+    data: {},
+  };
+  transport.emitFact({
+    global_seq: 50,
+    thread_id: "th_local_1",
+    thread_seq: 50,
+    fact_id: "fact_50",
+    fact_type: "extension.fact",
+    schema_version: 1,
+    correlation_id: "corr_1",
+    created_at_ms: 1_700_000_000_010,
+    payload: {
+      kind: "extension_fact",
+      namespace: "ui.surface",
+      ext_type: "upsert",
+      data: surface as unknown as Record<string, unknown>,
+    },
+  });
+  expect(store.surfaces().length).toBe(1);
+  expect(shouldShowConversation(store)).toBe(true);
+  store.dispose();
+});
+
+test("openRichView 透传标题且 dispose 关闭全部富视图", async () => {
+  const transport = new MemoryMockTransport();
+  const store = createAppStore(transport);
+  await store.bootstrap();
+  const surface: SurfacePayload = {
+    surface_id: "surf_rich_p2",
+    kind: "html",
+    schema_version: 1,
+    revision: 1,
+    title: "富视图标题",
+    state_text: "富视图状态",
+    fallback_text: "富视图降级",
+    blocks: [],
+    actions: [],
+    html: { storage: "inline", text: "<!doctype html><html></html>" },
+    data: {},
+  };
+  transport.emitFact({
+    global_seq: 60,
+    thread_id: "th_local_1",
+    thread_seq: 60,
+    fact_id: "fact_60",
+    fact_type: "extension.fact",
+    schema_version: 1,
+    correlation_id: "corr_1",
+    created_at_ms: 1_700_000_000_020,
+    payload: {
+      kind: "extension_fact",
+      namespace: "ui.surface",
+      ext_type: "upsert",
+      data: surface as unknown as Record<string, unknown>,
+    },
+  });
+  const opened: Array<{ title?: string }> = [];
+  const closed: string[] = [];
+  const globals = globalThis as unknown as { parent?: unknown };
+  const originalParent = globals.parent;
+  globals.parent = {
+    __xylitolOverlay: {
+      open: (options: { title?: string }) => {
+        opened.push(options);
+      },
+      update: () => {},
+      close: (surfaceId: string) => {
+        closed.push(surfaceId);
+      },
+    },
+  };
+  try {
+    await store.openRichView(store.surfaces()[0]);
+    expect(opened.length).toBe(1);
+    expect(opened[0].title).toBe("富视图标题");
+    store.dispose();
+    expect(closed).toContain("surf_rich_p2");
+  } finally {
+    globals.parent = originalParent;
+  }
+});
+
+test("SurfaceCard 响应式更新：块类型替换与外部 input 补丁", async () => {
+  const thread = {
+    thread_id: "th_host",
+    session_id: "sess_host",
+    project_root: ".",
+    status: "idle",
+    head_thread_seq: 0,
+    active_epoch_id: null,
+    total_input_tokens: 0,
+    total_output_tokens: 0,
+    total_cached_tokens: 0,
+    total_cost_micros: 0,
+    title: "host",
+  };
+  let app: App;
+  try {
+    app = await open("./App.tsx", {
+      host: {
+        handlers: {
+          "thread.attach": () => ({
+            thread,
+            active_epoch: null,
+            pending_decisions: [],
+          }),
+          "thread.submit": () => ({ outcome: "accepted" }),
+          "thread.cancel": () => ({ cancelled: false }),
+          "decision.resolve": () => ({ result: "ok" }),
+          "session.get": () => ({
+            session_id: "sess_host",
+            primary_thread_id: "th_host",
+            thread_ids: ["th_host"],
+            project_root: ".",
+            title: "host",
+          }),
+          "mcp.status": () => [],
+          "stream.subscribe": () => ({ subscribed: true, active_presences: [] }),
+          "surface.patch": () => null,
+        },
+      },
+    });
+  } catch (err) {
+    if (
+      err !== null &&
+      typeof err === "object" &&
+      (err as { code?: unknown }).code === "ERR_NSH_TEST_UNSUPPORTED"
+    ) {
+      // ~keep 目标平台不支持 host.handlers 时跳过宿主桥测试，无头套件已覆盖同一断言。
+      return;
+    }
+    throw err;
+  }
+  let seq = 0;
+  const sendFact = async (payload: Record<string, unknown>) => {
+    seq += 1;
+    await app.host.send("host.fact", {
+      global_seq: seq,
+      thread_id: "th_host",
+      thread_seq: seq,
+      fact_id: `fact_host_${seq}`,
+      fact_type: "extension.fact",
+      schema_version: 1,
+      correlation_id: "corr_host",
+      created_at_ms: 1_700_000_000_000,
+      payload,
+    });
+  };
+  const surface = (revision: number, blocks: unknown[], stateText: string) => ({
+    surface_id: "surf_host",
+    kind: "schema",
+    schema_version: 1,
+    revision,
+    title: "宿主视图",
+    state_text: stateText,
+    fallback_text: "宿主降级",
+    blocks,
+    actions: [],
+    data: {},
+  });
+  const inputBlock = {
+    type: "input",
+    id: "note",
+    label: "备注",
+    value: "初始",
+    placeholder: "输入",
+  };
+
+  await sendFact({
+    kind: "user_input_accepted",
+    content: { storage: "inline", text: "开始" },
+    source: "test",
+  });
+  await sendFact({
+    kind: "extension_fact",
+    namespace: "ui.surface",
+    ext_type: "upsert",
+    data: surface(1, [{ type: "markdown", text: "第一块" }, inputBlock], "初始状态"),
+  });
+  expect(app.shows("id:surface-card-surf_host")).toBe(true);
+  expect(app.texts()).toContain("第一块");
+
+  await sendFact({
+    kind: "extension_fact",
+    namespace: "ui.surface",
+    ext_type: "upsert",
+    data: surface(
+      2,
+      [
+        {
+          type: "checklist",
+          id: "todo",
+          items: [{ id: "a", text: "切换后", checked: false }],
+        },
+        inputBlock,
+      ],
+      "切换后",
+    ),
+  });
+  expect(app.shows("id:surface-check-surf_host-todo-a")).toBe(true);
+  expect(app.texts()).not.toContain("第一块");
+
+  await sendFact({
+    kind: "extension_fact",
+    namespace: "ui.surface",
+    ext_type: "patch",
+    data: surface(
+      3,
+      [
+        {
+          type: "checklist",
+          id: "todo",
+          items: [{ id: "a", text: "切换后", checked: false }],
+        },
+        { ...inputBlock, value: "外部写入" },
+      ],
+      "外部写入",
+    ),
+  });
+  expect(app.value("id:surface-input-surf_host-note")).toBe("外部写入");
 });
