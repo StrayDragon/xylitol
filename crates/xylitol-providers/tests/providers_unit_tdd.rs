@@ -488,7 +488,9 @@ async fn lossless_projector_preserves_native_tools_handles_extensions_and_rewind
     );
 
     let msgs = project_messages_lossless(&facts, &epoch, &active_tools, 4);
-    assert!(matches!(&msgs[0], ProviderMessage::User { content } if content == "inspect lib.rs"));
+    assert!(
+        matches!(&msgs[0], ProviderMessage::User { content, .. } if content == "inspect lib.rs")
+    );
     match &msgs[1] {
         ProviderMessage::Assistant {
             content,
@@ -632,6 +634,7 @@ fn openai_wire_mapping_sets_prompt_cache_key_store_false_and_preserves_structure
         messages: vec![
             ProviderMessage::User {
                 content: "hi".into(),
+                attachments: vec![],
             },
             ProviderMessage::Assistant {
                 content: "calling bash".into(),
@@ -709,6 +712,7 @@ fn anthropic_wire_mapping_sets_cache_breakpoints_defer_loading_and_compaction() 
         messages: vec![
             ProviderMessage::User {
                 content: "first".into(),
+                attachments: vec![],
             },
             ProviderMessage::ReadOnlyHistoricalFact {
                 label: "context.delta:mcp".into(),
@@ -870,6 +874,7 @@ async fn openai_provider_streams_sse_parses_tool_calls_and_maps_errors() {
         system_blocks: vec!["sys".into()],
         messages: vec![ProviderMessage::User {
             content: "hi".into(),
+            attachments: vec![],
         }],
         tools: vec![],
         max_output_tokens: Some(128),
@@ -987,6 +992,7 @@ async fn anthropic_provider_streams_sse_and_router_dispatches_by_model() {
         system_blocks: vec!["sys".into()],
         messages: vec![ProviderMessage::User {
             content: "run".into(),
+            attachments: vec![],
         }],
         tools: vec![],
         max_output_tokens: Some(256),
@@ -1521,7 +1527,7 @@ fn u2_cross_epoch_treeshake_keeps_latest_history_and_appends_current_region() {
     let active_tools: BTreeSet<&str> = ["read"].into_iter().collect();
     let messages = project_messages_lossless(&facts, &epoch, &active_tools, 0);
     assert_eq!(messages.len(), 7);
-    assert!(matches!(&messages[0], ProviderMessage::User { content } if content == "hello"));
+    assert!(matches!(&messages[0], ProviderMessage::User { content, .. } if content == "hello"));
     assert!(matches!(
         &messages[1],
         ProviderMessage::ReadOnlyHistoricalFact { body, .. } if body == &legacy_one.to_string()
@@ -1651,6 +1657,7 @@ async fn u2_compaction_snapshots_surviving_context_delta_and_rehydrates() {
         system_blocks: vec!["summarize me".into()],
         messages: vec![ProviderMessage::User {
             content: "retain important context ".repeat(20),
+            attachments: vec![],
         }],
         tools: vec![],
         max_output_tokens: None,
@@ -1800,6 +1807,7 @@ fn anthropic_wire_passes_thinking_and_output_config() {
         system_blocks: vec!["sys".into()],
         messages: vec![ProviderMessage::User {
             content: "hello".into(),
+            attachments: vec![],
         }],
         tools: vec![],
         max_output_tokens: None,
@@ -1895,6 +1903,7 @@ async fn u2_repeated_compaction_merges_previous_snapshot_and_clears_removed_keys
         system_blocks: vec!["summarize".into()],
         messages: vec![ProviderMessage::User {
             content: "long enough prompt ".repeat(20),
+            attachments: vec![],
         }],
         tools: vec![],
         max_output_tokens: None,

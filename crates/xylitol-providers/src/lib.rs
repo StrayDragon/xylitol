@@ -16,7 +16,7 @@ pub use crate::anthropic::{
     AnthropicMessagesProvider, AnthropicWireRequest, build_anthropic_wire_request,
 };
 pub use crate::catalog::{
-    CatalogError, DEFAULT_FALLBACK_CONTEXT_WINDOW, ModelCatalog, ModelCatalogEntry,
+    CatalogError, DEFAULT_FALLBACK_CONTEXT_WINDOW, ModelCatalog, ModelCatalogEntry, ModelModalities,
 };
 pub use crate::config::{
     DEFAULT_ANTHROPIC_MODEL, DEFAULT_OPENAI_MODEL, FRONTIER_MINIMAL_PROFILE_NAME, ModelEntryConfig,
@@ -45,10 +45,12 @@ pub use crate::projector::{
 
 use async_trait::async_trait;
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
-use xylitol_sdk::{EphemeralDelta, LlmRequest, LlmResponse, ModelProvider, ProviderError};
+use xylitol_sdk::{
+    CasStore, EphemeralDelta, LlmRequest, LlmResponse, ModelProvider, ProviderError,
+};
 
 /// Provider 后端可用性：缺 Key 时仅记录原因，不阻断宿主启动。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -137,6 +139,20 @@ impl ProviderRouter {
     where
         F: Fn(&str) -> Option<String>,
     {
+        Self::from_config_lenient_with_cas_slot(cfg, catalog, env_lookup, Arc::new(OnceLock::new()))
+    }
+
+    /// 宽松构造并共享调用方 CAS 槽位：宿主装配完成后再延迟填充真实 `CasStore`。
+    pub fn from_config_lenient_with_cas_slot<F>(
+        cfg: &ProvidersConfigFile,
+        catalog: Arc<ModelCatalog>,
+        env_lookup: F,
+        cas_slot: Arc<OnceLock<Arc<dyn CasStore>>>,
+    ) -> Result<Self, ProviderConfigError>
+    where
+        F: Fn(&str) -> Option<String>,
+    {
+        let effective_catalog = effective_catalog_for_router(cfg, &catalog);
         let mut backends: BTreeMap<String, Arc<dyn ModelProvider>> = BTreeMap::new();
         let mut backend_dialects: BTreeMap<String, ProviderDialect> = BTreeMap::new();
         let mut availability: BTreeMap<String, ProviderAvailability> = BTreeMap::new();
@@ -166,24 +182,30 @@ impl ProviderRouter {
                         .base_url
                         .clone()
                         .unwrap_or_else(|| "https://api.openai.com/v1".into());
-                    Arc::new(OpenAiResponsesProvider::new(
-                        name.clone(),
-                        base,
-                        api_key,
-                        Arc::clone(&catalog),
-                    ))
+                    Arc::new(
+                        OpenAiResponsesProvider::new(
+                            name.clone(),
+                            base,
+                            api_key,
+                            Arc::clone(&effective_catalog),
+                        )
+                        .with_cas_slot(Arc::clone(&cas_slot)),
+                    )
                 }
                 ProviderDialect::AnthropicMessages => {
                     let base = ep
                         .base_url
                         .clone()
                         .unwrap_or_else(|| "https://api.anthropic.com".into());
-                    Arc::new(AnthropicMessagesProvider::new(
-                        name.clone(),
-                        base,
-                        api_key,
-                        Arc::clone(&catalog),
-                    )?)
+                    Arc::new(
+                        AnthropicMessagesProvider::new(
+                            name.clone(),
+                            base,
+                            api_key,
+                            Arc::clone(&effective_catalog),
+                        )?
+                        .with_cas_slot(Arc::clone(&cas_slot)),
+                    )
                 }
             };
             backends.insert(name.clone(), provider);
@@ -254,6 +276,41 @@ impl ModelProvider for ProviderRouter {
     }
 }
 
+fn effective_catalog_for_router(
+    cfg: &ProvidersConfigFile,
+    base: &Arc<ModelCatalog>,
+) -> Arc<ModelCatalog> {
+    let mut merged = (**base).clone();
+    let mut changed = false;
+    for (model_id, entry) in &cfg.models {
+        let like_target = entry.like.as_deref();
+        let has_override = entry.modalities.is_some()
+            || like_target.is_some_and(|target| {
+                cfg.models
+                    .get(target)
+                    .and_then(|like_entry| like_entry.modalities.as_ref())
+                    .is_some()
+                    || base.get(target).is_some()
+            });
+        if !has_override {
+            continue;
+        }
+        let mut catalog_entry = base
+            .get(model_id)
+            .or_else(|| like_target.and_then(|target| base.get(target)))
+            .cloned()
+            .unwrap_or_default();
+        catalog_entry.modalities = cfg.resolve_model_modalities(model_id, base);
+        merged.insert(model_id.clone(), catalog_entry);
+        changed = true;
+    }
+    if changed {
+        Arc::new(merged)
+    } else {
+        Arc::clone(base)
+    }
+}
+
 #[cfg(test)]
 mod telemetry_preview_tests {
     use super::*;
@@ -293,6 +350,7 @@ models:
             system_blocks: vec!["system".into()],
             messages: vec![ProviderMessage::User {
                 content: "hello".into(),
+                attachments: vec![],
             }],
             tools: vec![],
             max_output_tokens: Some(64),

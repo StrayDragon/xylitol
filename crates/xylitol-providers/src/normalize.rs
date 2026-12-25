@@ -3,7 +3,7 @@
 use crate::config::ProviderDialect;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
-use xylitol_sdk::{ProviderMessage, ProviderToolCall, ToolCallId};
+use xylitol_sdk::{CasRef, ProviderMessage, ProviderToolCall, ToolCallId};
 
 /// 中断后缺失闭合结果时补写的结构化错误正文。
 const MISSING_TOOL_RESULT_CONTENT: &str = "tool execution did not complete";
@@ -61,7 +61,10 @@ pub fn normalize_messages_for_dialect(
                 finalize_pending(&mut out, &mut pending);
                 out.append(&mut deferred_facts);
                 match other {
-                    ProviderMessage::User { content } => push_user(&mut out, content.clone()),
+                    ProviderMessage::User {
+                        content,
+                        attachments,
+                    } => push_user(&mut out, content.clone(), attachments.clone()),
                     ProviderMessage::Assistant {
                         content,
                         tool_calls,
@@ -137,12 +140,20 @@ fn finalize_pending(out: &mut Vec<ProviderMessage>, pending: &mut Vec<PendingToo
     }
 }
 
-fn push_user(out: &mut Vec<ProviderMessage>, content: String) {
-    if let Some(ProviderMessage::User { content: existing }) = out.last_mut() {
+fn push_user(out: &mut Vec<ProviderMessage>, content: String, attachments: Vec<CasRef>) {
+    if let Some(ProviderMessage::User {
+        content: existing,
+        attachments: existing_attachments,
+    }) = out.last_mut()
+    {
         merge_text(existing, &content);
+        existing_attachments.extend(attachments);
         return;
     }
-    out.push(ProviderMessage::User { content });
+    out.push(ProviderMessage::User {
+        content,
+        attachments,
+    });
 }
 
 fn push_assistant_text(out: &mut Vec<ProviderMessage>, content: String) {

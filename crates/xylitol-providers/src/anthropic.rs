@@ -6,20 +6,24 @@ use crate::normalize::{normalize_messages_for_dialect, strip_foreign_provider_op
 use anthropic::Client;
 use anthropic::error::{CallError, StreamError};
 use anthropic::types::messages::{
-    CacheControl, ContentBlockDelta, ContentBlockParam, ContentBlockStartEventContentBlock,
-    MessageContentParam, MessageCreateParams, MessageCreateSystem, MessageParam,
-    MessageStreamEvent, Model, StopReason, TextBlockParam, Tool, ToolInputSchema,
-    ToolResultBlockParam, ToolSearchToolBm25_20251119, ToolSearchToolBm25_20251119Type, ToolUnion,
-    ToolUseBlockParam,
+    Base64ImageSourceMediaType, CacheControl, ContentBlockDelta, ContentBlockParam,
+    ContentBlockStartEventContentBlock, DocumentBlockParam, DocumentBlockParamSource,
+    ImageBlockParam, ImageBlockParamSource, MessageContentParam, MessageCreateParams,
+    MessageCreateSystem, MessageParam, MessageStreamEvent, Model, StopReason, TextBlockParam, Tool,
+    ToolInputSchema, ToolResultBlockParam, ToolSearchToolBm25_20251119,
+    ToolSearchToolBm25_20251119Type, ToolUnion, ToolUseBlockParam,
 };
 use async_trait::async_trait;
-use std::collections::BTreeMap;
-use std::sync::Arc;
+use base64::Engine as _;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, OnceLock};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use xylitol_sdk::*;
 
 const DEFAULT_ANTHROPIC_MAX_TOKENS: i64 = 4096;
+/// 单附件送模字节上限，与 Host 侧 CAS 暂存上限一致。
+const MAX_ATTACHMENT_BYTES: usize = 16 * 1024 * 1024;
 
 /// 构造后的 Anthropic Messages 线协议请求（携带可选服务端 `compaction` 等透传扩展字段）。
 #[derive(Debug, Clone)]
@@ -47,6 +51,7 @@ pub struct AnthropicMessagesProvider {
     id: String,
     client: Client,
     catalog: Arc<ModelCatalog>,
+    cas_slot: Arc<OnceLock<Arc<dyn CasStore>>>,
 }
 
 impl AnthropicMessagesProvider {
@@ -67,12 +72,97 @@ impl AnthropicMessagesProvider {
             id: id.into(),
             client,
             catalog,
+            cas_slot: Arc::new(OnceLock::new()),
         })
+    }
+
+    /// 注入 CAS 读取槽位，供 `complete` 懒读附件原始字节。
+    pub fn with_cas(self, cas: Arc<dyn CasStore>) -> Self {
+        let _ = self.cas_slot.set(cas);
+        self
+    }
+
+    /// 与宿主共享同一个延迟绑定 CAS 槽位（装配完成后再填充）。
+    pub fn with_cas_slot(mut self, slot: Arc<OnceLock<Arc<dyn CasStore>>>) -> Self {
+        self.cas_slot = slot;
+        self
     }
 }
 
 /// 将纯函数投影产物 `LlmRequest` 映射为 Anthropic Messages 线协议请求（含缓存断点、`defer_loading` 与合并同角色消息）。
 pub fn build_anthropic_wire_request(req: &LlmRequest) -> AnthropicWireRequest {
+    // ~keep 同步预览零 CAS 读取，附件一律降级为占位文本，避免 base64 落入遥测 CAS。
+    assemble_anthropic_wire_request(req, &HashMap::new(), &ModelCatalog::default())
+}
+
+/// 发送期构造：按需从 CAS 懒读图片/PDF 并编码为 base64 块，不支持模态降级占位。
+async fn build_anthropic_wire_request_with_cas(
+    req: &LlmRequest,
+    cas: Option<&dyn CasStore>,
+    catalog: &ModelCatalog,
+) -> AnthropicWireRequest {
+    let resolved = load_supported_attachments(req, cas, catalog).await;
+    assemble_anthropic_wire_request(req, &resolved, catalog)
+}
+
+async fn load_supported_attachments(
+    req: &LlmRequest,
+    cas: Option<&dyn CasStore>,
+    catalog: &ModelCatalog,
+) -> HashMap<String, Vec<u8>> {
+    let mut resolved = HashMap::new();
+    let Some(cas) = cas else {
+        return resolved;
+    };
+    let model_id = req.fingerprint.model_id.as_str();
+    for msg in &req.messages {
+        let ProviderMessage::User { attachments, .. } = msg else {
+            continue;
+        };
+        for attachment in attachments {
+            if resolved.contains_key(&attachment.blake3)
+                || !anthropic_modality_allows(model_id, &attachment.content_type, catalog)
+            {
+                continue;
+            }
+            match cas.get_bytes(&attachment.blake3).await {
+                Ok(Some(bytes)) if bytes.len() <= MAX_ATTACHMENT_BYTES => {
+                    resolved.insert(attachment.blake3.clone(), bytes);
+                }
+                _ => {}
+            }
+        }
+    }
+    resolved
+}
+
+fn anthropic_modality_allows(model_id: &str, content_type: &str, catalog: &ModelCatalog) -> bool {
+    // ~keep 目录未收录的新/自定义模型默认放行标准图片与 PDF，仅当目录或 YAML 显式禁用时降级。
+    let modalities = catalog.get(model_id).map(|entry| &entry.modalities);
+    match content_type {
+        "image/jpeg" | "image/png" | "image/gif" | "image/webp" => {
+            modalities.is_none_or(|entry| entry.image)
+        }
+        "application/pdf" => modalities.is_none_or(|entry| entry.pdf),
+        _ => false,
+    }
+}
+
+fn anthropic_image_media_type(content_type: &str) -> Option<Base64ImageSourceMediaType> {
+    match content_type {
+        "image/jpeg" => Some(Base64ImageSourceMediaType::Jpeg),
+        "image/png" => Some(Base64ImageSourceMediaType::Png),
+        "image/gif" => Some(Base64ImageSourceMediaType::Gif),
+        "image/webp" => Some(Base64ImageSourceMediaType::WebP),
+        _ => None,
+    }
+}
+
+fn assemble_anthropic_wire_request(
+    req: &LlmRequest,
+    resolved: &HashMap<String, Vec<u8>>,
+    catalog: &ModelCatalog,
+) -> AnthropicWireRequest {
     let normalized_messages =
         normalize_messages_for_dialect(&req.messages, ProviderDialect::AnthropicMessages);
     let provider_options =
@@ -90,8 +180,54 @@ pub fn build_anthropic_wire_request(req: &LlmRequest) -> AnthropicWireRequest {
 
     for msg in &normalized_messages {
         match msg {
-            ProviderMessage::User { content } => {
-                push_block(true, ContentBlockParam::Text(TextBlockParam::new(content)));
+            ProviderMessage::User {
+                content,
+                attachments,
+            } => {
+                if attachments.is_empty() {
+                    push_block(true, ContentBlockParam::Text(TextBlockParam::new(content)));
+                    continue;
+                }
+                if !content.is_empty() {
+                    push_block(true, ContentBlockParam::Text(TextBlockParam::new(content)));
+                }
+                let model_id = req.fingerprint.model_id.as_str();
+                for attachment in attachments {
+                    let short_hash = &attachment.blake3[..12.min(attachment.blake3.len())];
+                    let allowed =
+                        anthropic_modality_allows(model_id, &attachment.content_type, catalog);
+                    let bytes = resolved.get(&attachment.blake3).filter(|_| allowed);
+                    let image_media_type = anthropic_image_media_type(&attachment.content_type);
+                    match (bytes, image_media_type) {
+                        (Some(bytes), Some(media_type)) => {
+                            let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+                            push_block(
+                                true,
+                                ContentBlockParam::Image(ImageBlockParam::new(
+                                    ImageBlockParamSource::base64(b64, media_type),
+                                )),
+                            );
+                        }
+                        (Some(bytes), None) if attachment.content_type == "application/pdf" => {
+                            let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+                            push_block(
+                                true,
+                                ContentBlockParam::Document(DocumentBlockParam::new(
+                                    DocumentBlockParamSource::base64(b64),
+                                )),
+                            );
+                        }
+                        _ => {
+                            push_block(
+                                true,
+                                ContentBlockParam::Text(TextBlockParam::new(format!(
+                                    "[attachment omitted: {}, {}B, cas={}]",
+                                    attachment.content_type, attachment.byte_len, short_hash
+                                ))),
+                            );
+                        }
+                    }
+                }
             }
             ProviderMessage::ReadOnlyHistoricalFact { label, body } => {
                 push_block(
@@ -275,6 +411,12 @@ fn apply_cache_control_to_block(block: &mut ContentBlockParam) {
         ContentBlockParam::ToolUse(tu) => {
             *tu = tu.clone().cache_control(CacheControl::ephemeral());
         }
+        ContentBlockParam::Image(img) => {
+            *img = img.clone().cache_control(CacheControl::ephemeral());
+        }
+        ContentBlockParam::Document(doc) => {
+            *doc = doc.clone().cache_control(CacheControl::ephemeral());
+        }
         _ => {}
     }
 }
@@ -302,7 +444,9 @@ impl ModelProvider for AnthropicMessagesProvider {
             return Err(ProviderError::Cancelled);
         }
 
-        let wire = build_anthropic_wire_request(&req);
+        let cas_arc = self.cas_slot.get().cloned();
+        let wire =
+            build_anthropic_wire_request_with_cas(&req, cas_arc.as_deref(), &self.catalog).await;
         let call = if wire.extra_fields.is_empty() {
             self.client.messages().create_stream(wire.params)
         } else {

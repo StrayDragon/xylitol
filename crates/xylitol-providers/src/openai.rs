@@ -9,22 +9,29 @@ use async_openai::config::OpenAIConfig;
 use async_openai::error::OpenAIError;
 use async_openai::types::responses::{
     CreateResponse, EasyInputContent, EasyInputMessage, FunctionCallOutput,
-    FunctionCallOutputItemParam, FunctionTool, FunctionToolCall, InputItem, InputParam, Item,
-    OutputItem, OutputMessageContent, Reasoning, ReasoningEffort, Response, ResponseStreamEvent,
-    Role, Status, Tool,
+    FunctionCallOutputItemParam, FunctionTool, FunctionToolCall, ImageDetail, InputContent,
+    InputFileContent, InputImageContent, InputItem, InputParam, InputTextContent, Item, OutputItem,
+    OutputMessageContent, Reasoning, ReasoningEffort, Response, ResponseStreamEvent, Role, Status,
+    Tool,
 };
 use async_trait::async_trait;
+use base64::Engine as _;
 use futures_util::StreamExt;
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use xylitol_sdk::*;
+
+/// 单附件送模字节上限，与 Host 侧 CAS 暂存上限一致。
+const MAX_ATTACHMENT_BYTES: usize = 16 * 1024 * 1024;
 
 /// OpenAI Responses API 提供方实现。
 pub struct OpenAiResponsesProvider {
     id: String,
     client: Client<OpenAIConfig>,
     catalog: Arc<ModelCatalog>,
+    cas_slot: Arc<OnceLock<Arc<dyn CasStore>>>,
 }
 
 impl OpenAiResponsesProvider {
@@ -42,12 +49,87 @@ impl OpenAiResponsesProvider {
             id: id.into(),
             client: Client::with_config(cfg),
             catalog,
+            cas_slot: Arc::new(OnceLock::new()),
         }
+    }
+
+    /// 注入 CAS 读取槽位，供 `complete` 懒读附件原始字节。
+    pub fn with_cas(self, cas: Arc<dyn CasStore>) -> Self {
+        let _ = self.cas_slot.set(cas);
+        self
+    }
+
+    /// 与宿主共享同一个延迟绑定 CAS 槽位（装配完成后再填充）。
+    pub fn with_cas_slot(mut self, slot: Arc<OnceLock<Arc<dyn CasStore>>>) -> Self {
+        self.cas_slot = slot;
+        self
     }
 }
 
 /// 将纯函数投影得到的 `LlmRequest` 映射为 `async-openai` 的 `CreateResponse` 线协议载荷。
 pub fn build_create_response(req: &LlmRequest) -> CreateResponse {
+    // ~keep 同步预览零 CAS 读取，附件一律降级为占位文本，避免 base64 落入遥测 CAS。
+    assemble_create_response(req, &HashMap::new(), &ModelCatalog::default())
+}
+
+/// 发送期构造：按需从 CAS 懒读图片/PDF 并编码为 data URL，不支持模态降级占位。
+async fn build_create_response_with_cas(
+    req: &LlmRequest,
+    cas: Option<&dyn CasStore>,
+    catalog: &ModelCatalog,
+) -> CreateResponse {
+    let resolved = load_supported_attachments(req, cas, catalog).await;
+    assemble_create_response(req, &resolved, catalog)
+}
+
+async fn load_supported_attachments(
+    req: &LlmRequest,
+    cas: Option<&dyn CasStore>,
+    catalog: &ModelCatalog,
+) -> HashMap<String, Vec<u8>> {
+    let mut resolved = HashMap::new();
+    let Some(cas) = cas else {
+        return resolved;
+    };
+    let model_id = req.fingerprint.model_id.as_str();
+    for msg in &req.messages {
+        let ProviderMessage::User { attachments, .. } = msg else {
+            continue;
+        };
+        for attachment in attachments {
+            if resolved.contains_key(&attachment.blake3)
+                || !openai_modality_allows(model_id, &attachment.content_type, catalog)
+            {
+                continue;
+            }
+            match cas.get_bytes(&attachment.blake3).await {
+                Ok(Some(bytes)) if bytes.len() <= MAX_ATTACHMENT_BYTES => {
+                    resolved.insert(attachment.blake3.clone(), bytes);
+                }
+                _ => {}
+            }
+        }
+    }
+    resolved
+}
+
+fn openai_modality_allows(model_id: &str, content_type: &str, catalog: &ModelCatalog) -> bool {
+    // ~keep 目录未收录的新/自定义模型默认放行标准图片与 PDF，仅当目录或 YAML 显式禁用时降级。
+    let modalities = catalog.get(model_id).map(|entry| &entry.modalities);
+    match content_type {
+        "image/png" | "image/jpeg" | "image/webp" | "image/gif" => {
+            modalities.is_none_or(|entry| entry.image)
+        }
+        "application/pdf" => modalities.is_none_or(|entry| entry.pdf),
+        _ => false,
+    }
+}
+
+fn assemble_create_response(
+    req: &LlmRequest,
+    resolved: &HashMap<String, Vec<u8>>,
+    catalog: &ModelCatalog,
+) -> CreateResponse {
     let normalized_messages =
         normalize_messages_for_dialect(&req.messages, ProviderDialect::OpenAiResponses);
     let provider_options =
@@ -61,11 +143,66 @@ pub fn build_create_response(req: &LlmRequest) -> CreateResponse {
     let mut items = Vec::new();
     for msg in &normalized_messages {
         match msg {
-            ProviderMessage::User { content } => {
+            ProviderMessage::User {
+                content,
+                attachments,
+            } => {
+                if attachments.is_empty() {
+                    items.push(InputItem::EasyMessage(EasyInputMessage {
+                        r#type: Default::default(),
+                        role: Role::User,
+                        content: EasyInputContent::Text(content.clone()),
+                        phase: None,
+                    }));
+                    continue;
+                }
+                let mut parts: Vec<InputContent> = Vec::new();
+                if !content.is_empty() {
+                    parts.push(InputContent::InputText(InputTextContent {
+                        text: content.clone(),
+                        prompt_cache_breakpoint: None,
+                    }));
+                }
+                let model_id = req.fingerprint.model_id.as_str();
+                for attachment in attachments {
+                    let short_hash = &attachment.blake3[..12.min(attachment.blake3.len())];
+                    let bytes = resolved.get(&attachment.blake3).filter(|_| {
+                        openai_modality_allows(model_id, &attachment.content_type, catalog)
+                    });
+                    match (bytes, attachment.content_type.as_str()) {
+                        (Some(bytes), "image/png" | "image/jpeg" | "image/webp" | "image/gif") => {
+                            let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+                            parts.push(InputContent::InputImage(InputImageContent {
+                                detail: ImageDetail::Auto,
+                                file_id: None,
+                                image_url: Some(format!(
+                                    "data:{};base64,{}",
+                                    attachment.content_type, b64
+                                )),
+                                prompt_cache_breakpoint: None,
+                            }));
+                        }
+                        (Some(bytes), "application/pdf") => {
+                            let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+                            parts.push(InputContent::InputFile(InputFileContent {
+                                file_data: Some(format!("data:application/pdf;base64,{b64}")),
+                                filename: Some(format!("{short_hash}.pdf")),
+                                ..Default::default()
+                            }));
+                        }
+                        _ => parts.push(InputContent::InputText(InputTextContent {
+                            text: format!(
+                                "[attachment omitted: {}, {}B, cas={}]",
+                                attachment.content_type, attachment.byte_len, short_hash
+                            ),
+                            prompt_cache_breakpoint: None,
+                        })),
+                    }
+                }
                 items.push(InputItem::EasyMessage(EasyInputMessage {
                     r#type: Default::default(),
                     role: Role::User,
-                    content: EasyInputContent::Text(content.clone()),
+                    content: EasyInputContent::ContentList(parts),
                     phase: None,
                 }));
             }
@@ -229,7 +366,9 @@ impl ModelProvider for OpenAiResponsesProvider {
             return Err(ProviderError::Cancelled);
         }
 
-        let create_req = build_create_response(&req);
+        let cas_arc = self.cas_slot.get().cloned();
+        let create_req =
+            build_create_response_with_cas(&req, cas_arc.as_deref(), &self.catalog).await;
         let responses = self.client.responses();
         let mut stream = tokio::select! {
             _ = cancel.cancelled() => return Err(ProviderError::Cancelled),

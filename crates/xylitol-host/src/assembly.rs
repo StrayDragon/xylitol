@@ -25,9 +25,9 @@ use crate::write_guard::ProjectWriteCoordinator;
 use async_trait::async_trait;
 use rutis::host::CtxHost;
 use rutis::{Ctx, Plugin};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use thiserror::Error;
 use tokio::sync::mpsc;
@@ -43,6 +43,8 @@ use xylitol_storage::{DefaultSnapshotDriver, FtsCatchUpProjector, SqliteStorage}
 
 /// 运行时工具指导增量使用的 `Fact::ExtensionFact.ext_type`。
 pub const TOOL_GUIDANCE_EXT_TYPE: &str = "tool_guidance";
+/// 有界内存暂存登记表的最大条目数。
+const MAX_STAGED_ATTACHMENT_ENTRIES: usize = 512;
 
 /// Host 装配与运行错误（不含任何 `rutis` 内部错误类型泄漏）。
 #[derive(Debug, Error)]
@@ -152,6 +154,8 @@ pub struct HostExtensions {
     pub js_tools: Option<Arc<JsToolRegistry>>,
     pub telemetry_sinks: Vec<Arc<dyn TelemetrySink>>,
     pub wire_request_previewer: Option<WireRequestPreviewer>,
+    /// 与 Provider 共享的延迟绑定 CAS 槽位，存储打开后填充真实 `CasStore`。
+    pub provider_cas_slot: Option<Arc<OnceLock<Arc<dyn CasStore>>>>,
 }
 
 /// Host 启动配置。
@@ -218,8 +222,14 @@ impl HostConfig {
         let resolved = cfg
             .resolve_model(model_id, &catalog)
             .map_err(|e| HostError::Assembly(e.to_string()))?;
-        let router = ProviderRouter::from_config_lenient(&cfg, Arc::clone(&catalog), env_lookup)
-            .map_err(|e| HostError::Assembly(e.to_string()))?;
+        let cas_slot: Arc<OnceLock<Arc<dyn CasStore>>> = Arc::new(OnceLock::new());
+        let router = ProviderRouter::from_config_lenient_with_cas_slot(
+            &cfg,
+            Arc::clone(&catalog),
+            env_lookup,
+            Arc::clone(&cas_slot),
+        )
+        .map_err(|e| HostError::Assembly(e.to_string()))?;
         self.provider_availability = router.availability().clone();
         let router = Arc::new(router);
         let router_for_preview = Arc::clone(&router);
@@ -235,6 +245,7 @@ impl HostConfig {
         self.extensions.provider = Some(router);
         self.extensions.window_guard = Some(guard);
         self.extensions.catalog = Some(catalog);
+        self.extensions.provider_cas_slot = Some(cas_slot);
         self.providers_config = Arc::new(cfg);
         Ok(())
     }
@@ -348,6 +359,7 @@ struct ExtensionSlotsService {
     upcasters: Arc<UpcasterRegistry>,
     clock: Arc<dyn Clock>,
     tools: Vec<Arc<dyn Tool>>,
+    provider_cas_slot: Option<Arc<OnceLock<Arc<dyn CasStore>>>>,
 }
 
 struct CoreEngineService {
@@ -422,6 +434,7 @@ struct ExtensionsPlugin {
     upcasters: Arc<UpcasterRegistry>,
     clock: Arc<dyn Clock>,
     tools: Vec<Arc<dyn Tool>>,
+    provider_cas_slot: Option<Arc<OnceLock<Arc<dyn CasStore>>>>,
 }
 
 impl Plugin for ExtensionsPlugin {
@@ -436,6 +449,7 @@ impl Plugin for ExtensionsPlugin {
             upcasters: Arc::clone(&self.upcasters),
             clock: Arc::clone(&self.clock),
             tools: self.tools.clone(),
+            provider_cas_slot: self.provider_cas_slot.clone(),
         })?;
         Ok(())
     }
@@ -460,6 +474,10 @@ impl Plugin for CoreEnginePlugin {
     );
 
     async fn apply(&self, ctx: &Ctx, (storage, seams, exts): Self::Deps) -> rutis::Result {
+        if let Some(slot) = &exts.provider_cas_slot {
+            let cas: Arc<dyn CasStore> = storage.storage.clone();
+            let _ = slot.set(cas);
+        }
         let base_projector: Arc<dyn ContextProjector> =
             exts.projector.clone().unwrap_or_else(|| {
                 Arc::new(EpochProjector::new(
@@ -557,6 +575,7 @@ pub struct HostRuntime {
     provider: Arc<dyn ModelProvider>,
     pending_switches: Mutex<HashMap<ThreadId, PendingThreadSwitch>>,
     restored_threads: Mutex<HashSet<ThreadId>>,
+    staged_attachments: Mutex<VecDeque<(String, String)>>,
 }
 
 impl HostRuntime {
@@ -600,6 +619,7 @@ impl HostRuntime {
             js_tools,
             telemetry_sinks,
             wire_request_previewer,
+            provider_cas_slot,
         } = extensions;
         let mcp_bridge = mcp_bridge;
         let clock = clock.unwrap_or_else(|| Arc::new(SystemClock));
@@ -733,6 +753,7 @@ impl HostRuntime {
             upcasters,
             clock: Arc::clone(&clock),
             tools: boot_tools,
+            provider_cas_slot: provider_cas_slot.clone(),
         });
         let core_fiber = root_ctx.plugin(CoreEnginePlugin {
             default_config,
@@ -877,6 +898,7 @@ impl HostRuntime {
             provider: provider_for_runtime,
             pending_switches: Mutex::new(HashMap::new()),
             restored_threads: Mutex::new(HashSet::new()),
+            staged_attachments: Mutex::new(VecDeque::new()),
         })
     }
 
@@ -898,6 +920,28 @@ impl HostRuntime {
     /// 当前装配的模型 Provider（交接摘要失败时调用方自行降级）。
     pub fn provider(&self) -> &Arc<dyn ModelProvider> {
         &self.provider
+    }
+
+    /// 登记某主体经 `cas.put` 暂存的对象哈希，供受限主体提交时校验归属。
+    pub fn record_staged_attachment(&self, blake3: &str, actor_id: &str) {
+        let mut staged = self
+            .staged_attachments
+            .lock()
+            .expect("staged_attachments lock poisoned");
+        staged.retain(|(hash, actor)| !(hash == blake3 && actor == actor_id));
+        staged.push_back((blake3.to_owned(), actor_id.to_owned()));
+        while staged.len() > MAX_STAGED_ATTACHMENT_ENTRIES {
+            staged.pop_front();
+        }
+    }
+
+    /// 判断对象哈希是否由指定主体暂存且仍在有界登记表内。
+    pub fn is_attachment_staged_by(&self, blake3: &str, actor_id: &str) -> bool {
+        self.staged_attachments
+            .lock()
+            .expect("staged_attachments lock poisoned")
+            .iter()
+            .any(|(hash, actor)| hash == blake3 && actor == actor_id)
     }
 
     /// 将一次线程级模型切换排入下轮次边界生效队列。

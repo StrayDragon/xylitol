@@ -9,9 +9,10 @@ use crate::handoff::{
 use crate::protocol::{
     AttachThreadResponse, CompactEpochResponse, HostFrame, HostRequest, HostRequestEnvelope,
     LIST_PROJECT_FILES_HARD_CAP, ListModelsResponse, ListSkillsResponse, ListThreadsResponse,
-    ModelCatalogView, PendingThreadSwitch, Principal, PrincipalRole, PrincipalScope,
-    ProjectFilesResponse, READ_CAS_BLOB_MAX_BYTES, ReadCasBlobResponse, SkillSummary, SwitchMode,
-    SwitchModelResponse, ThreadSummary,
+    ModelCatalogView, PUT_CAS_BLOB_MAX_BYTES, PendingThreadSwitch, Principal, PrincipalRole,
+    PrincipalScope, ProjectFilesResponse, PutCasBlobResponse, READ_CAS_BLOB_MAX_BYTES,
+    ReadCasBlobResponse, SUBMIT_MAX_ATTACHMENTS, SkillSummary, SwitchMode, SwitchModelResponse,
+    ThreadSummary,
 };
 use crate::sensors::SensorContext;
 use crate::skills::discover_skills;
@@ -22,6 +23,7 @@ use axum::http::{HeaderMap, HeaderValue, Response, StatusCode, header};
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use base64::Engine as _;
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use std::collections::{BTreeSet, HashMap};
@@ -507,6 +509,59 @@ impl HostDispatcher {
                     Ok(t) => t,
                     Err(err) => return HostFrame::err(req_id, err),
                 };
+                let engine = self.runtime.engine();
+                if attachments.len() > SUBMIT_MAX_ATTACHMENTS {
+                    return HostFrame::err(
+                        req_id,
+                        format!(
+                            "invalid attachments: {} exceeds limit {}",
+                            attachments.len(),
+                            SUBMIT_MAX_ATTACHMENTS
+                        ),
+                    );
+                }
+                let mut attachments = attachments;
+                for attachment in &mut attachments {
+                    attachment.content_type =
+                        match normalize_attachment_content_type(&attachment.content_type) {
+                            Ok(mime) => mime,
+                            Err(err) => return HostFrame::err(req_id, err),
+                        };
+                    let existing = match engine.cas().get_bytes(&attachment.blake3).await {
+                        Ok(bytes) => bytes,
+                        Err(err) => return HostFrame::err(req_id, err.to_string()),
+                    };
+                    let Some(bytes) = existing else {
+                        return HostFrame::err(
+                            req_id,
+                            format!("attachment cas `{}` not found", attachment.blake3),
+                        );
+                    };
+                    if !matches!(principal.scope, PrincipalScope::All)
+                        && !self
+                            .runtime
+                            .is_attachment_staged_by(&attachment.blake3, &principal.actor_id)
+                    {
+                        let owned = match verify_thread_cas_ownership(
+                            engine.store(),
+                            &thread_id,
+                            &attachment.blake3,
+                        )
+                        .await
+                        {
+                            Ok(owned) => owned,
+                            Err(err) => return HostFrame::err(req_id, err),
+                        };
+                        if !owned {
+                            return HostFrame::err(
+                                req_id,
+                                "forbidden: attachment not staged by principal or owned by thread",
+                            );
+                        }
+                    }
+                    // ~keep 以 CAS 真实字节长度覆写客户端声明值，阻断长度字段伪造。
+                    attachment.byte_len = bytes.len() as u64;
+                }
                 let source = if matches!(principal.role, PrincipalRole::Admin) {
                     source
                 } else {
@@ -905,6 +960,17 @@ impl HostDispatcher {
                     Err(err) => HostFrame::err(req_id, err),
                 }
             }
+            HostRequest::PutCasBlob {
+                data_base64,
+                content_type,
+                filename: _,
+            } => match self
+                .put_cas_blob_as(principal, &data_base64, &content_type)
+                .await
+            {
+                Ok(response) => HostFrame::ok(req_id, response),
+                Err(err) => HostFrame::err(req_id, err),
+            },
         }
     }
 
@@ -1345,6 +1411,7 @@ impl HostDispatcher {
         };
         let mut models = Vec::with_capacity(model_ids.len());
         for model_id in model_ids {
+            let modalities = cfg.resolve_model_modalities(&model_id, catalog);
             match cfg.resolve_model(&model_id, catalog) {
                 Ok(resolved) => {
                     let provider_name = resolved.provider_name.clone();
@@ -1385,6 +1452,7 @@ impl HostDispatcher {
                         available,
                         unavailable_reason,
                         matches_active_tool_manifest,
+                        modalities: modalities.clone(),
                     });
                 }
                 Err(_) => models.push(ModelCatalogView {
@@ -1395,6 +1463,7 @@ impl HostDispatcher {
                     available: true,
                     unavailable_reason: None,
                     matches_active_tool_manifest: None,
+                    modalities,
                 }),
             }
         }
@@ -1747,6 +1816,48 @@ impl HostDispatcher {
         Ok(ListSkillsResponse { skills })
     }
 
+    async fn put_cas_blob_as(
+        &self,
+        principal: &Principal,
+        data_base64: &str,
+        content_type: &str,
+    ) -> Result<PutCasBlobResponse, String> {
+        if !principal.can_mutate() {
+            return Err("forbidden: principal role cannot stage attachments".into());
+        }
+        let mime = normalize_attachment_content_type(content_type)?;
+        // ~keep 解码前先按 base64 膨胀比粗检长度，防止超限载荷在解码阶段撑爆内存。
+        let rough_limit = (PUT_CAS_BLOB_MAX_BYTES / 3 + 2) * 4;
+        if data_base64.len() > rough_limit {
+            return Err(format!(
+                "attachment exceeds {} bytes",
+                PUT_CAS_BLOB_MAX_BYTES
+            ));
+        }
+        let raw = base64::engine::general_purpose::STANDARD
+            .decode(data_base64)
+            .map_err(|err| format!("invalid base64 payload: {err}"))?;
+        if raw.is_empty() {
+            return Err("attachment payload is empty".into());
+        }
+        if raw.len() > PUT_CAS_BLOB_MAX_BYTES {
+            return Err(format!(
+                "attachment exceeds {} bytes",
+                PUT_CAS_BLOB_MAX_BYTES
+            ));
+        }
+        let cas_ref = self
+            .runtime
+            .engine()
+            .cas()
+            .put_bytes(&raw, &mime)
+            .await
+            .map_err(|err| err.to_string())?;
+        self.runtime
+            .record_staged_attachment(&cas_ref.blake3, &principal.actor_id);
+        Ok(PutCasBlobResponse { cas_ref })
+    }
+
     async fn read_cas_blob_as(
         &self,
         principal: &Principal,
@@ -1879,6 +1990,28 @@ impl HostDispatcher {
 
 fn canonicalize_or_self(path: PathBuf) -> PathBuf {
     fs::canonicalize(&path).unwrap_or(path)
+}
+
+fn normalize_attachment_content_type(raw: &str) -> Result<String, String> {
+    let normalized = raw.trim().to_ascii_lowercase();
+    if normalized.is_empty()
+        || normalized.len() > 128
+        || normalized
+            .chars()
+            .any(|ch| ch.is_whitespace() || ch.is_control())
+    {
+        return Err(format!("invalid content_type: {raw}"));
+    }
+    let allowed = matches!(
+        normalized.as_str(),
+        "image/png" | "image/jpeg" | "image/webp" | "image/gif" | "application/pdf"
+    ) || normalized.starts_with("audio/")
+        || normalized.starts_with("video/")
+        || normalized.starts_with("text/");
+    if !allowed {
+        return Err(format!("invalid content_type: {raw}"));
+    }
+    Ok(normalized)
 }
 
 async fn read_epoch_facts(

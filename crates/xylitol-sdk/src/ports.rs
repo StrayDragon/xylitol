@@ -598,6 +598,8 @@ pub struct LlmRequest {
 pub enum ProviderMessage {
     User {
         content: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<CasRef>,
     },
     Assistant {
         content: String,
@@ -611,10 +613,7 @@ pub enum ProviderMessage {
         content: String,
     },
     /// 跨模型重投影时折叠已移除或不兼容的历史工具调用，避免上游报 HTTP 400。
-    ReadOnlyHistoricalFact {
-        label: String,
-        body: String,
-    },
+    ReadOnlyHistoricalFact { label: String, body: String },
 }
 
 /// 模型返回的工具调用提案。

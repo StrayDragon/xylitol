@@ -56,12 +56,12 @@ pub use protocol::{
     CreatedInviteResponse, HostFrame, HostRequest, HostRequestEnvelope, InviteSummary,
     LIST_PROJECT_FILES_HARD_CAP, ListModelsResponse, ListSkillsResponse, ListThreadsResponse,
     MCP_CONTEXT_DELTA_EXT_TYPE, McpServerPhase, McpServerStatus, ModelCatalogView,
-    PendingThreadSwitch, Principal, PrincipalRole, PrincipalScope, ProjectFilesResponse,
-    READ_CAS_BLOB_MAX_BYTES, ReadCasBlobResponse, SURFACE_EXT_CLOSE, SURFACE_EXT_PATCH,
-    SURFACE_EXT_UPSERT, SURFACE_EXTENSION_NAMESPACE, SURFACE_EXTENSION_TYPE,
-    SURFACE_INLINE_HTML_LIMIT, SURFACE_STATE_TEXT_MAX_BYTES, SelectOption, SkillSummary,
-    SurfaceAction, SurfaceBlock, SurfacePatchInput, SurfacePayload, SwitchMode,
-    SwitchModelResponse, ThreadSummary,
+    PUT_CAS_BLOB_MAX_BYTES, PendingThreadSwitch, Principal, PrincipalRole, PrincipalScope,
+    ProjectFilesResponse, PutCasBlobResponse, READ_CAS_BLOB_MAX_BYTES, ReadCasBlobResponse,
+    SUBMIT_MAX_ATTACHMENTS, SURFACE_EXT_CLOSE, SURFACE_EXT_PATCH, SURFACE_EXT_UPSERT,
+    SURFACE_EXTENSION_NAMESPACE, SURFACE_EXTENSION_TYPE, SURFACE_INLINE_HTML_LIMIT,
+    SURFACE_STATE_TEXT_MAX_BYTES, SelectOption, SkillSummary, SurfaceAction, SurfaceBlock,
+    SurfacePatchInput, SurfacePayload, SwitchMode, SwitchModelResponse, ThreadSummary,
 };
 pub use sensors::{
     ContextDeltaEnvelope, ContextSensor, ContextSensorRunner, DeltaAction, FileDriftConfig,

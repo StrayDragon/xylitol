@@ -4,6 +4,8 @@
 
 #[cfg(unix)]
 use crate::client::UdsClient;
+#[cfg(unix)]
+use base64::Engine as _;
 use nsh_platform_tui::HostChannel;
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
@@ -23,6 +25,7 @@ pub const ALLOWED_HOST_METHODS: &[&str] = &[
     "project.files",
     "skill.list",
     "cas.read",
+    "cas.put",
     "surface.patch",
     "decision.resolve",
     "session.get",
@@ -58,34 +61,13 @@ pub fn configure_host_channel(
         decode_thread_attach,
     );
 
-    register_unary_handler(channel, "thread.submit", &uds_path, &rt, |data| {
-        let thread_id = data
-            .get("thread_id")
-            .and_then(Value::as_str)
-            .map(ThreadId::from)
-            .ok_or_else(|| "missing thread_id".to_owned())?;
-        let content = data
-            .get("content")
-            .and_then(Value::as_str)
-            .map(ToOwned::to_owned)
-            .ok_or_else(|| "missing content".to_owned())?;
-        let source = data
-            .get("source")
-            .and_then(Value::as_str)
-            .unwrap_or("tui")
-            .to_owned();
-        let idempotency_key = data
-            .get("idempotency_key")
-            .and_then(Value::as_str)
-            .map(IdempotencyKey::from);
-        Ok(HostRequest::SubmitInput {
-            thread_id,
-            content,
-            attachments: vec![],
-            source,
-            idempotency_key,
-        })
-    });
+    register_unary_handler(
+        channel,
+        "thread.submit",
+        &uds_path,
+        &rt,
+        decode_thread_submit,
+    );
 
     register_unary_handler(channel, "thread.cancel", &uds_path, &rt, |data| {
         let thread_id = data
@@ -377,6 +359,8 @@ pub fn configure_host_channel(
         })
     });
 
+    register_unary_handler(channel, "cas.put", &uds_path, &rt, decode_cas_put);
+
     register_unary_handler(channel, "mcp.status", &uds_path, &rt, |_data| {
         Ok(HostRequest::GetMcpStatus)
     });
@@ -483,6 +467,87 @@ fn decode_thread_attach(data: &Value) -> Result<HostRequest, String> {
 }
 
 #[cfg(unix)]
+fn decode_thread_submit(data: &Value) -> Result<HostRequest, String> {
+    let thread_id = data
+        .get("thread_id")
+        .and_then(Value::as_str)
+        .map(ThreadId::from)
+        .ok_or_else(|| "missing thread_id".to_owned())?;
+    let content = data
+        .get("content")
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned)
+        .ok_or_else(|| "missing content".to_owned())?;
+    let attachments = match data.get("attachments") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(value) => serde_json::from_value::<Vec<xylitol_sdk::CasRef>>(value.clone())
+            .map_err(|err| format!("invalid attachments: {err}"))?,
+    };
+    let source = data
+        .get("source")
+        .and_then(Value::as_str)
+        .unwrap_or("tui")
+        .to_owned();
+    let idempotency_key = data
+        .get("idempotency_key")
+        .and_then(Value::as_str)
+        .map(IdempotencyKey::from);
+    Ok(HostRequest::SubmitInput {
+        thread_id,
+        content,
+        attachments,
+        source,
+        idempotency_key,
+    })
+}
+
+#[cfg(unix)]
+fn decode_cas_put(data: &Value) -> Result<HostRequest, String> {
+    let content_type = data
+        .get("content_type")
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned)
+        .ok_or_else(|| "missing content_type".to_owned())?;
+    let filename = data
+        .get("filename")
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned);
+    let data_base64 = match data.get("data_base64").and_then(Value::as_str) {
+        Some(encoded) => encoded.to_owned(),
+        None => {
+            // ~keep 仅本地 TUI 桥允许读取本地路径，Host 协议与 Web 入口绝不接受路径。
+            let local_path = data
+                .get("local_path")
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| "missing data_base64 or local_path".to_owned())?;
+            let path = PathBuf::from(local_path);
+            let metadata = std::fs::metadata(&path)
+                .map_err(|err| format!("invalid local_path `{local_path}`: {err}"))?;
+            if !metadata.is_file() {
+                return Err(format!(
+                    "invalid local_path `{local_path}`: not a regular file"
+                ));
+            }
+            if metadata.len() > xylitol_host::PUT_CAS_BLOB_MAX_BYTES as u64 {
+                return Err(format!(
+                    "local_path `{local_path}` exceeds {} bytes",
+                    xylitol_host::PUT_CAS_BLOB_MAX_BYTES
+                ));
+            }
+            let bytes = std::fs::read(&path)
+                .map_err(|err| format!("failed to read local_path `{local_path}`: {err}"))?;
+            base64::engine::general_purpose::STANDARD.encode(bytes)
+        }
+    };
+    Ok(HostRequest::PutCasBlob {
+        data_base64,
+        content_type,
+        filename,
+    })
+}
+
+#[cfg(unix)]
 fn register_unary_handler<F>(
     channel: &HostChannel,
     name: &'static str,
@@ -529,10 +594,10 @@ async fn send_uds_unary(uds_path: &Path, req: HostRequest) -> Result<Value, Stri
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::decode_thread_attach;
+    use super::{decode_cas_put, decode_thread_attach, decode_thread_submit};
     use serde_json::json;
     use xylitol_host::HostRequest;
-    use xylitol_sdk::{SessionId, ThreadId};
+    use xylitol_sdk::{CasRef, SessionId, ThreadId};
 
     #[test]
     fn decode_thread_attach_forwards_optional_thread_id_and_ignores_blank() {
@@ -565,5 +630,83 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn decode_thread_submit_forwards_attachments() {
+        let attachment = CasRef {
+            blake3: "a".repeat(64),
+            byte_len: 12,
+            preview: "preview".into(),
+            content_type: "image/png".into(),
+            truncated: false,
+        };
+        let decoded = decode_thread_submit(&json!({
+            "thread_id": "thr_1",
+            "content": "look at this",
+            "source": "tui",
+            "attachments": [attachment],
+        }))
+        .expect("decode submit");
+        match decoded {
+            HostRequest::SubmitInput {
+                attachments,
+                content,
+                ..
+            } => {
+                assert_eq!(content, "look at this");
+                assert_eq!(attachments.len(), 1);
+                assert_eq!(attachments[0].blake3, "a".repeat(64));
+                assert_eq!(attachments[0].content_type, "image/png");
+            }
+            other => panic!("unexpected request: {other:?}"),
+        }
+
+        let without = decode_thread_submit(&json!({
+            "thread_id": "thr_1",
+            "content": "plain",
+        }))
+        .expect("decode submit without attachments");
+        assert!(matches!(
+            without,
+            HostRequest::SubmitInput { attachments, .. } if attachments.is_empty()
+        ));
+    }
+
+    #[test]
+    fn decode_cas_put_accepts_inline_base64_and_local_path() {
+        let decoded = decode_cas_put(&json!({
+            "data_base64": "aGVsbG8=",
+            "content_type": "image/png",
+            "filename": "pixel.png",
+        }))
+        .expect("decode cas.put");
+        match decoded {
+            HostRequest::PutCasBlob {
+                data_base64,
+                content_type,
+                filename,
+            } => {
+                assert_eq!(data_base64, "aGVsbG8=");
+                assert_eq!(content_type, "image/png");
+                assert_eq!(filename.as_deref(), Some("pixel.png"));
+            }
+            other => panic!("unexpected request: {other:?}"),
+        }
+
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("sample.pdf");
+        std::fs::write(&path, b"pdf-bytes").unwrap();
+        let decoded = decode_cas_put(&json!({
+            "local_path": path.to_string_lossy(),
+            "content_type": "application/pdf",
+        }))
+        .expect("decode cas.put local_path");
+        match decoded {
+            HostRequest::PutCasBlob { data_base64, .. } => {
+                assert_eq!(data_base64, "cGRmLWJ5dGVz");
+            }
+            other => panic!("unexpected request: {other:?}"),
+        }
     }
 }

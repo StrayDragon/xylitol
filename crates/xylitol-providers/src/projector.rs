@@ -45,8 +45,13 @@ pub fn project_messages_lossless(
     let mut out = Vec::new();
     for f in facts.iter().filter(|f| in_epoch(f)) {
         match &f.payload {
-            Fact::UserInputAccepted { content, .. } => out.push(ProviderMessage::User {
+            Fact::UserInputAccepted {
+                content,
+                attachments,
+                ..
+            } => out.push(ProviderMessage::User {
                 content: content.text_or_preview().to_owned(),
+                attachments: attachments.clone(),
             }),
             Fact::LlmCallCommitted {
                 assistant_text,
@@ -251,12 +256,28 @@ fn render_tool_body(output: &PayloadOrCas, clear_large: bool) -> String {
 /// 基于字符数/3 的轻量保守令牌估算（零重型分词器依赖）。
 pub fn estimate_request_tokens(req: &LlmRequest) -> u64 {
     let mut chars: usize = 0;
+    let mut attachment_tokens: u64 = 0;
     for s in &req.system_blocks {
         chars += s.chars().count();
     }
     for m in &req.messages {
         match m {
-            ProviderMessage::User { content } => chars += content.chars().count(),
+            ProviderMessage::User {
+                content,
+                attachments,
+            } => {
+                chars += content.chars().count();
+                // ~keep 按 MIME 前缀做保守令牌估算，零 CAS 读取。
+                for attachment in attachments {
+                    attachment_tokens += if attachment.content_type.starts_with("image/") {
+                        1_000
+                    } else if attachment.content_type == "application/pdf" {
+                        2_000
+                    } else {
+                        500
+                    };
+                }
+            }
             ProviderMessage::Assistant {
                 content,
                 tool_calls,
@@ -275,7 +296,7 @@ pub fn estimate_request_tokens(req: &LlmRequest) -> u64 {
     for t in &req.tools {
         chars += t.wire_name.len() + t.description.chars().count();
     }
-    (chars as u64).div_ceil(3)
+    (chars as u64).div_ceil(3) + attachment_tokens
 }
 
 #[derive(Debug, Clone)]
@@ -447,6 +468,7 @@ impl ContextProjector for EpochProjector {
         if messages.is_empty() && epoch.handoff_cas_hash.is_some() {
             messages.push(ProviderMessage::User {
                 content: "Continue based on the compacted context handoff above.".into(),
+                attachments: vec![],
             });
         }
 
@@ -495,6 +517,7 @@ impl ContextProjector for EpochProjector {
                 if cleared.is_empty() && epoch.handoff_cas_hash.is_some() {
                     cleared.push(ProviderMessage::User {
                         content: "Continue based on the compacted context handoff above.".into(),
+                        attachments: vec![],
                     });
                 }
                 req.messages = cleared;
@@ -820,6 +843,7 @@ impl DefaultWindowGuard {
             ],
             messages: vec![ProviderMessage::User {
                 content: transcript,
+                attachments: vec![],
             }],
             tools: vec![],
             max_output_tokens: Some(1024),
@@ -911,7 +935,7 @@ fn render_compact_transcript(req: &LlmRequest) -> String {
     let mut lines = Vec::new();
     for m in &req.messages {
         match m {
-            ProviderMessage::User { content } => lines.push(format!("USER: {content}")),
+            ProviderMessage::User { content, .. } => lines.push(format!("USER: {content}")),
             ProviderMessage::Assistant { content, .. } => {
                 lines.push(format!("ASSISTANT: {content}"))
             }

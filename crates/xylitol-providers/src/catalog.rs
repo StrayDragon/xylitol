@@ -9,6 +9,19 @@ use xylitol_sdk::TokenUsage;
 /// 未收录模型的保守默认有效窗口估算值（仅作防爆兜底，不强加约束）。
 pub const DEFAULT_FALLBACK_CONTEXT_WINDOW: u64 = 128_000;
 
+/// 模型输入模态能力位；未声明的模态一律按不支持降级为文本占位。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelModalities {
+    #[serde(default)]
+    pub image: bool,
+    #[serde(default)]
+    pub pdf: bool,
+    #[serde(default)]
+    pub audio: bool,
+    #[serde(default)]
+    pub video: bool,
+}
+
 /// 单条模型的轻量元数据（全部数值字段可选）。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelCatalogEntry {
@@ -28,6 +41,8 @@ pub struct ModelCatalogEntry {
     pub supports_prompt_cache: bool,
     #[serde(default)]
     pub supports_defer_loading: bool,
+    #[serde(default)]
+    pub modalities: ModelModalities,
 }
 
 /// 目录加载错误。
@@ -48,7 +63,8 @@ const BUILTIN_MODELS_DEV_JSON: &str = r#"{
     "cache_read_micros_per_mtok": 1500000,
     "cache_write_micros_per_mtok": 18750000,
     "supports_prompt_cache": true,
-    "supports_defer_loading": true
+    "supports_defer_loading": true,
+    "modalities": { "image": true, "pdf": true, "audio": false, "video": false }
   },
   "claude-opus-4-6": {
     "context_window": 200000,
@@ -58,7 +74,8 @@ const BUILTIN_MODELS_DEV_JSON: &str = r#"{
     "cache_read_micros_per_mtok": 1500000,
     "cache_write_micros_per_mtok": 18750000,
     "supports_prompt_cache": true,
-    "supports_defer_loading": true
+    "supports_defer_loading": true,
+    "modalities": { "image": true, "pdf": true, "audio": false, "video": false }
   },
   "claude-sonnet-4-6": {
     "context_window": 200000,
@@ -68,7 +85,8 @@ const BUILTIN_MODELS_DEV_JSON: &str = r#"{
     "cache_read_micros_per_mtok": 300000,
     "cache_write_micros_per_mtok": 3750000,
     "supports_prompt_cache": true,
-    "supports_defer_loading": true
+    "supports_defer_loading": true,
+    "modalities": { "image": true, "pdf": true, "audio": false, "video": false }
   },
   "gpt-5.4": {
     "context_window": 272000,
@@ -77,7 +95,8 @@ const BUILTIN_MODELS_DEV_JSON: &str = r#"{
     "output_micros_per_mtok": 15000000,
     "cache_read_micros_per_mtok": 250000,
     "supports_prompt_cache": true,
-    "supports_defer_loading": true
+    "supports_defer_loading": true,
+    "modalities": { "image": true, "pdf": true, "audio": false, "video": false }
   },
   "gpt-5": {
     "context_window": 272000,
@@ -86,7 +105,8 @@ const BUILTIN_MODELS_DEV_JSON: &str = r#"{
     "output_micros_per_mtok": 10000000,
     "cache_read_micros_per_mtok": 125000,
     "supports_prompt_cache": true,
-    "supports_defer_loading": false
+    "supports_defer_loading": false,
+    "modalities": { "image": true, "pdf": true, "audio": false, "video": false }
   },
   "gpt-4.1": {
     "context_window": 1047576,
@@ -95,7 +115,8 @@ const BUILTIN_MODELS_DEV_JSON: &str = r#"{
     "output_micros_per_mtok": 8000000,
     "cache_read_micros_per_mtok": 500000,
     "supports_prompt_cache": true,
-    "supports_defer_loading": false
+    "supports_defer_loading": false,
+    "modalities": { "image": true, "pdf": true, "audio": false, "video": false }
   }
 }"#;
 

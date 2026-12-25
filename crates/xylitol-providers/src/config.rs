@@ -1,6 +1,6 @@
 //! 极简扁平 YAML 配置单解析：原生 `&anchor`/`*alias`、`like` 单跳继承、零配置 `neutral` 兜底与开放 `extensions` 透传。
 
-use crate::catalog::ModelCatalog;
+use crate::catalog::{ModelCatalog, ModelModalities};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use thiserror::Error;
@@ -313,6 +313,8 @@ pub struct ModelEntryConfig {
     pub max_output_tokens: Option<u32>,
     #[serde(default)]
     pub provider_options: BTreeMap<String, serde_json::Value>,
+    #[serde(default)]
+    pub modalities: Option<ModelModalities>,
 }
 
 /// 顶层扁平 YAML 配置单结构。
@@ -464,6 +466,35 @@ impl ProvidersConfigFile {
         }
         self.hooks.extend(overlay.hooks.clone());
         merge_json_maps(&mut self.extensions, &overlay.extensions);
+    }
+
+    /// 解析模型输入模态能力位：YAML 显式覆写 > `like` 目标覆写 > 内置目录（含 `like` 回退） > 默认全部关闭。
+    pub fn resolve_model_modalities(
+        &self,
+        model_id: &str,
+        catalog: &ModelCatalog,
+    ) -> ModelModalities {
+        let mut like_target: Option<&str> = None;
+        if let Some(entry) = self.models.get(model_id) {
+            if let Some(modalities) = &entry.modalities {
+                return modalities.clone();
+            }
+            if let Some(target) = entry.like.as_deref() {
+                like_target = Some(target);
+                if let Some(like_modalities) = self
+                    .models
+                    .get(target)
+                    .and_then(|like_entry| like_entry.modalities.as_ref())
+                {
+                    return like_modalities.clone();
+                }
+            }
+        }
+        catalog
+            .get(model_id)
+            .or_else(|| like_target.and_then(|target| catalog.get(target)))
+            .map(|entry| entry.modalities.clone())
+            .unwrap_or_default()
     }
 
     /// 解析指定 `model_id` 的完整生效配置；未收录模型零报错落入 `neutral` 档。

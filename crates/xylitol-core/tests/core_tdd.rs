@@ -1789,11 +1789,9 @@ async fn running_state_steer_queues_input_and_commits_on_next_step_boundary() {
 
     let reqs = provider.seen_requests.lock().unwrap();
     assert_eq!(reqs.len(), 2);
-    assert!(
-        reqs[1].messages.iter().any(
-            |m| matches!(m, ProviderMessage::User { content } if content == "steer instruction")
-        )
-    );
+    assert!(reqs[1].messages.iter().any(
+        |m| matches!(m, ProviderMessage::User { content, .. } if content == "steer instruction")
+    ));
 }
 
 #[tokio::test]

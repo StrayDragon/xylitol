@@ -16,6 +16,7 @@
       "project.files",
       "skill.list",
       "cas.read",
+      "cas.put",
       "surface.patch",
       "decision.resolve",
       "session.get",

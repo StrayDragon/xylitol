@@ -543,9 +543,14 @@ impl ContextProjector for MinimalContextProjector {
                 continue;
             }
             match &env.payload {
-                Fact::UserInputAccepted { content, .. } => {
+                Fact::UserInputAccepted {
+                    content,
+                    attachments,
+                    ..
+                } => {
                     messages.push(ProviderMessage::User {
                         content: content.text_or_preview().to_owned(),
+                        attachments: attachments.clone(),
                     });
                 }
                 Fact::LlmCallCommitted {

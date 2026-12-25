@@ -42,6 +42,7 @@ fn tool_result(id: &str, wire_name: &str, content: &str) -> ProviderMessage {
 fn user(content: &str) -> ProviderMessage {
     ProviderMessage::User {
         content: content.into(),
+        attachments: vec![],
     }
 }
 
@@ -238,7 +239,7 @@ fn orphan_tool_use_is_repaired_with_structured_error_result() {
     ];
     let normalized = normalize_messages_for_dialect(&messages, ProviderDialect::AnthropicMessages);
     assert_eq!(normalized.len(), 4);
-    assert!(matches!(&normalized[0], ProviderMessage::User { content } if content == "go"));
+    assert!(matches!(&normalized[0], ProviderMessage::User { content, .. } if content == "go"));
     let ProviderMessage::Assistant { tool_calls, .. } = &normalized[1] else {
         panic!("expected assistant");
     };
@@ -367,7 +368,7 @@ fn adjacent_same_role_plain_text_messages_are_merged() {
     let normalized = normalize_messages_for_dialect(&messages, ProviderDialect::OpenAiResponses);
     assert_eq!(normalized.len(), 2);
     assert!(
-        matches!(&normalized[0], ProviderMessage::User { content } if content == "first\n\nsecond")
+        matches!(&normalized[0], ProviderMessage::User { content, .. } if content == "first\n\nsecond")
     );
     assert!(matches!(
         &normalized[1],
@@ -560,7 +561,7 @@ fn tool_call_planned_emits_native_assistant_call_and_completion_result() {
     let epoch = make_epoch("claude-opus", 1);
     let active: BTreeSet<&str> = ["bash"].into_iter().collect();
     let messages = project_messages_lossless(&facts, &epoch, &active, 0);
-    assert!(matches!(&messages[0], ProviderMessage::User { content } if content == "plan"));
+    assert!(matches!(&messages[0], ProviderMessage::User { content, .. } if content == "plan"));
     let ProviderMessage::Assistant { tool_calls, .. } = &messages[1] else {
         panic!("expected native assistant tool call from ToolCallPlanned");
     };

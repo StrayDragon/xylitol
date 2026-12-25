@@ -19,6 +19,11 @@ pub const SURFACE_STATE_TEXT_MAX_BYTES: usize = 4 * 1024;
 pub const CONTEXT_DELTA_NAMESPACE: &str = "context.delta";
 pub const MCP_CONTEXT_DELTA_EXT_TYPE: &str = "mcp";
 
+/// 单次 `cas.put` 允许暂存的原始字节上限（16 MiB）。
+pub const PUT_CAS_BLOB_MAX_BYTES: usize = 16 * 1024 * 1024;
+/// 单次 `thread.submit` 允许携带的附件条数上限。
+pub const SUBMIT_MAX_ATTACHMENTS: usize = 16;
+
 /// 请求主体角色（薄占位，为未来多人协作与只读分享预留，V1 本地默认 `Admin`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -289,6 +294,13 @@ pub enum HostRequest {
         #[serde(default)]
         idempotency_key: Option<IdempotencyKey>,
     },
+    /// 客户端将本地文件或内存数据暂存进 CAS，返回可引用的 `CasRef`。
+    PutCasBlob {
+        data_base64: String,
+        content_type: String,
+        #[serde(default)]
+        filename: Option<String>,
+    },
     CancelTurn {
         thread_id: ThreadId,
     },
@@ -457,6 +469,8 @@ pub struct ModelCatalogView {
     pub available: bool,
     pub unavailable_reason: Option<String>,
     pub matches_active_tool_manifest: Option<bool>,
+    #[serde(default)]
+    pub modalities: xylitol_providers::ModelModalities,
 }
 
 /// `model.list` 响应。
@@ -524,6 +538,12 @@ pub struct ReadCasBlobResponse {
     pub byte_len: u64,
     pub offset: u64,
     pub truncated: bool,
+}
+
+/// `cas.put` 响应：刚写入 CAS 的对象引用。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PutCasBlobResponse {
+    pub cas_ref: CasRef,
 }
 
 /// 排队待下个轮次边界生效的线程级模型切换。

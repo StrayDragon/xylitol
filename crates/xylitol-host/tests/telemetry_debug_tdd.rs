@@ -235,6 +235,7 @@ fn bare_llm_request(model_id: &str) -> LlmRequest {
         system_blocks: vec!["system".into()],
         messages: vec![ProviderMessage::User {
             content: "hello".into(),
+            attachments: vec![],
         }],
         tools: vec![],
         max_output_tokens: None,

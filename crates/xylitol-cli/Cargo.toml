@@ -8,6 +8,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+base64 = "0.22"
 blake3 = "1.8"
 clap = { version = "4.6", features = ["derive"] }
 # ~keep nsh-* 只能出现在本 crate 与 app/（scripts/check_crate_graph.py 强制），不得提升进根 [workspace.dependencies]。

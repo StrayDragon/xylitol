@@ -237,7 +237,7 @@ impl ModelProvider for IntegrationProvider {
             });
         }
         let last_user = req.messages.iter().rev().find_map(|message| match message {
-            ProviderMessage::User { content } => Some(content),
+            ProviderMessage::User { content, .. } => Some(content),
             _ => None,
         });
         let last_is_user = matches!(req.messages.last(), Some(ProviderMessage::User { .. }));
@@ -614,7 +614,7 @@ async fn i1_threads_isolate_profiles_and_schedule_plugin_mount_at_turn_boundary(
         seen.iter().find(|req| {
             req.fingerprint.model_id == "worker-a"
                 && req.messages.iter().any(|message| {
-                    matches!(message, ProviderMessage::User { content } if content.contains(turn))
+                    matches!(message, ProviderMessage::User { content, .. } if content.contains(turn))
                 })
                 && inspect_turn_marker(req, turn)
         })
@@ -637,7 +637,7 @@ async fn i1_threads_isolate_profiles_and_schedule_plugin_mount_at_turn_boundary(
 
 fn inspect_turn_marker(req: &LlmRequest, turn: &str) -> bool {
     req.messages.iter().any(
-        |message| matches!(message, ProviderMessage::User { content } if content.contains(turn)),
+        |message| matches!(message, ProviderMessage::User { content, .. } if content.contains(turn)),
     )
 }
 
@@ -679,7 +679,7 @@ fn request_for_user<'a>(seen: &'a [LlmRequest], turn: &str) -> &'a LlmRequest {
         .find(|req| {
             matches!(
                 req.messages.last(),
-                Some(ProviderMessage::User { content }) if content.contains(turn)
+                Some(ProviderMessage::User { content, .. }) if content.contains(turn)
             )
         })
         .unwrap_or_else(|| panic!("request for {turn} not found"))

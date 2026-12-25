@@ -6437,6 +6437,7 @@ version = "0.0.0-pre"
 dependencies = [
  "async-trait",
  "axum",
+ "base64 0.22.1",
  "blake3",
  "clap",
  "nsh-platform-tui",
@@ -6477,6 +6478,7 @@ version = "0.0.0-pre"
 dependencies = [
  "async-trait",
  "axum",
+ "base64 0.22.1",
  "blake3",
  "futures-util",
  "globset",
@@ -6529,6 +6531,7 @@ dependencies = [
  "async-openai",
  "async-trait",
  "axum",
+ "base64 0.22.1",
  "blake3",
  "futures-util",
  "serde",

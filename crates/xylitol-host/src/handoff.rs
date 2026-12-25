@@ -328,7 +328,10 @@ async fn summarize_with_provider(
         system_blocks: vec![
             "You produce structured epoch handoff summaries for a coding agent.".into(),
         ],
-        messages: vec![ProviderMessage::User { content: prompt }],
+        messages: vec![ProviderMessage::User {
+            content: prompt,
+            attachments: vec![],
+        }],
         tools: Vec::new(),
         max_output_tokens: Some(2_048),
         temperature: None,
