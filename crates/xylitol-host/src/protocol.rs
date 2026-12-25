@@ -374,6 +374,8 @@ pub enum HostRequest {
         #[serde(default)]
         profile_name: Option<String>,
         #[serde(default)]
+        reasoning_effort: Option<String>,
+        #[serde(default)]
         mode: Option<SwitchMode>,
         #[serde(default)]
         dry_run: bool,
@@ -463,9 +465,15 @@ pub struct ListThreadsResponse {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelCatalogView {
     pub model_id: String,
+    #[serde(default)]
+    pub display_name: Option<String>,
     pub provider_name: Option<String>,
     pub profile_name: String,
     pub context_window: Option<u64>,
+    #[serde(default)]
+    pub max_output_tokens: Option<u32>,
+    #[serde(default)]
+    pub reasoning_levels: Vec<String>,
     pub available: bool,
     pub unavailable_reason: Option<String>,
     pub matches_active_tool_manifest: Option<bool>,
@@ -477,6 +485,8 @@ pub struct ModelCatalogView {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ListModelsResponse {
     pub default_model_id: String,
+    #[serde(default)]
+    pub active_reasoning_effort: Option<String>,
     pub profiles: Vec<String>,
     pub models: Vec<ModelCatalogView>,
 }
@@ -489,6 +499,8 @@ pub struct SwitchModelResponse {
     pub previous_model_id: String,
     pub target_model_id: String,
     pub profile_name: String,
+    #[serde(default)]
+    pub active_reasoning_effort: Option<String>,
     pub recommended_mode: String,
     pub resolved_mode: String,
     pub dry_run: bool,
@@ -551,6 +563,8 @@ pub struct PutCasBlobResponse {
 pub struct PendingThreadSwitch {
     pub model_id: String,
     pub profile_name: Option<String>,
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
     pub mode: SwitchMode,
     pub dry_run: bool,
 }
@@ -561,6 +575,8 @@ pub struct AttachThreadResponse {
     pub thread: ThreadProjection,
     pub active_epoch: Option<ContextEpochProjection>,
     pub pending_decisions: Vec<PendingDecisionProjection>,
+    #[serde(default)]
+    pub active_reasoning_effort: Option<String>,
 }
 
 /// `xylitol-host` 发往客户端的响应或推送帧。

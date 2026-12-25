@@ -36,7 +36,8 @@ use uuid::Uuid;
 use xylitol_core::*;
 use xylitol_providers::{
     DefaultWindowGuard, EpochProjector, ModelCatalog, ProviderAvailability, ProviderRouter,
-    ProvidersConfigFile, unavailable_provider_hint,
+    ProvidersConfigFile, apply_reasoning_effort_override, configured_reasoning_effort,
+    unavailable_provider_hint,
 };
 use xylitol_sdk::*;
 use xylitol_storage::{DefaultSnapshotDriver, FtsCatchUpProjector, SqliteStorage};
@@ -1018,6 +1019,16 @@ impl HostRuntime {
         model_id: &str,
         profile_name: Option<&str>,
     ) -> Result<xylitol_providers::ResolvedModelConfig, HostError> {
+        self.resolve_target_config_with_effort(model_id, profile_name, None)
+    }
+
+    /// 解析目标模型的生效配置，并校验叠加可选的思考强度档位。
+    pub fn resolve_target_config_with_effort(
+        &self,
+        model_id: &str,
+        profile_name: Option<&str>,
+        reasoning_effort: Option<&str>,
+    ) -> Result<xylitol_providers::ResolvedModelConfig, HostError> {
         let known = self.providers_config.models.contains_key(model_id)
             || self.providers_config.default_model.as_deref() == Some(model_id)
             || self.catalog.get(model_id).is_some();
@@ -1035,11 +1046,30 @@ impl HostRuntime {
             }
             None => (*self.providers_config).clone(),
         };
-        cfg.resolve_model(model_id, &self.catalog)
-            .map_err(|err| HostError::Assembly(err.to_string()))
+        let mut resolved = cfg
+            .resolve_model(model_id, &self.catalog)
+            .map_err(|err| HostError::Assembly(err.to_string()))?;
+        if let Some(level) = reasoning_effort.map(str::trim).filter(|s| !s.is_empty()) {
+            let allowed = self
+                .providers_config
+                .resolve_model_reasoning_levels(model_id, &self.catalog);
+            if allowed.is_empty() {
+                return Err(HostError::Assembly(format!(
+                    "invalid: model `{model_id}` does not support reasoning_effort"
+                )));
+            }
+            if !allowed.iter().any(|candidate| candidate == level) {
+                return Err(HostError::Assembly(format!(
+                    "invalid: unsupported reasoning_effort `{level}` for model `{model_id}`; allowed: {}",
+                    allowed.join(", ")
+                )));
+            }
+            apply_reasoning_effort_override(&mut resolved.snapshot, Some(level));
+        }
+        Ok(resolved)
     }
 
-    /// 重启后首次触达线程时按 `active_epoch.model_id` 自动恢复线程级模型配置。
+    /// 重启后首次触达线程时按 `active_epoch.model_id` 与持久化配置快照恢复线程级配置。
     pub async fn restore_thread_config_on_first_touch(
         &self,
         thread_id: &ThreadId,
@@ -1071,10 +1101,26 @@ impl HostRuntime {
         if self.providers_config.models.contains_key(&model_id)
             || self.providers_config.default_model.as_deref() == Some(model_id.as_str())
         {
-            let resolved = self
+            let mut resolved = self
                 .providers_config
                 .resolve_model(&model_id, &self.catalog)
                 .map_err(|err| HostError::Assembly(err.to_string()))?;
+            // ~keep 从纪元清单锁定的 CAS 快照回放运行时思考强度覆写，保证重启前后档位一致。
+            if let Ok(Some(bytes)) = self
+                .engine
+                .cas()
+                .get_bytes(&epoch.manifest.harness_config_hash)
+                .await
+                && let Ok(persisted) = serde_json::from_slice::<HarnessConfigSnapshot>(&bytes)
+                && let Some(effort) = configured_reasoning_effort(&persisted)
+            {
+                let allowed = self
+                    .providers_config
+                    .resolve_model_reasoning_levels(&model_id, &self.catalog);
+                if allowed.iter().any(|candidate| candidate == &effort) {
+                    apply_reasoning_effort_override(&mut resolved.snapshot, Some(&effort));
+                }
+            }
             self.engine.set_thread_config(thread_id, resolved.snapshot);
         } else {
             tracing::warn!(

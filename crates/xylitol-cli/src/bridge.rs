@@ -238,42 +238,7 @@ pub fn configure_host_channel(
         Ok(HostRequest::ListModels { thread_id })
     });
 
-    register_unary_handler(channel, "model.switch", &uds_path, &rt, |data| {
-        let thread_id = data
-            .get("thread_id")
-            .and_then(Value::as_str)
-            .map(ThreadId::from)
-            .ok_or_else(|| "missing thread_id".to_owned())?;
-        let model_id = data
-            .get("model_id")
-            .and_then(Value::as_str)
-            .map(ToOwned::to_owned)
-            .ok_or_else(|| "missing model_id".to_owned())?;
-        let profile_name = data
-            .get("profile_name")
-            .and_then(Value::as_str)
-            .filter(|value| !value.is_empty())
-            .map(ToOwned::to_owned);
-        let mode = match data.get("mode").and_then(Value::as_str) {
-            None => None,
-            Some("auto") => Some(SwitchMode::Auto),
-            Some("in_place") => Some(SwitchMode::InPlace),
-            Some("handoff") => Some(SwitchMode::Handoff),
-            Some("fork") => Some(SwitchMode::Fork),
-            Some(other) => return Err(format!("invalid switch mode `{other}`")),
-        };
-        let dry_run = data
-            .get("dry_run")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        Ok(HostRequest::SwitchModel {
-            thread_id,
-            model_id,
-            profile_name,
-            mode,
-            dry_run,
-        })
-    });
+    register_unary_handler(channel, "model.switch", &uds_path, &rt, decode_model_switch);
 
     register_unary_handler(channel, "epoch.compact", &uds_path, &rt, |data| {
         let thread_id = data
@@ -592,9 +557,52 @@ async fn send_uds_unary(uds_path: &Path, req: HostRequest) -> Result<Value, Stri
     }
 }
 
+#[cfg(unix)]
+fn decode_model_switch(data: &Value) -> Result<HostRequest, String> {
+    let thread_id = data
+        .get("thread_id")
+        .and_then(Value::as_str)
+        .map(ThreadId::from)
+        .ok_or_else(|| "missing thread_id".to_owned())?;
+    let model_id = data
+        .get("model_id")
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned)
+        .ok_or_else(|| "missing model_id".to_owned())?;
+    let profile_name = data
+        .get("profile_name")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .map(ToOwned::to_owned);
+    let reasoning_effort = data
+        .get("reasoning_effort")
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned);
+    let mode = match data.get("mode").and_then(Value::as_str) {
+        None => None,
+        Some("auto") => Some(SwitchMode::Auto),
+        Some("in_place") => Some(SwitchMode::InPlace),
+        Some("handoff") => Some(SwitchMode::Handoff),
+        Some("fork") => Some(SwitchMode::Fork),
+        Some(other) => return Err(format!("invalid switch mode `{other}`")),
+    };
+    let dry_run = data
+        .get("dry_run")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    Ok(HostRequest::SwitchModel {
+        thread_id,
+        model_id,
+        profile_name,
+        reasoning_effort,
+        mode,
+        dry_run,
+    })
+}
+
 #[cfg(all(test, unix))]
 mod tests {
-    use super::{decode_cas_put, decode_thread_attach, decode_thread_submit};
+    use super::{decode_cas_put, decode_model_switch, decode_thread_attach, decode_thread_submit};
     use serde_json::json;
     use xylitol_host::HostRequest;
     use xylitol_sdk::{CasRef, SessionId, ThreadId};
@@ -708,5 +716,51 @@ mod tests {
             }
             other => panic!("unexpected request: {other:?}"),
         }
+    }
+
+    #[test]
+    fn decode_model_switch_forwards_reasoning_effort_including_reset_empty_string() {
+        let with_level = decode_model_switch(&json!({
+            "thread_id": "thr_1",
+            "model_id": "gpt-5.4",
+            "reasoning_effort": "xhigh",
+            "dry_run": true,
+        }))
+        .expect("decode model.switch with effort");
+        assert!(matches!(
+            with_level,
+            HostRequest::SwitchModel {
+                ref reasoning_effort,
+                dry_run: true,
+                ..
+            } if reasoning_effort.as_deref() == Some("xhigh")
+        ));
+
+        let reset = decode_model_switch(&json!({
+            "thread_id": "thr_1",
+            "model_id": "gpt-5.4",
+            "reasoning_effort": "",
+        }))
+        .expect("decode model.switch reset");
+        assert!(matches!(
+            reset,
+            HostRequest::SwitchModel {
+                ref reasoning_effort,
+                ..
+            } if reasoning_effort.as_deref() == Some("")
+        ));
+
+        let omitted = decode_model_switch(&json!({
+            "thread_id": "thr_1",
+            "model_id": "gpt-5.4",
+        }))
+        .expect("decode model.switch omitted");
+        assert!(matches!(
+            omitted,
+            HostRequest::SwitchModel {
+                reasoning_effort: None,
+                ..
+            }
+        ));
     }
 }

@@ -372,11 +372,38 @@ fn assemble_anthropic_wire_request(
     if let Some(compaction) = anthropic_opts.and_then(|v| v.get("compaction")) {
         extra_fields.insert("compaction".into(), compaction.clone());
     }
-    if let Some(thinking) = anthropic_opts.and_then(|v| v.get("thinking")) {
+    let explicit_thinking = anthropic_opts.and_then(|v| v.get("thinking"));
+    let explicit_output_config = anthropic_opts.and_then(|v| v.get("output_config"));
+    if let Some(thinking) = explicit_thinking {
         extra_fields.insert("thinking".into(), thinking.clone());
     }
-    if let Some(output_config) = anthropic_opts.and_then(|v| v.get("output_config")) {
+    if let Some(output_config) = explicit_output_config {
         extra_fields.insert("output_config".into(), output_config.clone());
+    }
+    // ~keep 通用顶层 reasoning_effort 仅在未显式指定厂商专属字段时映射为 adaptive thinking + output_config.effort。
+    if let Some(level) = provider_options
+        .get("reasoning_effort")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        && !level.eq_ignore_ascii_case("none")
+    {
+        if explicit_thinking.is_none() {
+            extra_fields.insert("thinking".into(), serde_json::json!({ "type": "adaptive" }));
+        }
+        let effort_val = serde_json::Value::String(level.to_ascii_lowercase());
+        match extra_fields.get_mut("output_config") {
+            Some(serde_json::Value::Object(obj)) => {
+                obj.entry("effort".to_owned()).or_insert(effort_val);
+            }
+            None => {
+                extra_fields.insert(
+                    "output_config".into(),
+                    serde_json::json!({ "effort": effort_val }),
+                );
+            }
+            _ => {}
+        }
     }
 
     AnthropicWireRequest {

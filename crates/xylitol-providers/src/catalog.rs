@@ -26,9 +26,13 @@ pub struct ModelModalities {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelCatalogEntry {
     #[serde(default)]
+    pub display_name: Option<String>,
+    #[serde(default)]
     pub context_window: Option<u64>,
     #[serde(default)]
     pub max_output_tokens: Option<u32>,
+    #[serde(default)]
+    pub reasoning_levels: Vec<String>,
     #[serde(default)]
     pub input_micros_per_mtok: Option<u64>,
     #[serde(default)]
@@ -56,8 +60,10 @@ pub enum CatalogError {
 
 const BUILTIN_MODELS_DEV_JSON: &str = r#"{
   "claude-opus": {
+    "display_name": "Claude Opus",
     "context_window": 200000,
     "max_output_tokens": 32000,
+    "reasoning_levels": ["none", "low", "medium", "high", "max"],
     "input_micros_per_mtok": 15000000,
     "output_micros_per_mtok": 75000000,
     "cache_read_micros_per_mtok": 1500000,
@@ -67,8 +73,10 @@ const BUILTIN_MODELS_DEV_JSON: &str = r#"{
     "modalities": { "image": true, "pdf": true, "audio": false, "video": false }
   },
   "claude-opus-4-6": {
+    "display_name": "Claude Opus 4.6",
     "context_window": 200000,
     "max_output_tokens": 32000,
+    "reasoning_levels": ["none", "low", "medium", "high", "max"],
     "input_micros_per_mtok": 15000000,
     "output_micros_per_mtok": 75000000,
     "cache_read_micros_per_mtok": 1500000,
@@ -78,8 +86,10 @@ const BUILTIN_MODELS_DEV_JSON: &str = r#"{
     "modalities": { "image": true, "pdf": true, "audio": false, "video": false }
   },
   "claude-sonnet-4-6": {
+    "display_name": "Claude Sonnet 4.6",
     "context_window": 200000,
     "max_output_tokens": 16000,
+    "reasoning_levels": ["none", "low", "medium", "high", "max"],
     "input_micros_per_mtok": 3000000,
     "output_micros_per_mtok": 15000000,
     "cache_read_micros_per_mtok": 300000,
@@ -89,8 +99,10 @@ const BUILTIN_MODELS_DEV_JSON: &str = r#"{
     "modalities": { "image": true, "pdf": true, "audio": false, "video": false }
   },
   "gpt-5.4": {
+    "display_name": "GPT-5.4",
     "context_window": 272000,
     "max_output_tokens": 32768,
+    "reasoning_levels": ["none", "minimal", "low", "medium", "high", "xhigh"],
     "input_micros_per_mtok": 2500000,
     "output_micros_per_mtok": 15000000,
     "cache_read_micros_per_mtok": 250000,
@@ -99,8 +111,10 @@ const BUILTIN_MODELS_DEV_JSON: &str = r#"{
     "modalities": { "image": true, "pdf": true, "audio": false, "video": false }
   },
   "gpt-5": {
+    "display_name": "GPT-5",
     "context_window": 272000,
     "max_output_tokens": 32768,
+    "reasoning_levels": ["minimal", "low", "medium", "high"],
     "input_micros_per_mtok": 1250000,
     "output_micros_per_mtok": 10000000,
     "cache_read_micros_per_mtok": 125000,
@@ -109,8 +123,10 @@ const BUILTIN_MODELS_DEV_JSON: &str = r#"{
     "modalities": { "image": true, "pdf": true, "audio": false, "video": false }
   },
   "gpt-4.1": {
+    "display_name": "GPT-4.1",
     "context_window": 1047576,
     "max_output_tokens": 32768,
+    "reasoning_levels": [],
     "input_micros_per_mtok": 2000000,
     "output_micros_per_mtok": 8000000,
     "cache_read_micros_per_mtok": 500000,

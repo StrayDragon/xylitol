@@ -71,6 +71,91 @@ pub fn configured_max_output_tokens(config: &HarnessConfigSnapshot) -> Option<u3
         .and_then(|n| u32::try_from(n).ok())
 }
 
+/// 读取配置快照中生效的思考强度档位（顶层通用键优先，其次回退厂商专属配置）。
+pub fn configured_reasoning_effort(config: &HarnessConfigSnapshot) -> Option<String> {
+    let options = configured_provider_options(config);
+    let non_empty = |v: &serde_json::Value| {
+        v.as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+    };
+    if let Some(level) = options.get("reasoning_effort").and_then(non_empty) {
+        return Some(level);
+    }
+    if let Some(openai) = options.get("openai")
+        && let Some(level) = openai
+            .get("reasoning")
+            .and_then(|r| r.get("effort"))
+            .or_else(|| openai.get("reasoning_effort"))
+            .and_then(non_empty)
+    {
+        return Some(level);
+    }
+    if let Some(anthropic) = options.get("anthropic") {
+        if anthropic
+            .get("thinking")
+            .and_then(|t| t.get("type"))
+            .and_then(|v| v.as_str())
+            .is_some_and(|t| t.eq_ignore_ascii_case("disabled"))
+        {
+            return Some("none".to_owned());
+        }
+        if let Some(level) = anthropic
+            .get("output_config")
+            .and_then(|c| c.get("effort"))
+            .and_then(non_empty)
+        {
+            return Some(level);
+        }
+    }
+    None
+}
+
+/// 将用户选中的思考强度写入 `extensions["xylitol.providers"].provider_options["reasoning_effort"]`，
+/// 同时清除会与顶层键冲突的旧厂商专属思考字段。
+pub fn apply_reasoning_effort_override(snapshot: &mut HarnessConfigSnapshot, effort: Option<&str>) {
+    let Some(level) = effort.map(str::trim).filter(|s| !s.is_empty()) else {
+        return;
+    };
+    let mut provider_options = configured_provider_options(snapshot);
+    provider_options.insert(
+        "reasoning_effort".to_owned(),
+        serde_json::Value::String(level.to_owned()),
+    );
+    if let Some(serde_json::Value::Object(openai)) = provider_options.get_mut("openai") {
+        openai.remove("reasoning_effort");
+        if let Some(serde_json::Value::Object(reasoning)) = openai.get_mut("reasoning") {
+            reasoning.remove("effort");
+            if reasoning.is_empty() {
+                openai.remove("reasoning");
+            }
+        }
+    }
+    if let Some(serde_json::Value::Object(anthropic)) = provider_options.get_mut("anthropic") {
+        anthropic.remove("thinking");
+        if let Some(serde_json::Value::Object(out_cfg)) = anthropic.get_mut("output_config") {
+            out_cfg.remove("effort");
+            if out_cfg.is_empty() {
+                anthropic.remove("output_config");
+            }
+        }
+    }
+    let entry = snapshot
+        .extensions
+        .entry(PROVIDER_EXTENSIONS_NAMESPACE.to_owned())
+        .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+    if !entry.is_object() {
+        *entry = serde_json::Value::Object(serde_json::Map::new());
+    }
+    if let Some(obj) = entry.as_object_mut() {
+        obj.insert(
+            "provider_options".to_owned(),
+            serde_json::to_value(&provider_options).expect("provider_options serializable"),
+        );
+    }
+}
+
 /// 读取配置快照中解析出的 Profile 工具选装配置（缺失时返回空配置）。
 pub fn configured_profile_tools(
     config: &HarnessConfigSnapshot,
@@ -304,6 +389,8 @@ pub struct ModelEntryConfig {
     #[serde(default)]
     pub like: Option<String>,
     #[serde(default)]
+    pub display_name: Option<String>,
+    #[serde(default)]
     pub provider: Option<String>,
     #[serde(default)]
     pub profile: Option<String>,
@@ -311,6 +398,8 @@ pub struct ModelEntryConfig {
     pub context_window: Option<u64>,
     #[serde(default)]
     pub max_output_tokens: Option<u32>,
+    #[serde(default)]
+    pub reasoning_levels: Option<Vec<String>>,
     #[serde(default)]
     pub provider_options: BTreeMap<String, serde_json::Value>,
     #[serde(default)]
@@ -494,6 +583,72 @@ impl ProvidersConfigFile {
             .get(model_id)
             .or_else(|| like_target.and_then(|target| catalog.get(target)))
             .map(|entry| entry.modalities.clone())
+            .unwrap_or_default()
+    }
+
+    /// 解析模型展示名：YAML 显式覆写 > `like` 目标覆写 > 内置目录（含 `like` 回退）。
+    pub fn resolve_model_display_name(
+        &self,
+        model_id: &str,
+        catalog: &ModelCatalog,
+    ) -> Option<String> {
+        let normalize = |opt: Option<&String>| {
+            opt.map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned)
+        };
+        let mut like_target: Option<&str> = None;
+        if let Some(entry) = self.models.get(model_id) {
+            if let Some(name) = normalize(entry.display_name.as_ref()) {
+                return Some(name);
+            }
+            if let Some(target) = entry.like.as_deref() {
+                like_target = Some(target);
+                if let Some(name) = self
+                    .models
+                    .get(target)
+                    .and_then(|like_entry| normalize(like_entry.display_name.as_ref()))
+                {
+                    return Some(name);
+                }
+            }
+        }
+        catalog
+            .get(model_id)
+            .and_then(|entry| normalize(entry.display_name.as_ref()))
+            .or_else(|| {
+                like_target
+                    .and_then(|target| catalog.get(target))
+                    .and_then(|entry| normalize(entry.display_name.as_ref()))
+            })
+    }
+
+    /// 解析模型支持的思考强度档位列表：YAML 显式覆写 > `like` 目标覆写 > 内置目录（含 `like` 回退） > 空列表。
+    pub fn resolve_model_reasoning_levels(
+        &self,
+        model_id: &str,
+        catalog: &ModelCatalog,
+    ) -> Vec<String> {
+        let mut like_target: Option<&str> = None;
+        if let Some(entry) = self.models.get(model_id) {
+            if let Some(levels) = &entry.reasoning_levels {
+                return levels.clone();
+            }
+            if let Some(target) = entry.like.as_deref() {
+                like_target = Some(target);
+                if let Some(levels) = self
+                    .models
+                    .get(target)
+                    .and_then(|like_entry| like_entry.reasoning_levels.as_ref())
+                {
+                    return levels.clone();
+                }
+            }
+        }
+        catalog
+            .get(model_id)
+            .or_else(|| like_target.and_then(|target| catalog.get(target)))
+            .map(|entry| entry.reasoning_levels.clone())
             .unwrap_or_default()
     }
 

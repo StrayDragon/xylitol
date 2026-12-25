@@ -310,6 +310,7 @@ fn assemble_create_response(
                 .and_then(|r| r.get("effort"))
                 .or_else(|| v.get("reasoning_effort"))
         })
+        .or_else(|| provider_options.get("reasoning_effort"))
         .and_then(|v| v.as_str())
         .and_then(parse_reasoning_effort)
         .map(|effort| Reasoning {

@@ -823,6 +823,7 @@ models:
                 thread_id: thread_id.clone(),
                 model_id: "pdf-disabled".into(),
                 profile_name: None,
+                reasoning_effort: None,
                 mode: Some(SwitchMode::InPlace),
                 dry_run: false,
             }))

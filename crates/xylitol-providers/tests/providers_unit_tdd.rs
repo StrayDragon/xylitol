@@ -1982,3 +1982,133 @@ async fn u2_repeated_compaction_merges_previous_snapshot_and_clears_removed_keys
         "empty surviving baseline must clear the old snapshot"
     );
 }
+
+#[test]
+fn model_picker_catalog_metadata_and_cross_dialect_reasoning_effort_mapping() {
+    let catalog = ModelCatalog::builtin();
+    let yaml = r#"
+schema_version: 1
+default_provider: openai
+default_model: gpt-5.4
+
+providers:
+  openai:
+    dialect: openai_responses
+    base_url: "http://127.0.0.1:1"
+    api_key: "sk-test"
+  anthropic:
+    dialect: anthropic_messages
+    base_url: "http://127.0.0.1:1"
+    api_key: "sk-test"
+
+models:
+  gpt-5.4:
+    provider: openai
+    profile: universal
+  alias-inherit:
+    like: gpt-5.4
+  alias-override:
+    like: gpt-5.4
+    display_name: "Custom Alias"
+    reasoning_levels: []
+  claude-with-explicit:
+    like: claude-sonnet-4-6
+    provider: anthropic
+    provider_options:
+      anthropic:
+        thinking:
+          type: enabled
+          budget_tokens: 4096
+        output_config:
+          effort: low
+          format: { type: text }
+"#;
+    let cfg = ProvidersConfigFile::from_yaml_str(yaml).expect("parse yaml");
+
+    assert_eq!(
+        cfg.resolve_model_display_name("gpt-5.4", &catalog)
+            .as_deref(),
+        Some("GPT-5.4")
+    );
+    assert_eq!(
+        cfg.resolve_model_display_name("alias-inherit", &catalog)
+            .as_deref(),
+        Some("GPT-5.4")
+    );
+    assert_eq!(
+        cfg.resolve_model_reasoning_levels("alias-inherit", &catalog),
+        vec!["none", "minimal", "low", "medium", "high", "xhigh"]
+    );
+    assert_eq!(
+        cfg.resolve_model_display_name("alias-override", &catalog)
+            .as_deref(),
+        Some("Custom Alias")
+    );
+    assert!(
+        cfg.resolve_model_reasoning_levels("alias-override", &catalog)
+            .is_empty()
+    );
+
+    let mut resolved = cfg
+        .resolve_model("claude-with-explicit", &catalog)
+        .expect("resolve claude-with-explicit");
+    assert_eq!(
+        configured_reasoning_effort(&resolved.snapshot).as_deref(),
+        Some("low")
+    );
+    apply_reasoning_effort_override(&mut resolved.snapshot, Some("high"));
+    assert_eq!(
+        configured_reasoning_effort(&resolved.snapshot).as_deref(),
+        Some("high")
+    );
+    let opts = configured_provider_options(&resolved.snapshot);
+    assert_eq!(opts["reasoning_effort"], "high");
+    assert!(opts["anthropic"].get("thinking").is_none());
+    assert!(opts["anthropic"]["output_config"].get("effort").is_none());
+    assert_eq!(opts["anthropic"]["output_config"]["format"]["type"], "text");
+
+    let base_req =
+        |model_id: &str, provider_options: BTreeMap<String, serde_json::Value>| LlmRequest {
+            fingerprint: CachePrefixFingerprint {
+                model_id: model_id.into(),
+                manifest: EpochManifest {
+                    harness_config_hash: "h".repeat(64),
+                    tool_manifest_hash: "t".repeat(64),
+                },
+            },
+            system_blocks: vec!["sys".into()],
+            messages: vec![ProviderMessage::User {
+                content: "hi".into(),
+                attachments: vec![],
+            }],
+            tools: vec![],
+            max_output_tokens: Some(256),
+            temperature: None,
+            provider_options,
+        };
+
+    let openai_wire = build_create_response(&base_req(
+        "gpt-5.4",
+        BTreeMap::from([("reasoning_effort".into(), serde_json::json!("xhigh"))]),
+    ));
+    let openai_json = serde_json::to_value(&openai_wire).expect("openai json");
+    assert_eq!(openai_json["reasoning"]["effort"], "xhigh");
+
+    let anthropic_high = build_anthropic_wire_request(&base_req(
+        "claude-sonnet-4-6",
+        BTreeMap::from([("reasoning_effort".into(), serde_json::json!("high"))]),
+    ))
+    .to_json_value()
+    .expect("anthropic high json");
+    assert_eq!(anthropic_high["thinking"]["type"], "adaptive");
+    assert_eq!(anthropic_high["output_config"]["effort"], "high");
+
+    let anthropic_none = build_anthropic_wire_request(&base_req(
+        "claude-sonnet-4-6",
+        BTreeMap::from([("reasoning_effort".into(), serde_json::json!("none"))]),
+    ))
+    .to_json_value()
+    .expect("anthropic none json");
+    assert!(anthropic_none.get("thinking").is_none());
+    assert!(anthropic_none.get("output_config").is_none());
+}

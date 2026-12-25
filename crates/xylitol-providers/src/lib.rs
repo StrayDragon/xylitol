@@ -23,9 +23,10 @@ pub use crate::config::{
     NEUTRAL_PROFILE_ALIAS, PROVIDER_EXTENSIONS_NAMESPACE, ProfileConfig, ProfileToolsConfig,
     ProviderConfigError, ProviderDialect, ProviderEndpointConfig, ProvidersConfigFile,
     ResolvedModelConfig, ToolCopyOverride, UNIVERSAL_PROFILE_NAME, WindowPolicyConfig,
-    builtin_profile, builtin_profiles, configured_context_window, configured_max_output_tokens,
-    configured_profile_tools, configured_provider_options, configured_system_preamble,
-    configured_window_policy, infer_provider_for_model, native_defer_loading_enabled,
+    apply_reasoning_effort_override, builtin_profile, builtin_profiles, configured_context_window,
+    configured_max_output_tokens, configured_profile_tools, configured_provider_options,
+    configured_reasoning_effort, configured_system_preamble, configured_window_policy,
+    infer_provider_for_model, native_defer_loading_enabled,
 };
 pub use crate::manifest::{
     canonical_json_bytes, canonicalize_json_value, compute_tool_schema_digest, detect_epoch_drift,

@@ -44,7 +44,8 @@ use walkdir::WalkDir;
 use xylitol_core::{CreateThreadRequest, SubmitInputRequest};
 use xylitol_providers::{
     FRONTIER_MINIMAL_PROFILE_NAME, NEUTRAL_PROFILE_ALIAS, UNIVERSAL_PROFILE_NAME,
-    canonical_json_bytes, configured_profile_tools, unavailable_provider_hint,
+    canonical_json_bytes, configured_profile_tools, configured_reasoning_effort,
+    unavailable_provider_hint,
 };
 use xylitol_sdk::*;
 
@@ -485,12 +486,17 @@ impl HostDispatcher {
                     .await
                     .unwrap_or_default();
 
+                let active_reasoning_effort = configured_reasoning_effort(
+                    &self.runtime.engine().effective_config(&thread.thread_id),
+                );
+
                 HostFrame::ok(
                     req_id,
                     AttachThreadResponse {
                         thread,
                         active_epoch,
                         pending_decisions,
+                        active_reasoning_effort,
                     },
                 )
             }
@@ -893,6 +899,7 @@ impl HostDispatcher {
                 thread_id,
                 model_id,
                 profile_name,
+                reasoning_effort,
                 mode,
                 dry_run,
             } => {
@@ -902,6 +909,7 @@ impl HostDispatcher {
                         &thread_id,
                         &model_id,
                         profile_name.as_deref(),
+                        reasoning_effort.as_deref(),
                         mode.unwrap_or(SwitchMode::Auto),
                         dry_run,
                     )
@@ -1187,10 +1195,13 @@ impl HostDispatcher {
             .list_pending_decisions(Some(thread_id))
             .await
             .unwrap_or_default();
+        let active_reasoning_effort =
+            configured_reasoning_effort(&self.runtime.engine().effective_config(thread_id));
         Ok(AttachThreadResponse {
             thread,
             active_epoch,
             pending_decisions,
+            active_reasoning_effort,
         })
     }
 
@@ -1297,10 +1308,11 @@ impl HostDispatcher {
         thread: &ThreadProjection,
         model_id: &str,
         profile_name: Option<&str>,
+        reasoning_effort: Option<&str>,
     ) -> Result<ModelSwitchPreview, String> {
         let target = self
             .runtime
-            .resolve_target_config(model_id, profile_name)
+            .resolve_target_config_with_effort(model_id, profile_name, reasoning_effort)
             .map_err(|err| err.to_string())?;
         let profile_tools =
             configured_profile_tools(&target.snapshot).map_err(|err| err.to_string())?;
@@ -1401,6 +1413,16 @@ impl HostDispatcher {
         profiles.insert(UNIVERSAL_PROFILE_NAME.into());
         profiles.insert(FRONTIER_MINIMAL_PROFILE_NAME.into());
         profiles.insert(NEUTRAL_PROFILE_ALIAS.into());
+        let active_reasoning_effort = match &thread {
+            Some(thread) => {
+                self.runtime
+                    .restore_thread_config_on_first_touch(&thread.thread_id)
+                    .await
+                    .map_err(|err| err.to_string())?;
+                configured_reasoning_effort(&engine.effective_config(&thread.thread_id))
+            }
+            None => configured_reasoning_effort(&engine.default_config()),
+        };
         let active_epoch = match &thread {
             Some(thread) => engine
                 .store()
@@ -1411,6 +1433,8 @@ impl HostDispatcher {
         };
         let mut models = Vec::with_capacity(model_ids.len());
         for model_id in model_ids {
+            let display_name = cfg.resolve_model_display_name(&model_id, catalog);
+            let reasoning_levels = cfg.resolve_model_reasoning_levels(&model_id, catalog);
             let modalities = cfg.resolve_model_modalities(&model_id, catalog);
             match cfg.resolve_model(&model_id, catalog) {
                 Ok(resolved) => {
@@ -1446,9 +1470,12 @@ impl HostDispatcher {
                     };
                     models.push(ModelCatalogView {
                         model_id,
+                        display_name,
                         provider_name: (!provider_name.is_empty()).then_some(provider_name),
                         profile_name: resolved.profile_name,
                         context_window,
+                        max_output_tokens: resolved.max_output_tokens,
+                        reasoning_levels,
                         available,
                         unavailable_reason,
                         matches_active_tool_manifest,
@@ -1456,10 +1483,13 @@ impl HostDispatcher {
                     });
                 }
                 Err(_) => models.push(ModelCatalogView {
+                    max_output_tokens: catalog.get(&model_id).and_then(|c| c.max_output_tokens),
                     model_id,
+                    display_name,
                     provider_name: None,
                     profile_name: String::new(),
                     context_window: None,
+                    reasoning_levels,
                     available: true,
                     unavailable_reason: None,
                     matches_active_tool_manifest: None,
@@ -1469,17 +1499,20 @@ impl HostDispatcher {
         }
         Ok(ListModelsResponse {
             default_model_id,
+            active_reasoning_effort,
             profiles: profiles.into_iter().collect(),
             models,
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn switch_model_as(
         &self,
         principal: &Principal,
         thread_id: &ThreadId,
         model_id: &str,
         profile_name: Option<&str>,
+        reasoning_effort: Option<&str>,
         mode: SwitchMode,
         dry_run: bool,
     ) -> Result<SwitchModelResponse, String> {
@@ -1499,8 +1532,9 @@ impl HostDispatcher {
         }
         let thread = self.authorize_thread(principal, thread_id).await?;
         let preview = self
-            .preview_model_switch(&thread, model_id, profile_name)
+            .preview_model_switch(&thread, model_id, profile_name, reasoning_effort)
             .await?;
+        let active_reasoning_effort = configured_reasoning_effort(&preview.target.snapshot);
         if dry_run {
             return Ok(SwitchModelResponse {
                 thread_id: thread.thread_id.clone(),
@@ -1508,6 +1542,7 @@ impl HostDispatcher {
                 previous_model_id: preview.old_model_id.clone(),
                 target_model_id: preview.target.model_id.clone(),
                 profile_name: preview.target.profile_name.clone(),
+                active_reasoning_effort,
                 recommended_mode: preview.recommended_mode.to_owned(),
                 resolved_mode: preview.recommended_mode.to_owned(),
                 dry_run: true,
@@ -1538,6 +1573,7 @@ impl HostDispatcher {
                 PendingThreadSwitch {
                     model_id: model_id.to_owned(),
                     profile_name: profile_name.map(ToOwned::to_owned),
+                    reasoning_effort: reasoning_effort.map(ToOwned::to_owned),
                     mode,
                     dry_run: false,
                 },
@@ -1548,6 +1584,7 @@ impl HostDispatcher {
                 previous_model_id: preview.old_model_id.clone(),
                 target_model_id: preview.target.model_id.clone(),
                 profile_name: preview.target.profile_name.clone(),
+                active_reasoning_effort,
                 recommended_mode: preview.recommended_mode.to_owned(),
                 resolved_mode: resolved_mode.to_owned(),
                 dry_run: false,
@@ -1567,6 +1604,7 @@ impl HostDispatcher {
         mode: SwitchMode,
     ) -> Result<SwitchModelResponse, String> {
         let engine = self.runtime.engine();
+        let active_reasoning_effort = configured_reasoning_effort(&preview.target.snapshot);
         let resolved_mode = match mode {
             SwitchMode::Auto => preview.recommended_mode,
             SwitchMode::InPlace => "in_place",
@@ -1600,6 +1638,7 @@ impl HostDispatcher {
                 previous_model_id: preview.old_model_id.clone(),
                 target_model_id: preview.target.model_id.clone(),
                 profile_name: preview.target.profile_name.clone(),
+                active_reasoning_effort,
                 recommended_mode: preview.recommended_mode.to_owned(),
                 resolved_mode: "fork".into(),
                 dry_run: false,
@@ -1663,6 +1702,7 @@ impl HostDispatcher {
             previous_model_id: preview.old_model_id,
             target_model_id: preview.target.model_id,
             profile_name: preview.target.profile_name,
+            active_reasoning_effort,
             recommended_mode: preview.recommended_mode.to_owned(),
             resolved_mode: resolved_mode.into(),
             dry_run: false,
@@ -1924,7 +1964,12 @@ impl HostDispatcher {
         pending: PendingThreadSwitch,
     ) -> Result<(), String> {
         let preview = self
-            .preview_model_switch(thread, &pending.model_id, pending.profile_name.as_deref())
+            .preview_model_switch(
+                thread,
+                &pending.model_id,
+                pending.profile_name.as_deref(),
+                pending.reasoning_effort.as_deref(),
+            )
             .await?;
         self.apply_model_switch(thread, preview, pending.mode)
             .await

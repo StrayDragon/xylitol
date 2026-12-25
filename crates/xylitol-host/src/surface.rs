@@ -362,11 +362,163 @@ impl SurfaceTool {
                 "fallback_text": { "type": "string" },
                 "revision": { "type": "integer", "minimum": 0 },
                 "expected_revision": { "type": "integer", "minimum": 0 },
-                "blocks": { "type": "array" },
-                "actions": { "type": "array" },
+                "blocks": {
+                    "type": "array",
+                    "items": {
+                        "anyOf": [
+                            {
+                                "type": "object",
+                                "required": ["type", "text"],
+                                "properties": {
+                                    "type": { "type": "string", "enum": ["markdown"] },
+                                    "text": { "type": "string" }
+                                }
+                            },
+                            {
+                                "type": "object",
+                                "required": ["type", "items"],
+                                "properties": {
+                                    "type": { "type": "string", "enum": ["kv"] },
+                                    "items": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "array",
+                                            "items": { "type": "string" },
+                                            "minItems": 2,
+                                            "maxItems": 2
+                                        }
+                                    }
+                                }
+                            },
+                            {
+                                "type": "object",
+                                "required": ["type", "id", "items"],
+                                "properties": {
+                                    "type": { "type": "string", "enum": ["checklist"] },
+                                    "id": { "type": "string" },
+                                    "items": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "object",
+                                            "required": ["id", "text"],
+                                            "properties": {
+                                                "id": { "type": "string" },
+                                                "text": { "type": "string" },
+                                                "checked": { "type": "boolean" }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            {
+                                "type": "object",
+                                "required": ["type", "id", "label", "options"],
+                                "properties": {
+                                    "type": { "type": "string", "enum": ["select"] },
+                                    "id": { "type": "string" },
+                                    "label": { "type": "string" },
+                                    "options": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "object",
+                                            "required": ["value", "label"],
+                                            "properties": {
+                                                "value": { "type": "string" },
+                                                "label": { "type": "string" }
+                                            }
+                                        }
+                                    },
+                                    "selected": { "type": "string" }
+                                }
+                            },
+                            {
+                                "type": "object",
+                                "required": ["type", "id", "label", "value"],
+                                "properties": {
+                                    "type": { "type": "string", "enum": ["input"] },
+                                    "id": { "type": "string" },
+                                    "label": { "type": "string" },
+                                    "value": { "type": "string" },
+                                    "placeholder": { "type": "string" }
+                                }
+                            },
+                            {
+                                "type": "object",
+                                "required": ["type", "headers", "rows"],
+                                "properties": {
+                                    "type": { "type": "string", "enum": ["table"] },
+                                    "headers": {
+                                        "type": "array",
+                                        "items": { "type": "string" }
+                                    },
+                                    "rows": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "array",
+                                            "items": { "type": "string" }
+                                        }
+                                    }
+                                }
+                            }
+                        ]
+                    }
+                },
+                "actions": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "required": ["id", "label"],
+                        "properties": {
+                            "id": { "type": "string" },
+                            "label": { "type": "string" },
+                            "style": { "type": "string" },
+                            "prompt": { "type": "string" }
+                        }
+                    }
+                },
                 "html": {},
                 "data": {},
-                "patch": { "type": "object" }
+                "patch": {
+                    "anyOf": [
+                        {
+                            "type": "object",
+                            "required": ["type", "block_id", "item_id", "checked"],
+                            "properties": {
+                                "type": { "type": "string", "enum": ["toggle_checklist"] },
+                                "block_id": { "type": "string" },
+                                "item_id": { "type": "string" },
+                                "checked": { "type": "boolean" }
+                            }
+                        },
+                        {
+                            "type": "object",
+                            "required": ["type", "block_id", "value"],
+                            "properties": {
+                                "type": { "type": "string", "enum": ["set_select"] },
+                                "block_id": { "type": "string" },
+                                "value": { "type": "string" }
+                            }
+                        },
+                        {
+                            "type": "object",
+                            "required": ["type", "block_id", "value"],
+                            "properties": {
+                                "type": { "type": "string", "enum": ["set_input"] },
+                                "block_id": { "type": "string" },
+                                "value": { "type": "string" }
+                            }
+                        },
+                        {
+                            "type": "object",
+                            "required": ["type"],
+                            "properties": {
+                                "type": { "type": "string", "enum": ["raw"] },
+                                "data_patch": {},
+                                "state_text": { "type": "string" }
+                            }
+                        }
+                    ]
+                }
             }
         });
         Self {

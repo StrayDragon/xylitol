@@ -489,6 +489,7 @@ async fn switch_model_dry_run_rbac_and_scoped_cas_ownership() {
                 thread_id: thread_id.clone(),
                 model_id: "model-b".into(),
                 profile_name: None,
+                reasoning_effort: None,
                 mode: Some(SwitchMode::Auto),
                 dry_run: true,
             },
@@ -547,6 +548,7 @@ async fn switch_model_dry_run_rbac_and_scoped_cas_ownership() {
                 thread_id: thread_id.clone(),
                 model_id: "model-b".into(),
                 profile_name: None,
+                reasoning_effort: None,
                 mode: Some(SwitchMode::Fork),
                 dry_run: false,
             },
@@ -564,6 +566,7 @@ async fn switch_model_dry_run_rbac_and_scoped_cas_ownership() {
                 thread_id: thread_id.clone(),
                 model_id: "model-c".into(),
                 profile_name: None,
+                reasoning_effort: None,
                 mode: Some(SwitchMode::Auto),
                 dry_run: false,
             },
@@ -595,6 +598,7 @@ async fn switch_model_dry_run_rbac_and_scoped_cas_ownership() {
                 thread_id: thread_id.clone(),
                 model_id: "model-c".into(),
                 profile_name: None,
+                reasoning_effort: None,
                 mode: Some(SwitchMode::Auto),
                 dry_run: false,
             },
@@ -755,6 +759,7 @@ async fn running_switch_is_queued_and_applied_on_next_turn() {
                 thread_id: thread_id.clone(),
                 model_id: "model-c".into(),
                 profile_name: None,
+                reasoning_effort: None,
                 mode: Some(SwitchMode::Auto),
                 dry_run: false,
             },
@@ -860,6 +865,7 @@ async fn auto_switch_picks_in_place_or_handoff_and_rejects_missing_tools() {
                 thread_id: thread_id.clone(),
                 model_id: "model-c".into(),
                 profile_name: None,
+                reasoning_effort: None,
                 mode: Some(SwitchMode::Auto),
                 dry_run: true,
             },
@@ -877,6 +883,7 @@ async fn auto_switch_picks_in_place_or_handoff_and_rejects_missing_tools() {
                 thread_id: thread_id.clone(),
                 model_id: "model-c".into(),
                 profile_name: None,
+                reasoning_effort: None,
                 mode: Some(SwitchMode::Auto),
                 dry_run: false,
             },
@@ -904,6 +911,7 @@ async fn auto_switch_picks_in_place_or_handoff_and_rejects_missing_tools() {
                 thread_id: thread_id.clone(),
                 model_id: "model-b".into(),
                 profile_name: None,
+                reasoning_effort: None,
                 mode: Some(SwitchMode::Auto),
                 dry_run: false,
             },
@@ -957,6 +965,7 @@ async fn auto_switch_picks_in_place_or_handoff_and_rejects_missing_tools() {
                 thread_id: second_id.clone(),
                 model_id: "model-b".into(),
                 profile_name: None,
+                reasoning_effort: None,
                 mode: Some(SwitchMode::InPlace),
                 dry_run: false,
             },
@@ -1028,6 +1037,7 @@ async fn fork_switch_preserves_parent_and_seeds_child_handoff() {
                 thread_id: parent_id.clone(),
                 model_id: "model-b".into(),
                 profile_name: None,
+                reasoning_effort: None,
                 mode: Some(SwitchMode::Fork),
                 dry_run: false,
             },
@@ -1210,6 +1220,7 @@ async fn run_code_dts_is_isolated_per_thread() {
                 thread_id: neutral_id.clone(),
                 model_id: "model-b".into(),
                 profile_name: None,
+                reasoning_effort: None,
                 mode: Some(SwitchMode::Handoff),
                 dry_run: false,
             },
@@ -1552,4 +1563,251 @@ async fn attach_thread_by_explicit_thread_id_selects_target_restores_config_and_
     );
 
     second.shutdown().await.expect("shutdown second runtime");
+}
+
+#[tokio::test]
+async fn model_picker_metadata_reasoning_effort_switch_validation_and_restart_restore() {
+    let yaml = r#"
+schema_version: 1
+default_provider: openai_mock
+default_model: gpt-5.4
+
+providers:
+  openai_mock:
+    dialect: openai_responses
+    base_url: "http://127.0.0.1:1"
+    api_key: "sk-test"
+  anthropic_mock:
+    dialect: anthropic_messages
+    base_url: "http://127.0.0.1:1"
+    api_key: "sk-test"
+
+models:
+  gpt-5.4:
+    provider: openai_mock
+    profile: universal
+  claude-sonnet-4-6:
+    provider: anthropic_mock
+    profile: universal
+  gpt-4.1:
+    provider: openai_mock
+    profile: universal
+  magpie-custom:
+    like: gpt-5.4
+    display_name: "Magpie Custom"
+    max_output_tokens: 16384
+    reasoning_levels: ["low", "high", "max"]
+"#;
+
+    let dir = TempDir::new().unwrap();
+    let data = dir.path().join("data_picker");
+    let project = dir.path().join("project_picker");
+    fs::create_dir_all(&project).unwrap();
+
+    let first = boot_runtime(data.clone(), yaml).await;
+    let created = create_thread_with_model(&first, &project, Some("gpt-5.4"), None, None).await;
+    let thread_id = created.thread.thread_id.clone();
+    assert_eq!(created.active_reasoning_effort, None);
+
+    let list: ListModelsResponse = decode_ok(
+        rpc(
+            &first,
+            HostRequest::ListModels {
+                thread_id: Some(thread_id.clone()),
+            },
+        )
+        .await,
+        "list models with metadata",
+    );
+    assert_eq!(list.active_reasoning_effort, None);
+
+    let gpt54 = list
+        .models
+        .iter()
+        .find(|m| m.model_id == "gpt-5.4")
+        .expect("gpt-5.4");
+    assert_eq!(gpt54.display_name.as_deref(), Some("GPT-5.4"));
+    assert_eq!(gpt54.max_output_tokens, Some(32768));
+    assert_eq!(
+        gpt54.reasoning_levels,
+        vec!["none", "minimal", "low", "medium", "high", "xhigh"]
+    );
+
+    let gpt41 = list
+        .models
+        .iter()
+        .find(|m| m.model_id == "gpt-4.1")
+        .expect("gpt-4.1");
+    assert_eq!(gpt41.display_name.as_deref(), Some("GPT-4.1"));
+    assert_eq!(gpt41.max_output_tokens, Some(32768));
+    assert!(gpt41.reasoning_levels.is_empty());
+
+    let custom = list
+        .models
+        .iter()
+        .find(|m| m.model_id == "magpie-custom")
+        .expect("magpie-custom");
+    assert_eq!(custom.display_name.as_deref(), Some("Magpie Custom"));
+    assert_eq!(custom.max_output_tokens, Some(16384));
+    assert_eq!(custom.reasoning_levels, vec!["low", "high", "max"]);
+
+    let dry: SwitchModelResponse = decode_ok(
+        rpc(
+            &first,
+            HostRequest::SwitchModel {
+                thread_id: thread_id.clone(),
+                model_id: "gpt-5.4".into(),
+                profile_name: None,
+                reasoning_effort: Some("xhigh".into()),
+                mode: Some(SwitchMode::Auto),
+                dry_run: true,
+            },
+        )
+        .await,
+        "dry_run reasoning effort",
+    );
+    assert!(!dry.tool_manifest_changed);
+    assert_eq!(dry.recommended_mode, "in_place");
+    assert_eq!(dry.active_reasoning_effort.as_deref(), Some("xhigh"));
+
+    let switched: SwitchModelResponse = decode_ok(
+        rpc(
+            &first,
+            HostRequest::SwitchModel {
+                thread_id: thread_id.clone(),
+                model_id: "gpt-5.4".into(),
+                profile_name: None,
+                reasoning_effort: Some("xhigh".into()),
+                mode: Some(SwitchMode::Auto),
+                dry_run: false,
+            },
+        )
+        .await,
+        "switch reasoning effort to xhigh",
+    );
+    assert_eq!(switched.resolved_mode, "in_place");
+    assert_eq!(switched.active_reasoning_effort.as_deref(), Some("xhigh"));
+
+    let unsupported_err = error_message(
+        rpc(
+            &first,
+            HostRequest::SwitchModel {
+                thread_id: thread_id.clone(),
+                model_id: "gpt-5.4".into(),
+                profile_name: None,
+                reasoning_effort: Some("turbo".into()),
+                mode: Some(SwitchMode::Auto),
+                dry_run: false,
+            },
+        )
+        .await,
+        "invalid effort level",
+    );
+    assert!(unsupported_err.contains("unsupported reasoning_effort"));
+
+    let empty_levels_err = error_message(
+        rpc(
+            &first,
+            HostRequest::SwitchModel {
+                thread_id: thread_id.clone(),
+                model_id: "gpt-4.1".into(),
+                profile_name: None,
+                reasoning_effort: Some("high".into()),
+                mode: Some(SwitchMode::Auto),
+                dry_run: false,
+            },
+        )
+        .await,
+        "model without reasoning levels",
+    );
+    assert!(empty_levels_err.contains("does not support reasoning_effort"));
+
+    first.shutdown().await.expect("shutdown first");
+    drop(first);
+
+    let second = boot_runtime(data.clone(), yaml).await;
+    let reattached: AttachThreadResponse = decode_ok(
+        rpc(
+            &second,
+            HostRequest::OpenOrAttachThread {
+                project_root: project.clone(),
+                worktree_path: None,
+                session_id: None,
+                thread_id: Some(thread_id.clone()),
+                title: None,
+                initial_goal: None,
+            },
+        )
+        .await,
+        "reattach restores reasoning effort",
+    );
+    assert_eq!(reattached.active_reasoning_effort.as_deref(), Some("xhigh"));
+
+    let list_after_restart: ListModelsResponse = decode_ok(
+        rpc(
+            &second,
+            HostRequest::ListModels {
+                thread_id: Some(thread_id.clone()),
+            },
+        )
+        .await,
+        "list models after restart",
+    );
+    assert_eq!(
+        list_after_restart.active_reasoning_effort.as_deref(),
+        Some("xhigh")
+    );
+
+    let switched_claude: SwitchModelResponse = decode_ok(
+        rpc(
+            &second,
+            HostRequest::SwitchModel {
+                thread_id: thread_id.clone(),
+                model_id: "claude-sonnet-4-6".into(),
+                profile_name: None,
+                reasoning_effort: None,
+                mode: Some(SwitchMode::Auto),
+                dry_run: false,
+            },
+        )
+        .await,
+        "switch to claude default effort",
+    );
+    assert_eq!(switched_claude.active_reasoning_effort, None);
+
+    let switched_max: SwitchModelResponse = decode_ok(
+        rpc(
+            &second,
+            HostRequest::SwitchModel {
+                thread_id: thread_id.clone(),
+                model_id: "claude-sonnet-4-6".into(),
+                profile_name: None,
+                reasoning_effort: Some("max".into()),
+                mode: Some(SwitchMode::Auto),
+                dry_run: false,
+            },
+        )
+        .await,
+        "switch claude to max",
+    );
+    assert_eq!(switched_max.active_reasoning_effort.as_deref(), Some("max"));
+
+    let reset_default: SwitchModelResponse = decode_ok(
+        rpc(
+            &second,
+            HostRequest::SwitchModel {
+                thread_id: thread_id.clone(),
+                model_id: "claude-sonnet-4-6".into(),
+                profile_name: None,
+                reasoning_effort: Some(String::new()),
+                mode: Some(SwitchMode::Auto),
+                dry_run: false,
+            },
+        )
+        .await,
+        "reset effort to default",
+    );
+    assert_eq!(reset_default.active_reasoning_effort, None);
+
+    second.shutdown().await.expect("shutdown second");
 }

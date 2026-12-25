@@ -1036,3 +1036,53 @@ fn overlay_script_normalizes_raw_patch_and_allows_viewer_close() {
         "thing.close must be handled before the viewer guard"
     );
 }
+
+#[tokio::test]
+async fn surface_tool_schema_declares_six_blocks_actions_and_patch_variants() {
+    let dir = TempDir::new().unwrap();
+    let (runtime, _clock, _dispatcher, _provider) = boot_host(&dir).await;
+    let tool = SurfaceTool::new(Arc::clone(runtime.engine()));
+    let schema = &tool.descriptor().json_schema;
+
+    let block_variants = schema["properties"]["blocks"]["items"]["anyOf"]
+        .as_array()
+        .expect("blocks.items.anyOf");
+    assert_eq!(block_variants.len(), 6);
+    let block_types: Vec<&str> = block_variants
+        .iter()
+        .map(|variant| {
+            variant["properties"]["type"]["enum"][0]
+                .as_str()
+                .expect("block type enum")
+        })
+        .collect();
+    assert_eq!(
+        block_types,
+        vec!["markdown", "kv", "checklist", "select", "input", "table"]
+    );
+
+    let action_required = schema["properties"]["actions"]["items"]["required"]
+        .as_array()
+        .expect("actions.items.required");
+    assert!(action_required.iter().any(|v| v == "id"));
+    assert!(action_required.iter().any(|v| v == "label"));
+
+    let patch_variants = schema["properties"]["patch"]["anyOf"]
+        .as_array()
+        .expect("patch.anyOf");
+    assert_eq!(patch_variants.len(), 4);
+    let patch_types: Vec<&str> = patch_variants
+        .iter()
+        .map(|variant| {
+            variant["properties"]["type"]["enum"][0]
+                .as_str()
+                .expect("patch type enum")
+        })
+        .collect();
+    assert_eq!(
+        patch_types,
+        vec!["toggle_checklist", "set_select", "set_input", "raw"]
+    );
+
+    runtime.shutdown().await.unwrap();
+}
