@@ -3,6 +3,7 @@
   "id": "com.straydragon.xylitol",
   "version": "0.0.0",
   "build": 1,
+  "theme": "theme.json",
   "capabilities": {
     "host": [
       "thread.attach",

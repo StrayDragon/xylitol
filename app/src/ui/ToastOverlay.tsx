@@ -1,0 +1,61 @@
+// ~keep
+// 榜样组件：右上角非抢焦点瞬态通知浮层。实证 TUI ToastStack 会覆盖底栏输入框，故 TUI 固定用非可聚焦 Overlay 并在顶栏展开时下移 1 行避让。
+
+import { Overlay, platform, Text, View } from "nsh";
+import type { ToastItem, ToastVariant } from "../store";
+import { LAYOUT, TONE_CLASSES, type SemanticTone } from "./tokens";
+
+const TOAST_TONE: Readonly<Record<ToastVariant, SemanticTone>> = Object.freeze({
+  info: "primary",
+  success: "success",
+  warning: "warning",
+  error: "danger",
+});
+
+export interface ToastOverlayProps {
+  toasts: () => ToastItem[];
+  topTabsVisible?: () => boolean;
+}
+
+export function ToastOverlay(props: ToastOverlayProps) {
+  const isTerminal = platform.idiom === "terminal";
+  const latest = () => {
+    const list = props.toasts();
+    return list.length > 0 ? list[list.length - 1] : null;
+  };
+  const topOffset = () => {
+    const tabsOpen = props.topTabsVisible ? props.topTabsVisible() : false;
+    return tabsOpen ? LAYOUT.topTabsHeightPt : 0;
+  };
+
+  return (
+    <If when={latest()}>
+      {(item) => {
+        const tone = () => TONE_CLASSES[TOAST_TONE[item().variant]];
+        return (
+          <Overlay
+            testID="toast-overlay"
+            style={{
+              position: "fixed",
+              top: topOffset(),
+              right: isTerminal ? 0 : 12,
+            }}
+          >
+            <View
+              testID={`toast-item-${item().id}`}
+              class={
+                isTerminal
+                  ? "flex-row items-center bg-popover px-1"
+                  : `flex-row items-center rounded-(--radius) bg-popover px-3 py-1.5 ${tone().stripeBorder}`
+              }
+            >
+              <Text testID="toast-message" class={`text-xs font-semibold ${tone().text}`}>
+                {item().message}
+              </Text>
+            </View>
+          </Overlay>
+        );
+      }}
+    </If>
+  );
+}
