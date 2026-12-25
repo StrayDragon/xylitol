@@ -31,5 +31,6 @@ opt-level = "z"
 codegen-units = 1
 lto = "thin"
 strip = "symbols"
-panic = "abort"
+# ~keep 保留 unwind 使 release 二进制中的 catch_unwind 隔离边界（Mermaid 渲染与未来插件）真实生效。
+panic = "unwind"
 incremental = false

@@ -10,6 +10,7 @@ const ROLE_LABEL: Record<TranscriptItem["role"], string> = {
   assistant: "xylitol",
   tool: "工具",
   system: "系统",
+  epoch: "里程碑",
 };
 
 export function Transcript(props: { store: AppStore }) {

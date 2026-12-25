@@ -84,6 +84,7 @@ export interface HostTransport {
     blake3: string,
     offset?: number,
     maxBytes?: number,
+    tailBytes?: number,
   ): Promise<ReadCasBlobResponse>;
   putCasBlob(req: PutCasBlobRequest): Promise<PutCasBlobResponse>;
   requestFrameTicket(threadId: string, surfaceId: string): Promise<FrameTicketResponse>;
@@ -436,11 +437,13 @@ class NshHostTransport implements HostTransport {
     blake3: string,
     offset?: number,
     maxBytes?: number,
+    tailBytes?: number,
   ): Promise<ReadCasBlobResponse> {
     return (await host.call("cas.read", {
       blake3,
       offset: offset ?? null,
       max_bytes: maxBytes ?? null,
+      tail_bytes: tailBytes ?? null,
     })) as unknown as ReadCasBlobResponse;
   }
 
@@ -808,12 +811,18 @@ class WebSocketTransport implements HostTransport {
     return Array.isArray(result?.skills) ? result.skills : [];
   }
 
-  readCasBlob(blake3: string, offset?: number, maxBytes?: number): Promise<ReadCasBlobResponse> {
+  readCasBlob(
+    blake3: string,
+    offset?: number,
+    maxBytes?: number,
+    tailBytes?: number,
+  ): Promise<ReadCasBlobResponse> {
     return this.rpc<ReadCasBlobResponse>({
       method: "read_cas_blob",
       blake3,
       offset: offset ?? null,
       max_bytes: maxBytes ?? null,
+      tail_bytes: tailBytes ?? null,
     });
   }
 
@@ -1270,11 +1279,16 @@ export class MemoryMockTransport implements HostTransport {
     blake3: string,
     offset?: number,
     maxBytes?: number,
+    tailBytes?: number,
   ): Promise<ReadCasBlobResponse> {
     const blob = this.blobs.get(blake3) ?? "";
     const byteLen = utf8ByteLength(blob);
     const cap = Math.max(1, maxBytes ?? 65_536);
-    const slice = utf8Slice(blob, offset ?? 0, cap);
+    const effectiveOffset =
+      typeof tailBytes === "number" && tailBytes > 0
+        ? Math.max(0, byteLen - Math.min(tailBytes, cap))
+        : (offset ?? 0);
+    const slice = utf8Slice(blob, effectiveOffset, cap);
     return {
       blake3,
       content: slice.text,

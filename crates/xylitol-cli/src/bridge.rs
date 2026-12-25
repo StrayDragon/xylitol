@@ -46,6 +46,18 @@ pub fn configure_host_channel(
     project_root: &Path,
     rt: tokio::runtime::Handle,
 ) {
+    configure_host_channel_with_lock(channel, uds_path, None, project_root, rt);
+}
+
+/// 为内嵌 `nsh` TUI 装配 `HostChannel`，并允许显式注入 `host.lock.json` 路径以兼容自定义 `--socket`。
+#[cfg(unix)]
+pub fn configure_host_channel_with_lock(
+    channel: &HostChannel,
+    uds_path: PathBuf,
+    lock_path: Option<PathBuf>,
+    project_root: &Path,
+    rt: tokio::runtime::Handle,
+) {
     let mut params = Map::new();
     params.insert(
         "projectRoot".into(),
@@ -339,22 +351,26 @@ pub fn configure_host_channel(
     channel.handle("markdown.mermaid", move |call| {
         let data = call.data().clone();
         let handle = mermaid_rt.clone();
-        handle.spawn(async move {
-            match render_mermaid_host_value(&data) {
-                Ok(value) => call.resolve(value),
-                Err(error) => call.reject(error),
-            }
+        // ~keep Mermaid 布局是同步 CPU 密集工作，放进 spawn_blocking 避免阻塞 Tokio 异步池。
+        handle.spawn_blocking(move || match render_mermaid_host_value(&data) {
+            Ok(value) => call.resolve(value),
+            Err(error) => call.reject(error),
         });
     });
 
-    let ticket_uds = uds_path.clone();
+    let ticket_lock_path =
+        lock_path.or_else(|| uds_path.parent().map(|dir| dir.join("host.lock.json")));
     let ticket_rt = rt.clone();
     channel.handle("frame.ticket", move |call| {
         let data = call.data().clone();
-        let uds = ticket_uds.clone();
+        let resolved_lock = ticket_lock_path.clone();
         let handle = ticket_rt.clone();
         handle.spawn(async move {
-            match request_frame_ticket(&uds, &data).await {
+            let Some(lock_path) = resolved_lock else {
+                call.reject("cannot locate host lock file".to_owned());
+                return;
+            };
+            match request_frame_ticket(&lock_path, &data).await {
                 Ok(value) => call.resolve(value),
                 Err(error) => call.reject(error),
             }
@@ -433,7 +449,7 @@ pub fn configure_host_channel(
     });
 }
 
-/// 把 `markdown.mermaid` 请求转换为宿主应答：超限源码直接拒绝，渲染失败/panic/超宽统一降级 `null`。
+/// 把 `markdown.mermaid` 请求转换为宿主应答：超限源码直接拒绝，渲染失败/panic 统一降级 `null`。
 #[cfg(unix)]
 fn render_mermaid_host_value(data: &Value) -> Result<Value, String> {
     let source = data
@@ -448,16 +464,33 @@ fn render_mermaid_host_value(data: &Value) -> Result<Value, String> {
         return Err(format!("source exceeds {MERMAID_MAX_SOURCE_BYTES} bytes"));
     }
     let width = usize::try_from(width).unwrap_or(usize::MAX);
-    let options = boxmaid::Options {
-        width,
-        ascii: false,
-    };
-    // ~keep boxmaid 对畸形输入可能 panic，渲染边界必须捕获展开为 null，避免击穿宿主引擎线程。
+    if width == 0 {
+        return Ok(serde_json::json!({ "lines": Value::Null }));
+    }
+    // ~keep 配合 release panic=unwind，渲染边界统一 catch_unwind 降级为 null，不让异常 Mermaid 拖垮终端宿主。
     let rendered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        boxmaid::render(source, &options)
+        let mut options = merman::ascii::AsciiRenderOptions::default();
+        options.charset = merman::ascii::AsciiCharset::Unicode;
+        options.terminal_width_profile = merman::ascii::TerminalWidthProfile::Cjk;
+        options.layout_profile = merman::ascii::AsciiLayoutProfile::Auto;
+        options.color_mode = merman::ascii::AsciiColorMode::Plain;
+
+        let viewport = merman::ascii::AsciiViewportPolicy::with_max_width(width)
+            .overflow(merman::ascii::AsciiOverflowPolicy::Fallback)
+            .trim(merman::ascii::AsciiTrimPolicy::TrimTrailingSpaces);
+
+        let request = merman::AsciiRequest {
+            options,
+            viewport,
+            ..Default::default()
+        };
+        merman::Renderer::new().render_ascii_with(source, request, merman::OperationControl::new())
     }));
     let lines = match rendered {
-        Ok(Ok(picture)) if picture.w <= width => Some(picture.lines()),
+        Ok(Ok(output)) => {
+            let rows: Vec<String> = output.as_text().lines().map(ToOwned::to_owned).collect();
+            if rows.is_empty() { None } else { Some(rows) }
+        }
         _ => None,
     };
     Ok(serde_json::json!({ "lines": lines }))
@@ -465,7 +498,7 @@ fn render_mermaid_host_value(data: &Value) -> Result<Value, String> {
 
 /// 通过本机 loopback HTTP 申请 Surface 帧票证，并把相对地址补成本机绝对 URL。
 #[cfg(unix)]
-async fn request_frame_ticket(uds_path: &Path, data: &Value) -> Result<Value, String> {
+async fn request_frame_ticket(lock_path: &Path, data: &Value) -> Result<Value, String> {
     let thread_id = data
         .get("thread_id")
         .and_then(Value::as_str)
@@ -476,11 +509,7 @@ async fn request_frame_ticket(uds_path: &Path, data: &Value) -> Result<Value, St
         .and_then(Value::as_str)
         .filter(|value| !value.is_empty())
         .ok_or_else(|| "missing surface_id".to_owned())?;
-    let lock_path = uds_path
-        .parent()
-        .map(|dir| dir.join("host.lock.json"))
-        .ok_or_else(|| "cannot locate host lock file".to_owned())?;
-    let lock = HostLockInfo::read(&lock_path)
+    let lock = HostLockInfo::read(lock_path)
         .map_err(|err| format!("read host lock failed: {err}"))?
         .ok_or_else(|| format!("host lock not found at {}", lock_path.display()))?;
     let url = format!(
@@ -738,7 +767,7 @@ mod tests {
         request_frame_ticket,
     };
     use axum::{Json, Router, extract::Path, http::HeaderMap, routing::post};
-    use serde_json::json;
+    use serde_json::{Value, json};
     use std::sync::{Arc, Mutex};
     use xylitol_host::{HostLockInfo, HostRequest};
     use xylitol_sdk::{CasRef, SessionId, ThreadId};
@@ -901,23 +930,25 @@ mod tests {
     }
 
     #[test]
-    fn render_mermaid_returns_lines_for_valid_flowchart() {
+    fn render_mermaid_returns_lines_for_valid_and_cjk_flowchart() {
         let rendered = render_mermaid_host_value(&json!({
-            "source": "flowchart LR\n  A --> B",
+            "source": "flowchart LR\n  A[请求入口] --> B[模型路由]",
             "width": 80,
         }))
-        .expect("render valid flowchart");
+        .expect("render valid cjk flowchart");
         let lines = rendered["lines"].as_array().expect("lines array");
         assert!(!lines.is_empty());
-        assert!(
-            lines
-                .iter()
-                .all(|line| line.as_str().is_some_and(|text| !text.is_empty()))
-        );
+        let joined = lines
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(joined.contains("请求入口"));
+        assert!(joined.contains("模型路由"));
     }
 
     #[test]
-    fn render_mermaid_degrades_invalid_input_and_narrow_width_to_null() {
+    fn render_mermaid_degrades_invalid_input_and_zero_width_to_null() {
         let invalid = render_mermaid_host_value(&json!({
             "source": "not a diagram",
             "width": 80,
@@ -925,12 +956,12 @@ mod tests {
         .expect("invalid input still resolves");
         assert!(invalid["lines"].is_null());
 
-        let narrow = render_mermaid_host_value(&json!({
+        let zero = render_mermaid_host_value(&json!({
             "source": "flowchart LR\n  Alpha --> Beta",
-            "width": 1,
+            "width": 0,
         }))
-        .expect("narrow width still resolves");
-        assert!(narrow["lines"].is_null());
+        .expect("zero width still resolves");
+        assert!(zero["lines"].is_null());
     }
 
     #[test]
@@ -987,17 +1018,18 @@ mod tests {
 
         let dir = tempfile::TempDir::new().expect("tempdir");
         let uds = dir.path().join("host.sock");
+        let lock_path = dir.path().join("host.lock.json");
         HostLockInfo {
             pid: std::process::id(),
-            uds_path: uds.clone(),
+            uds_path: uds,
             http_addr: addr,
             token: "xtok_test".to_owned(),
         }
-        .write_atomic(&dir.path().join("host.lock.json"))
+        .write_atomic(&lock_path)
         .expect("write host lock");
 
         let value = request_frame_ticket(
-            &uds,
+            &lock_path,
             &json!({ "thread_id": "thr_1", "surface_id": "surf_1" }),
         )
         .await

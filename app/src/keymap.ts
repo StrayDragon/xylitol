@@ -1,11 +1,16 @@
 // ~keep
 // 动作 ID 注册表与键位校验：所有动作以 `xylitol::` 命名，并拒绝终端保留的 Ctrl+M / Ctrl+G。
 
+export type KeymapDispatchChannel = "action" | "composer_always" | "submit_behavior";
+
 export interface ActionDefinition {
   id: string;
   title: string;
   description?: string;
   defaultBinding?: string | null;
+  secondaryBindings?: readonly string[];
+  // ~keep nsh 0.11 TUI 输入聚焦时 onAction/onKeyDown 无法拦截 Enter 系，Composer 动作必须显式走 submitBehavior 或 keymap.bind(..., { when: "always" })。
+  dispatch?: KeymapDispatchChannel;
 }
 
 export const ACTION_IDS = Object.freeze({
@@ -13,6 +18,8 @@ export const ACTION_IDS = Object.freeze({
   composerSteer: "xylitol::composer.steer",
   composerFollowUp: "xylitol::composer.followUp",
   composerNewline: "xylitol::composer.newline",
+  composerNewlineFallback: "xylitol::composer.newlineFallback",
+  composerEditorModal: "xylitol::composer.editorModal",
   composerCancel: "xylitol::composer.cancel",
   composerHistoryPrev: "xylitol::composer.historyPrev",
   composerHistoryNext: "xylitol::composer.historyNext",
@@ -29,6 +36,8 @@ export const ACTION_IDS = Object.freeze({
   followUpPromote: "xylitol::followUp.promote",
   followUpEdit: "xylitol::followUp.edit",
   followUpRemove: "xylitol::followUp.remove",
+  toggleToolFold: "xylitol::timeline.toggleFold",
+  focusCards: "xylitol::focus.cards",
   inspectTraceAndDiff: "xylitol::inspect.tab.traceAndDiff",
   inspectPayloadViewer: "xylitol::inspect.tab.payloadViewer",
   inspectCompare: "xylitol::inspect.tab.compare",
@@ -46,84 +55,125 @@ export const ACTION_REGISTRY: readonly ActionDefinition[] = Object.freeze([
     id: ACTION_IDS.composerSubmit,
     title: "提交输入",
     defaultBinding: "enter",
+    dispatch: "submit_behavior",
   },
   {
     id: ACTION_IDS.composerSteer,
     title: "运行中插队（Steer）",
     description: "线程运行中按 Enter 提交为 mid-turn steer",
     defaultBinding: "enter",
+    dispatch: "submit_behavior",
   },
   {
     id: ACTION_IDS.composerFollowUp,
     title: "加入 Follow-up 队列",
-    description: "Alt+Enter 或 Ctrl+Enter 将输入排入当前线程的 Follow-up 队列",
+    description: "Alt+Enter（全终端）或 Ctrl+Enter（Kitty/CSI-u）排入 Follow-up 队列",
     defaultBinding: "alt+enter",
+    secondaryBindings: ["ctrl+enter"],
+    dispatch: "composer_always",
   },
   {
     id: ACTION_IDS.composerNewline,
-    title: "输入换行",
+    title: "输入换行（现代终端）",
+    description: "Kitty/CSI-u 终端保留 Input 原生 Shift+Enter 换行",
     defaultBinding: "shift+enter",
+    dispatch: "composer_always",
+  },
+  {
+    id: ACTION_IDS.composerNewlineFallback,
+    title: "输入换行（全终端兜底）",
+    description: "传统终端下稳定发送 0x0A 插入换行",
+    defaultBinding: "ctrl+j",
+    dispatch: "composer_always",
+  },
+  {
+    id: ACTION_IDS.composerEditorModal,
+    title: "打开全屏编辑弹窗",
+    defaultBinding: "alt+e",
+    dispatch: "composer_always",
   },
   {
     id: ACTION_IDS.composerCancel,
     title: "分级取消",
     defaultBinding: "escape",
+    dispatch: "action",
   },
   {
     id: ACTION_IDS.composerHistoryPrev,
     title: "上一条输入历史",
     defaultBinding: "up",
+    dispatch: "composer_always",
   },
   {
     id: ACTION_IDS.composerHistoryNext,
     title: "下一条输入历史",
     defaultBinding: "down",
+    dispatch: "composer_always",
   },
   {
     id: ACTION_IDS.commandPalette,
     title: "打开命令面板",
     defaultBinding: "mod+k",
+    dispatch: "action",
   },
-  { id: ACTION_IDS.commandNew, title: "新建线程", defaultBinding: null },
-  { id: ACTION_IDS.commandThreads, title: "线程列表", defaultBinding: null },
-  { id: ACTION_IDS.commandFork, title: "分叉线程", defaultBinding: null },
-  { id: ACTION_IDS.commandModel, title: "模型选择", defaultBinding: null },
-  { id: ACTION_IDS.commandCompact, title: "压缩上下文", defaultBinding: null },
-  { id: ACTION_IDS.commandMcp, title: "MCP 状态", defaultBinding: null },
-  { id: ACTION_IDS.commandInspect, title: "打开 Inspect", defaultBinding: null },
-  { id: ACTION_IDS.commandTheme, title: "切换主题", defaultBinding: null },
-  { id: ACTION_IDS.commandHelp, title: "帮助", defaultBinding: null },
+  { id: ACTION_IDS.commandNew, title: "新建线程", defaultBinding: null, dispatch: "action" },
+  { id: ACTION_IDS.commandThreads, title: "线程列表", defaultBinding: null, dispatch: "action" },
+  { id: ACTION_IDS.commandFork, title: "分叉线程", defaultBinding: null, dispatch: "action" },
+  { id: ACTION_IDS.commandModel, title: "模型选择", defaultBinding: null, dispatch: "action" },
+  { id: ACTION_IDS.commandCompact, title: "压缩上下文", defaultBinding: null, dispatch: "action" },
+  { id: ACTION_IDS.commandMcp, title: "MCP 状态", defaultBinding: null, dispatch: "action" },
+  { id: ACTION_IDS.commandInspect, title: "打开 Inspect", defaultBinding: null, dispatch: "action" },
+  { id: ACTION_IDS.commandTheme, title: "切换主题", defaultBinding: null, dispatch: "action" },
+  { id: ACTION_IDS.commandHelp, title: "帮助", defaultBinding: null, dispatch: "action" },
   {
     id: ACTION_IDS.followUpPromote,
     title: "立即插队 Follow-up",
-    defaultBinding: "shift+enter",
+    defaultBinding: "mod+shift+enter",
+    dispatch: "action",
   },
-  { id: ACTION_IDS.followUpEdit, title: "编辑 Follow-up", defaultBinding: null },
-  { id: ACTION_IDS.followUpRemove, title: "移除 Follow-up", defaultBinding: null },
+  { id: ACTION_IDS.followUpEdit, title: "编辑 Follow-up", defaultBinding: null, dispatch: "action" },
+  { id: ACTION_IDS.followUpRemove, title: "移除 Follow-up", defaultBinding: null, dispatch: "action" },
+  {
+    id: ACTION_IDS.toggleToolFold,
+    title: "折叠/展开工具输出",
+    defaultBinding: "ctrl+o",
+    dispatch: "action",
+  },
+  {
+    id: ACTION_IDS.focusCards,
+    title: "焦点切换至卡片/对话流",
+    defaultBinding: "f6",
+    secondaryBindings: ["ctrl+]"],
+    dispatch: "action",
+  },
   {
     id: ACTION_IDS.inspectTraceAndDiff,
     title: "Inspect 轨迹与 Diff",
     defaultBinding: null,
+    dispatch: "action",
   },
   {
     id: ACTION_IDS.inspectPayloadViewer,
     title: "Inspect 载荷查看",
     defaultBinding: null,
+    dispatch: "action",
   },
-  { id: ACTION_IDS.inspectCompare, title: "Inspect 对比", defaultBinding: null },
-  { id: ACTION_IDS.dockToggleLeft, title: "切换左侧 Dock", defaultBinding: null },
-  { id: ACTION_IDS.dockToggleRight, title: "切换右侧 Dock", defaultBinding: null },
+  { id: ACTION_IDS.inspectCompare, title: "Inspect 对比", defaultBinding: null, dispatch: "action" },
+  { id: ACTION_IDS.dockToggleLeft, title: "切换左侧 Dock", defaultBinding: null, dispatch: "action" },
+  { id: ACTION_IDS.dockToggleRight, title: "切换右侧 Dock", defaultBinding: null, dispatch: "action" },
   {
     id: ACTION_IDS.surfaceToggleChecklist,
     title: "切换清单项",
     defaultBinding: null,
+    dispatch: "action",
   },
   {
     id: ACTION_IDS.surfaceSubmitAction,
     title: "提交 Surface 动作",
     defaultBinding: null,
+    dispatch: "action",
   },
-  { id: ACTION_IDS.dismiss, title: "关闭浮层", defaultBinding: "escape" },
+  { id: ACTION_IDS.dismiss, title: "关闭浮层", defaultBinding: "escape", dispatch: "action" },
 ]);
 
 export const RESERVED_KEYBINDINGS: readonly string[] = Object.freeze(["ctrl+m", "ctrl+g"]);
@@ -259,8 +309,24 @@ export function validateKeymapBindings(
 export function defaultKeymapBindings(): KeymapBinding[] {
   const rows: KeymapBinding[] = [];
   for (const action of ACTION_REGISTRY) {
-    if (!action.defaultBinding) continue;
-    rows.push({ actionId: action.id, binding: action.defaultBinding });
+    if (action.defaultBinding) {
+      rows.push({
+        actionId: action.id,
+        binding: action.defaultBinding,
+        when: action.dispatch === "composer_always" ? "always" : undefined,
+      });
+    }
+    for (const secondary of action.secondaryBindings ?? []) {
+      rows.push({
+        actionId: action.id,
+        binding: secondary,
+        when: action.dispatch === "composer_always" ? "always" : undefined,
+      });
+    }
   }
   return rows;
+}
+
+export function composerAlwaysActions(): readonly ActionDefinition[] {
+  return ACTION_REGISTRY.filter((action) => action.dispatch === "composer_always");
 }

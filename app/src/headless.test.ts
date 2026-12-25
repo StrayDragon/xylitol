@@ -28,7 +28,9 @@ import {
   ACTION_IDS,
   ACTION_REGISTRY,
   assertValidKeybinding,
+  composerAlwaysActions,
   defaultKeymapBindings,
+  getAction,
   isReservedKeybinding,
   validateActionId,
   validateKeybinding,
@@ -644,7 +646,7 @@ test("工具生命周期按 tool_call_id 合并并跟踪展开与 CAS 分页", a
           storage: "cas",
           blake3: put.cas_ref.blake3,
           byte_len: put.cas_ref.byte_len,
-          preview: "",
+          preview: "hello ",
           content_type: "text/plain",
           truncated: true,
         },
@@ -654,14 +656,94 @@ test("工具生命周期按 tool_call_id 合并并跟踪展开与 CAS 分页", a
   );
   const casBefore = store.transcript().find((item) => item.toolCallId === "tc_cas")!;
   expect(casBefore.loadedTail).toBe(false);
-  expect(casBefore.offset).toBe(0);
-  const response = await store.loadToolOutputTail("tc_cas");
-  expect(response).toBeTruthy();
-  const casAfter = store.transcript().find((item) => item.toolCallId === "tc_cas")!;
-  expect(casAfter.loadedTail).toBe(true);
-  expect(casAfter.offset).toBe(11);
-  expect(casAfter.outputText).toBe("hello world");
+  expect(casBefore.offset).toBe(6);
+
+  const chunk = await store.loadToolOutputChunk("tc_cas", 5);
+  expect(chunk?.content).toBe("world");
+  const casChunked = store.transcript().find((item) => item.toolCallId === "tc_cas")!;
+  expect(casChunked.outputText).toBe("hello world");
+  expect(casChunked.offset).toBe(11);
+
+  const tail = await store.loadToolOutputTail("tc_cas", 5);
+  expect(tail?.content).toBe("world");
+  const casTail = store.transcript().find((item) => item.toolCallId === "tc_cas")!;
+  expect(casTail.loadedTail).toBe(true);
+  expect(casTail.outputText).toBe("…(已跳过前 6 字节)…\nworld");
   store.dispose();
+});
+
+test("rawFacts、switchThread、内联 epoch 与 Toast/Theme 归约", async () => {
+  const transport = new IsolatedTransport();
+  const store = createAppStore(transport);
+  await store.bootstrap();
+
+  transport.emitFact(
+    envelope(
+      6001,
+      {
+        kind: "user_input_accepted",
+        content: { storage: "inline", text: "hi" },
+        source: "plugin:auto",
+        attachments: [
+          {
+            blake3: "b".repeat(64),
+            byte_len: 16,
+            preview: "",
+            content_type: "image/png",
+            truncated: false,
+          },
+        ],
+      },
+      "th_local_1",
+    ),
+  );
+  transport.emitFact(
+    envelope(
+      6002,
+      {
+        kind: "context_epoch_compacted",
+        closed_epoch_id: "ep_1",
+        end_seq: 10,
+        strategy: "rollup",
+        tokens_before: 12_000,
+        tokens_after: 3_000,
+      },
+      "th_local_1",
+    ),
+  );
+  expect(store.rawFacts().length).toBe(2);
+  expect(buildTraceTree(store.rawFacts()).threadId).toBe("th_local_1");
+  const userRow = store.transcript().find((item) => item.role === "user")!;
+  expect(userRow.source).toBe("plugin:auto");
+  expect(userRow.attachments?.length).toBe(1);
+  expect(store.transcript().some((item) => item.role === "epoch" && item.epochId === "ep_1")).toBe(
+    true,
+  );
+
+  const switched = await store.switchThread("th_target_2");
+  expect(switched?.thread.thread_id).toBe("th_target_2");
+  expect(store.thread().thread_id).toBe("th_target_2");
+  expect(store.rawFacts().length).toBe(0);
+
+  const toastId = store.pushToast("已复制", "success");
+  expect(store.toasts().length).toBe(1);
+  store.dismissToast(toastId);
+  expect(store.toasts().length).toBe(0);
+  store.setThemeMode("dark");
+  expect(store.themeMode()).toBe("dark");
+  store.dispose();
+});
+
+test("keymap 区分 composer_always 通道且不与换行键冲突", () => {
+  expect(getAction(ACTION_IDS.composerFollowUp)?.defaultBinding).toBe("alt+enter");
+  expect(getAction(ACTION_IDS.composerFollowUp)?.secondaryBindings).toEqual(["ctrl+enter"]);
+  expect(getAction(ACTION_IDS.composerNewline)?.defaultBinding).toBe("shift+enter");
+  expect(getAction(ACTION_IDS.composerNewlineFallback)?.defaultBinding).toBe("ctrl+j");
+  expect(getAction(ACTION_IDS.followUpPromote)?.defaultBinding).not.toBe("shift+enter");
+  const alwaysIds = composerAlwaysActions().map((action) => action.id);
+  expect(alwaysIds.includes(ACTION_IDS.composerFollowUp)).toBe(true);
+  expect(alwaysIds.includes(ACTION_IDS.composerNewlineFallback)).toBe(true);
+  expect(alwaysIds.includes(ACTION_IDS.commandPalette)).toBe(false);
 });
 
 test("reasoning_delta 与 task_heartbeat 被消费且未知 ExtensionFact 静默忽略", async () => {

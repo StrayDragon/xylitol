@@ -4,7 +4,7 @@
 //! 全部交给 `nsh-tui-host`，本模块不手写第二份终端循环，也不自行注册 SIGINT/SIGTERM/SIGHUP。
 
 #[cfg(unix)]
-use crate::bridge::configure_host_channel;
+use crate::bridge::configure_host_channel_with_lock;
 use crate::client::{
     build_host_config, default_lock_path, default_socket_path, probe_existing_host,
     resolve_data_dir,
@@ -68,10 +68,11 @@ pub fn run(opts: TuiOptions) -> ExitCode {
     let project_root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
 
     #[cfg(unix)]
-    let (uds_path, owned_stack): (PathBuf, Option<RunningHostStack>) = rt
+    let (uds_path, lock_path, owned_stack): (PathBuf, PathBuf, Option<RunningHostStack>) = rt
         .block_on(async {
+            let lock = default_lock_path(&data_dir);
             if let Some(existing) = probe_existing_host(&data_dir).await {
-                return Ok((existing.uds_path, None));
+                return Ok((existing.uds_path, lock, None));
             }
             let host_cfg = build_host_config(
                 &data_dir,
@@ -79,9 +80,9 @@ pub fn run(opts: TuiOptions) -> ExitCode {
                 opts.model.as_deref(),
             )?;
             let sock = default_socket_path(&data_dir);
-            let lock = default_lock_path(&data_dir);
-            let stack = RunningHostStack::start(host_cfg, sock.clone(), lock, 0, None).await?;
-            Ok::<_, String>((sock, Some(stack)))
+            let stack =
+                RunningHostStack::start(host_cfg, sock.clone(), lock.clone(), 0, None).await?;
+            Ok::<_, String>((sock, lock, Some(stack)))
         })
         .unwrap_or_else(|err| {
             eprintln!("xylitol: 启动本机 Host 失败: {err}");
@@ -92,7 +93,13 @@ pub fn run(opts: TuiOptions) -> ExitCode {
     #[cfg(unix)]
     {
         let channel = HostChannel::new();
-        configure_host_channel(&channel, uds_path, &project_root, rt.handle().clone());
+        configure_host_channel_with_lock(
+            &channel,
+            uds_path,
+            Some(lock_path),
+            &project_root,
+            rt.handle().clone(),
+        );
         options.host = channel;
     }
 

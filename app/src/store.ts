@@ -41,6 +41,17 @@ import {
 
 export type InspectTab = "traceAndDiff" | "payloadViewer" | "compare";
 
+export type ThemeMode = "system" | "light" | "dark";
+
+export type ToastVariant = "info" | "success" | "warning" | "error";
+
+export interface ToastItem {
+  id: string;
+  message: string;
+  variant: ToastVariant;
+  created_at_ms: number;
+}
+
 export interface DockState {
   open: boolean;
   widget: string;
@@ -77,9 +88,12 @@ export interface ModelSwitchPreflightInput {
 
 export interface TranscriptItem {
   id: string;
-  role: "user" | "assistant" | "tool" | "system";
+  role: "user" | "assistant" | "tool" | "system" | "epoch";
   title?: string;
   text: string;
+  source?: string;
+  attachments?: CasRef[];
+  epochId?: string;
   isError?: boolean;
   toolCallId?: string;
   wireName?: string;
@@ -105,6 +119,7 @@ export interface AppStore {
   readonly presences: Signal<PresenceEntry[]>;
   readonly meter: Signal<ResourceMeter>;
   readonly transcript: Signal<TranscriptItem[]>;
+  readonly rawFacts: Signal<FactEnvelope[]>;
   readonly streamingText: Signal<string>;
   readonly reasoningText: Signal<string>;
   readonly taskHeartbeat: Signal<TaskHeartbeat | null>;
@@ -118,6 +133,8 @@ export interface AppStore {
   readonly followUpPaused: Signal<Record<string, boolean>>;
   readonly inspectTab: Signal<InspectTab>;
   readonly docks: Signal<DocksState>;
+  readonly toasts: Signal<ToastItem[]>;
+  readonly themeMode: Signal<ThemeMode>;
   bootstrap(): Promise<void>;
   isReadOnly(): boolean;
   submit(text: string, attachments?: CasRef[]): void;
@@ -145,6 +162,7 @@ export interface AppStore {
   ): Promise<SwitchModelResponse | null>;
   compactEpoch(instructions?: string): Promise<CompactEpochResponse | null>;
   newThread(req?: Partial<CreateThreadRequest>): Promise<AttachThreadResponse | null>;
+  switchThread(threadId: string): Promise<AttachThreadResponse | null>;
   followUpsFor(threadId?: string): FollowUpItem[];
   enqueueFollowUp(
     threadIdOrContent: string,
@@ -158,10 +176,14 @@ export interface AppStore {
   setToolExpanded(toolCallId: string, expanded: boolean): boolean;
   toggleToolExpanded(toolCallId: string): boolean;
   loadToolOutputTail(toolCallId: string, maxBytes?: number): Promise<ReadCasBlobResponse | null>;
+  loadToolOutputChunk(toolCallId: string, maxBytes?: number): Promise<ReadCasBlobResponse | null>;
   setInspectTab(tab: InspectTab): void;
   toggleDock(side: "left" | "right"): void;
   setDockWidget(side: "left" | "right", widget: string): void;
   swapDocks(): void;
+  pushToast(message: string, variant?: ToastVariant): string;
+  dismissToast(id: string): void;
+  setThemeMode(mode: ThemeMode): void;
 }
 
 export const THREAD_STATUS_LABEL: Record<ThreadStatus, string> = {
@@ -363,6 +385,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     elapsed_ms: 0,
   });
   const transcript = signal<TranscriptItem[]>([]);
+  const rawFacts = signal<FactEnvelope[]>([]);
   const streamingText = signal("");
   const reasoningText = signal("");
   const taskHeartbeat = signal<TaskHeartbeat | null>(null);
@@ -379,11 +402,14 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     left: { open: false, widget: "threads" },
     right: { open: false, widget: "inspect" },
   });
+  const toasts = signal<ToastItem[]>([]);
+  const themeMode = signal<ThemeMode>("system");
 
   const seenGlobalSeqs = new Set<number>();
   let unsubscribe: (() => void) | null = null;
   let localCounter = 1;
   let followUpCounter = 1;
+  let toastCounter = 1;
   const richOpen = new Set<string>();
   const autoDequeueInFlight = new Set<string>();
   const threadStatusById: Record<string, ThreadStatus> = {};
@@ -450,7 +476,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     if (isReadOnly()) return false;
     if (followUpPaused()[threadId]) return false;
     if (autoDequeueInFlight.has(threadId)) return false;
-    if (pendingDecisions().length > 0) return false;
+    if (pendingDecisions().some((decision) => decision.thread_id === threadId)) return false;
     const status =
       threadStatusById[threadId] ??
       (thread().thread_id === threadId ? thread().status : "idle");
@@ -497,12 +523,18 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     if (env.global_seq > lastGlobalSeq()) {
       lastGlobalSeq.set(env.global_seq);
     }
+    rawFacts.update((facts) => [...facts, env]);
 
     const p = env.payload;
     switch (p.kind) {
       case "user_input_accepted":
         started.set(true);
-        pushItem({ role: "user", text: payloadText(p.content) });
+        pushItem({
+          role: "user",
+          text: payloadText(p.content),
+          source: p.source,
+          attachments: p.attachments,
+        });
         break;
       case "turn_started":
         setThreadStatus(env.thread_id, "running");
@@ -548,6 +580,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
                   truncated: p.output.truncated,
                 }
               : null;
+          const previewBytes = casRef ? utf8ByteLength(output) : 0;
           return {
             ...item,
             wireName: p.wire_name,
@@ -559,7 +592,8 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
             status: "completed",
             casRef,
             loadedTail: casRef ? item.loadedTail ?? false : false,
-            offset: casRef ? item.offset ?? 0 : 0,
+            // ~keep 首次续读从 preview 之后继续，避免 offset=0 重复拼接预览片段。
+            offset: casRef ? Math.max(item.offset ?? 0, previewBytes) : 0,
           };
         });
         break;
@@ -661,6 +695,12 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       case "context_epoch_compacted":
         compactionLabel.set(`上下文已压缩（${p.strategy}）`);
         activeEpoch.update((epoch) => (epoch ? { ...epoch, end_seq: p.end_seq } : epoch));
+        pushItem({
+          role: "epoch",
+          epochId: p.closed_epoch_id,
+          title: `上下文已压缩（${p.strategy}）`,
+          text: `${p.tokens_before} → ${p.tokens_after} tokens`,
+        });
         break;
       case "extension_fact":
         if (p.namespace === "ui.surface") {
@@ -764,6 +804,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     }));
     if (resetConversation) {
       transcript.set([]);
+      rawFacts.set([]);
       streamingText.set("");
       reasoningText.set("");
       taskHeartbeat.set(null);
@@ -1065,6 +1106,31 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     }
   };
 
+  const switchThread = async (threadId: string): Promise<AttachThreadResponse | null> => {
+    const trimmed = threadId.trim();
+    if (!trimmed) return null;
+    try {
+      const attached = await transport.attachThread(transport.projectRoot, undefined, trimmed);
+      applyAttached(attached, true);
+      unsubscribe?.();
+      unsubscribe = await transport.subscribe(
+        lastGlobalSeq(),
+        attached.thread.thread_id,
+        streamHandlers(attached.thread.thread_id),
+      );
+      await refreshModels();
+      await refreshThreads();
+      return attached;
+    } catch (err) {
+      pushItem({
+        role: "system",
+        text: `切换线程失败：${errorMessage(err)}`,
+        isError: true,
+      });
+      return null;
+    }
+  };
+
   const followUpsFor = (threadId?: string): FollowUpItem[] =>
     followUpQueues()[threadId ?? (thread().thread_id || "th_local_1")] ?? [];
 
@@ -1216,6 +1282,42 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     const item = transcript().find((row) => row.toolCallId === toolCallId);
     const blake3 = item?.casRef?.blake3;
     if (!blake3) return null;
+    const cap = maxBytes ?? 16_384;
+    try {
+      const response = await transport.readCasBlob(blake3, undefined, cap, cap);
+      transcript.update((rows) =>
+        rows.map((row) => {
+          if (row.toolCallId !== toolCallId) return row;
+          const prefix = response.offset > 0 ? `…(已跳过前 ${response.offset} 字节)…\n` : "";
+          const nextOutput = `${prefix}${response.content}`;
+          return {
+            ...row,
+            outputText: nextOutput,
+            text: nextOutput,
+            loadedTail: true,
+            offset: response.offset + utf8ByteLength(response.content),
+            casRef: row.casRef ? { ...row.casRef, byte_len: response.byte_len } : row.casRef,
+          };
+        }),
+      );
+      return response;
+    } catch (err) {
+      pushItem({
+        role: "system",
+        text: `读取工具末尾输出失败：${errorMessage(err)}`,
+        isError: true,
+      });
+      return null;
+    }
+  };
+
+  const loadToolOutputChunk = async (
+    toolCallId: string,
+    maxBytes?: number,
+  ): Promise<ReadCasBlobResponse | null> => {
+    const item = transcript().find((row) => row.toolCallId === toolCallId);
+    const blake3 = item?.casRef?.blake3;
+    if (!blake3) return null;
     const offset = typeof item?.offset === "number" ? item.offset : 0;
     try {
       const response = await transport.readCasBlob(blake3, offset, maxBytes);
@@ -1241,6 +1343,22 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
         isError: true,
       });
       return null;
+    }
+  };
+
+  const pushToast = (message: string, variant: ToastVariant = "info"): string => {
+    const id = `toast_${toastCounter++}`;
+    toasts.update((items) => [...items.slice(-2), { id, message, variant, created_at_ms: Date.now() }]);
+    return id;
+  };
+
+  const dismissToast = (id: string) => {
+    toasts.update((items) => items.filter((item) => item.id !== id));
+  };
+
+  const setThemeMode = (mode: ThemeMode) => {
+    if (mode === "system" || mode === "light" || mode === "dark") {
+      themeMode.set(mode);
     }
   };
 
@@ -1297,6 +1415,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     presences,
     meter,
     transcript,
+    rawFacts,
     streamingText,
     reasoningText,
     taskHeartbeat,
@@ -1310,6 +1429,8 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     followUpPaused,
     inspectTab,
     docks,
+    toasts,
+    themeMode,
     bootstrap,
     isReadOnly,
     submit,
@@ -1327,6 +1448,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     switchModel,
     compactEpoch,
     newThread,
+    switchThread,
     followUpsFor,
     enqueueFollowUp,
     editFollowUp,
@@ -1336,10 +1458,14 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     setToolExpanded,
     toggleToolExpanded,
     loadToolOutputTail,
+    loadToolOutputChunk,
     setInspectTab,
     toggleDock,
     setDockWidget,
     swapDocks,
+    pushToast,
+    dismissToast,
+    setThemeMode,
   };
 }
 
