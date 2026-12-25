@@ -573,6 +573,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "boxmaid"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "646fa9671ff6b6139974dd24d79b17129e7217be5929ef4500d516f369a9f676"
+dependencies = [
+ "regex",
+]
+
+[[package]]
 name = "brotli"
 version = "9.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2921,9 +2930,9 @@ dependencies = [
 
 [[package]]
 name = "nsh-base"
-version = "0.10.1"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "265ec0e2f37cf71719f59a79d64e295cdf4e4adfbb34c2911d938d3713ee2059"
+checksum = "18e38a6f4836e9b9fce877570f4fa155694b3a4881c60e9cf5f4fc4ca929cde3"
 dependencies = [
  "chrono",
  "html5ever",
@@ -2949,9 +2958,9 @@ dependencies = [
 
 [[package]]
 name = "nsh-core"
-version = "0.10.1"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d1899531bfae6353441adb749ea2a1bb1029ee33cb54e84652b4591d70692af3"
+checksum = "b98c4d93718f23d64b8c4a3908b897fb934ea8ed2e8dc61f51c6f325888b0e0a"
 dependencies = [
  "cap-std",
  "crc32fast",
@@ -2990,9 +2999,9 @@ dependencies = [
 
 [[package]]
 name = "nsh-dev"
-version = "0.10.1"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d69aaac39d428d7614b945d139a30369d86052173f3f945487a7b4d8766a0b06"
+checksum = "bf3097f4864e2e2dd68f7eb59101537b52f16d0b3a2ebab53042c870ef3fcf74"
 dependencies = [
  "base64 0.22.1",
  "dunce",
@@ -3004,9 +3013,9 @@ dependencies = [
 
 [[package]]
 name = "nsh-engine"
-version = "0.10.1"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4cbde9ae777187460fcbab1f6562d1c9dc7fd10074b1605fed47845f857152ad"
+checksum = "50b6c77c3a652b644850ad3fb2565e4ef26c53bd9e6ad09b88c35aa53c513d47"
 dependencies = [
  "crossbeam-channel",
  "env_filter",
@@ -3028,15 +3037,15 @@ dependencies = [
 
 [[package]]
 name = "nsh-i18n"
-version = "0.10.1"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "07faaa64dc50485fdee70a188b47499547191e13f98e140e8d4571a0c40f5840"
+checksum = "9ad9f4d433b9f10f7ddd9a33acddd1db9a604d3bcb8b3f9d34e1a180ecd40f3b"
 
 [[package]]
 name = "nsh-js"
-version = "0.10.1"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "16c7e4f929a14a7b8dae407c17a0d2e86971811e5717b26bac6d16196cad510c"
+checksum = "fef4f6e7e792b2297d7c56529a7d328e9fdbdf5c6263423ee50205b37aed1f2c"
 dependencies = [
  "futures-util",
  "getrandom 0.4.4",
@@ -3061,9 +3070,9 @@ dependencies = [
 
 [[package]]
 name = "nsh-macros"
-version = "0.10.1"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0ce2ae5d1cade993724f7a48b0e2c81dc9eae1a2942f172513948ce19a7d2e81"
+checksum = "99bdc0b86122c4fdbed6ccf294fe56adbd49051c89b998c1e1c34ce6ad6dacef"
 dependencies = [
  "imagesize",
  "proc-macro2",
@@ -3075,9 +3084,9 @@ dependencies = [
 
 [[package]]
 name = "nsh-package"
-version = "0.10.1"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7c710d737f614acb39e14c3ddc0526c0cc491471e456f0c1e9d1307293a7298e"
+checksum = "e291a08562685770200b63576f1406ec44ffb5367c8bb7c00495111521b348e6"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -3086,13 +3095,14 @@ dependencies = [
  "serde_json",
  "sha2",
  "thiserror 2.0.21",
+ "zstd",
 ]
 
 [[package]]
 name = "nsh-platform-tui"
-version = "0.10.1"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6b715dfff47192360bc96121f6779e0cba25b02c0b59de23a00cf1bf4e6ddfa2"
+checksum = "8eb6b6bfcd9e10029303943f80879d8d2d0c327aab24ea62e176b5a7ffc683d3"
 dependencies = [
  "base64 0.22.1",
  "crossbeam-channel",
@@ -3107,15 +3117,14 @@ dependencies = [
  "ratatui-widgets",
  "serde_json",
  "unicode-segmentation",
- "unicode-width",
  "ureq",
 ]
 
 [[package]]
 name = "nsh-testing"
-version = "0.10.1"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6f6363f108ea0fb2abb88b6df0860a246abaecb516da0930a50cab57df84cd7d"
+checksum = "384dc7bf27292aa2688b28701a0c270db7f4ad39f0f34ccc497f140ca9f61355"
 dependencies = [
  "base64 0.22.1",
  "crossbeam-channel",
@@ -3131,9 +3140,9 @@ dependencies = [
 
 [[package]]
 name = "nsh-tui-host"
-version = "0.10.1"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "453df9d0591c1f76a3e6fce2d0574fcda839f6c1252485751db2edb67fb4194f"
+checksum = "ddb937f5c9feff4bd74eddfe0850cffcf1df18949d2ee633143ec8cfe62648ec"
 dependencies = [
  "base64 0.22.1",
  "clap",
@@ -3151,9 +3160,9 @@ dependencies = [
 
 [[package]]
 name = "nsh-updater"
-version = "0.10.1"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ead79b100d931ac19e5f5fd4a0b5e95b2ef9494c99d2bccf1736c4fa7539d4bd"
+checksum = "76a06bbe629e5f53ac734da209ab420263efc52c0f2e4d32275010000c9aa2de"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -3711,9 +3720,9 @@ checksum = "a993555f31e5a609f617c12db6250dedcac1b0a85076912c436e6fc9b2c8e6a3"
 
 [[package]]
 name = "quickjs-jit"
-version = "0.15.1"
+version = "0.15.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8785d02f2ad7be9e60ce9173f3c2cc2cafc0701ec1e1b6e163c162a6ac017d8f"
+checksum = "01581d3951cc9cedf06010a2eefd706bec0f3982c4a716858f8702d9b6950c3b"
 dependencies = [
  "quickjs-jit-core",
  "quickjs-jit-macro",
@@ -3721,9 +3730,9 @@ dependencies = [
 
 [[package]]
 name = "quickjs-jit-core"
-version = "0.15.1"
+version = "0.15.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4eb3bc0c08791bfd723850497123eba0e35e5a1b02a7898e142f79ec81a27844"
+checksum = "0fa65319e1ac5bdd978a7f43182dd7159a41360bc5b99641dd37230ec45847b9"
 dependencies = [
  "async-lock",
  "half",
@@ -3734,9 +3743,9 @@ dependencies = [
 
 [[package]]
 name = "quickjs-jit-macro"
-version = "0.15.1"
+version = "0.15.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5f058958b28e5fe93519166ccc79034dfbfd03e7738410986ede2883d5d5261c"
+checksum = "aa1c2cbf41c04874d54796c7bbc0d3128dc4e41d9035c8ef40659287d6a99939"
 dependencies = [
  "convert_case 0.12.0",
  "indexmap",
@@ -3749,9 +3758,9 @@ dependencies = [
 
 [[package]]
 name = "quickjs-jit-stdlib"
-version = "0.15.1"
+version = "0.15.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6ec90d0a44033a52b2a39407815640ec878d05cfd4e8685cdd0686a3324490a4"
+checksum = "194636e38eda3b4142c65a263b6f4a3f513decf8badd7a583e95df812dca5055"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -3808,9 +3817,9 @@ dependencies = [
 
 [[package]]
 name = "quickjs-jit-sys"
-version = "0.15.1"
+version = "0.15.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "31081cf82deb04073a9655bbc60e062e51adf7b1e3d737fab14119e0694d1687"
+checksum = "799b2000a4ae845191d883d37cc64d2a4b359243e6a6801ff1d90b4918e5981d"
 dependencies = [
  "bindgen",
  "cc",
@@ -5207,9 +5216,9 @@ dependencies = [
 
 [[package]]
 name = "taffy"
-version = "0.16.1"
+version = "0.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0540afe6467b1fe9ac55f748212d517f3ae349e77c00aaafb3e57095576c2c8b"
+checksum = "53d148f24fdaab91dc43a46c92c0f7e5723ed36d5a6b1f3c7bda93203420a574"
 dependencies = [
  "serde",
  "slotmap",
@@ -6439,9 +6448,11 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "blake3",
+ "boxmaid",
  "clap",
  "nsh-platform-tui",
  "nsh-tui-host",
+ "reqwest",
  "serde",
  "serde_json",
  "tempfile",

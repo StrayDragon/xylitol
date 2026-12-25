@@ -1,0 +1,739 @@
+// ~keep
+// 无头客户端核心回归：Follow-up 队列不变量、模型三态预检、Trace 选择器、决策摘要、富视图时序与只读门控。
+
+import { expect, test } from "nsh/test";
+import {
+  createAppStore,
+  preflightModelSwitch,
+  validateReasoningEffort,
+} from "./store";
+import type {
+  AttachThreadResponse,
+  CasRef,
+  DecisionOutcome,
+  FactEnvelope,
+  FactPayload,
+  SurfacePatchInput,
+  SurfacePayload,
+} from "./protocol";
+import { MemoryMockTransport } from "./transport";
+import {
+  buildTraceTree,
+  compareTraceNodes,
+  filterCompletions,
+  partitionDecisionSummary,
+} from "./selectors";
+import { COMMANDS, findCommand } from "./commands";
+import {
+  ACTION_IDS,
+  ACTION_REGISTRY,
+  assertValidKeybinding,
+  defaultKeymapBindings,
+  isReservedKeybinding,
+  validateActionId,
+  validateKeybinding,
+  validateKeymapBindings,
+} from "./keymap";
+import { createUiExtensionRegistry } from "./registry";
+
+class RecordingTransport extends MemoryMockTransport {
+  sent: Array<{
+    threadId: string;
+    content: string;
+    idempotencyKey: string;
+    attachments?: CasRef[];
+  }> = [];
+  patches = 0;
+  resolved: string[] = [];
+
+  async submitInput(
+    threadId: string,
+    content: string,
+    idempotencyKey: string,
+    attachments?: CasRef[],
+  ): Promise<void> {
+    this.sent.push({ threadId, content, idempotencyKey, attachments });
+  }
+
+  async patchSurface(
+    threadId: string,
+    surfaceId: string,
+    expectedRevision: number,
+    patch: SurfacePatchInput,
+  ): Promise<SurfacePayload | null> {
+    this.patches += 1;
+    return super.patchSurface(threadId, surfaceId, expectedRevision, patch);
+  }
+
+  async resolveDecision(
+    decisionToken: string,
+    _outcome: DecisionOutcome,
+    _actor: string,
+  ): Promise<void> {
+    this.resolved.push(decisionToken);
+  }
+}
+
+class IsolatedTransport extends RecordingTransport {
+  async attachThread(
+    projectRoot: string,
+    sessionId?: string,
+    threadId?: string,
+  ): Promise<AttachThreadResponse> {
+    const base = await super.attachThread(projectRoot, sessionId, threadId);
+    return { ...base, pending_decisions: [] };
+  }
+}
+
+const flush = async (): Promise<void> => {
+  for (let index = 0; index < 8; index += 1) {
+    await Promise.resolve();
+  }
+};
+
+function envelope(seq: number, payload: FactPayload, threadId = "th_trace"): FactEnvelope {
+  return {
+    global_seq: seq,
+    thread_id: threadId,
+    thread_seq: seq,
+    fact_id: `fact_${seq}`,
+    fact_type: "test",
+    schema_version: 1,
+    correlation_id: "corr_test",
+    created_at_ms: 1_700_000_000_000 + seq,
+    payload,
+  };
+}
+
+function emptyRollup() {
+  return { goal: "trace", progress: [], decisions: [], verifications: [], open_questions: [] };
+}
+
+function sampleSurface(): SurfacePayload {
+  return {
+    surface_id: "surf_headless",
+    kind: "schema",
+    schema_version: 1,
+    revision: 1,
+    title: "无头视图",
+    state_text: "无头状态",
+    fallback_text: "无头降级",
+    blocks: [],
+    actions: [],
+    data: {},
+  };
+}
+
+const SURFACE_FACT: FactPayload = {
+  kind: "extension_fact",
+  namespace: "ui.surface",
+  ext_type: "upsert",
+  data: sampleSurface() as unknown as Record<string, unknown>,
+};
+
+test("Follow-up 队列按 threadId 隔离且自动出队只逐出目标线程", async () => {
+  const transport = new IsolatedTransport();
+  const store = createAppStore(transport);
+  await store.bootstrap();
+
+  const itemA = store.enqueueFollowUp("th_iso_a", "A");
+  const itemB = store.enqueueFollowUp("th_iso_b", "B");
+  expect(itemA).toBeTruthy();
+  expect(itemB).toBeTruthy();
+  expect(store.followUpsFor("th_iso_a").length).toBe(1);
+  expect(store.followUpsFor("th_iso_b").length).toBe(1);
+  expect(itemA!.idempotency_key === itemB!.idempotency_key).toBe(false);
+
+  expect(await store.resumeFollowUpQueue("th_iso_a")).toBe(true);
+  expect(transport.sent.length).toBe(1);
+  expect(transport.sent[0].threadId).toBe("th_iso_a");
+  expect(transport.sent[0].content).toBe("A");
+  expect(transport.sent[0].idempotencyKey).toBe(itemA!.idempotency_key);
+  expect(store.followUpsFor("th_iso_a").length).toBe(0);
+  expect(store.followUpsFor("th_iso_b").length).toBe(1);
+  store.dispose();
+});
+
+test("Follow-up 幂等键在手动插队与自动出队间保持一致", async () => {
+  const transport = new IsolatedTransport();
+  const store = createAppStore(transport);
+  await store.bootstrap();
+
+  const promoted = store.enqueueFollowUp("th_local_1", "first");
+  expect(promoted).toBeTruthy();
+  expect(await store.promoteFollowUp("th_local_1", promoted!.id)).toBe(true);
+  expect(transport.sent.length).toBe(1);
+  expect(transport.sent[0].idempotencyKey).toBe(promoted!.idempotency_key);
+  expect(store.followUpsFor("th_local_1").length).toBe(0);
+
+  transport.emitFact(envelope(1000, { kind: "turn_completed", total_steps: 1 }, "th_local_1"));
+  await flush();
+  const auto = store.enqueueFollowUp("th_local_1", "second");
+  expect(auto).toBeTruthy();
+  expect(await store.resumeFollowUpQueue("th_local_1")).toBe(true);
+  expect(transport.sent.length).toBe(2);
+  expect(transport.sent[1].idempotencyKey).toBe(auto!.idempotency_key);
+  store.dispose();
+});
+
+test("Follow-up 自动出队在非 idle、待决策、只读与 CancelTurn 时暂停", async () => {
+  const runningTransport = new IsolatedTransport();
+  const runningStore = createAppStore(runningTransport);
+  await runningStore.bootstrap();
+  runningTransport.emitFact(envelope(2000, { kind: "turn_started" }, "th_local_1"));
+  runningStore.enqueueFollowUp("th_local_1", "queued while running");
+  expect(await runningStore.resumeFollowUpQueue("th_local_1")).toBe(false);
+  expect(runningTransport.sent.length).toBe(0);
+  expect(runningStore.followUpsFor("th_local_1").length).toBe(1);
+  runningTransport.emitFact(envelope(2001, { kind: "turn_completed", total_steps: 1 }, "th_local_1"));
+  await flush();
+  expect(runningTransport.sent.length).toBe(1);
+  expect(runningTransport.sent[0].content).toBe("queued while running");
+  runningStore.dispose();
+
+  const decisionTransport = new RecordingTransport();
+  const decisionStore = createAppStore(decisionTransport);
+  await decisionStore.bootstrap();
+  decisionStore.enqueueFollowUp("th_local_1", "blocked by decision");
+  expect(await decisionStore.resumeFollowUpQueue("th_local_1")).toBe(false);
+  expect(decisionTransport.sent.length).toBe(0);
+  expect(decisionStore.followUpsFor("th_local_1").length).toBe(1);
+  decisionStore.dispose();
+
+  const viewerTransport = new IsolatedTransport({
+    actor_id: "invite:viewer",
+    role: "viewer",
+    scope: { kind: "all" },
+    invite_id: "viewer",
+  });
+  const viewerStore = createAppStore(viewerTransport);
+  await viewerStore.bootstrap();
+  viewerStore.enqueueFollowUp("th_local_1", "blocked by readonly");
+  expect(await viewerStore.resumeFollowUpQueue("th_local_1")).toBe(false);
+  expect(viewerTransport.sent.length).toBe(0);
+  expect(viewerStore.followUpsFor("th_local_1").length).toBe(1);
+  viewerStore.dispose();
+
+  const cancelTransport = new IsolatedTransport();
+  const cancelStore = createAppStore(cancelTransport);
+  await cancelStore.bootstrap();
+  cancelStore.enqueueFollowUp("th_local_1", "queued after cancel");
+  cancelStore.cancel();
+  expect(cancelStore.followUpPaused()["th_local_1"]).toBe(true);
+  cancelTransport.emitFact(envelope(2100, { kind: "turn_completed", total_steps: 1 }, "th_local_1"));
+  await flush();
+  expect(cancelTransport.sent.length).toBe(0);
+  expect(cancelStore.followUpsFor("th_local_1").length).toBe(1);
+  cancelStore.dispose();
+});
+
+test("Follow-up 队列支持编辑、移除与恢复", async () => {
+  const transport = new IsolatedTransport();
+  const store = createAppStore(transport);
+  await store.bootstrap();
+  const first = store.enqueueFollowUp("th_local_1", "draft")!;
+  const second = store.enqueueFollowUp("th_local_1", "remove me")!;
+  expect(store.editFollowUp("th_local_1", first.id, "edited")).toBe(true);
+  expect(store.followUpsFor("th_local_1")[0].content).toBe("edited");
+  expect(store.removeFollowUp("th_local_1", second.id)).toBe(true);
+  expect(store.followUpsFor("th_local_1").length).toBe(1);
+  expect(store.editFollowUp("th_local_1", "missing", "x")).toBe(false);
+  expect(store.removeFollowUp("th_local_1", "missing")).toBe(false);
+  store.dispose();
+});
+
+test("model.switch 三态预检与 reasoning_effort 三态校验", async () => {
+  expect(validateReasoningEffort(undefined, ["low", "high"]).ok).toBe(true);
+  expect(validateReasoningEffort(undefined, ["low", "high"]).value).toBeUndefined();
+  expect(validateReasoningEffort("", ["low", "high"]).ok).toBe(true);
+  expect(validateReasoningEffort("", ["low", "high"]).value).toBe("");
+  expect(validateReasoningEffort("high", ["low", "high"]).ok).toBe(true);
+  expect(validateReasoningEffort("turbo", ["low", "high"]).ok).toBe(false);
+
+  expect(
+    preflightModelSwitch({
+      threadStatus: "running",
+      targetModel: { matches_active_tool_manifest: true },
+    }),
+  ).toBe("queued");
+  expect(
+    preflightModelSwitch({
+      threadStatus: "idle",
+      targetModel: { matches_active_tool_manifest: false },
+    }),
+  ).toBe("handoff");
+  expect(
+    preflightModelSwitch({
+      threadStatus: "idle",
+      targetModel: { matches_active_tool_manifest: true },
+    }),
+  ).toBe("in_place");
+
+  const transport = new IsolatedTransport();
+  const store = createAppStore(transport);
+  await store.bootstrap();
+  expect(store.preflightModelSwitch("neutral")).toBe("in_place");
+  expect(store.preflightModelSwitch("alt-model")).toBe("handoff");
+
+  const changed = await store.switchModel({ model_id: "neutral", reasoning_effort: "high" });
+  expect(changed).toBeTruthy();
+  expect(changed!.active_reasoning_effort).toBe("high");
+  expect(store.activeReasoningEffort()).toBe("high");
+
+  const invalid = await store.switchModel({ model_id: "neutral", reasoning_effort: "turbo" });
+  expect(invalid).toBeNull();
+
+  const reset = await store.switchModel({ model_id: "neutral", reasoning_effort: "" });
+  expect(reset).toBeTruthy();
+  expect(store.activeReasoningEffort()).toBeNull();
+
+  store.applyFact(envelope(2200, { kind: "turn_started" }, "th_local_1"));
+  expect(store.preflightModelSwitch("neutral")).toBe("queued");
+  store.dispose();
+});
+
+test("buildTraceTree 关联 Telemetry 调试事实且 compareTraceNodes 报告差异", () => {
+  const requestCas: CasRef = {
+    blake3: "a".repeat(64),
+    byte_len: 128,
+    preview: "{}",
+    content_type: "application/json",
+    truncated: false,
+  };
+  const facts: FactEnvelope[] = [
+    envelope(1, {
+      kind: "context_epoch_opened",
+      epoch_id: "ep_a",
+      epoch_index: 1,
+      model_id: "neutral",
+      start_seq: 1,
+      rollup: emptyRollup(),
+    }),
+    envelope(2, { kind: "turn_started" }),
+    envelope(3, { kind: "step_started", step_index: 0, epoch_id: "ep_a" }),
+    envelope(4, {
+      kind: "llm_call_committed",
+      step_index: 0,
+      epoch_id: "ep_a",
+      model_id: "neutral",
+      assistant_text: { storage: "inline", text: "hello" },
+      usage: {
+        input_tokens: 10,
+        output_tokens: 5,
+        cache_read_tokens: 2,
+        cache_write_tokens: 0,
+        cost_micros: 7,
+      },
+      finish_reason: "stop",
+    }),
+    envelope(5, {
+      kind: "extension_fact",
+      namespace: "debug.llm_trace",
+      ext_type: "call",
+      cas_refs: [requestCas],
+      data: {
+        epoch_id: "ep_a",
+        step_index: 0,
+        attempt: 1,
+        model_id: "neutral",
+        provider_id: "mock",
+        duration_ms: 42,
+        ok: true,
+        error: null,
+        finish_reason: "stop",
+        usage: {
+          input_tokens: 10,
+          output_tokens: 5,
+          cache_read_tokens: 2,
+          cache_write_tokens: 0,
+          cost_micros: 7,
+        },
+        prefix_digest: "digest",
+        request_cas: requestCas,
+        wire_request_cas: null,
+      },
+    }),
+    envelope(6, {
+      kind: "tool_call_planned",
+      step_index: 0,
+      tool_call_id: "tc_1",
+      wire_name: "shell",
+      arguments: { storage: "inline", text: "ls" },
+    }),
+    envelope(7, {
+      kind: "tool_call_completed",
+      tool_call_id: "tc_1",
+      wire_name: "shell",
+      is_error: false,
+      output: { storage: "inline", text: "a.txt" },
+      exit_code: 0,
+    }),
+    envelope(8, {
+      kind: "decision_requested",
+      decision_token: "dec_x",
+      request_kind: "tool_execution",
+      policy_hash: "policy",
+      expires_at_ms: 999,
+      summary: { command: "ls" },
+    }),
+    envelope(9, {
+      kind: "decision_resolved",
+      decision_token: "dec_x",
+      outcome: { status: "approved" },
+      actor: "tui",
+    }),
+    envelope(10, { kind: "turn_completed", total_steps: 1 }),
+  ];
+
+  const tree = buildTraceTree(facts);
+  expect(tree.kind).toBe("thread");
+  expect(tree.threadId).toBe("th_trace");
+  expect(tree.epochs.length).toBe(1);
+  expect(tree.epochs[0].epochId).toBe("ep_a");
+  expect(tree.epochs[0].turns.length).toBe(1);
+  expect(tree.epochs[0].turns[0].status).toBe("completed");
+  const step = tree.epochs[0].turns[0].steps[0];
+  expect(step.llmCalls.length).toBe(1);
+  expect(step.llmCalls[0].debugTrace?.duration_ms).toBe(42);
+  expect(step.llmCalls[0].casRefs?.length).toBe(1);
+  expect(step.llmCalls[0].requestCasRef?.blake3).toBe("a".repeat(64));
+  expect(step.toolCalls.length).toBe(1);
+  expect(step.toolCalls[0].status).toBe("completed");
+  expect(step.toolCalls[0].outputText).toBe("a.txt");
+  expect(step.decisions.length).toBe(1);
+  expect(step.decisions[0].status).toBe("resolved");
+
+  const llm = step.llmCalls[0];
+  expect(compareTraceNodes(llm, llm).equal).toBe(true);
+  const otherLlm = { ...llm, modelId: "alt-model" };
+  const diff = compareTraceNodes(llm, otherLlm);
+  expect(diff.equal).toBe(false);
+  expect(diff.differences.some((entry) => entry.path.includes("modelId"))).toBe(true);
+
+  const toolA = step.toolCalls[0];
+  const toolB = { ...toolA, outputText: "b.txt" };
+  const toolDiff = compareTraceNodes(toolA, toolB);
+  expect(toolDiff.equal).toBe(false);
+  expect(toolDiff.differences.some((entry) => entry.path === "outputText")).toBe(true);
+});
+
+test("partitionDecisionSummary 高亮通用键并不硬编码 tool/detail", () => {
+  const partition = partitionDecisionSummary({
+    command: "rm -rf build",
+    path: "/repo/build",
+    reason: "clean",
+    risk_level: "high",
+    scope: "project",
+    tool: "shell",
+    detail: "remove build",
+    timeout: 30,
+  });
+  expect(partition.highlights.map((entry) => entry.key)).toEqual([
+    "command",
+    "path",
+    "reason",
+    "risk_level",
+    "scope",
+  ]);
+  expect(partition.highlights[0].value).toBe("rm -rf build");
+  expect(partition.remaining.map((entry) => entry.key)).toEqual(["tool", "detail", "timeout"]);
+  expect(partition.highlights.some((entry) => entry.key === "tool")).toBe(false);
+
+  const toolOnly = partitionDecisionSummary({ tool: "shell", detail: "ls" });
+  expect(toolOnly.highlights.length).toBe(0);
+  expect(toolOnly.remaining.length).toBe(2);
+});
+
+test("filterCompletions 按 kind 与 query 过滤命令、文件与技能", () => {
+  const commands = filterCompletions("command", "/in", COMMANDS);
+  expect(commands.some((command) => command.name === "/inspect")).toBe(true);
+  const files = filterCompletions("file", "@store", [
+    { path: "app/src/store.ts" },
+    { path: "app/src/transport.ts" },
+  ]);
+  expect(files.length).toBe(1);
+  expect(files[0].path).toBe("app/src/store.ts");
+  const skills = filterCompletions("skill", "$dev", [
+    { name: "xylitol-dev", description: "dev" },
+    { name: "other", description: "other" },
+  ]);
+  expect(skills.length).toBe(1);
+  expect(skills[0].name).toBe("xylitol-dev");
+});
+
+test("命令目录包含 V1.0 命令且 /clear 不是别名", () => {
+  const names = COMMANDS.map((command) => command.name);
+  expect(names).toEqual([
+    "/new",
+    "/threads",
+    "/fork",
+    "/model",
+    "/compact",
+    "/mcp",
+    "/inspect",
+    "/theme",
+    "/help",
+  ]);
+  expect(findCommand("/debug")?.name).toBe("/inspect");
+  expect(findCommand("/clear")).toBeNull();
+  expect(findCommand("/inspect compare")?.id).toBe("inspect");
+});
+
+test("keymap 拒绝 Ctrl+M 与 Ctrl+G 并校验动作 ID 前缀", () => {
+  expect(validateKeybinding("Ctrl+M").valid).toBe(false);
+  expect(validateKeybinding("ctrl+g").valid).toBe(false);
+  expect(validateKeybinding("CTRL+M").valid).toBe(false);
+  expect(isReservedKeybinding("Control+M")).toBe(true);
+  expect(validateKeybinding("ctrl+shift+m").valid).toBe(true);
+  expect(validateKeybinding("mod+k").valid).toBe(true);
+  expect(() => assertValidKeybinding("Ctrl+G")).toThrow();
+  expect(validateActionId(ACTION_IDS.commandInspect)).toBe(true);
+  expect(validateActionId("command.inspect")).toBe(false);
+  expect(validateActionId("xylitol::does.not.exist")).toBe(false);
+  for (const action of ACTION_REGISTRY) {
+    expect(action.id.startsWith("xylitol::")).toBe(true);
+  }
+  expect(validateKeymapBindings(defaultKeymapBindings()).valid).toBe(true);
+  const invalid = validateKeymapBindings([
+    { actionId: ACTION_IDS.commandPalette, binding: "mod+k" },
+    { actionId: ACTION_IDS.commandNew, binding: "Ctrl+M" },
+  ]);
+  expect(invalid.valid).toBe(false);
+  expect(invalid.errors.length).toBe(1);
+});
+
+test("openRichView 仅在 api.open 成功后登记 richOpen", async () => {
+  const transport = new IsolatedTransport();
+  const store = createAppStore(transport);
+  await store.bootstrap();
+  transport.emitFact(envelope(3000, SURFACE_FACT, "th_local_1"));
+  const surface = store.surfaces()[0];
+
+  const globals = globalThis as unknown as { parent?: unknown };
+  const originalParent = globals.parent;
+  const opened: string[] = [];
+  const closed: string[] = [];
+  const updated: string[] = [];
+  let shouldThrow = true;
+  globals.parent = {
+    __xylitolOverlay: {
+      open: (options: { surfaceId: string }) => {
+        if (shouldThrow) throw new Error("overlay failed");
+        opened.push(options.surfaceId);
+      },
+      update: (options: { surfaceId: string }) => {
+        updated.push(options.surfaceId);
+      },
+      close: (surfaceId: string) => {
+        closed.push(surfaceId);
+      },
+    },
+  };
+  try {
+    await store.openRichView(surface);
+    expect(opened.length).toBe(0);
+    expect(
+      store.transcript().some((item) => item.isError && item.text.includes("打开富视图失败")),
+    ).toBe(true);
+    store.dispose();
+    expect(closed.includes(surface.surface_id)).toBe(false);
+    expect(updated.includes(surface.surface_id)).toBe(false);
+
+    shouldThrow = false;
+    await store.openRichView(surface);
+    expect(opened.length).toBe(1);
+    store.dispose();
+    expect(closed.includes(surface.surface_id)).toBe(true);
+  } finally {
+    globals.parent = originalParent;
+  }
+});
+
+test("Viewer 主体只读门控：写动作全部被拦截", async () => {
+  const transport = new RecordingTransport({
+    actor_id: "invite:readonly",
+    role: "viewer",
+    scope: { kind: "all" },
+    invite_id: "readonly",
+  });
+  const store = createAppStore(transport);
+  await store.bootstrap();
+  expect(store.isReadOnly()).toBe(true);
+
+  store.submit("blocked");
+  store.resolveDecision("dec_tok_1", true);
+  expect(await store.switchModel({ model_id: "neutral", reasoning_effort: "high" })).toBeNull();
+  expect(await store.compactEpoch()).toBeNull();
+  expect(await store.newThread()).toBeNull();
+
+  transport.emitFact(envelope(3100, SURFACE_FACT, "th_local_1"));
+  const surface = store.surfaces()[0];
+  expect(await store.patchSurface(surface.surface_id, { type: "raw", state_text: "x" })).toBeNull();
+  store.triggerSurfaceAction(surface, { id: "submit", label: "提交" });
+
+  const item = store.enqueueFollowUp("th_local_1", "queued")!;
+  expect(await store.promoteFollowUp("th_local_1", item.id)).toBe(false);
+  expect(await store.resumeFollowUpQueue("th_local_1")).toBe(false);
+
+  expect(transport.sent.length).toBe(0);
+  expect(transport.patches).toBe(0);
+  expect(transport.resolved.length).toBe(0);
+  expect(store.followUpsFor("th_local_1").length).toBe(1);
+  expect(store.pendingDecisions().length).toBe(1);
+  store.dispose();
+});
+
+test("工具生命周期按 tool_call_id 合并并跟踪展开与 CAS 分页", async () => {
+  const transport = new IsolatedTransport();
+  const store = createAppStore(transport);
+  await store.bootstrap();
+
+  transport.emitFact(
+    envelope(
+      4000,
+      {
+        kind: "tool_call_planned",
+        step_index: 0,
+        tool_call_id: "tc_merge",
+        wire_name: "shell",
+        arguments: { storage: "inline", text: "ls" },
+      },
+      "th_local_1",
+    ),
+  );
+  expect(store.transcript().filter((item) => item.toolCallId === "tc_merge").length).toBe(1);
+
+  transport.emitFact(
+    envelope(
+      4001,
+      {
+        kind: "tool_call_completed",
+        tool_call_id: "tc_merge",
+        wire_name: "shell",
+        is_error: false,
+        output: { storage: "inline", text: "done" },
+        exit_code: 0,
+      },
+      "th_local_1",
+    ),
+  );
+  const merged = store.transcript().filter((item) => item.toolCallId === "tc_merge");
+  expect(merged.length).toBe(1);
+  expect(merged[0].status).toBe("completed");
+  expect(merged[0].outputText).toBe("done");
+  expect(merged[0].text).toBe("done");
+
+  expect(store.toggleToolExpanded("tc_merge")).toBe(true);
+  expect(store.transcript().find((item) => item.toolCallId === "tc_merge")!.expanded).toBe(true);
+  expect(store.setToolExpanded("tc_merge", false)).toBe(true);
+  expect(store.transcript().find((item) => item.toolCallId === "tc_merge")!.expanded).toBe(false);
+
+  const put = await transport.putCasBlob({
+    data_base64: "aGVsbG8gd29ybGQ=",
+    content_type: "text/plain",
+  });
+  transport.emitFact(
+    envelope(
+      4002,
+      {
+        kind: "tool_call_completed",
+        tool_call_id: "tc_cas",
+        wire_name: "shell",
+        is_error: false,
+        output: {
+          storage: "cas",
+          blake3: put.cas_ref.blake3,
+          byte_len: put.cas_ref.byte_len,
+          preview: "",
+          content_type: "text/plain",
+          truncated: true,
+        },
+      },
+      "th_local_1",
+    ),
+  );
+  const casBefore = store.transcript().find((item) => item.toolCallId === "tc_cas")!;
+  expect(casBefore.loadedTail).toBe(false);
+  expect(casBefore.offset).toBe(0);
+  const response = await store.loadToolOutputTail("tc_cas");
+  expect(response).toBeTruthy();
+  const casAfter = store.transcript().find((item) => item.toolCallId === "tc_cas")!;
+  expect(casAfter.loadedTail).toBe(true);
+  expect(casAfter.offset).toBe(11);
+  expect(casAfter.outputText).toBe("hello world");
+  store.dispose();
+});
+
+test("reasoning_delta 与 task_heartbeat 被消费且未知 ExtensionFact 静默忽略", async () => {
+  const transport = new IsolatedTransport();
+  const store = createAppStore(transport);
+  await store.bootstrap();
+  const before = store.transcript().length;
+
+  transport.emitFact(
+    envelope(
+      5000,
+      {
+        kind: "extension_fact",
+        namespace: "vendor.unknown",
+        ext_type: "unknown",
+        data: { opaque: true },
+      },
+      "th_local_1",
+    ),
+  );
+  expect(store.transcript().length).toBe(before);
+  expect(store.surfaces().length).toBe(0);
+
+  transport.emitDelta({
+    kind: "reasoning_delta",
+    thread_id: "th_local_1",
+    correlation_id: "corr_trace",
+    step_index: 0,
+    delta: "思考",
+  });
+  transport.emitDelta({
+    kind: "task_heartbeat",
+    thread_id: "th_local_1",
+    correlation_id: "corr_trace",
+    phase: "tool",
+    elapsed_ms: 25,
+    rss_bytes: 1024,
+  });
+  expect(store.reasoningText()).toBe("思考");
+  expect(store.taskHeartbeat()?.phase).toBe("tool");
+  expect(store.taskHeartbeat()?.elapsed_ms).toBe(25);
+
+  store.setInspectTab("compare");
+  expect(store.inspectTab()).toBe("compare");
+  store.toggleDock("left");
+  expect(store.docks().left.open).toBe(true);
+  store.setDockWidget("left", "skills");
+  expect(store.docks().left.widget).toBe("skills");
+  store.swapDocks();
+  expect(store.docks().right.widget).toBe("skills");
+  store.dispose();
+});
+
+test("UI 扩展注册表只读且可按 slot 查询 Dock 挂件", () => {
+  const registry = createUiExtensionRegistry([
+    {
+      id: "ext.alpha",
+      name: "Alpha",
+      version: "1.0.0",
+      surfaceRenderers: [{ id: "renderer.html", surfaceKind: "html", title: "HTML" }],
+      commands: [{ id: "ext.alpha.cmd", name: "/alpha" }],
+      dockWidgets: [
+        { id: "widget.inspect", title: "Inspect", slot: "right" },
+        { id: "widget.threads", title: "Threads", slot: "both" },
+      ],
+    },
+  ]);
+  expect(registry.surfaceRenderer("html")?.id).toBe("renderer.html");
+  expect(registry.surfaceRenderer("missing")).toBeNull();
+  expect(registry.commands().length).toBe(1);
+  expect(registry.dockWidgets("left").map((widget) => widget.id)).toEqual(["widget.threads"]);
+  expect(registry.dockWidgets("right").length).toBe(2);
+  expect(registry.extension("ext.alpha")?.version).toBe("1.0.0");
+  expect(Object.isFrozen(registry)).toBe(true);
+});

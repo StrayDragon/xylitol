@@ -1,24 +1,40 @@
 // ~keep
-// 同源双传输封装：内嵌 TUI 经 nsh/host 6 动词直通 UDS，浏览器 Web 经同源 /ws 复用同一套 HostFrame，
+// 同源双传输封装：内嵌 TUI 经 nsh/host 受控动词直通 UDS，浏览器 Web 经同源 /ws 复用同一套 HostFrame，
 // 无头 nsh test 注入 MemoryMockTransport 保持确定性。
 
 import { Storage, host } from "nsh";
 import {
   normalizeSurfacePayload,
-  type AuthExchangeResponse,
   type AttachThreadResponse,
+  type AuthExchangeResponse,
+  type CasRef,
+  type CompactEpochResponse,
+  type CreateThreadRequest,
   type DecisionOutcome,
   type EphemeralDelta,
   type FactEnvelope,
   type FrameTicketResponse,
   type HostFrame,
+  type ListModelsResponse,
+  type ListProjectFilesRequest,
   type McpServerStatus,
+  type MermaidRenderResult,
+  type ModelCatalogView,
   type PresenceEntry,
   type Principal,
+  type ProjectFileEntry,
+  type PutCasBlobRequest,
+  type PutCasBlobResponse,
+  type ReadCasBlobResponse,
   type SessionView,
+  type SkillSummary,
   type SurfaceBlock,
   type SurfacePatchInput,
   type SurfacePayload,
+  type SwitchModelRequest,
+  type SwitchModelResponse,
+  type ThreadProjection,
+  type ThreadSummary,
 } from "./protocol";
 
 export interface StreamHandlers {
@@ -30,8 +46,19 @@ export interface StreamHandlers {
 export interface HostTransport {
   readonly mode: "nsh-host" | "web-ws" | "mock";
   readonly projectRoot: string;
-  attachThread(projectRoot: string, sessionId?: string): Promise<AttachThreadResponse>;
-  submitInput(threadId: string, content: string, idempotencyKey: string): Promise<void>;
+  attachThread(
+    projectRoot: string,
+    sessionId?: string,
+    threadId?: string,
+  ): Promise<AttachThreadResponse>;
+  listThreads(projectRoot?: string): Promise<ThreadSummary[]>;
+  createThread(req: CreateThreadRequest): Promise<AttachThreadResponse>;
+  submitInput(
+    threadId: string,
+    content: string,
+    idempotencyKey: string,
+    attachments?: CasRef[],
+  ): Promise<void>;
   cancelTurn(threadId: string): Promise<void>;
   resolveDecision(
     decisionToken: string,
@@ -48,9 +75,23 @@ export interface HostTransport {
     expectedRevision: number,
     patch: SurfacePatchInput,
   ): Promise<SurfacePayload | null>;
+  listModels(threadId?: string): Promise<ListModelsResponse>;
+  switchModel(req: SwitchModelRequest): Promise<SwitchModelResponse>;
+  compactEpoch(threadId: string, instructions?: string): Promise<CompactEpochResponse>;
+  listProjectFiles(req: ListProjectFilesRequest): Promise<ProjectFileEntry[]>;
+  listSkills(projectRoot?: string): Promise<SkillSummary[]>;
+  readCasBlob(
+    blake3: string,
+    offset?: number,
+    maxBytes?: number,
+  ): Promise<ReadCasBlobResponse>;
+  putCasBlob(req: PutCasBlobRequest): Promise<PutCasBlobResponse>;
   requestFrameTicket(threadId: string, surfaceId: string): Promise<FrameTicketResponse>;
+  renderMermaid(source: string, width: number): Promise<string[] | null>;
   subscribe(fromGlobalSeq: number, threadId: string, handlers: StreamHandlers): Promise<() => void>;
 }
+
+export const MAX_CAS_BLOB_BYTES = 16 * 1024 * 1024;
 
 const DEFAULT_ADMIN_PRINCIPAL: Principal = {
   actor_id: "local",
@@ -92,6 +133,141 @@ function takeInviteTokenFromHash(): string | null {
   return token;
 }
 
+function base64DecodedLength(value: string): number {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return 0;
+  let padding = 0;
+  if (trimmed.endsWith("==")) padding = 2;
+  else if (trimmed.endsWith("=")) padding = 1;
+  return Math.max(0, Math.floor((trimmed.length * 3) / 4) - padding);
+}
+
+function assertCasBlobSize(dataBase64: string): void {
+  if (base64DecodedLength(dataBase64) > MAX_CAS_BLOB_BYTES) {
+    throw new Error(`cas blob exceeds ${MAX_CAS_BLOB_BYTES} bytes`);
+  }
+}
+
+function utf8ByteLength(value: string): number {
+  let bytes = 0;
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code < 0x80) bytes += 1;
+    else if (code < 0x800) bytes += 2;
+    else if (code >= 0xd800 && code <= 0xdbff && index + 1 < value.length) {
+      const next = value.charCodeAt(index + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        index += 1;
+      } else {
+        bytes += 3;
+      }
+    } else bytes += 3;
+  }
+  return bytes;
+}
+
+function utf8Slice(value: string, offset: number, maxBytes: number): { text: string; start: number } {
+  const total = utf8ByteLength(value);
+  const start = Math.max(0, Math.min(offset, total));
+  let seen = 0;
+  let byteStart = 0;
+  for (let index = 0; index < value.length; ) {
+    const code = value.charCodeAt(index);
+    let width = 1;
+    let bytes = 1;
+    if (code < 0x80) {
+      bytes = 1;
+      width = 1;
+    } else if (code < 0x800) {
+      bytes = 2;
+      width = 1;
+    } else if (code >= 0xd800 && code <= 0xdbff && index + 1 < value.length) {
+      const next = value.charCodeAt(index + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes = 4;
+        width = 2;
+      } else {
+        bytes = 3;
+        width = 1;
+      }
+    } else {
+      bytes = 3;
+      width = 1;
+    }
+    if (seen + bytes > start) break;
+    seen += bytes;
+    byteStart += width;
+    index += width;
+  }
+  let end = byteStart;
+  let consumed = 0;
+  for (let index = byteStart; index < value.length && consumed < maxBytes; ) {
+    const code = value.charCodeAt(index);
+    let bytes = 1;
+    let width = 1;
+    if (code < 0x80) {
+      bytes = 1;
+      width = 1;
+    } else if (code < 0x800) {
+      bytes = 2;
+      width = 1;
+    } else if (code >= 0xd800 && code <= 0xdbff && index + 1 < value.length) {
+      const next = value.charCodeAt(index + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes = 4;
+        width = 2;
+      } else {
+        bytes = 3;
+        width = 1;
+      }
+    } else {
+      bytes = 3;
+      width = 1;
+    }
+    if (consumed + bytes > maxBytes) break;
+    consumed += bytes;
+    end += width;
+    index += width;
+  }
+  return { text: value.slice(byteStart, end), start };
+}
+
+function decodeBase64(value: string): string {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  const clean = value.replace(/[^A-Za-z0-9+/=]/g, "");
+  let output = "";
+  let buffer = 0;
+  let bits = 0;
+  for (const char of clean) {
+    if (char === "=") break;
+    const index = alphabet.indexOf(char);
+    if (index < 0) continue;
+    buffer = (buffer << 6) | index;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      output += String.fromCharCode((buffer >> bits) & 0xff);
+    }
+  }
+  return output;
+}
+
+function fakeBlake3(seed: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  let out = "";
+  for (let round = 0; round < 64; round += 1) {
+    for (let index = 0; index < seed.length; index += 1) {
+      const code = seed.charCodeAt(index);
+      h1 = Math.imul(h1 ^ code, 0x01000193) >>> 0;
+      h2 = Math.imul(h2 + code + round, 0x85ebca6b) >>> 0;
+    }
+    out += (h1 >>> 0).toString(16).padStart(8, "0");
+  }
+  return out.slice(0, 64);
+}
+
 export function createDefaultTransport(): HostTransport {
   if (host.available()) {
     return new NshHostTransport();
@@ -116,17 +292,49 @@ class NshHostTransport implements HostTransport {
     this.projectRoot = typeof raw === "string" && raw.length > 0 ? raw : ".";
   }
 
-  async attachThread(projectRoot: string, sessionId?: string): Promise<AttachThreadResponse> {
+  async attachThread(
+    projectRoot: string,
+    sessionId?: string,
+    threadId?: string,
+  ): Promise<AttachThreadResponse> {
     return (await host.call("thread.attach", {
       project_root: projectRoot,
       session_id: sessionId ?? null,
+      thread_id: threadId ?? null,
     })) as unknown as AttachThreadResponse;
   }
 
-  async submitInput(threadId: string, content: string, idempotencyKey: string): Promise<void> {
+  async listThreads(projectRoot?: string): Promise<ThreadSummary[]> {
+    const result = (await host.call("thread.list", {
+      project_root: projectRoot ?? this.projectRoot,
+    })) as unknown as { threads?: ThreadSummary[] };
+    return Array.isArray(result?.threads) ? result.threads : [];
+  }
+
+  async createThread(req: CreateThreadRequest): Promise<AttachThreadResponse> {
+    return (await host.call("thread.create", {
+      project_root: req.project_root,
+      worktree_path: req.worktree_path ?? null,
+      session_id: req.session_id ?? null,
+      parent_thread_id: req.parent_thread_id ?? null,
+      fork_at_seq: req.fork_at_seq ?? null,
+      title: req.title ?? null,
+      initial_goal: req.initial_goal ?? null,
+      model_id: req.model_id ?? null,
+      profile_name: req.profile_name ?? null,
+    })) as unknown as AttachThreadResponse;
+  }
+
+  async submitInput(
+    threadId: string,
+    content: string,
+    idempotencyKey: string,
+    attachments?: CasRef[],
+  ): Promise<void> {
     await host.call("thread.submit", {
       thread_id: threadId,
       content,
+      attachments: attachments ?? [],
       source: "tui",
       idempotency_key: idempotencyKey,
     });
@@ -177,8 +385,94 @@ class NshHostTransport implements HostTransport {
     return normalizeSurfacePayload(result as Partial<SurfacePayload>);
   }
 
-  async requestFrameTicket(_threadId: string, _surfaceId: string): Promise<FrameTicketResponse> {
-    throw new Error("rich surface overlay is only available in web");
+  async listModels(threadId?: string): Promise<ListModelsResponse> {
+    return (await host.call("model.list", {
+      thread_id: threadId ?? null,
+    })) as unknown as ListModelsResponse;
+  }
+
+  async switchModel(req: SwitchModelRequest): Promise<SwitchModelResponse> {
+    const payload: Record<string, unknown> = {
+      thread_id: req.thread_id,
+      model_id: req.model_id,
+      profile_name: req.profile_name ?? null,
+      mode: req.mode ?? null,
+      dry_run: req.dry_run ?? false,
+    };
+    if (req.reasoning_effort !== undefined) {
+      payload.reasoning_effort = req.reasoning_effort;
+    }
+    return (await host.call("model.switch", payload)) as unknown as SwitchModelResponse;
+  }
+
+  async compactEpoch(threadId: string, instructions?: string): Promise<CompactEpochResponse> {
+    return (await host.call("epoch.compact", {
+      thread_id: threadId,
+      instructions: instructions ?? null,
+    })) as unknown as CompactEpochResponse;
+  }
+
+  async listProjectFiles(req: ListProjectFilesRequest): Promise<ProjectFileEntry[]> {
+    const result = (await host.call("project.files", {
+      thread_id: req.thread_id ?? null,
+      project_root: req.project_root ?? this.projectRoot,
+      query: req.query ?? null,
+      limit: req.limit ?? null,
+    })) as unknown as { files?: unknown[] };
+    const files = Array.isArray(result?.files) ? result.files : [];
+    return files
+      .filter((item): item is string => typeof item === "string")
+      .map((path) => ({ path }));
+  }
+
+  async listSkills(projectRoot?: string): Promise<SkillSummary[]> {
+    const result = (await host.call("skill.list", {
+      project_root: projectRoot ?? this.projectRoot,
+    })) as unknown as { skills?: SkillSummary[] };
+    return Array.isArray(result?.skills) ? result.skills : [];
+  }
+
+  async readCasBlob(
+    blake3: string,
+    offset?: number,
+    maxBytes?: number,
+  ): Promise<ReadCasBlobResponse> {
+    return (await host.call("cas.read", {
+      blake3,
+      offset: offset ?? null,
+      max_bytes: maxBytes ?? null,
+    })) as unknown as ReadCasBlobResponse;
+  }
+
+  async putCasBlob(req: PutCasBlobRequest): Promise<PutCasBlobResponse> {
+    const payload: Record<string, unknown> = {
+      content_type: req.content_type,
+      filename: req.filename ?? null,
+    };
+    if (req.data_base64 !== undefined) {
+      assertCasBlobSize(req.data_base64);
+      payload.data_base64 = req.data_base64;
+    } else if (typeof req.local_path === "string" && req.local_path.length > 0) {
+      payload.local_path = req.local_path;
+    } else {
+      throw new Error("putCasBlob requires data_base64 or local_path");
+    }
+    return (await host.call("cas.put", payload)) as unknown as PutCasBlobResponse;
+  }
+
+  async requestFrameTicket(threadId: string, surfaceId: string): Promise<FrameTicketResponse> {
+    return (await host.call("frame.ticket", {
+      thread_id: threadId,
+      surface_id: surfaceId,
+    })) as unknown as FrameTicketResponse;
+  }
+
+  async renderMermaid(source: string, width: number): Promise<string[] | null> {
+    const result = (await host.call("markdown.mermaid", {
+      source,
+      width,
+    })) as unknown as MermaidRenderResult;
+    return Array.isArray(result?.lines) ? result.lines : null;
   }
 
   async subscribe(
@@ -363,20 +657,53 @@ class WebSocketTransport implements HostTransport {
     });
   }
 
-  attachThread(projectRoot: string, sessionId?: string): Promise<AttachThreadResponse> {
+  attachThread(
+    projectRoot: string,
+    sessionId?: string,
+    threadId?: string,
+  ): Promise<AttachThreadResponse> {
     return this.rpc<AttachThreadResponse>({
       method: "open_or_attach_thread",
       project_root: projectRoot,
       session_id: sessionId ?? null,
+      thread_id: threadId ?? null,
     });
   }
 
-  async submitInput(threadId: string, content: string, idempotencyKey: string): Promise<void> {
+  async listThreads(projectRoot?: string): Promise<ThreadSummary[]> {
+    const result = await this.rpc<{ threads?: ThreadSummary[] }>({
+      method: "list_threads",
+      project_root: projectRoot ?? null,
+    });
+    return Array.isArray(result?.threads) ? result.threads : [];
+  }
+
+  createThread(req: CreateThreadRequest): Promise<AttachThreadResponse> {
+    return this.rpc<AttachThreadResponse>({
+      method: "create_thread",
+      project_root: req.project_root,
+      worktree_path: req.worktree_path ?? null,
+      session_id: req.session_id ?? null,
+      parent_thread_id: req.parent_thread_id ?? null,
+      fork_at_seq: req.fork_at_seq ?? null,
+      title: req.title ?? null,
+      initial_goal: req.initial_goal ?? null,
+      model_id: req.model_id ?? null,
+      profile_name: req.profile_name ?? null,
+    });
+  }
+
+  async submitInput(
+    threadId: string,
+    content: string,
+    idempotencyKey: string,
+    attachments?: CasRef[],
+  ): Promise<void> {
     await this.rpc({
       method: "submit_input",
       thread_id: threadId,
       content,
-      attachments: [],
+      attachments: attachments ?? [],
       source: "web",
       idempotency_key: idempotencyKey,
     });
@@ -429,6 +756,83 @@ class WebSocketTransport implements HostTransport {
     }).then((value) => normalizeSurfacePayload(value as Partial<SurfacePayload>));
   }
 
+  listModels(threadId?: string): Promise<ListModelsResponse> {
+    return this.rpc<ListModelsResponse>({
+      method: "list_models",
+      thread_id: threadId ?? null,
+    });
+  }
+
+  switchModel(req: SwitchModelRequest): Promise<SwitchModelResponse> {
+    const payload: Record<string, unknown> = {
+      method: "switch_model",
+      thread_id: req.thread_id,
+      model_id: req.model_id,
+      profile_name: req.profile_name ?? null,
+      mode: req.mode ?? null,
+      dry_run: req.dry_run ?? false,
+    };
+    if (req.reasoning_effort !== undefined) {
+      payload.reasoning_effort = req.reasoning_effort;
+    }
+    return this.rpc<SwitchModelResponse>(payload);
+  }
+
+  compactEpoch(threadId: string, instructions?: string): Promise<CompactEpochResponse> {
+    return this.rpc<CompactEpochResponse>({
+      method: "compact_epoch",
+      thread_id: threadId,
+      instructions: instructions ?? null,
+    });
+  }
+
+  async listProjectFiles(req: ListProjectFilesRequest): Promise<ProjectFileEntry[]> {
+    const result = await this.rpc<{ files?: unknown[] }>({
+      method: "list_project_files",
+      thread_id: req.thread_id ?? null,
+      project_root: req.project_root ?? null,
+      query: req.query ?? null,
+      limit: req.limit ?? null,
+    });
+    const files = Array.isArray(result?.files) ? result.files : [];
+    return files
+      .filter((item): item is string => typeof item === "string")
+      .map((path) => ({ path }));
+  }
+
+  async listSkills(projectRoot?: string): Promise<SkillSummary[]> {
+    const result = await this.rpc<{ skills?: SkillSummary[] }>({
+      method: "list_skills",
+      project_root: projectRoot ?? null,
+    });
+    return Array.isArray(result?.skills) ? result.skills : [];
+  }
+
+  readCasBlob(blake3: string, offset?: number, maxBytes?: number): Promise<ReadCasBlobResponse> {
+    return this.rpc<ReadCasBlobResponse>({
+      method: "read_cas_blob",
+      blake3,
+      offset: offset ?? null,
+      max_bytes: maxBytes ?? null,
+    });
+  }
+
+  async putCasBlob(req: PutCasBlobRequest): Promise<PutCasBlobResponse> {
+    if (typeof req.local_path === "string" && req.local_path.length > 0) {
+      throw new Error("web putCasBlob does not accept local_path");
+    }
+    if (typeof req.data_base64 !== "string" || req.data_base64.length === 0) {
+      throw new Error("web putCasBlob requires data_base64");
+    }
+    assertCasBlobSize(req.data_base64);
+    return this.rpc<PutCasBlobResponse>({
+      method: "put_cas_blob",
+      data_base64: req.data_base64,
+      content_type: req.content_type,
+      filename: req.filename ?? null,
+    });
+  }
+
   async requestFrameTicket(threadId: string, surfaceId: string): Promise<FrameTicketResponse> {
     await this.ensureConnected();
     if (!this.bearerToken) throw new Error("missing bearer token");
@@ -442,6 +846,10 @@ class WebSocketTransport implements HostTransport {
     );
     if (!resp.ok) throw new Error(`frame ticket failed: ${resp.status}`);
     return (await resp.json()) as FrameTicketResponse;
+  }
+
+  async renderMermaid(_source: string, _width: number): Promise<string[] | null> {
+    return null;
   }
 
   async subscribe(
@@ -474,27 +882,109 @@ export class MemoryMockTransport implements HostTransport {
   private principal: Principal;
   private surfaces = new Map<string, SurfacePayload>();
   private surfacesLoaded = false;
+  private blobs = new Map<string, string>();
+  private threads = new Map<string, ThreadProjection>();
+  private threadCounter = 1;
+  private models: ModelCatalogView[] = [];
+  private activeModelId = "neutral";
+  private activeReasoningEffort: string | null = null;
+  private currentThreadId = "th_local_1";
 
   constructor(principal?: Principal) {
     this.principal = principal ?? DEFAULT_ADMIN_PRINCIPAL;
+    this.models = MemoryMockTransport.defaultModels();
   }
 
-  async attachThread(projectRoot: string): Promise<AttachThreadResponse> {
-    await this.ensureSurfacesLoaded();
-    return {
-      thread: {
-        thread_id: "th_local_1",
-        session_id: "sess_local_1",
-        project_root: projectRoot,
-        status: "idle",
-        head_thread_seq: 10,
-        active_epoch_id: "ep_1",
-        total_input_tokens: 12_400,
-        total_output_tokens: 3_200,
-        total_cached_tokens: 8_000,
-        total_cost_micros: 0,
-        title: "nsh 跨端主干",
+  private static defaultModels(): ModelCatalogView[] {
+    return [
+      {
+        model_id: "neutral",
+        display_name: "Neutral",
+        provider_name: "mock",
+        profile_name: "default",
+        context_window: 128_000,
+        max_output_tokens: 8_192,
+        reasoning_levels: ["low", "medium", "high"],
+        available: true,
+        unavailable_reason: null,
+        matches_active_tool_manifest: true,
+        modalities: { image: true, pdf: false, audio: false, video: false },
       },
+      {
+        model_id: "alt-model",
+        display_name: "Alt Model",
+        provider_name: "mock",
+        profile_name: "default",
+        context_window: 64_000,
+        max_output_tokens: 4_096,
+        reasoning_levels: [],
+        available: true,
+        unavailable_reason: null,
+        matches_active_tool_manifest: false,
+        modalities: { image: false, pdf: false, audio: false, video: false },
+      },
+    ];
+  }
+
+  private baseThread(threadId: string, projectRoot: string): ThreadProjection {
+    return {
+      thread_id: threadId,
+      session_id: "sess_local_1",
+      project_root: projectRoot,
+      status: "idle",
+      head_thread_seq: this.seq,
+      active_epoch_id: "ep_1",
+      total_input_tokens: 12_400,
+      total_output_tokens: 3_200,
+      total_cached_tokens: 8_000,
+      total_cost_micros: 0,
+      title: "nsh 跨端主干",
+    };
+  }
+
+  private remember(thread: ThreadProjection): ThreadProjection {
+    this.threads.set(thread.thread_id, thread);
+    this.currentThreadId = thread.thread_id;
+    return thread;
+  }
+
+  private emitFactPayload(
+    threadId: string,
+    factType: string,
+    payload: FactEnvelope["payload"],
+    correlationId = "corr_mock",
+  ): void {
+    this.emitFact({
+      global_seq: ++this.seq,
+      thread_id: threadId,
+      thread_seq: this.seq,
+      fact_id: `fact_${this.seq}`,
+      fact_type: factType,
+      schema_version: 1,
+      correlation_id: correlationId,
+      created_at_ms: Date.now(),
+      payload,
+    });
+  }
+
+  async attachThread(
+    projectRoot: string,
+    _sessionId?: string,
+    threadId?: string,
+  ): Promise<AttachThreadResponse> {
+    await this.ensureSurfacesLoaded();
+    const existing = threadId ? this.threads.get(threadId) : undefined;
+    if (existing) {
+      this.currentThreadId = existing.thread_id;
+      return { thread: existing, active_epoch: null, pending_decisions: [] };
+    }
+    if (threadId) {
+      const created = this.remember(this.baseThread(threadId, projectRoot));
+      return { thread: created, active_epoch: null, pending_decisions: [] };
+    }
+    const thread = this.remember(this.baseThread("th_local_1", projectRoot));
+    return {
+      thread,
       active_epoch: {
         epoch_id: "ep_1",
         thread_id: "th_local_1",
@@ -539,92 +1029,120 @@ export class MemoryMockTransport implements HostTransport {
           created_at_ms: 1_700_000_000_000,
         },
       ],
+      active_reasoning_effort: null,
     };
   }
 
-  async submitInput(threadId: string, content: string): Promise<void> {
-    this.emitFact({
-      global_seq: ++this.seq,
-      thread_id: threadId,
-      thread_seq: this.seq,
-      fact_id: `fact_${this.seq}`,
-      fact_type: "user.input_accepted",
-      schema_version: 1,
-      correlation_id: "corr_mock",
-      created_at_ms: Date.now(),
-      payload: {
-        kind: "user_input_accepted",
-        content: { storage: "inline", text: content },
-        source: "mock",
+  async listThreads(projectRoot?: string): Promise<ThreadSummary[]> {
+    const root = projectRoot ?? this.projectRoot;
+    const rows = Array.from(this.threads.values()).map((thread) => ({
+      thread_id: thread.thread_id,
+      session_id: thread.session_id ?? null,
+      project_root: thread.project_root,
+      parent_thread_id: null,
+      status: thread.status,
+      head_thread_seq: thread.head_thread_seq,
+      active_model_id: this.activeModelId,
+      title: thread.title ?? null,
+      updated_at_ms: Date.now(),
+    }));
+    if (rows.length > 0) return rows;
+    return [
+      {
+        thread_id: "th_local_1",
+        session_id: "sess_local_1",
+        project_root: root,
+        parent_thread_id: null,
+        status: "idle",
+        head_thread_seq: this.seq,
+        active_model_id: this.activeModelId,
+        title: "nsh 跨端主干",
+        updated_at_ms: Date.now(),
       },
-    });
-    this.emitFact({
-      global_seq: ++this.seq,
-      thread_id: threadId,
-      thread_seq: this.seq,
-      fact_id: `fact_${this.seq}`,
-      fact_type: "tool.call_completed",
-      schema_version: 1,
-      correlation_id: "corr_mock",
-      created_at_ms: Date.now(),
-      payload: {
-        kind: "tool_call_completed",
-        tool_call_id: "tc_check",
-        wire_name: "shell",
-        is_error: false,
-        output: { storage: "inline", text: "ok: 0 warnings" },
-        exit_code: 0,
-      },
-    });
-    this.emitFact({
-      global_seq: ++this.seq,
-      thread_id: threadId,
-      thread_seq: this.seq,
-      fact_id: `fact_${this.seq}`,
-      fact_type: "llm.call_committed",
-      schema_version: 1,
-      correlation_id: "corr_mock",
-      created_at_ms: Date.now(),
-      payload: {
-        kind: "llm_call_committed",
-        assistant_text: { storage: "inline", text: `已收到：${content}` },
-        model_id: "neutral",
-      },
-    });
+    ];
   }
 
-  async cancelTurn(): Promise<void> {}
+  async createThread(req: CreateThreadRequest): Promise<AttachThreadResponse> {
+    this.threadCounter += 1;
+    const threadId = req.parent_thread_id ? `th_local_fork_${this.threadCounter}` : `th_local_${this.threadCounter}`;
+    const thread = this.remember({
+      ...this.baseThread(threadId, req.project_root),
+      title: req.title ?? "新线程",
+      head_thread_seq: req.fork_at_seq ?? 0,
+    });
+    return { thread, active_epoch: null, pending_decisions: [] };
+  }
+
+  async submitInput(
+    threadId: string,
+    content: string,
+    _idempotencyKey: string,
+    attachments?: CasRef[],
+  ): Promise<void> {
+    const thread = this.threads.get(threadId) ?? this.remember(this.baseThread(threadId, this.projectRoot));
+    thread.status = "running";
+    this.emitFactPayload(threadId, "user.input_accepted", {
+      kind: "user_input_accepted",
+      content: { storage: "inline", text: content },
+      attachments: attachments ?? [],
+      source: "mock",
+    });
+    this.emitFactPayload(threadId, "tool.call_planned", {
+      kind: "tool_call_planned",
+      step_index: 1,
+      tool_call_id: "tc_check",
+      wire_name: "shell",
+      arguments: { storage: "inline", text: '{"cmd":"just qa"}' },
+    });
+    this.emitFactPayload(threadId, "tool.call_completed", {
+      kind: "tool_call_completed",
+      tool_call_id: "tc_check",
+      wire_name: "shell",
+      is_error: false,
+      output: { storage: "inline", text: "ok: 0 warnings" },
+      exit_code: 0,
+      duration_ms: 12,
+    });
+    this.emitFactPayload(threadId, "llm.call_committed", {
+      kind: "llm_call_committed",
+      step_index: 1,
+      epoch_id: "ep_1",
+      assistant_text: { storage: "inline", text: `已收到：${content}` },
+      model_id: this.activeModelId,
+    });
+    this.emitFactPayload(threadId, "turn.completed", {
+      kind: "turn_completed",
+      total_steps: 1,
+    });
+    thread.status = "idle";
+    thread.head_thread_seq = this.seq;
+  }
+
+  async cancelTurn(threadId: string): Promise<void> {
+    const thread = this.threads.get(threadId);
+    if (thread) thread.status = "idle";
+  }
 
   async resolveDecision(
     decisionToken: string,
     outcome: DecisionOutcome,
     actor: string,
   ): Promise<void> {
-    this.emitFact({
-      global_seq: ++this.seq,
-      thread_id: "th_local_1",
-      thread_seq: this.seq,
-      fact_id: `fact_${this.seq}`,
-      fact_type: "decision.resolved",
-      schema_version: 1,
-      correlation_id: "corr_1",
-      created_at_ms: Date.now(),
-      payload: {
-        kind: "decision_resolved",
-        decision_token: decisionToken,
-        tool_call_id: "tc_write_1",
-        outcome,
-        actor,
-        reason: null,
-      },
-    });
+    this.emitFactPayload("th_local_1", "decision.resolved", {
+      kind: "decision_resolved",
+      decision_token: decisionToken,
+      tool_call_id: "tc_write_1",
+      outcome,
+      actor,
+      reason: null,
+    }, "corr_1");
   }
 
   async getSessionView(sessionId: string): Promise<SessionView> {
     return {
       session_id: sessionId,
       primary_thread_id: "th_local_1",
-      thread_ids: ["th_local_1"],
+      thread_ids: Array.from(this.threads.keys()).length > 0 ? Array.from(this.threads.keys()) : ["th_local_1"],
       project_root: this.projectRoot,
       title: "nsh 跨端主干",
     };
@@ -656,29 +1174,148 @@ export class MemoryMockTransport implements HostTransport {
     }
     const next = applySurfacePatchLocally(current, patch, this.principal.actor_id);
     this.surfaces.set(surfaceId, next);
-    this.emitFact({
-      global_seq: ++this.seq,
-      thread_id: _threadId,
-      thread_seq: this.seq,
-      fact_id: `fact_${this.seq}`,
-      fact_type: "extension.fact",
-      schema_version: 1,
-      correlation_id: "corr_mock",
-      created_at_ms: Date.now(),
-      payload: {
-        kind: "extension_fact",
-        namespace: "ui.surface",
-        ext_type: "patch",
-        data: next as unknown as Record<string, unknown>,
-      },
+    this.emitFactPayload(_threadId, "extension.fact", {
+      kind: "extension_fact",
+      namespace: "ui.surface",
+      ext_type: "patch",
+      data: next as unknown as Record<string, unknown>,
     });
     return next;
+  }
+
+  async listModels(threadId?: string): Promise<ListModelsResponse> {
+    return {
+      default_model_id: "neutral",
+      active_reasoning_effort: this.activeReasoningEffort,
+      profiles: ["default"],
+      models: this.models.map((model) => ({ ...model, reasoning_levels: [...model.reasoning_levels] })),
+    };
+  }
+
+  async switchModel(req: SwitchModelRequest): Promise<SwitchModelResponse> {
+    const target = this.models.find((model) => model.model_id === req.model_id);
+    const profileName = req.profile_name ?? target?.profile_name ?? "default";
+    const levels = target?.reasoning_levels ?? [];
+    if (req.reasoning_effort !== undefined && req.reasoning_effort !== "") {
+      if (req.reasoning_effort !== null && !levels.includes(req.reasoning_effort)) {
+        throw new Error(
+          `invalid reasoning_effort \`${req.reasoning_effort}\`; expected one of [${levels.join(", ")}]`,
+        );
+      }
+    }
+    const previousModelId = this.activeModelId;
+    const thread = this.threads.get(req.thread_id);
+    const recommendedMode = target?.matches_active_tool_manifest === false ? "handoff" : "in_place";
+    const running = thread ? thread.status !== "idle" : false;
+    let effectiveReasoning = this.activeReasoningEffort;
+    if (req.reasoning_effort === "") effectiveReasoning = null;
+    else if (typeof req.reasoning_effort === "string") effectiveReasoning = req.reasoning_effort;
+    if (!req.dry_run) {
+      this.activeModelId = req.model_id;
+      this.activeReasoningEffort = effectiveReasoning;
+      if (!running && thread) thread.active_epoch_id = "ep_1";
+    }
+    return {
+      thread_id: req.thread_id,
+      forked_thread_id: null,
+      previous_model_id: previousModelId,
+      target_model_id: req.model_id,
+      profile_name: profileName,
+      active_reasoning_effort: effectiveReasoning,
+      recommended_mode: recommendedMode,
+      resolved_mode: running ? "auto" : req.mode && req.mode !== "auto" ? req.mode : recommendedMode,
+      dry_run: req.dry_run ?? false,
+      applied_immediately: !req.dry_run && !running,
+      effective_at: running ? "next_turn" : req.dry_run ? "none" : "immediate",
+      tool_manifest_changed: target?.matches_active_tool_manifest === false,
+      cold_cache_est_tokens: 0,
+    };
+  }
+
+  async compactEpoch(_threadId: string, _instructions?: string): Promise<CompactEpochResponse> {
+    return {
+      closed_epoch_id: "ep_1",
+      new_epoch_id: "ep_2",
+      tokens_before: 12_000,
+      tokens_after: 3_400,
+    };
+  }
+
+  async listProjectFiles(req: ListProjectFilesRequest): Promise<ProjectFileEntry[]> {
+    const files = [
+      "app/src/App.tsx",
+      "app/src/store.ts",
+      "app/src/transport.ts",
+      "crates/xylitol-cli/src/bridge.rs",
+      "crates/xylitol-host/src/protocol.rs",
+      "justfile",
+    ];
+    const query = (req.query ?? "").trim().toLowerCase();
+    const filtered = query ? files.filter((path) => path.toLowerCase().includes(query)) : files;
+    const limit = typeof req.limit === "number" && req.limit > 0 ? req.limit : filtered.length;
+    return filtered.slice(0, limit).map((path) => ({ path }));
+  }
+
+  async listSkills(_projectRoot?: string): Promise<SkillSummary[]> {
+    return [
+      {
+        name: "xylitol-dev",
+        description: "仓库团队开发规范总入口",
+        path: ".agents/skills/xylitol-dev/SKILL.md",
+      },
+    ];
+  }
+
+  async readCasBlob(
+    blake3: string,
+    offset?: number,
+    maxBytes?: number,
+  ): Promise<ReadCasBlobResponse> {
+    const blob = this.blobs.get(blake3) ?? "";
+    const byteLen = utf8ByteLength(blob);
+    const cap = Math.max(1, maxBytes ?? 65_536);
+    const slice = utf8Slice(blob, offset ?? 0, cap);
+    return {
+      blake3,
+      content: slice.text,
+      is_utf8: true,
+      byte_len: byteLen,
+      offset: slice.start,
+      truncated: slice.start + utf8ByteLength(slice.text) < byteLen,
+    };
+  }
+
+  async putCasBlob(req: PutCasBlobRequest): Promise<PutCasBlobResponse> {
+    let text = "";
+    if (typeof req.data_base64 === "string") {
+      assertCasBlobSize(req.data_base64);
+      text = decodeBase64(req.data_base64);
+    } else if (typeof req.local_path === "string") {
+      text = `mock://${req.local_path}`;
+    } else {
+      throw new Error("putCasBlob requires data_base64 or local_path");
+    }
+    const blake3 = fakeBlake3(`${req.content_type}:${text}`);
+    this.blobs.set(blake3, text);
+    return {
+      cas_ref: {
+        blake3,
+        byte_len: utf8ByteLength(text),
+        preview: text.slice(0, 64),
+        content_type: req.content_type,
+        truncated: text.length > 64,
+      },
+    };
   }
 
   async requestFrameTicket(threadId: string, surfaceId: string): Promise<FrameTicketResponse> {
     return {
       frame_url: `mock://surface/${encodeURIComponent(threadId)}/${encodeURIComponent(surfaceId)}`,
     };
+  }
+
+  async renderMermaid(_source: string, _width: number): Promise<string[] | null> {
+    return null;
   }
 
   async subscribe(

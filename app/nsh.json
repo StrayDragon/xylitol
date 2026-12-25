@@ -21,7 +21,9 @@
       "decision.resolve",
       "session.get",
       "stream.subscribe",
-      "mcp.status"
+      "mcp.status",
+      "markdown.mermaid",
+      "frame.ticket"
     ]
   }
 }

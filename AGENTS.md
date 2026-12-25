@@ -24,6 +24,8 @@ XYlitol（命令 / crate：`xylitol`）是一个面向个人开发者的开箱�
 
 T0 真言是行为契约的唯一真源，先读 `llmanspec/specs/`；本文件不复述其条款。
 
+UI / 展示层属于 T2 变量面，不写入 `llmanspec/specs/`，其设计决策与验收证据统一沉淀在 `.anyfacts/`。
+
 ## 7 Crate 版图
 
 ```text

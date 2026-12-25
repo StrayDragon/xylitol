@@ -5,24 +5,75 @@ import { Storage, signal, type Signal } from "nsh";
 import {
   normalizeSurfacePayload,
   payloadText,
+  type AttachThreadResponse,
+  type CasRef,
+  type CompactEpochResponse,
   type ContextEpochProjection,
+  type CreateThreadRequest,
   type DecisionOutcome,
   type EphemeralDelta,
   type FactEnvelope,
+  type ListModelsResponse,
   type McpServerStatus,
+  type ModelCatalogView,
   type PendingDecisionProjection,
   type PresenceEntry,
   type Principal,
   type PrincipalRole,
   type ProjectSummary,
+  type ReadCasBlobResponse,
   type ResourceMeter,
   type SurfaceAction,
   type SurfacePatchInput,
   type SurfacePayload,
+  type SwitchModelRequest,
+  type SwitchModelResponse,
+  type TaskHeartbeat,
   type ThreadProjection,
   type ThreadStatus,
+  type ThreadSummary,
 } from "./protocol";
-import { createDefaultTransport, type HostTransport } from "./transport";
+import {
+  createDefaultTransport,
+  type HostTransport,
+  type StreamHandlers,
+} from "./transport";
+
+export type InspectTab = "traceAndDiff" | "payloadViewer" | "compare";
+
+export interface DockState {
+  open: boolean;
+  widget: string;
+}
+
+export interface DocksState {
+  left: DockState;
+  right: DockState;
+}
+
+export interface FollowUpItem {
+  id: string;
+  thread_id: string;
+  content: string;
+  text: string;
+  idempotency_key: string;
+  attachments?: CasRef[];
+  created_at_ms: number;
+}
+
+export type ModelSwitchState = "in_place" | "handoff" | "queued";
+
+export interface ReasoningEffortValidation {
+  ok: boolean;
+  value?: string;
+  error?: string;
+}
+
+export interface ModelSwitchPreflightInput {
+  threadStatus: ThreadStatus;
+  targetModel?: Pick<ModelCatalogView, "matches_active_tool_manifest"> | null;
+  recommendedMode?: string | null;
+}
 
 export interface TranscriptItem {
   id: string;
@@ -30,12 +81,23 @@ export interface TranscriptItem {
   title?: string;
   text: string;
   isError?: boolean;
+  toolCallId?: string;
+  wireName?: string;
+  status?: "planned" | "running" | "completed" | "aborted";
+  argumentsText?: string;
+  outputText?: string;
+  exitCode?: number | null;
+  expanded?: boolean;
+  loadedTail?: boolean;
+  offset?: number;
+  casRef?: CasRef | null;
 }
 
 export interface AppStore {
   readonly transport: HostTransport;
   readonly project: Signal<ProjectSummary>;
   readonly thread: Signal<ThreadProjection>;
+  readonly threads: Signal<ThreadSummary[]>;
   readonly activeEpoch: Signal<ContextEpochProjection | null>;
   readonly pendingDecisions: Signal<PendingDecisionProjection[]>;
   readonly mcpStatuses: Signal<McpServerStatus[]>;
@@ -44,13 +106,21 @@ export interface AppStore {
   readonly meter: Signal<ResourceMeter>;
   readonly transcript: Signal<TranscriptItem[]>;
   readonly streamingText: Signal<string>;
+  readonly reasoningText: Signal<string>;
+  readonly taskHeartbeat: Signal<TaskHeartbeat | null>;
   readonly surfaces: Signal<SurfacePayload[]>;
   readonly started: Signal<boolean>;
   readonly compactionLabel: Signal<string>;
   readonly lastGlobalSeq: Signal<number>;
+  readonly models: Signal<ListModelsResponse | null>;
+  readonly activeReasoningEffort: Signal<string | null>;
+  readonly followUpQueues: Signal<Record<string, FollowUpItem[]>>;
+  readonly followUpPaused: Signal<Record<string, boolean>>;
+  readonly inspectTab: Signal<InspectTab>;
+  readonly docks: Signal<DocksState>;
   bootstrap(): Promise<void>;
   isReadOnly(): boolean;
-  submit(text: string): void;
+  submit(text: string, attachments?: CasRef[]): void;
   cancel(): void;
   resolveDecision(token: string, approve: boolean): void;
   patchSurface(
@@ -67,6 +137,31 @@ export interface AppStore {
   applyFact(env: FactEnvelope): void;
   applyDelta(delta: EphemeralDelta): void;
   dispose(): void;
+  refreshModels(): Promise<ListModelsResponse | null>;
+  refreshThreads(): Promise<ThreadSummary[]>;
+  preflightModelSwitch(modelId: string, model?: ModelCatalogView): ModelSwitchState;
+  switchModel(
+    req: Omit<SwitchModelRequest, "thread_id"> & { thread_id?: string },
+  ): Promise<SwitchModelResponse | null>;
+  compactEpoch(instructions?: string): Promise<CompactEpochResponse | null>;
+  newThread(req?: Partial<CreateThreadRequest>): Promise<AttachThreadResponse | null>;
+  followUpsFor(threadId?: string): FollowUpItem[];
+  enqueueFollowUp(
+    threadIdOrContent: string,
+    content?: string,
+    attachments?: CasRef[],
+  ): FollowUpItem | null;
+  editFollowUp(threadIdOrItemId: string, itemIdOrContent: string, content?: string): boolean;
+  removeFollowUp(threadIdOrItemId: string, itemId?: string): boolean;
+  promoteFollowUp(threadIdOrItemId: string, itemId?: string): Promise<boolean>;
+  resumeFollowUpQueue(threadId?: string): Promise<boolean>;
+  setToolExpanded(toolCallId: string, expanded: boolean): boolean;
+  toggleToolExpanded(toolCallId: string): boolean;
+  loadToolOutputTail(toolCallId: string, maxBytes?: number): Promise<ReadCasBlobResponse | null>;
+  setInspectTab(tab: InspectTab): void;
+  toggleDock(side: "left" | "right"): void;
+  setDockWidget(side: "left" | "right", widget: string): void;
+  swapDocks(): void;
 }
 
 export const THREAD_STATUS_LABEL: Record<ThreadStatus, string> = {
@@ -90,6 +185,70 @@ function parsePresenceRole(clientKind: string): PrincipalRole | undefined {
     return role;
   }
   return undefined;
+}
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function utf8ByteLength(value: string): number {
+  let bytes = 0;
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code < 0x80) bytes += 1;
+    else if (code < 0x800) bytes += 2;
+    else if (code >= 0xd800 && code <= 0xdbff && index + 1 < value.length) {
+      const next = value.charCodeAt(index + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        index += 1;
+      } else {
+        bytes += 3;
+      }
+    } else bytes += 3;
+  }
+  return bytes;
+}
+
+export function validateReasoningEffort(
+  effort: string | undefined,
+  levels: readonly string[],
+): ReasoningEffortValidation {
+  if (effort === undefined) {
+    return { ok: true, value: undefined };
+  }
+  if (effort === "") {
+    return { ok: true, value: "" };
+  }
+  if (levels.includes(effort)) {
+    return { ok: true, value: effort };
+  }
+  return {
+    ok: false,
+    error: `reasoning_effort \`${effort}\` 不在可选档位 [${levels.join(", ")}] 内`,
+  };
+}
+
+export function preflightModelSwitch(input: ModelSwitchPreflightInput): ModelSwitchState {
+  if (input.threadStatus !== "idle") {
+    return "queued";
+  }
+  if (
+    input.recommendedMode === "handoff" ||
+    input.targetModel?.matches_active_tool_manifest === false
+  ) {
+    return "handoff";
+  }
+  return "in_place";
+}
+
+export function classifySwitchResponse(response: SwitchModelResponse): ModelSwitchState {
+  if (response.effective_at === "next_turn") return "queued";
+  if (!response.dry_run && !response.applied_immediately) return "queued";
+  if (response.recommended_mode === "handoff" || response.resolved_mode === "handoff") {
+    return "handoff";
+  }
+  return "in_place";
 }
 
 const PREVIEW_PRINCIPAL_STORAGE_KEY = "xylitol.preview.principal";
@@ -184,6 +343,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     total_cost_micros: 0,
     title: "默认线程",
   });
+  const threads = signal<ThreadSummary[]>([]);
   const activeEpoch = signal<ContextEpochProjection | null>(null);
   const pendingDecisions = signal<PendingDecisionProjection[]>([]);
   const mcpStatuses = signal<McpServerStatus[]>([]);
@@ -204,19 +364,47 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   });
   const transcript = signal<TranscriptItem[]>([]);
   const streamingText = signal("");
+  const reasoningText = signal("");
+  const taskHeartbeat = signal<TaskHeartbeat | null>(null);
   const surfaces = signal<SurfacePayload[]>([]);
   const started = signal(false);
   const compactionLabel = signal("上下文纪元");
   const lastGlobalSeq = signal(0);
+  const models = signal<ListModelsResponse | null>(null);
+  const activeReasoningEffort = signal<string | null>(null);
+  const followUpQueues = signal<Record<string, FollowUpItem[]>>({});
+  const followUpPaused = signal<Record<string, boolean>>({});
+  const inspectTab = signal<InspectTab>("traceAndDiff");
+  const docks = signal<DocksState>({
+    left: { open: false, widget: "threads" },
+    right: { open: false, widget: "inspect" },
+  });
 
   const seenGlobalSeqs = new Set<number>();
   let unsubscribe: (() => void) | null = null;
   let localCounter = 1;
+  let followUpCounter = 1;
   const richOpen = new Set<string>();
+  const autoDequeueInFlight = new Set<string>();
+  const threadStatusById: Record<string, ThreadStatus> = {};
+
+  const rememberThreadStatus = (threadId: string, status: ThreadStatus) => {
+    if (threadId) threadStatusById[threadId] = status;
+  };
+
+  const setThreadStatus = (threadId: string, status: ThreadStatus) => {
+    if (!threadId) return;
+    rememberThreadStatus(threadId, status);
+    thread.update((current) =>
+      current.thread_id === threadId ? { ...current, status } : current,
+    );
+  };
 
   const pushItem = (item: Omit<TranscriptItem, "id">) => {
     transcript.update((rows) => [...rows, { ...item, id: `item_${localCounter++}` }]);
   };
+
+  const isReadOnly = () => principal().role === "viewer";
 
   const syncRichOverlay = () => {
     const api = richOverlayApi();
@@ -229,6 +417,75 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       } else {
         api.update({ surfaceId, state: current });
       }
+    }
+  };
+
+  const upsertToolItem = (
+    toolCallId: string,
+    patch: (item: TranscriptItem) => TranscriptItem,
+  ) => {
+    transcript.update((rows) => {
+      const index = rows.findIndex((item) => item.toolCallId === toolCallId);
+      if (index < 0) {
+        const base: TranscriptItem = {
+          id: `tool:${toolCallId}`,
+          role: "tool",
+          text: "",
+          toolCallId,
+          status: "planned",
+          expanded: false,
+          loadedTail: false,
+          offset: 0,
+        };
+        return [...rows, patch(base)];
+      }
+      const next = rows.slice();
+      next[index] = patch({ ...rows[index] });
+      return next;
+    });
+  };
+
+  const maybeDequeueFollowUp = async (threadId: string): Promise<boolean> => {
+    if (!threadId) return false;
+    if (isReadOnly()) return false;
+    if (followUpPaused()[threadId]) return false;
+    if (autoDequeueInFlight.has(threadId)) return false;
+    if (pendingDecisions().length > 0) return false;
+    const status =
+      threadStatusById[threadId] ??
+      (thread().thread_id === threadId ? thread().status : "idle");
+    if (status !== "idle") return false;
+    const queue = followUpQueues()[threadId] ?? [];
+    if (queue.length === 0) return false;
+    const item = queue[0];
+    autoDequeueInFlight.add(threadId);
+    setThreadStatus(threadId, "running");
+    try {
+      await transport.submitInput(threadId, item.content, item.idempotency_key, item.attachments);
+      started.set(true);
+      followUpQueues.update((queues) => {
+        const current = queues[threadId] ?? [];
+        if (current.length === 0 || current[0].id !== item.id) return queues;
+        return { ...queues, [threadId]: current.slice(1) };
+      });
+      if (
+        threadStatusById[threadId] === "idle" &&
+        (followUpQueues()[threadId]?.length ?? 0) > 0
+      ) {
+        Promise.resolve().then(() => {
+          void maybeDequeueFollowUp(threadId);
+        });
+      }
+      return true;
+    } catch (err) {
+      pushItem({
+        role: "system",
+        text: `Follow-up 发送失败：${errorMessage(err)}`,
+        isError: true,
+      });
+      return false;
+    } finally {
+      autoDequeueInFlight.delete(threadId);
     }
   };
 
@@ -248,7 +505,10 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
         pushItem({ role: "user", text: payloadText(p.content) });
         break;
       case "turn_started":
-        thread.update((t) => ({ ...t, status: "running" }));
+        setThreadStatus(env.thread_id, "running");
+        break;
+      case "step_started":
+        reasoningText.set("");
         break;
       case "llm_call_committed": {
         streamingText.set("");
@@ -256,35 +516,77 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
         if (text.length > 0) {
           pushItem({ role: "assistant", text });
         }
+        if (p.reasoning) {
+          reasoningText.set(payloadText(p.reasoning));
+        }
         break;
       }
       case "tool_call_planned":
-        pushItem({
-          role: "tool",
-          title: `调用 ${p.wire_name}`,
-          text: payloadText(p.arguments),
+        upsertToolItem(p.tool_call_id, (item) => {
+          const args = payloadText(p.arguments);
+          return {
+            ...item,
+            wireName: p.wire_name,
+            title: `调用 ${p.wire_name}`,
+            argumentsText: args,
+            text: args,
+            status: "planned",
+            isError: false,
+          };
         });
         break;
       case "tool_call_completed":
-        pushItem({
-          role: "tool",
-          title: `${p.wire_name} ${p.is_error ? "失败" : "完成"}`,
-          text: payloadText(p.output),
-          isError: p.is_error,
+        upsertToolItem(p.tool_call_id, (item) => {
+          const output = payloadText(p.output);
+          const casRef: CasRef | null =
+            p.output.storage === "cas"
+              ? {
+                  blake3: p.output.blake3,
+                  byte_len: p.output.byte_len,
+                  preview: p.output.preview,
+                  content_type: p.output.content_type,
+                  truncated: p.output.truncated,
+                }
+              : null;
+          return {
+            ...item,
+            wireName: p.wire_name,
+            title: `${p.wire_name} ${p.is_error ? "失败" : "完成"}`,
+            outputText: output,
+            text: output,
+            isError: p.is_error,
+            exitCode: p.exit_code ?? null,
+            status: "completed",
+            casRef,
+            loadedTail: casRef ? item.loadedTail ?? false : false,
+            offset: casRef ? item.offset ?? 0 : 0,
+          };
         });
         break;
       case "tool_call_aborted":
+        upsertToolItem(p.tool_call_id, (item) => {
+          const partial = p.partial_output ? payloadText(p.partial_output) : "";
+          return {
+            ...item,
+            wireName: p.wire_name,
+            title: `${p.wire_name} 已中止`,
+            text: `原因: ${p.reason}${partial ? `\n${partial}` : ""}`,
+            isError: true,
+            status: "aborted",
+          };
+        });
+        break;
+      case "tool_call_indeterminate":
         pushItem({
-          role: "tool",
-          title: `${p.wire_name} 已中止`,
-          text: `原因: ${p.reason}`,
+          role: "system",
+          text: `工具调用 ${p.tool_call_id} 状态待恢复：${p.inspect_summary}`,
           isError: true,
         });
         break;
       case "decision_requested":
-        thread.update((t) => ({ ...t, status: "waiting_decision" }));
+        setThreadStatus(env.thread_id, "waiting_decision");
         pendingDecisions.update((list) => {
-          if (list.some((d) => d.decision_token === p.decision_token)) {
+          if (list.some((decision) => decision.decision_token === p.decision_token)) {
             return list;
           }
           return [
@@ -307,32 +609,41 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
         break;
       case "decision_resolved": {
         pendingDecisions.update((list) =>
-          list.filter((d) => d.decision_token !== p.decision_token),
+          list.filter((decision) => decision.decision_token !== p.decision_token),
         );
         if (pendingDecisions().length === 0) {
-          thread.update((t) =>
-            t.status === "waiting_decision" ? { ...t, status: "running" } : t,
-          );
+          setThreadStatus(env.thread_id, "running");
         }
         const actor = p.actor ? `(${p.actor})` : "";
         pushItem({
           role: "system",
           text: `决策 ${p.decision_token} 已收口：${p.outcome.status}${actor}`,
         });
+        if (pendingDecisions().length === 0) {
+          void maybeDequeueFollowUp(env.thread_id);
+        }
         break;
       }
       case "turn_completed":
         streamingText.set("");
-        thread.update((t) => ({ ...t, status: "idle" }));
+        reasoningText.set("");
+        taskHeartbeat.set(null);
+        setThreadStatus(env.thread_id, "idle");
+        void maybeDequeueFollowUp(env.thread_id);
         break;
       case "turn_cancelled":
         streamingText.set("");
-        thread.update((t) => ({ ...t, status: "idle" }));
+        reasoningText.set("");
+        taskHeartbeat.set(null);
+        followUpPaused.update((paused) => ({ ...paused, [env.thread_id]: true }));
+        setThreadStatus(env.thread_id, "idle");
         pushItem({ role: "system", text: `轮次已取消：${p.reason}` });
         break;
       case "budget_exhausted":
         streamingText.set("");
-        thread.update((t) => ({ ...t, status: "budget_exhausted" }));
+        reasoningText.set("");
+        taskHeartbeat.set(null);
+        setThreadStatus(env.thread_id, "budget_exhausted");
         meter.set(p.meter);
         break;
       case "context_epoch_opened":
@@ -349,7 +660,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
         break;
       case "context_epoch_compacted":
         compactionLabel.set(`上下文已压缩（${p.strategy}）`);
-        activeEpoch.update((ep) => (ep ? { ...ep, end_seq: p.end_seq } : ep));
+        activeEpoch.update((epoch) => (epoch ? { ...epoch, end_seq: p.end_seq } : epoch));
         break;
       case "extension_fact":
         if (p.namespace === "ui.surface") {
@@ -380,10 +691,35 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
 
   const applyDelta = (delta: EphemeralDelta) => {
     if (delta.kind === "assistant_text_delta" && typeof delta.delta === "string") {
-      streamingText.update((s) => s + delta.delta);
-    } else if (delta.kind === "meter_updated" && delta.meter) {
-      meter.set(delta.meter as ResourceMeter);
-    } else if (delta.kind === "client_presence") {
+      streamingText.update((text) => text + delta.delta);
+      return;
+    }
+    if (delta.kind === "reasoning_delta" && typeof delta.delta === "string") {
+      reasoningText.update((text) => text + delta.delta);
+      return;
+    }
+    if (delta.kind === "tool_output_chunk" && typeof delta.tool_call_id === "string") {
+      upsertToolItem(delta.tool_call_id, (item) => {
+        const nextOutput = `${item.outputText ?? ""}${delta.chunk}`;
+        return {
+          ...item,
+          outputText: nextOutput,
+          text: nextOutput,
+          status: "running",
+          title: item.title ?? "工具输出",
+        };
+      });
+      return;
+    }
+    if (delta.kind === "task_heartbeat") {
+      taskHeartbeat.set(delta);
+      return;
+    }
+    if (delta.kind === "meter_updated" && delta.meter) {
+      meter.set(delta.meter);
+      return;
+    }
+    if (delta.kind === "client_presence") {
       if (delta.status === "attached") {
         const actorId = delta.client_id.includes("@")
           ? delta.client_id.split("@")[0]
@@ -402,12 +738,74 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
           ];
         });
       } else {
-        presences.update((list) => list.filter((entry) => entry.client_id !== delta.client_id));
+        presences.update((list) =>
+          list.filter((entry) => entry.client_id !== delta.client_id),
+        );
       }
     }
   };
 
-  const isReadOnly = () => principal().role === "viewer";
+  const applyAttached = (attached: AttachThreadResponse, resetConversation: boolean) => {
+    project.set({
+      name: basename(attached.thread.project_root),
+      root: attached.thread.project_root,
+    });
+    thread.set(attached.thread);
+    rememberThreadStatus(attached.thread.thread_id, attached.thread.status);
+    activeEpoch.set(attached.active_epoch ?? null);
+    pendingDecisions.set(attached.pending_decisions ?? []);
+    activeReasoningEffort.set(attached.active_reasoning_effort ?? null);
+    meter.update((m) => ({
+      ...m,
+      total_input_tokens: attached.thread.total_input_tokens,
+      total_output_tokens: attached.thread.total_output_tokens,
+      total_cached_tokens: attached.thread.total_cached_tokens,
+      total_cost_micros: attached.thread.total_cost_micros,
+    }));
+    if (resetConversation) {
+      transcript.set([]);
+      streamingText.set("");
+      reasoningText.set("");
+      taskHeartbeat.set(null);
+      started.set(false);
+      lastGlobalSeq.set(0);
+      seenGlobalSeqs.clear();
+    }
+  };
+
+  const streamHandlers = (threadId: string): StreamHandlers => ({
+    onFact: applyFact,
+    onDelta: applyDelta,
+    onPresenceSnapshot: (entries) => {
+      presences.set(
+        entries.map((entry) => ({
+          ...entry,
+          thread_id: entry.thread_id ?? threadId,
+        })),
+      );
+    },
+  });
+
+  const refreshModels = async (): Promise<ListModelsResponse | null> => {
+    try {
+      const response = await transport.listModels(thread().thread_id || undefined);
+      models.set(response);
+      activeReasoningEffort.set(response.active_reasoning_effort ?? null);
+      return response;
+    } catch {
+      return null;
+    }
+  };
+
+  const refreshThreads = async (): Promise<ThreadSummary[]> => {
+    try {
+      const rows = await transport.listThreads(transport.projectRoot);
+      threads.set(rows);
+      return rows;
+    } catch {
+      return [];
+    }
+  };
 
   const bootstrap = async () => {
     let sessionPrincipal = await transport.getPrincipal();
@@ -422,20 +820,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       if (previewSurfaces) surfaces.set(previewSurfaces);
     }
     const attached = await transport.attachThread(transport.projectRoot);
-    project.set({
-      name: basename(attached.thread.project_root),
-      root: attached.thread.project_root,
-    });
-    thread.set(attached.thread);
-    activeEpoch.set(attached.active_epoch ?? null);
-    pendingDecisions.set(attached.pending_decisions ?? []);
-    meter.update((m) => ({
-      ...m,
-      total_input_tokens: attached.thread.total_input_tokens,
-      total_output_tokens: attached.thread.total_output_tokens,
-      total_cached_tokens: attached.thread.total_cached_tokens,
-      total_cost_micros: attached.thread.total_cost_micros,
-    }));
+    applyAttached(attached, false);
 
     try {
       const mcp = await transport.getMcpStatus();
@@ -443,37 +828,34 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     } catch {
       mcpStatuses.set([]);
     }
+    await refreshModels();
+    await refreshThreads();
 
     unsubscribe?.();
-    unsubscribe = await transport.subscribe(lastGlobalSeq(), attached.thread.thread_id, {
-      onFact: applyFact,
-      onDelta: applyDelta,
-      onPresenceSnapshot: (entries) => {
-        presences.set(
-          entries.map((entry) => ({
-            ...entry,
-            thread_id: entry.thread_id ?? attached.thread.thread_id,
-          })),
-        );
-      },
-    });
+    unsubscribe = await transport.subscribe(
+      lastGlobalSeq(),
+      attached.thread.thread_id,
+      streamHandlers(attached.thread.thread_id),
+    );
   };
 
-  const submit = (text: string) => {
+  const submit = (text: string, attachments?: CasRef[]) => {
     const trimmed = text.trim();
     if (trimmed === "") return;
     if (isReadOnly()) return;
     // ~keep 同帧退场：首条输入提交即隐藏空态，空态本身永不落入历史流。
     started.set(true);
     const tid = thread().thread_id || "th_local_1";
+    setThreadStatus(tid, "running");
     const key = `ui:${Date.now()}:${localCounter++}`;
-    void transport.submitInput(tid, trimmed, key);
+    void transport.submitInput(tid, trimmed, key, attachments);
   };
 
   const cancel = () => {
     if (isReadOnly()) return;
     const tid = thread().thread_id;
     if (!tid) return;
+    followUpPaused.update((paused) => ({ ...paused, [tid]: true }));
     void transport.cancelTurn(tid);
   };
 
@@ -506,7 +888,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     } catch (err) {
       pushItem({
         role: "system",
-        text: `Surface 更新失败：${err instanceof Error ? err.message : String(err)}`,
+        text: `Surface 更新失败：${errorMessage(err)}`,
         isError: true,
       });
       return null;
@@ -532,6 +914,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       const content = `[surface:${surface.surface_id}@rev${revision}] ${prompt}`.trimEnd();
       started.set(true);
       const tid = thread().thread_id || "th_local_1";
+      setThreadStatus(tid, "running");
       const key = `surface:${surface.surface_id}:${action.id}:${Date.now()}:${localCounter++}`;
       await transport.submitInput(tid, content, key);
     };
@@ -545,7 +928,6 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     if (!tid) return;
     try {
       const ticket = await transport.requestFrameTicket(tid, surface.surface_id);
-      richOpen.add(surface.surface_id);
       api.open({
         surfaceId: surface.surface_id,
         frameUrl: ticket.frame_url,
@@ -561,8 +943,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
           if (!current) return;
           const existing = (current.actions ?? []).find((action) => action.id === actionId);
           const action: SurfaceAction =
-            existing ??
-            {
+            existing ?? {
               id: actionId,
               label: prompt && prompt.trim() ? prompt : actionId,
               prompt: prompt && prompt.trim() ? prompt : actionId,
@@ -573,13 +954,322 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
           richOpen.delete(surface.surface_id);
         },
       });
+      richOpen.add(surface.surface_id);
     } catch (err) {
       pushItem({
         role: "system",
-        text: `打开富视图失败：${err instanceof Error ? err.message : String(err)}`,
+        text: `打开富视图失败：${errorMessage(err)}`,
         isError: true,
       });
     }
+  };
+
+  const preflightModelSwitchFor = (
+    modelId: string,
+    model?: ModelCatalogView,
+  ): ModelSwitchState => {
+    const target =
+      model ?? models()?.models.find((item) => item.model_id === modelId) ?? null;
+    return preflightModelSwitch({
+      threadStatus: threadStatusById[thread().thread_id] ?? thread().status,
+      targetModel: target,
+    });
+  };
+
+  const switchModel = async (
+    req: Omit<SwitchModelRequest, "thread_id"> & { thread_id?: string },
+  ): Promise<SwitchModelResponse | null> => {
+    if (isReadOnly()) return null;
+    const threadId = req.thread_id ?? thread().thread_id;
+    if (!threadId) return null;
+    let target = models()?.models.find((item) => item.model_id === req.model_id);
+    if (!target) {
+      const refreshed = await refreshModels();
+      target = refreshed?.models.find((item) => item.model_id === req.model_id);
+    }
+    const validation = validateReasoningEffort(
+      req.reasoning_effort === null ? undefined : req.reasoning_effort,
+      target?.reasoning_levels ?? [],
+    );
+    if (!validation.ok) {
+      pushItem({
+        role: "system",
+        text: `模型切换失败：${validation.error ?? "非法 reasoning_effort"}`,
+        isError: true,
+      });
+      return null;
+    }
+    const state = preflightModelSwitchFor(req.model_id, target);
+    const mode = req.mode ?? (state === "queued" ? "auto" : state);
+    const request: SwitchModelRequest = {
+      ...req,
+      thread_id: threadId,
+      mode,
+      reasoning_effort: validation.value,
+    };
+    try {
+      const response = await transport.switchModel(request);
+      activeReasoningEffort.set(response.active_reasoning_effort ?? null);
+      return response;
+    } catch (err) {
+      pushItem({
+        role: "system",
+        text: `模型切换失败：${errorMessage(err)}`,
+        isError: true,
+      });
+      return null;
+    }
+  };
+
+  const compactEpoch = async (instructions?: string): Promise<CompactEpochResponse | null> => {
+    if (isReadOnly()) return null;
+    const tid = thread().thread_id;
+    if (!tid) return null;
+    try {
+      return await transport.compactEpoch(tid, instructions);
+    } catch (err) {
+      pushItem({
+        role: "system",
+        text: `上下文压缩失败：${errorMessage(err)}`,
+        isError: true,
+      });
+      return null;
+    }
+  };
+
+  const newThread = async (
+    req?: Partial<CreateThreadRequest>,
+  ): Promise<AttachThreadResponse | null> => {
+    if (isReadOnly()) return null;
+    try {
+      const created = await transport.createThread({
+        project_root: req?.project_root ?? transport.projectRoot,
+        ...req,
+      });
+      applyAttached(created, true);
+      unsubscribe?.();
+      unsubscribe = await transport.subscribe(
+        lastGlobalSeq(),
+        created.thread.thread_id,
+        streamHandlers(created.thread.thread_id),
+      );
+      await refreshThreads();
+      return created;
+    } catch (err) {
+      pushItem({
+        role: "system",
+        text: `新建线程失败：${errorMessage(err)}`,
+        isError: true,
+      });
+      return null;
+    }
+  };
+
+  const followUpsFor = (threadId?: string): FollowUpItem[] =>
+    followUpQueues()[threadId ?? (thread().thread_id || "th_local_1")] ?? [];
+
+  const enqueueFollowUp = (
+    threadIdOrContent: string,
+    maybeContent?: string,
+    attachments?: CasRef[],
+  ): FollowUpItem | null => {
+    let threadId = threadIdOrContent;
+    let content = maybeContent;
+    if (content === undefined) {
+      threadId = thread().thread_id || "th_local_1";
+      content = threadIdOrContent;
+    }
+    const trimmed = content.trim();
+    if (!threadId || trimmed === "") return null;
+    const id = `follow_${followUpCounter++}`;
+    const item: FollowUpItem = {
+      id,
+      thread_id: threadId,
+      content: trimmed,
+      text: trimmed,
+      idempotency_key: `follow:${threadId}:${id}:${Date.now()}`,
+      attachments,
+      created_at_ms: Date.now(),
+    };
+    followUpQueues.update((queues) => ({
+      ...queues,
+      [threadId]: [...(queues[threadId] ?? []), item],
+    }));
+    return item;
+  };
+
+  const editFollowUp = (
+    threadIdOrItemId: string,
+    itemIdOrContent: string,
+    maybeContent?: string,
+  ): boolean => {
+    const threadId = maybeContent === undefined ? null : threadIdOrItemId;
+    const itemId = maybeContent === undefined ? threadIdOrItemId : itemIdOrContent;
+    const content = maybeContent === undefined ? itemIdOrContent : maybeContent;
+    const trimmed = content.trim();
+    if (!itemId || trimmed === "") return false;
+    let found = false;
+    followUpQueues.update((queues) => {
+      const next: Record<string, FollowUpItem[]> = { ...queues };
+      for (const [tid, list] of Object.entries(queues)) {
+        if (threadId && tid !== threadId) continue;
+        if (!list.some((item) => item.id === itemId)) continue;
+        next[tid] = list.map((item) =>
+          item.id === itemId ? { ...item, content: trimmed, text: trimmed } : item,
+        );
+        found = true;
+      }
+      return found ? next : queues;
+    });
+    return found;
+  };
+
+  const removeFollowUp = (threadIdOrItemId: string, maybeItemId?: string): boolean => {
+    const threadId = maybeItemId === undefined ? null : threadIdOrItemId;
+    const itemId = maybeItemId === undefined ? threadIdOrItemId : maybeItemId;
+    let found = false;
+    followUpQueues.update((queues) => {
+      const next: Record<string, FollowUpItem[]> = { ...queues };
+      for (const [tid, list] of Object.entries(queues)) {
+        if (threadId && tid !== threadId) continue;
+        if (!list.some((item) => item.id === itemId)) continue;
+        next[tid] = list.filter((item) => item.id !== itemId);
+        found = true;
+      }
+      return found ? next : queues;
+    });
+    return found;
+  };
+
+  const promoteFollowUp = async (
+    threadIdOrItemId: string,
+    maybeItemId?: string,
+  ): Promise<boolean> => {
+    if (isReadOnly()) return false;
+    let threadId = maybeItemId === undefined ? null : threadIdOrItemId;
+    const itemId = maybeItemId === undefined ? threadIdOrItemId : maybeItemId;
+    let item: FollowUpItem | undefined;
+    if (threadId) {
+      item = (followUpQueues()[threadId] ?? []).find((row) => row.id === itemId);
+    } else {
+      for (const list of Object.values(followUpQueues())) {
+        const found = list.find((row) => row.id === itemId);
+        if (found) {
+          item = found;
+          threadId = found.thread_id;
+          break;
+        }
+      }
+    }
+    if (!item || !threadId) return false;
+    setThreadStatus(threadId, "running");
+    try {
+      await transport.submitInput(threadId, item.content, item.idempotency_key, item.attachments);
+      started.set(true);
+      removeFollowUp(item.id);
+      return true;
+    } catch (err) {
+      pushItem({
+        role: "system",
+        text: `Follow-up 插队失败：${errorMessage(err)}`,
+        isError: true,
+      });
+      return false;
+    }
+  };
+
+  const resumeFollowUpQueue = async (threadId?: string): Promise<boolean> => {
+    const targets = threadId ? [threadId] : Object.keys(followUpQueues());
+    let sent = false;
+    for (const target of targets) {
+      followUpPaused.update((paused) => ({ ...paused, [target]: false }));
+      if (await maybeDequeueFollowUp(target)) {
+        sent = true;
+      }
+    }
+    return sent;
+  };
+
+  const setToolExpanded = (toolCallId: string, expanded: boolean): boolean => {
+    let found = false;
+    transcript.update((rows) =>
+      rows.map((item) => {
+        if (item.toolCallId !== toolCallId) return item;
+        found = true;
+        return { ...item, expanded };
+      }),
+    );
+    return found;
+  };
+
+  const toggleToolExpanded = (toolCallId: string): boolean => {
+    const item = transcript().find((row) => row.toolCallId === toolCallId);
+    if (!item) return false;
+    setToolExpanded(toolCallId, !item.expanded);
+    return true;
+  };
+
+  const loadToolOutputTail = async (
+    toolCallId: string,
+    maxBytes?: number,
+  ): Promise<ReadCasBlobResponse | null> => {
+    const item = transcript().find((row) => row.toolCallId === toolCallId);
+    const blake3 = item?.casRef?.blake3;
+    if (!blake3) return null;
+    const offset = typeof item?.offset === "number" ? item.offset : 0;
+    try {
+      const response = await transport.readCasBlob(blake3, offset, maxBytes);
+      transcript.update((rows) =>
+        rows.map((row) => {
+          if (row.toolCallId !== toolCallId) return row;
+          const nextOutput = `${row.outputText ?? ""}${response.content}`;
+          return {
+            ...row,
+            outputText: nextOutput,
+            text: nextOutput,
+            loadedTail: true,
+            offset: response.offset + utf8ByteLength(response.content),
+            casRef: row.casRef ? { ...row.casRef, byte_len: response.byte_len } : row.casRef,
+          };
+        }),
+      );
+      return response;
+    } catch (err) {
+      pushItem({
+        role: "system",
+        text: `读取工具输出分页失败：${errorMessage(err)}`,
+        isError: true,
+      });
+      return null;
+    }
+  };
+
+  const setInspectTab = (tab: InspectTab) => {
+    if (tab === "traceAndDiff" || tab === "payloadViewer" || tab === "compare") {
+      inspectTab.set(tab);
+    }
+  };
+
+  const toggleDock = (side: "left" | "right") => {
+    docks.update((state) => ({
+      ...state,
+      [side]: { ...state[side], open: !state[side].open },
+    }));
+  };
+
+  const setDockWidget = (side: "left" | "right", widget: string) => {
+    if (!widget) return;
+    docks.update((state) => ({
+      ...state,
+      [side]: { ...state[side], widget },
+    }));
+  };
+
+  const swapDocks = () => {
+    docks.update((state) => ({
+      left: { ...state.right },
+      right: { ...state.left },
+    }));
   };
 
   const dispose = () => {
@@ -592,12 +1282,14 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       }
     }
     richOpen.clear();
+    autoDequeueInFlight.clear();
   };
 
   return {
     transport,
     project,
     thread,
+    threads,
     activeEpoch,
     pendingDecisions,
     mcpStatuses,
@@ -606,10 +1298,18 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     meter,
     transcript,
     streamingText,
+    reasoningText,
+    taskHeartbeat,
     surfaces,
     started,
     compactionLabel,
     lastGlobalSeq,
+    models,
+    activeReasoningEffort,
+    followUpQueues,
+    followUpPaused,
+    inspectTab,
+    docks,
     bootstrap,
     isReadOnly,
     submit,
@@ -621,6 +1321,25 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     applyFact,
     applyDelta,
     dispose,
+    refreshModels,
+    refreshThreads,
+    preflightModelSwitch: preflightModelSwitchFor,
+    switchModel,
+    compactEpoch,
+    newThread,
+    followUpsFor,
+    enqueueFollowUp,
+    editFollowUp,
+    removeFollowUp,
+    promoteFollowUp,
+    resumeFollowUpQueue,
+    setToolExpanded,
+    toggleToolExpanded,
+    loadToolOutputTail,
+    setInspectTab,
+    toggleDock,
+    setDockWidget,
+    swapDocks,
   };
 }
 

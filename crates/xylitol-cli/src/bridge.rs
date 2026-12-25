@@ -9,7 +9,7 @@ use base64::Engine as _;
 use nsh_platform_tui::HostChannel;
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
-use xylitol_host::{HostFrame, HostRequest, SurfacePatchInput, SwitchMode};
+use xylitol_host::{HostFrame, HostLockInfo, HostRequest, SurfacePatchInput, SwitchMode};
 use xylitol_sdk::{DecisionOutcome, DecisionToken, IdempotencyKey, SessionId, ThreadId};
 
 /// 允许 TSX 侧调用的受控 `nsh/host` 动词白名单（与 `app/nsh.json` 的 `capabilities.host` 对齐）。
@@ -31,7 +31,12 @@ pub const ALLOWED_HOST_METHODS: &[&str] = &[
     "session.get",
     "stream.subscribe",
     "mcp.status",
+    "markdown.mermaid",
+    "frame.ticket",
 ];
+
+/// `markdown.mermaid` 单次渲染允许的源码字节上限。
+pub const MERMAID_MAX_SOURCE_BYTES: usize = 32_768;
 
 /// 为内嵌 `nsh` TUI 装配 `HostChannel`，绑定 `host.params` 与全部受控动词处理器。
 #[cfg(unix)]
@@ -330,6 +335,32 @@ pub fn configure_host_channel(
         Ok(HostRequest::GetMcpStatus)
     });
 
+    let mermaid_rt = rt.clone();
+    channel.handle("markdown.mermaid", move |call| {
+        let data = call.data().clone();
+        let handle = mermaid_rt.clone();
+        handle.spawn(async move {
+            match render_mermaid_host_value(&data) {
+                Ok(value) => call.resolve(value),
+                Err(error) => call.reject(error),
+            }
+        });
+    });
+
+    let ticket_uds = uds_path.clone();
+    let ticket_rt = rt.clone();
+    channel.handle("frame.ticket", move |call| {
+        let data = call.data().clone();
+        let uds = ticket_uds.clone();
+        let handle = ticket_rt.clone();
+        handle.spawn(async move {
+            match request_frame_ticket(&uds, &data).await {
+                Ok(value) => call.resolve(value),
+                Err(error) => call.reject(error),
+            }
+        });
+    });
+
     // ~keep 订阅转发必须使用 HostCall::sender()，确保 TSX 热重载替换引擎时旧 UDS 转发协程自动关闭不泄漏。
     let sub_uds = uds_path;
     let sub_rt = rt;
@@ -400,6 +431,105 @@ pub fn configure_host_channel(
             }
         });
     });
+}
+
+/// 把 `markdown.mermaid` 请求转换为宿主应答：超限源码直接拒绝，渲染失败/panic/超宽统一降级 `null`。
+#[cfg(unix)]
+fn render_mermaid_host_value(data: &Value) -> Result<Value, String> {
+    let source = data
+        .get("source")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "missing source".to_owned())?;
+    let width = data
+        .get("width")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| "missing width".to_owned())?;
+    if source.len() > MERMAID_MAX_SOURCE_BYTES {
+        return Err(format!("source exceeds {MERMAID_MAX_SOURCE_BYTES} bytes"));
+    }
+    let width = usize::try_from(width).unwrap_or(usize::MAX);
+    let options = boxmaid::Options {
+        width,
+        ascii: false,
+    };
+    // ~keep boxmaid 对畸形输入可能 panic，渲染边界必须捕获展开为 null，避免击穿宿主引擎线程。
+    let rendered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        boxmaid::render(source, &options)
+    }));
+    let lines = match rendered {
+        Ok(Ok(picture)) if picture.w <= width => Some(picture.lines()),
+        _ => None,
+    };
+    Ok(serde_json::json!({ "lines": lines }))
+}
+
+/// 通过本机 loopback HTTP 申请 Surface 帧票证，并把相对地址补成本机绝对 URL。
+#[cfg(unix)]
+async fn request_frame_ticket(uds_path: &Path, data: &Value) -> Result<Value, String> {
+    let thread_id = data
+        .get("thread_id")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "missing thread_id".to_owned())?;
+    let surface_id = data
+        .get("surface_id")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "missing surface_id".to_owned())?;
+    let lock_path = uds_path
+        .parent()
+        .map(|dir| dir.join("host.lock.json"))
+        .ok_or_else(|| "cannot locate host lock file".to_owned())?;
+    let lock = HostLockInfo::read(&lock_path)
+        .map_err(|err| format!("read host lock failed: {err}"))?
+        .ok_or_else(|| format!("host lock not found at {}", lock_path.display()))?;
+    let url = format!(
+        "http://{}/api/surfaces/{}/{}/frame-ticket",
+        lock.http_addr,
+        percent_encode_segment(thread_id),
+        percent_encode_segment(surface_id),
+    );
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .map_err(|err| format!("build http client failed: {err}"))?;
+    let response = client
+        .post(&url)
+        .bearer_auth(&lock.token)
+        .header(reqwest::header::CACHE_CONTROL, "no-store")
+        .send()
+        .await
+        .map_err(|err| format!("frame ticket request failed: {err}"))?;
+    let status = response.status();
+    if !status.is_success() {
+        let detail = response.text().await.unwrap_or_default();
+        return Err(format!("frame ticket failed: {status} {detail}"));
+    }
+    let body: Value = response
+        .json()
+        .await
+        .map_err(|err| format!("frame ticket response decode failed: {err}"))?;
+    let relative = body
+        .get("frame_url")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "frame ticket response missing frame_url".to_owned())?;
+    Ok(serde_json::json!({
+        "frame_url": format!("http://{}{}", lock.http_addr, relative),
+    }))
+}
+
+#[cfg(unix)]
+fn percent_encode_segment(segment: &str) -> String {
+    let mut out = String::with_capacity(segment.len());
+    for byte in segment.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
 }
 
 #[cfg(unix)]
@@ -602,9 +732,15 @@ fn decode_model_switch(data: &Value) -> Result<HostRequest, String> {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::{decode_cas_put, decode_model_switch, decode_thread_attach, decode_thread_submit};
+    use super::{
+        MERMAID_MAX_SOURCE_BYTES, decode_cas_put, decode_model_switch, decode_thread_attach,
+        decode_thread_submit, percent_encode_segment, render_mermaid_host_value,
+        request_frame_ticket,
+    };
+    use axum::{Json, Router, extract::Path, http::HeaderMap, routing::post};
     use serde_json::json;
-    use xylitol_host::HostRequest;
+    use std::sync::{Arc, Mutex};
+    use xylitol_host::{HostLockInfo, HostRequest};
     use xylitol_sdk::{CasRef, SessionId, ThreadId};
 
     #[test]
@@ -762,5 +898,122 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn render_mermaid_returns_lines_for_valid_flowchart() {
+        let rendered = render_mermaid_host_value(&json!({
+            "source": "flowchart LR\n  A --> B",
+            "width": 80,
+        }))
+        .expect("render valid flowchart");
+        let lines = rendered["lines"].as_array().expect("lines array");
+        assert!(!lines.is_empty());
+        assert!(
+            lines
+                .iter()
+                .all(|line| line.as_str().is_some_and(|text| !text.is_empty()))
+        );
+    }
+
+    #[test]
+    fn render_mermaid_degrades_invalid_input_and_narrow_width_to_null() {
+        let invalid = render_mermaid_host_value(&json!({
+            "source": "not a diagram",
+            "width": 80,
+        }))
+        .expect("invalid input still resolves");
+        assert!(invalid["lines"].is_null());
+
+        let narrow = render_mermaid_host_value(&json!({
+            "source": "flowchart LR\n  Alpha --> Beta",
+            "width": 1,
+        }))
+        .expect("narrow width still resolves");
+        assert!(narrow["lines"].is_null());
+    }
+
+    #[test]
+    fn render_mermaid_rejects_source_over_32_kib() {
+        let source = format!("flowchart LR\n{}", "A --> B\n".repeat(5000));
+        assert!(source.len() > MERMAID_MAX_SOURCE_BYTES);
+        let error = render_mermaid_host_value(&json!({
+            "source": source,
+            "width": 80,
+        }))
+        .expect_err("oversized source rejected");
+        assert!(error.contains("exceeds"));
+    }
+
+    #[test]
+    fn percent_encode_segment_escapes_path_separators() {
+        assert_eq!(percent_encode_segment("thr_1"), "thr_1");
+        assert_eq!(percent_encode_segment("a/b c"), "a%2Fb%20c");
+    }
+
+    #[tokio::test]
+    async fn frame_ticket_posts_with_bearer_and_returns_absolute_url() {
+        let seen: Arc<Mutex<Option<(String, String, String)>>> = Arc::new(Mutex::new(None));
+        let seen_for_route = Arc::clone(&seen);
+        let app = Router::new().route(
+            "/api/surfaces/{thread_id}/{surface_id}/frame-ticket",
+            post(
+                move |Path((thread_id, surface_id)): Path<(String, String)>, headers: HeaderMap| {
+                    let seen = Arc::clone(&seen_for_route);
+                    async move {
+                        let authorization = headers
+                            .get("authorization")
+                            .and_then(|value| value.to_str().ok())
+                            .unwrap_or_default()
+                            .to_owned();
+                        *seen.lock().expect("record frame ticket request") =
+                            Some((thread_id.clone(), surface_id.clone(), authorization));
+                        Json(json!({
+                            "frame_url": format!(
+                                "/api/surfaces/{thread_id}/{surface_id}/frame?ticket=t_test"
+                            ),
+                        }))
+                    }
+                },
+            ),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind loopback http");
+        let addr = listener.local_addr().expect("listener addr");
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app).await.expect("serve test host");
+        });
+
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let uds = dir.path().join("host.sock");
+        HostLockInfo {
+            pid: std::process::id(),
+            uds_path: uds.clone(),
+            http_addr: addr,
+            token: "xtok_test".to_owned(),
+        }
+        .write_atomic(&dir.path().join("host.lock.json"))
+        .expect("write host lock");
+
+        let value = request_frame_ticket(
+            &uds,
+            &json!({ "thread_id": "thr_1", "surface_id": "surf_1" }),
+        )
+        .await
+        .expect("request frame ticket");
+        assert_eq!(
+            value["frame_url"],
+            format!("http://{addr}/api/surfaces/thr_1/surf_1/frame?ticket=t_test")
+        );
+        let requested = seen
+            .lock()
+            .expect("read frame ticket request")
+            .clone()
+            .expect("frame ticket request observed");
+        assert_eq!(requested.0, "thr_1");
+        assert_eq!(requested.1, "surf_1");
+        assert_eq!(requested.2, "Bearer xtok_test");
+        server.abort();
     }
 }

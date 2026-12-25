@@ -76,6 +76,147 @@ export interface ThreadProjection {
   title?: string | null;
 }
 
+export interface ThreadSummary {
+  thread_id: string;
+  session_id?: string | null;
+  project_root: string;
+  parent_thread_id?: string | null;
+  status: ThreadStatus;
+  head_thread_seq: number;
+  active_model_id?: string | null;
+  title?: string | null;
+  updated_at_ms: number;
+}
+
+export interface ListThreadsResponse {
+  threads: ThreadSummary[];
+}
+
+export interface CreateThreadRequest {
+  project_root: string;
+  worktree_path?: string | null;
+  session_id?: string | null;
+  parent_thread_id?: string | null;
+  fork_at_seq?: number | null;
+  title?: string | null;
+  initial_goal?: string | null;
+  model_id?: string | null;
+  profile_name?: string | null;
+}
+
+export interface CasRef {
+  blake3: string;
+  byte_len: number;
+  preview: string;
+  content_type: string;
+  truncated: boolean;
+}
+
+export interface ModelModalities {
+  image: boolean;
+  pdf: boolean;
+  audio: boolean;
+  video: boolean;
+}
+
+export interface ModelCatalogView {
+  model_id: string;
+  display_name?: string | null;
+  provider_name?: string | null;
+  profile_name: string;
+  context_window?: number | null;
+  max_output_tokens?: number | null;
+  reasoning_levels: string[];
+  available: boolean;
+  unavailable_reason?: string | null;
+  matches_active_tool_manifest?: boolean | null;
+  modalities: ModelModalities;
+}
+
+export interface ListModelsResponse {
+  default_model_id: string;
+  active_reasoning_effort?: string | null;
+  profiles: string[];
+  models: ModelCatalogView[];
+}
+
+export type SwitchMode = "auto" | "in_place" | "handoff" | "fork";
+
+export interface SwitchModelRequest {
+  thread_id: string;
+  model_id: string;
+  profile_name?: string | null;
+  reasoning_effort?: string | null;
+  mode?: SwitchMode | null;
+  dry_run?: boolean;
+}
+
+export interface SwitchModelResponse {
+  thread_id: string;
+  forked_thread_id?: string | null;
+  previous_model_id: string;
+  target_model_id: string;
+  profile_name: string;
+  reasoning_effort?: string | null;
+  active_reasoning_effort?: string | null;
+  recommended_mode: string;
+  resolved_mode: string;
+  dry_run: boolean;
+  applied_immediately: boolean;
+  effective_at: string;
+  tool_manifest_changed: boolean;
+  cold_cache_est_tokens: number;
+}
+
+export interface CompactEpochResponse {
+  closed_epoch_id: string;
+  new_epoch_id: string;
+  tokens_before: number;
+  tokens_after: number;
+}
+
+export interface ProjectFileEntry {
+  path: string;
+  truncated?: boolean;
+}
+
+export interface ListProjectFilesRequest {
+  thread_id?: string | null;
+  project_root?: string | null;
+  query?: string | null;
+  limit?: number | null;
+}
+
+export interface SkillSummary {
+  name: string;
+  description: string;
+  path: string;
+}
+
+export interface ListSkillsResponse {
+  skills: SkillSummary[];
+}
+
+export interface ReadCasBlobResponse {
+  blake3: string;
+  content: string;
+  is_utf8: boolean;
+  byte_len: number;
+  offset: number;
+  truncated: boolean;
+}
+
+export interface PutCasBlobRequest {
+  data_base64?: string;
+  local_path?: string;
+  content_type: string;
+  filename?: string | null;
+}
+
+export interface PutCasBlobResponse {
+  cas_ref: CasRef;
+}
+
 export interface VerificationEvidence {
   id: string;
   command_or_source: string;
@@ -126,6 +267,7 @@ export interface AttachThreadResponse {
   thread: ThreadProjection;
   active_epoch?: ContextEpochProjection | null;
   pending_decisions: PendingDecisionProjection[];
+  active_reasoning_effort?: string | null;
 }
 
 export interface ResourceMeter {
@@ -149,10 +291,74 @@ export type DecisionOutcome =
   | { status: "invalidated"; reason: unknown }
   | { status: "recovery_resolved"; resolution: unknown };
 
+export interface TaskHeartbeat {
+  kind: "task_heartbeat";
+  thread_id: string;
+  correlation_id: string;
+  phase: string;
+  elapsed_ms: number;
+  rss_bytes?: number | null;
+}
+
+export interface ReasoningDelta {
+  kind: "reasoning_delta";
+  thread_id: string;
+  correlation_id: string;
+  step_index: number;
+  delta: string;
+}
+
+export interface DebugLlmTraceData {
+  epoch_id?: string;
+  step_index?: number;
+  attempt?: number;
+  model_id?: string;
+  provider_id?: string;
+  duration_ms?: number;
+  ok?: boolean;
+  error?: string | null;
+  finish_reason?: string | null;
+  usage?: unknown;
+  prefix_digest?: string;
+  request_cas?: CasRef | null;
+  wire_request_cas?: CasRef | null;
+}
+
 export type FactPayload =
-  | { kind: "user_input_accepted"; content: PayloadOrCas; source: string }
-  | { kind: "llm_call_committed"; assistant_text: PayloadOrCas; model_id: string }
-  | { kind: "tool_call_planned"; tool_call_id: string; wire_name: string; arguments: PayloadOrCas }
+  | {
+      kind: "thread_created";
+      project_root: string;
+      worktree_path?: string | null;
+      parent_thread_id?: string | null;
+      fork_at_seq?: number | null;
+      session_id?: string | null;
+      title?: string | null;
+    }
+  | { kind: "user_input_accepted"; content: PayloadOrCas; attachments?: CasRef[]; source: string }
+  | { kind: "turn_started"; initial_checkpoint_id?: string | null }
+  | { kind: "step_started"; step_index: number; epoch_id: string }
+  | {
+      kind: "llm_call_committed";
+      step_index?: number;
+      epoch_id?: string;
+      assistant_text: PayloadOrCas;
+      model_id: string;
+      reasoning?: PayloadOrCas | null;
+      tool_calls?: Array<{ tool_call_id: string; wire_name: string; arguments: PayloadOrCas }>;
+      usage?: unknown;
+      finish_reason?: unknown;
+    }
+  | {
+      kind: "tool_call_planned";
+      step_index?: number;
+      tool_call_id: string;
+      wire_name: string;
+      plugin_id?: string;
+      tool_version?: string;
+      side_effect?: string;
+      idempotent_hint?: boolean;
+      arguments: PayloadOrCas;
+    }
   | {
       kind: "tool_call_completed";
       tool_call_id: string;
@@ -160,8 +366,24 @@ export type FactPayload =
       is_error: boolean;
       output: PayloadOrCas;
       exit_code?: number | null;
+      duration_ms?: number;
+      recovered?: boolean;
     }
-  | { kind: "tool_call_aborted"; tool_call_id: string; wire_name: string; reason: string }
+  | {
+      kind: "tool_call_aborted";
+      tool_call_id: string;
+      wire_name: string;
+      reason: string;
+      partial_output?: PayloadOrCas | null;
+      duration_ms?: number;
+    }
+  | {
+      kind: "tool_call_indeterminate";
+      tool_call_id: string;
+      original_planned_fact_id: string;
+      inspect_summary: string;
+      recovery_checkpoint_id?: string | null;
+    }
   | {
       kind: "decision_requested";
       decision_token: string;
@@ -179,10 +401,10 @@ export type FactPayload =
       actor?: string | null;
       reason?: string | null;
     }
-  | { kind: "turn_started" }
-  | { kind: "turn_completed"; total_steps: number }
-  | { kind: "turn_cancelled"; reason: string }
-  | { kind: "budget_exhausted"; meter: ResourceMeter }
+  | { kind: "step_completed"; step_index: number; has_more_work: boolean }
+  | { kind: "turn_completed"; total_steps: number; final_checkpoint_id?: string | null }
+  | { kind: "turn_cancelled"; reason: string; final_checkpoint_id?: string | null }
+  | { kind: "budget_exhausted"; meter: ResourceMeter; reason?: unknown }
   | {
       kind: "context_epoch_opened";
       epoch_id: string;
@@ -190,12 +412,15 @@ export type FactPayload =
       model_id: string;
       start_seq: number;
       rollup: EpochRollup;
+      handoff_cas_ref?: CasRef | null;
+      open_reason?: unknown;
     }
   | {
       kind: "context_epoch_compacted";
       closed_epoch_id: string;
       end_seq: number;
       strategy: string;
+      handoff_cas_ref?: CasRef | null;
       tokens_before: number;
       tokens_after: number;
     }
@@ -204,6 +429,7 @@ export type FactPayload =
       namespace: string;
       ext_type: string;
       critical?: boolean;
+      cas_refs?: CasRef[];
       data: Record<string, unknown>;
     }
   | { kind: "unknown"; [key: string]: unknown };
@@ -215,16 +441,40 @@ export interface FactEnvelope {
   fact_id: string;
   fact_type: string;
   schema_version: number;
+  causation_id?: string | null;
   correlation_id: string;
+  idempotency_key?: string | null;
   created_at_ms: number;
   payload: FactPayload;
 }
 
 export type EphemeralDelta =
-  | { kind: "assistant_text_delta"; thread_id: string; correlation_id: string; step_index: number; delta: string }
-  | { kind: "tool_output_chunk"; thread_id: string; tool_call_id: string; stream: string; chunk: string }
+  | {
+      kind: "assistant_text_delta";
+      thread_id: string;
+      correlation_id: string;
+      step_index: number;
+      delta: string;
+    }
+  | ReasoningDelta
+  | {
+      kind: "tool_output_chunk";
+      thread_id: string;
+      correlation_id?: string;
+      tool_call_id: string;
+      stream: string;
+      chunk: string;
+      offset_bytes?: number;
+    }
+  | TaskHeartbeat
   | { kind: "meter_updated"; thread_id: string; meter: ResourceMeter }
-  | { kind: "client_presence"; thread_id: string; client_id: string; client_kind: string; status: "attached" | "detached" }
+  | {
+      kind: "client_presence";
+      thread_id: string;
+      client_id: string;
+      client_kind: string;
+      status: "attached" | "detached";
+    }
   | { kind: "unknown"; [key: string]: unknown };
 
 export interface SurfacePayload {
@@ -292,6 +542,10 @@ export type SurfacePatchInput =
 
 export interface FrameTicketResponse {
   frame_url: string;
+}
+
+export interface MermaidRenderResult {
+  lines: string[] | null;
 }
 
 export interface HostRequestEnvelope {

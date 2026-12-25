@@ -10,11 +10,15 @@ publish = false
 [dependencies]
 base64 = "0.22"
 blake3 = "1.8"
+# ~keep 终端 Mermaid 渲染复用 boxmaid 0.1.1（与 nsh 推荐组合一致），不在前端手写布局算法。
+boxmaid = "0.1.1"
 clap = { version = "4.6", features = ["derive"] }
 # ~keep nsh-* 只能出现在本 crate 与 app/（scripts/check_crate_graph.py 强制），不得提升进根 [workspace.dependencies]。
-nsh-platform-tui = { version = "0.10.1", default-features = false, features = ["js"] }
+nsh-platform-tui = { version = "0.11.0", default-features = false, features = ["js"] }
 # ~keep 终端会话（raw mode / 交替屏 / kitty 键盘协议 / 能力探测）与事件循环复用 nsh 官方内嵌宿主，不手写第二份。
-nsh-tui-host = "0.10.1"
+nsh-tui-host = "0.11.0"
+# ~keep frame.ticket 仅访问本机 loopback HTTP，显式禁用代理避免本机请求被环境变量劫持。
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
