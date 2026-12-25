@@ -81,6 +81,7 @@ pub fn unavailable_provider_hint(
 /// 极薄动态模型路由器：按 `req.fingerprint.model_id` 分发至对应基类 Provider，切模型无需重建内核。
 pub struct ProviderRouter {
     backends: BTreeMap<String, Arc<dyn ModelProvider>>,
+    backend_dialects: BTreeMap<String, ProviderDialect>,
     model_routes: BTreeMap<String, String>,
     default_provider: String,
     availability: BTreeMap<String, ProviderAvailability>,
@@ -99,6 +100,7 @@ impl ProviderRouter {
             .collect();
         Self {
             backends,
+            backend_dialects: BTreeMap::new(),
             model_routes,
             default_provider: default_provider.into(),
             availability,
@@ -136,8 +138,11 @@ impl ProviderRouter {
         F: Fn(&str) -> Option<String>,
     {
         let mut backends: BTreeMap<String, Arc<dyn ModelProvider>> = BTreeMap::new();
+        let mut backend_dialects: BTreeMap<String, ProviderDialect> = BTreeMap::new();
         let mut availability: BTreeMap<String, ProviderAvailability> = BTreeMap::new();
         for (name, ep) in &cfg.providers {
+            // ~keep 预览只依赖方言且不触网，缺 Key 的后端也登记方言供只读预览。
+            backend_dialects.insert(name.clone(), ep.dialect);
             let api_key = match (&ep.api_key, &ep.api_key_env) {
                 (Some(direct), _) => direct.clone(),
                 (None, Some(env_name)) => {
@@ -187,6 +192,7 @@ impl ProviderRouter {
 
         Ok(Self {
             backends,
+            backend_dialects,
             model_routes: cfg.model_routes(),
             default_provider: cfg.default_provider.clone(),
             availability,
@@ -204,6 +210,19 @@ impl ProviderRouter {
             .get(model_id)
             .map(String::as_str)
             .unwrap_or(self.default_provider.as_str())
+    }
+
+    /// 纯函数线协议预览：按目标模型的方言构造可序列化请求载荷；未登记方言返回 `None`。
+    pub fn preview_wire_request(&self, req: &LlmRequest) -> Option<serde_json::Value> {
+        let target = self.resolve_backend_name(&req.fingerprint.model_id);
+        match self.backend_dialects.get(target)? {
+            ProviderDialect::OpenAiResponses => {
+                serde_json::to_value(build_create_response(req)).ok()
+            }
+            ProviderDialect::AnthropicMessages => {
+                build_anthropic_wire_request(req).to_json_value().ok()
+            }
+        }
     }
 }
 
@@ -232,5 +251,79 @@ impl ModelProvider for ProviderRouter {
             )),
         })?;
         backend.complete(req, delta_tx, cancel).await
+    }
+}
+
+#[cfg(test)]
+mod telemetry_preview_tests {
+    use super::*;
+    use xylitol_sdk::{CachePrefixFingerprint, EpochManifest, ProviderMessage};
+
+    const PREVIEW_YAML: &str = r#"
+schema_version: 1
+default_provider: openai_test
+default_model: openai_model
+
+providers:
+  openai_test:
+    dialect: openai_responses
+    base_url: "http://127.0.0.1:1"
+    api_key: "sk-test"
+  anthropic_test:
+    dialect: anthropic_messages
+    base_url: "http://127.0.0.1:1"
+    api_key: "sk-test"
+
+models:
+  openai_model:
+    provider: openai_test
+  anthropic_model:
+    provider: anthropic_test
+"#;
+
+    fn sample_request(model_id: &str) -> LlmRequest {
+        LlmRequest {
+            fingerprint: CachePrefixFingerprint {
+                model_id: model_id.into(),
+                manifest: EpochManifest {
+                    harness_config_hash: "harness".into(),
+                    tool_manifest_hash: "tools".into(),
+                },
+            },
+            system_blocks: vec!["system".into()],
+            messages: vec![ProviderMessage::User {
+                content: "hello".into(),
+            }],
+            tools: vec![],
+            max_output_tokens: Some(64),
+            temperature: None,
+            provider_options: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn preview_wire_request_uses_registered_provider_dialect() {
+        let cfg = ProvidersConfigFile::from_yaml_str(PREVIEW_YAML).expect("yaml");
+        let router =
+            ProviderRouter::from_config_lenient(&cfg, Arc::new(ModelCatalog::builtin()), |_| None)
+                .expect("router");
+
+        let openai = router
+            .preview_wire_request(&sample_request("openai_model"))
+            .expect("openai preview");
+        assert_eq!(openai["model"], "openai_model");
+
+        let anthropic = router
+            .preview_wire_request(&sample_request("anthropic_model"))
+            .expect("anthropic preview");
+        assert_eq!(anthropic["model"], "anthropic_model");
+        assert!(anthropic["messages"].is_array());
+
+        let empty = ProviderRouter::new(BTreeMap::new(), BTreeMap::new(), "unregistered");
+        assert!(
+            empty
+                .preview_wire_request(&sample_request("whatever"))
+                .is_none()
+        );
     }
 }

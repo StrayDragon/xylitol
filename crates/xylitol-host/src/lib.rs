@@ -16,6 +16,7 @@ pub mod protocol;
 pub mod sensors;
 pub mod skills;
 pub mod surface;
+pub mod telemetry;
 pub mod transport;
 pub mod write_guard;
 
@@ -75,6 +76,11 @@ pub use skills::{
 pub use surface::{
     SurfaceTool, apply_surface_patch, commit_surface_fact, load_latest_surface,
     render_blocks_state_text, truncate_surface_text,
+};
+pub use telemetry::{
+    DEBUG_LLM_TRACE_EXT_TYPE, DEBUG_LLM_TRACE_NAMESPACE, INTERNAL_CALL_CTX_KEY, LlmCallContext,
+    LlmCallTraceRecord, LlmResponseSummary, LocalDebugTelemetrySink, TelemetrySink,
+    WireRequestPreviewer,
 };
 #[cfg(unix)]
 pub use transport::UdsServer;

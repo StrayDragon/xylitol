@@ -16,6 +16,10 @@ use crate::sensors::{
     TimeContextSensor,
 };
 use crate::surface::SurfaceTool;
+use crate::telemetry::{
+    LocalDebugTelemetrySink, TelemetryProjectorDecorator, TelemetryProviderDecorator,
+    TelemetrySink, WireRequestPreviewer,
+};
 use crate::transport::PresenceRegistry;
 use crate::write_guard::ProjectWriteCoordinator;
 use async_trait::async_trait;
@@ -146,6 +150,8 @@ pub struct HostExtensions {
     pub plugin_mount: Option<Arc<PluginMountManager>>,
     pub sensors: Vec<Arc<dyn ContextSensor>>,
     pub js_tools: Option<Arc<JsToolRegistry>>,
+    pub telemetry_sinks: Vec<Arc<dyn TelemetrySink>>,
+    pub wire_request_previewer: Option<WireRequestPreviewer>,
 }
 
 /// Host 启动配置。
@@ -164,6 +170,10 @@ pub struct HostConfig {
     pub providers_config: Arc<ProvidersConfigFile>,
     /// 各 Provider 的可用性（缺 Key 的 Provider 记录原因而不阻断启动）。
     pub provider_availability: BTreeMap<String, ProviderAvailability>,
+    /// 是否启用默认本地调试遥测 Sink；`default_config.extensions["telemetry"].local_debug` 可覆盖。
+    pub local_debug_telemetry: bool,
+    /// 本地调试遥测是否同时记录脱敏线协议预览；`default_config.extensions["telemetry"].include_wire_request` 可覆盖。
+    pub include_wire_request: bool,
 }
 
 impl HostConfig {
@@ -186,6 +196,8 @@ impl HostConfig {
             retry_base_backoff: Duration::from_millis(100),
             providers_config: Arc::new(ProvidersConfigFile::default()),
             provider_availability: BTreeMap::new(),
+            local_debug_telemetry: true,
+            include_wire_request: true,
         }
     }
 
@@ -209,16 +221,33 @@ impl HostConfig {
         let router = ProviderRouter::from_config_lenient(&cfg, Arc::clone(&catalog), env_lookup)
             .map_err(|e| HostError::Assembly(e.to_string()))?;
         self.provider_availability = router.availability().clone();
-        let router: Arc<dyn ModelProvider> = Arc::new(router);
+        let router = Arc::new(router);
+        let router_for_preview = Arc::clone(&router);
+        self.extensions.wire_request_previewer = Some(Arc::new(move |req: &LlmRequest| {
+            router_for_preview.preview_wire_request(req)
+        }));
+        let router: Arc<dyn ModelProvider> = router;
         let guard: Arc<dyn ContextWindowGuard> = Arc::new(ProviderWindowGuardAdapter(
             DefaultWindowGuard::new(Arc::clone(&router), Arc::clone(&catalog)),
         ));
         self.default_config = resolved.snapshot;
+        self.apply_telemetry_extension_overrides();
         self.extensions.provider = Some(router);
         self.extensions.window_guard = Some(guard);
         self.extensions.catalog = Some(catalog);
         self.providers_config = Arc::new(cfg);
         Ok(())
+    }
+
+    fn apply_telemetry_extension_overrides(&mut self) {
+        if let Some(local_debug) = telemetry_extension_flag(&self.default_config, "local_debug") {
+            self.local_debug_telemetry = local_debug;
+        }
+        if let Some(include_wire) =
+            telemetry_extension_flag(&self.default_config, "include_wire_request")
+        {
+            self.include_wire_request = include_wire;
+        }
     }
 
     /// 从扁平 YAML 配置单装配 `ProviderRouter`、默认 `HarnessConfigSnapshot` 与 OT2 `ContextWindowGuard`。
@@ -417,6 +446,10 @@ struct CoreEnginePlugin {
     fact_bus_capacity: usize,
     delta_bus_capacity: usize,
     retry_base_backoff: Duration,
+    telemetry_sinks: Vec<Arc<dyn TelemetrySink>>,
+    wire_request_previewer: Option<WireRequestPreviewer>,
+    local_debug_telemetry: bool,
+    include_wire_request: bool,
 }
 
 impl Plugin for CoreEnginePlugin {
@@ -427,19 +460,42 @@ impl Plugin for CoreEnginePlugin {
     );
 
     async fn apply(&self, ctx: &Ctx, (storage, seams, exts): Self::Deps) -> rutis::Result {
-        let projector: Arc<dyn ContextProjector> = exts.projector.clone().unwrap_or_else(|| {
-            Arc::new(EpochProjector::new(
-                storage.storage.clone(),
-                Arc::clone(&exts.catalog),
-            ))
-        });
+        let base_projector: Arc<dyn ContextProjector> =
+            exts.projector.clone().unwrap_or_else(|| {
+                Arc::new(EpochProjector::new(
+                    storage.storage.clone(),
+                    Arc::clone(&exts.catalog),
+                ))
+            });
+        let projector: Arc<dyn ContextProjector> =
+            Arc::new(TelemetryProjectorDecorator::new(base_projector));
+
+        let mut sinks: Vec<Arc<dyn TelemetrySink>> = self.telemetry_sinks.clone();
+        let local_sink: Option<Arc<LocalDebugTelemetrySink>> = if self.local_debug_telemetry {
+            let cas: Arc<dyn CasStore> = storage.storage.clone();
+            let sink = Arc::new(LocalDebugTelemetrySink::new(
+                cas,
+                Arc::clone(&exts.clock),
+                self.include_wire_request,
+            ));
+            sinks.push(Arc::clone(&sink) as Arc<dyn TelemetrySink>);
+            Some(sink)
+        } else {
+            None
+        };
+        let provider: Arc<dyn ModelProvider> = Arc::new(TelemetryProviderDecorator::new(
+            Arc::clone(&exts.provider),
+            Arc::clone(&exts.clock),
+            self.wire_request_previewer.clone(),
+            sinks,
+        ));
         let engine = CoreEngine::new(CoreDependencies {
             store: storage.storage.clone(),
             cas: storage.storage.clone(),
             snapshots: storage.snapshots.clone(),
             exec_driver: Some(Arc::clone(&seams.exec_driver)),
             decision_gate: Some(Arc::clone(&seams.decision_gate)),
-            provider: Arc::clone(&exts.provider),
+            provider,
             projector: Some(projector),
             hooks: Some(Arc::clone(&seams.hooks)),
             upcasters: Some(Arc::clone(&exts.upcasters)),
@@ -449,6 +505,9 @@ impl Plugin for CoreEnginePlugin {
             delta_bus_capacity: self.delta_bus_capacity,
             retry_base_backoff: self.retry_base_backoff,
         });
+        if let Some(local_sink) = &local_sink {
+            local_sink.bind_engine(&engine);
+        }
 
         if let Some(guard) = &exts.window_guard {
             engine.set_window_guard(Arc::clone(guard));
@@ -516,7 +575,14 @@ impl HostRuntime {
             retry_base_backoff,
             providers_config,
             provider_availability,
+            local_debug_telemetry,
+            include_wire_request,
         } = config;
+        let local_debug_telemetry = telemetry_extension_flag(&default_config, "local_debug")
+            .unwrap_or(local_debug_telemetry);
+        let include_wire_request =
+            telemetry_extension_flag(&default_config, "include_wire_request")
+                .unwrap_or(include_wire_request);
         let HostExtensions {
             provider,
             projector,
@@ -532,6 +598,8 @@ impl HostRuntime {
             plugin_mount,
             sensors: extra_sensors,
             js_tools,
+            telemetry_sinks,
+            wire_request_previewer,
         } = extensions;
         let mcp_bridge = mcp_bridge;
         let clock = clock.unwrap_or_else(|| Arc::new(SystemClock));
@@ -671,6 +739,10 @@ impl HostRuntime {
             fact_bus_capacity,
             delta_bus_capacity,
             retry_base_backoff,
+            telemetry_sinks,
+            wire_request_previewer,
+            local_debug_telemetry,
+            include_wire_request,
         });
 
         storage_fiber
@@ -1120,6 +1192,14 @@ impl HostRuntime {
 
 fn default_home_tools_dir() -> Option<PathBuf> {
     std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".xylitol").join("tools"))
+}
+
+fn telemetry_extension_flag(config: &HarnessConfigSnapshot, key: &str) -> Option<bool> {
+    config
+        .extensions
+        .get("telemetry")
+        .and_then(|telemetry| telemetry.get(key))
+        .and_then(serde_json::Value::as_bool)
 }
 
 fn static_run_code_tools(engine: &CoreEngine, js_tools: &JsToolRegistry) -> Vec<ToolDescriptor> {
