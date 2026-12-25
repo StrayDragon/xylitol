@@ -274,6 +274,8 @@ pub enum HostRequest {
         #[serde(default)]
         session_id: Option<SessionId>,
         #[serde(default)]
+        thread_id: Option<ThreadId>,
+        #[serde(default)]
         title: Option<String>,
         #[serde(default)]
         initial_goal: Option<String>,

@@ -272,6 +272,7 @@ async fn create_thread(
             project_root: root.to_path_buf(),
             worktree_path: None,
             session_id: Some(SessionId::from(session_id)),
+            thread_id: None,
             title: Some(format!("thread-{session_id}")),
             initial_goal: None,
         },
@@ -650,6 +651,7 @@ async fn s1_four_role_verb_matrix() {
                 project_root: proj2.clone(),
                 worktree_path: None,
                 session_id: Some(SessionId::from("sess_new")),
+                thread_id: None,
                 title: None,
                 initial_goal: None,
             },
@@ -794,6 +796,7 @@ async fn s1_four_role_verb_matrix() {
                 project_root: dir.path().join("proj3"),
                 worktree_path: None,
                 session_id: None,
+                thread_id: None,
                 title: None,
                 initial_goal: None,
             },
@@ -867,6 +870,7 @@ async fn s1_four_role_verb_matrix() {
                 project_root: dir.path().join("proj4"),
                 worktree_path: None,
                 session_id: None,
+                thread_id: None,
                 title: None,
                 initial_goal: None,
             },
@@ -1031,6 +1035,7 @@ async fn s2_scope_isolation_and_principal_attribution() {
             project_root: proj2.clone(),
             worktree_path: None,
             session_id: Some(SessionId::from("sess_s2")),
+            thread_id: None,
             title: None,
             initial_goal: None,
         },
@@ -1045,6 +1050,7 @@ async fn s2_scope_isolation_and_principal_attribution() {
                 project_root: proj1.clone(),
                 worktree_path: None,
                 session_id: Some(SessionId::from("sess_s1")),
+                thread_id: None,
                 title: None,
                 initial_goal: None,
             },
@@ -1436,6 +1442,7 @@ async fn s2_scoped_open_or_attach_thread_resolution() {
                 project_root: PathBuf::from("."),
                 worktree_path: None,
                 session_id: None,
+                thread_id: None,
                 title: None,
                 initial_goal: None,
             },
@@ -1454,6 +1461,7 @@ async fn s2_scoped_open_or_attach_thread_resolution() {
                 project_root: proj.clone(),
                 worktree_path: None,
                 session_id: None,
+                thread_id: None,
                 title: None,
                 initial_goal: None,
             },
@@ -1472,6 +1480,7 @@ async fn s2_scoped_open_or_attach_thread_resolution() {
                 project_root: proj.clone(),
                 worktree_path: None,
                 session_id: Some(SessionId::from("sess_t1")),
+                thread_id: None,
                 title: None,
                 initial_goal: None,
             },
@@ -1487,6 +1496,7 @@ async fn s2_scoped_open_or_attach_thread_resolution() {
                 project_root: other.clone(),
                 worktree_path: None,
                 session_id: None,
+                thread_id: None,
                 title: None,
                 initial_goal: None,
             },
@@ -1510,6 +1520,7 @@ async fn s2_scoped_open_or_attach_thread_resolution() {
                 project_root: PathBuf::from("."),
                 worktree_path: None,
                 session_id: Some(SessionId::from("sess_t2")),
+                thread_id: None,
                 title: None,
                 initial_goal: None,
             },
@@ -1533,6 +1544,7 @@ async fn s2_scoped_open_or_attach_thread_resolution() {
                 project_root: PathBuf::from("."),
                 worktree_path: None,
                 session_id: None,
+                thread_id: None,
                 title: None,
                 initial_goal: None,
             },
@@ -1550,6 +1562,7 @@ async fn s2_scoped_open_or_attach_thread_resolution() {
                 project_root: proj.clone(),
                 worktree_path: None,
                 session_id: Some(SessionId::from("sess_t1")),
+                thread_id: None,
                 title: None,
                 initial_goal: None,
             },
@@ -1963,5 +1976,145 @@ async fn f1_multi_client_presence_snapshot_broadcast_and_watermark() {
     assert!(!remaining.iter().any(|p| p.client_id == viewer_client_id));
 
     server.shutdown();
+    runtime.shutdown().await.expect("shutdown");
+}
+
+#[tokio::test]
+async fn explicit_thread_id_attach_enforces_scope_and_prevents_existence_probing() {
+    let dir = TempDir::new().unwrap();
+    let (runtime, _clock, dispatcher) = boot_host(&dir, 0, vec![]).await;
+    let proj = dir.path().join("proj");
+    fs::create_dir_all(&proj).unwrap();
+
+    let t1 = create_thread(&dispatcher, &proj, "sess_a")
+        .await
+        .thread
+        .thread_id;
+    let t2 = create_thread(&dispatcher, &proj, "sess_b")
+        .await
+        .thread
+        .thread_id;
+
+    let scoped_t1 = principal_with_role(
+        "guest_t1",
+        PrincipalRole::Viewer,
+        PrincipalScope::Thread {
+            thread_id: t1.clone(),
+        },
+    );
+
+    let ok_frame = expect_ok(
+        rpc_as(
+            &dispatcher,
+            &scoped_t1,
+            HostRequest::OpenOrAttachThread {
+                project_root: proj.clone(),
+                worktree_path: None,
+                session_id: Some(SessionId::from("sess_a")),
+                thread_id: Some(t1.clone()),
+                title: None,
+                initial_goal: None,
+            },
+        )
+        .await,
+        "thread scope exact match",
+    );
+    let attached: AttachThreadResponse = serde_json::from_value(ok_frame).unwrap();
+    assert_eq!(attached.thread.thread_id, t1);
+
+    expect_forbidden(
+        rpc_as(
+            &dispatcher,
+            &scoped_t1,
+            HostRequest::OpenOrAttachThread {
+                project_root: proj.clone(),
+                worktree_path: None,
+                session_id: None,
+                thread_id: Some(t2.clone()),
+                title: None,
+                initial_goal: None,
+            },
+        )
+        .await,
+        "thread scope other existing thread",
+    );
+
+    expect_forbidden(
+        rpc_as(
+            &dispatcher,
+            &scoped_t1,
+            HostRequest::OpenOrAttachThread {
+                project_root: proj.clone(),
+                worktree_path: None,
+                session_id: None,
+                thread_id: Some(ThreadId::from("thr_nonexistent_probe")),
+                title: None,
+                initial_goal: None,
+            },
+        )
+        .await,
+        "thread scope nonexistent probe must still be forbidden",
+    );
+
+    expect_forbidden(
+        rpc_as(
+            &dispatcher,
+            &scoped_t1,
+            HostRequest::OpenOrAttachThread {
+                project_root: proj.clone(),
+                worktree_path: None,
+                session_id: Some(SessionId::from("sess_b")),
+                thread_id: Some(t1.clone()),
+                title: None,
+                initial_goal: None,
+            },
+        )
+        .await,
+        "thread scope conflicting session_id",
+    );
+
+    let scoped_sess_a = principal_with_role(
+        "guest_sess_a",
+        PrincipalRole::Viewer,
+        PrincipalScope::Session {
+            session_id: SessionId::from("sess_a"),
+        },
+    );
+    let ok_sess = expect_ok(
+        rpc_as(
+            &dispatcher,
+            &scoped_sess_a,
+            HostRequest::OpenOrAttachThread {
+                project_root: PathBuf::from("."),
+                worktree_path: None,
+                session_id: None,
+                thread_id: Some(t1.clone()),
+                title: None,
+                initial_goal: None,
+            },
+        )
+        .await,
+        "session scope exact in-session thread",
+    );
+    let attached_sess: AttachThreadResponse = serde_json::from_value(ok_sess).unwrap();
+    assert_eq!(attached_sess.thread.thread_id, t1);
+
+    expect_forbidden(
+        rpc_as(
+            &dispatcher,
+            &scoped_sess_a,
+            HostRequest::OpenOrAttachThread {
+                project_root: proj.clone(),
+                worktree_path: None,
+                session_id: None,
+                thread_id: Some(t2.clone()),
+                title: None,
+                initial_goal: None,
+            },
+        )
+        .await,
+        "session scope cross-session thread",
+    );
+
     runtime.shutdown().await.expect("shutdown");
 }

@@ -120,6 +120,7 @@ async fn create_thread(dispatcher: &HostDispatcher, root: &Path) -> ThreadProjec
                 project_root: root.to_path_buf(),
                 worktree_path: None,
                 session_id: Some(SessionId::from("sess_surface")),
+                thread_id: None,
                 title: Some("surface-thread".into()),
                 initial_goal: None,
             },

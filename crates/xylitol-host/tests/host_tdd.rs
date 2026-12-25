@@ -195,6 +195,7 @@ async fn rutis_host_uds_multi_client_catchup_and_decision_broadcast() {
             project_root: project.clone(),
             worktree_path: None,
             session_id: Some(SessionId::from("sess_shared")),
+            thread_id: None,
             title: Some("shared".into()),
             initial_goal: Some("verify multi-client".into()),
         },

@@ -303,75 +303,107 @@ impl HostDispatcher {
                 project_root,
                 worktree_path,
                 session_id,
+                thread_id,
                 title,
                 initial_goal,
             } => {
                 let project_root_is_dot = project_root == Path::new(".");
                 let canonical = fs::canonicalize(&project_root).unwrap_or(project_root);
                 let store = self.runtime.engine().store();
-                let resolved: Option<ThreadProjection> =
-                    match (&principal.scope, worktree_path.is_none()) {
-                        (PrincipalScope::Thread { thread_id: scoped }, true) => {
-                            let thread = match store.get_thread(scoped).await {
-                                Ok(Some(thread)) => thread,
-                                Ok(None) => {
+                let thread = if let Some(requested_thread_id) = thread_id {
+                    // ~keep Thread 作用域须在查库前短路拒绝，防存在性探测。
+                    if let PrincipalScope::Thread { thread_id: scoped } = &principal.scope
+                        && requested_thread_id != *scoped
+                    {
+                        return HostFrame::err(req_id, "forbidden: thread out of principal scope");
+                    }
+                    let thread = match self.authorize_thread(principal, &requested_thread_id).await
+                    {
+                        Ok(thread) => thread,
+                        Err(err) => return HostFrame::err(req_id, err),
+                    };
+                    if session_id
+                        .as_ref()
+                        .is_some_and(|requested| thread.session_id.as_ref() != Some(requested))
+                    {
+                        return HostFrame::err(req_id, "forbidden: session out of principal scope");
+                    }
+                    if !project_root_is_dot {
+                        let thread_root = fs::canonicalize(&thread.project_root)
+                            .unwrap_or_else(|_| thread.project_root.clone());
+                        if canonical != thread_root {
+                            return HostFrame::err(
+                                req_id,
+                                "forbidden: thread out of principal scope",
+                            );
+                        }
+                    }
+                    if let Some(requested_wt) = worktree_path.as_ref() {
+                        let req_wt =
+                            fs::canonicalize(requested_wt).unwrap_or_else(|_| requested_wt.clone());
+                        let actual_wt = thread
+                            .worktree_path
+                            .as_ref()
+                            .map(|p| fs::canonicalize(p).unwrap_or_else(|_| p.clone()));
+                        if actual_wt.as_ref() != Some(&req_wt) {
+                            return HostFrame::err(
+                                req_id,
+                                "forbidden: worktree_path does not match thread",
+                            );
+                        }
+                    }
+                    thread
+                } else {
+                    let resolved: Option<ThreadProjection> =
+                        match (&principal.scope, worktree_path.is_none()) {
+                            (PrincipalScope::Thread { thread_id: scoped }, true) => {
+                                let thread = match store.get_thread(scoped).await {
+                                    Ok(Some(thread)) => thread,
+                                    Ok(None) => {
+                                        return HostFrame::err(
+                                            req_id,
+                                            "forbidden: thread out of principal scope",
+                                        );
+                                    }
+                                    Err(e) => return HostFrame::err(req_id, e.to_string()),
+                                };
+                                if session_id.as_ref().is_some_and(|requested| {
+                                    thread.session_id.as_ref() != Some(requested)
+                                }) {
                                     return HostFrame::err(
                                         req_id,
-                                        "forbidden: thread out of principal scope",
+                                        "forbidden: session out of principal scope",
                                     );
                                 }
-                                Err(e) => return HostFrame::err(req_id, e.to_string()),
-                            };
-                            if session_id.as_ref().is_some_and(|requested| {
-                                thread.session_id.as_ref() != Some(requested)
-                            }) {
-                                return HostFrame::err(
-                                    req_id,
-                                    "forbidden: session out of principal scope",
-                                );
+                                if !project_root_is_dot {
+                                    let thread_root = fs::canonicalize(&thread.project_root)
+                                        .unwrap_or_else(|_| thread.project_root.clone());
+                                    if canonical != thread_root {
+                                        return HostFrame::err(
+                                            req_id,
+                                            "forbidden: thread out of principal scope",
+                                        );
+                                    }
+                                }
+                                Some(thread)
                             }
-                            if !project_root_is_dot {
-                                let thread_root = fs::canonicalize(&thread.project_root)
-                                    .unwrap_or_else(|_| thread.project_root.clone());
-                                if canonical != thread_root {
+                            (PrincipalScope::Session { session_id: scoped }, true) => {
+                                if session_id
+                                    .as_ref()
+                                    .is_some_and(|requested| requested != scoped)
+                                {
                                     return HostFrame::err(
                                         req_id,
-                                        "forbidden: thread out of principal scope",
+                                        "forbidden: session out of principal scope",
                                     );
                                 }
-                            }
-                            Some(thread)
-                        }
-                        (PrincipalScope::Session { session_id: scoped }, true) => {
-                            if session_id
-                                .as_ref()
-                                .is_some_and(|requested| requested != scoped)
-                            {
-                                return HostFrame::err(
-                                    req_id,
-                                    "forbidden: session out of principal scope",
-                                );
-                            }
-                            let filter = ThreadFilter {
-                                project_root: if project_root_is_dot {
-                                    None
-                                } else {
-                                    Some(canonical.clone())
-                                },
-                                session_id: Some(scoped.clone()),
-                                include_archived: false,
-                                limit: 1,
-                            };
-                            match store.list_threads(filter).await {
-                                Ok(mut list) => list.drain(..).next(),
-                                Err(e) => return HostFrame::err(req_id, e.to_string()),
-                            }
-                        }
-                        _ => {
-                            if worktree_path.is_none() {
                                 let filter = ThreadFilter {
-                                    project_root: Some(canonical.clone()),
-                                    session_id: session_id.clone(),
+                                    project_root: if project_root_is_dot {
+                                        None
+                                    } else {
+                                        Some(canonical.clone())
+                                    },
+                                    session_id: Some(scoped.clone()),
                                     include_archived: false,
                                     limit: 1,
                                 };
@@ -379,37 +411,51 @@ impl HostDispatcher {
                                     Ok(mut list) => list.drain(..).next(),
                                     Err(e) => return HostFrame::err(req_id, e.to_string()),
                                 }
-                            } else {
-                                None
                             }
-                        }
-                    };
-                let thread = match resolved {
-                    Some(thread) => thread,
-                    None => {
-                        if !matches!(principal.role, PrincipalRole::Admin) {
-                            return HostFrame::err(
-                                req_id,
-                                "forbidden: admin principal required to create a thread",
-                            );
-                        }
-                        match self
-                            .runtime
-                            .engine()
-                            .create_thread(CreateThreadRequest {
-                                thread_id: None,
-                                session_id,
-                                project_root: canonical,
-                                worktree_path,
-                                parent_thread_id: None,
-                                fork_at_seq: None,
-                                title,
-                                initial_goal,
-                            })
-                            .await
-                        {
-                            Ok(t) => t,
-                            Err(e) => return HostFrame::err(req_id, e.to_string()),
+                            _ => {
+                                if worktree_path.is_none() {
+                                    let filter = ThreadFilter {
+                                        project_root: Some(canonical.clone()),
+                                        session_id: session_id.clone(),
+                                        include_archived: false,
+                                        limit: 1,
+                                    };
+                                    match store.list_threads(filter).await {
+                                        Ok(mut list) => list.drain(..).next(),
+                                        Err(e) => return HostFrame::err(req_id, e.to_string()),
+                                    }
+                                } else {
+                                    None
+                                }
+                            }
+                        };
+                    match resolved {
+                        Some(thread) => thread,
+                        None => {
+                            if !matches!(principal.role, PrincipalRole::Admin) {
+                                return HostFrame::err(
+                                    req_id,
+                                    "forbidden: admin principal required to create a thread",
+                                );
+                            }
+                            match self
+                                .runtime
+                                .engine()
+                                .create_thread(CreateThreadRequest {
+                                    thread_id: None,
+                                    session_id,
+                                    project_root: canonical,
+                                    worktree_path,
+                                    parent_thread_id: None,
+                                    fork_at_seq: None,
+                                    title,
+                                    initial_goal,
+                                })
+                                .await
+                            {
+                                Ok(t) => t,
+                                Err(e) => return HostFrame::err(req_id, e.to_string()),
+                            }
                         }
                     }
                 };

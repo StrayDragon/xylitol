@@ -1375,6 +1375,7 @@ async fn restart_restores_thread_model_and_falls_back_when_missing() {
                 project_root: project_restore.clone(),
                 worktree_path: None,
                 session_id: None,
+                thread_id: None,
                 title: None,
                 initial_goal: None,
             },
@@ -1411,6 +1412,7 @@ async fn restart_restores_thread_model_and_falls_back_when_missing() {
                 project_root: project_missing.clone(),
                 worktree_path: None,
                 session_id: None,
+                thread_id: None,
                 title: None,
                 initial_goal: None,
             },
@@ -1427,4 +1429,127 @@ async fn restart_restores_thread_model_and_falls_back_when_missing() {
         "model-a"
     );
     fourth.shutdown().await.expect("shutdown fourth runtime");
+}
+
+#[tokio::test]
+async fn attach_thread_by_explicit_thread_id_selects_target_restores_config_and_rejects_missing() {
+    let dir = TempDir::new().unwrap();
+    let data = dir.path().join("data_exact_attach");
+    let project = dir.path().join("project_exact_attach");
+    let other_project = dir.path().join("other_project_exact_attach");
+    fs::create_dir_all(&project).unwrap();
+    fs::create_dir_all(&other_project).unwrap();
+
+    let first = boot_runtime(data.clone(), &providers_yaml(false)).await;
+    let first_t1 = create_thread_with_model(&first, &project, Some("model-a"), None, None).await;
+    let first_t2 = create_thread_with_model(&first, &project, Some("model-b"), None, None).await;
+    let t1_id = first_t1.thread.thread_id.clone();
+    let t2_id = first_t2.thread.thread_id.clone();
+    assert_ne!(t1_id, t2_id);
+    first.shutdown().await.expect("shutdown first runtime");
+    drop(first);
+
+    let second = boot_runtime(data.clone(), &providers_yaml(false)).await;
+    let attached_t2: AttachThreadResponse = decode_ok(
+        rpc(
+            &second,
+            HostRequest::OpenOrAttachThread {
+                project_root: project.clone(),
+                worktree_path: None,
+                session_id: None,
+                thread_id: Some(t2_id.clone()),
+                title: None,
+                initial_goal: None,
+            },
+        )
+        .await,
+        "exact attach t2",
+    );
+    assert_eq!(attached_t2.thread.thread_id, t2_id);
+    assert_eq!(
+        attached_t2
+            .active_epoch
+            .as_ref()
+            .map(|e| e.model_id.as_str()),
+        Some("model-b")
+    );
+    assert_eq!(second.engine().effective_config(&t2_id).model_id, "model-b");
+
+    let attached_t1: AttachThreadResponse = decode_ok(
+        rpc(
+            &second,
+            HostRequest::OpenOrAttachThread {
+                project_root: PathBuf::from("."),
+                worktree_path: None,
+                session_id: None,
+                thread_id: Some(t1_id.clone()),
+                title: None,
+                initial_goal: None,
+            },
+        )
+        .await,
+        "exact attach t1 via dot root",
+    );
+    assert_eq!(attached_t1.thread.thread_id, t1_id);
+    assert_eq!(second.engine().effective_config(&t1_id).model_id, "model-a");
+
+    let missing_err = error_message(
+        rpc(
+            &second,
+            HostRequest::OpenOrAttachThread {
+                project_root: project.clone(),
+                worktree_path: None,
+                session_id: None,
+                thread_id: Some(ThreadId::from("thr_missing_exact")),
+                title: Some("must-not-create".into()),
+                initial_goal: None,
+            },
+        )
+        .await,
+        "missing explicit thread_id",
+    );
+    assert!(
+        missing_err.contains("not found"),
+        "expected not found error, got: {missing_err}"
+    );
+    let listed: ListThreadsResponse = decode_ok(
+        rpc(
+            &second,
+            HostRequest::ListThreads {
+                project_root: Some(project.clone()),
+                session_id: None,
+                include_archived: true,
+                limit: Some(10),
+            },
+        )
+        .await,
+        "list threads after missing attach",
+    );
+    assert_eq!(
+        listed.threads.len(),
+        2,
+        "missing explicit thread_id must never fall back to creating a thread"
+    );
+
+    let wrong_root_err = error_message(
+        rpc(
+            &second,
+            HostRequest::OpenOrAttachThread {
+                project_root: other_project.clone(),
+                worktree_path: None,
+                session_id: None,
+                thread_id: Some(t1_id.clone()),
+                title: None,
+                initial_goal: None,
+            },
+        )
+        .await,
+        "wrong project_root with explicit thread_id",
+    );
+    assert!(
+        wrong_root_err.contains("forbidden"),
+        "expected mismatch error, got: {wrong_root_err}"
+    );
+
+    second.shutdown().await.expect("shutdown second runtime");
 }

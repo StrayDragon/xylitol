@@ -212,6 +212,7 @@ async fn mcp_hub_host_bridge_feeds_get_mcp_status_and_projects_context_delta() {
                 project_root: project,
                 worktree_path: None,
                 session_id: None,
+                thread_id: None,
                 title: None,
                 initial_goal: None,
             },

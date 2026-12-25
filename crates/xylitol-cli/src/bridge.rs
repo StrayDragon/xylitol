@@ -50,24 +50,13 @@ pub fn configure_host_channel(
     );
     channel.set_params(params);
 
-    register_unary_handler(channel, "thread.attach", &uds_path, &rt, |data| {
-        let project_root = data
-            .get("project_root")
-            .and_then(Value::as_str)
-            .map(PathBuf::from)
-            .ok_or_else(|| "missing project_root".to_owned())?;
-        let session_id = data
-            .get("session_id")
-            .and_then(Value::as_str)
-            .map(SessionId::from);
-        Ok(HostRequest::OpenOrAttachThread {
-            project_root,
-            worktree_path: None,
-            session_id,
-            title: None,
-            initial_goal: None,
-        })
-    });
+    register_unary_handler(
+        channel,
+        "thread.attach",
+        &uds_path,
+        &rt,
+        decode_thread_attach,
+    );
 
     register_unary_handler(channel, "thread.submit", &uds_path, &rt, |data| {
         let thread_id = data
@@ -465,6 +454,35 @@ pub fn configure_host_channel(
 }
 
 #[cfg(unix)]
+fn decode_thread_attach(data: &Value) -> Result<HostRequest, String> {
+    let project_root = data
+        .get("project_root")
+        .and_then(Value::as_str)
+        .map(PathBuf::from)
+        .ok_or_else(|| "missing project_root".to_owned())?;
+    let session_id = data
+        .get("session_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(SessionId::from);
+    let thread_id = data
+        .get("thread_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ThreadId::from);
+    Ok(HostRequest::OpenOrAttachThread {
+        project_root,
+        worktree_path: None,
+        session_id,
+        thread_id,
+        title: None,
+        initial_goal: None,
+    })
+}
+
+#[cfg(unix)]
 fn register_unary_handler<F>(
     channel: &HostChannel,
     name: &'static str,
@@ -506,5 +524,46 @@ async fn send_uds_unary(uds_path: &Path, req: HostRequest) -> Result<Value, Stri
         } => Ok(result.unwrap_or(Value::Null)),
         HostFrame::Response { error, .. } => Err(error.unwrap_or_else(|| "host rpc failed".into())),
         _ => Err("unexpected non-response frame".into()),
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::decode_thread_attach;
+    use serde_json::json;
+    use xylitol_host::HostRequest;
+    use xylitol_sdk::{SessionId, ThreadId};
+
+    #[test]
+    fn decode_thread_attach_forwards_optional_thread_id_and_ignores_blank() {
+        let with_id = decode_thread_attach(&json!({
+            "project_root": "/repo",
+            "session_id": "sess_1",
+            "thread_id": "thr_exact"
+        }))
+        .expect("decode with thread_id");
+        assert!(matches!(
+            with_id,
+            HostRequest::OpenOrAttachThread {
+                session_id: Some(ref s),
+                thread_id: Some(ref t),
+                ..
+            } if *s == SessionId::from("sess_1") && *t == ThreadId::from("thr_exact")
+        ));
+
+        let blank_id = decode_thread_attach(&json!({
+            "project_root": "/repo",
+            "session_id": "  ",
+            "thread_id": ""
+        }))
+        .expect("decode with blank thread_id");
+        assert!(matches!(
+            blank_id,
+            HostRequest::OpenOrAttachThread {
+                session_id: None,
+                thread_id: None,
+                ..
+            }
+        ));
     }
 }

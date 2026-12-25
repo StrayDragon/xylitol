@@ -167,6 +167,7 @@ pub async fn execute_print_with_dispatcher<W: Write>(
                 project_root: project_root.to_path_buf(),
                 worktree_path: None,
                 session_id: None,
+                thread_id: None,
                 title: Some("print".into()),
                 initial_goal: Some(prompt.to_owned()),
             },
