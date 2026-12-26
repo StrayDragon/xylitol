@@ -18,6 +18,14 @@ import {
 } from "./stream/ToolsAndActivityRow";
 import { ImageLightboxDialog, UserAndMediaRow } from "./stream/UserAndMediaRow";
 
+export const TRANSCRIPT_IDS = {
+  item: (id: string) => `stream-item-${id}`,
+  root: "transcript",
+  jumpBar: "jump-to-bottom-bar",
+  unreadCount: "unread-count",
+  jumpToBottom: "jump-to-bottom",
+} as const;
+
 interface JumpListRef {
   scrollToEnd(options?: { animated?: boolean }): void;
 }
@@ -48,7 +56,7 @@ function StreamItemRow(props: { store: AppStore; item: () => TranscriptItem }) {
   });
 
   return (
-    <View testID={`stream-item-${props.item().id}`}>
+    <View testID={TRANSCRIPT_IDS.item(props.item().id)}>
       <If when={rowKind() === "user"}>
         {() => <UserAndMediaRow store={props.store} item={props.item} />}
       </If>
@@ -152,7 +160,7 @@ export function Transcript(props: { store: AppStore }) {
   return (
     <View class="flex-1">
       <List
-        testID="transcript"
+        testID={TRANSCRIPT_IDS.root}
         class="flex-1"
         each={entries()}
         keyExtractor={(entry) => entryKey(entry)}
@@ -197,14 +205,14 @@ export function Transcript(props: { store: AppStore }) {
       <If when={!pinned()}>
         {() => (
           <View
-            testID="jump-to-bottom-bar"
+            testID={TRANSCRIPT_IDS.jumpBar}
             class="flex-row items-center justify-end gap-2 px-3 pb-1"
           >
             <If when={unread() > 0}>
-              {() => <Badge testID="unread-count" label={`${unread()} 条新动态`} tone="primary" subtle />}
+              {() => <Badge testID={TRANSCRIPT_IDS.unreadCount} label={`${unread()} 条新动态`} tone="primary" subtle />}
             </If>
             <Button
-              testID="jump-to-bottom"
+              testID={TRANSCRIPT_IDS.jumpToBottom}
               label="↓ 回到最新"
               variant="primary"
               size="sm"

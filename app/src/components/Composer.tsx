@@ -19,6 +19,25 @@ import {
 import { runCommand } from "./commandRunner";
 import { shortcutLabel } from "./shortcutLabel";
 
+export const COMPOSER_IDS = {
+  root: "composer",
+  followupPaused: "followup-paused",
+  followupResume: "followup-resume",
+  followupQueue: "followup-queue",
+  followupItem: (id: string) => `followup-item-${id}`,
+  followupPromote: (id: string) => `followup-promote-${id}`,
+  followupEdit: (id: string) => `followup-edit-${id}`,
+  followupRemove: (id: string) => `followup-remove-${id}`,
+  completion: "composer-completion",
+  completionItem: (key: string) => `completion-item-${key}`,
+  chips: "composer-chips",
+  pasteChipToggle: (id: string) => `paste-chip-toggle-${id}`,
+  pasteChipRemove: (id: string) => `paste-chip-remove-${id}`,
+  attachmentRemove: (blake3: string) => `attachment-remove-${blake3}`,
+  prompt: "composer-prompt",
+  input: "composer-input",
+} as const;
+
 interface CompletionRow {
   key: string;
   label: string;
@@ -396,10 +415,10 @@ export function Composer(props: { store: AppStore }) {
   return (
     <If when={!props.store.isReadOnly()}>
       {() => (
-        <View testID="composer" class="gap-1 px-3 pb-1">
+        <View testID={COMPOSER_IDS.root} class="gap-1 px-3 pb-1">
           <If when={queuePaused() && queue().length > 0}>
             {() => (
-              <FacetSurface tone="warning" elevation="well" testID="followup-paused">
+              <FacetSurface tone="warning" elevation="well" testID={COMPOSER_IDS.followupPaused}>
                 <View class="flex-row items-center justify-between gap-2">
                   <View class="flex-row items-center gap-1.5">
                     <Icon name="paused" tone="warning" size="xs" />
@@ -408,7 +427,7 @@ export function Composer(props: { store: AppStore }) {
                     </Text>
                   </View>
                   <Button
-                    testID="followup-resume"
+                    testID={COMPOSER_IDS.followupResume}
                     label="恢复出队"
                     variant="primary"
                     size="sm"
@@ -423,11 +442,11 @@ export function Composer(props: { store: AppStore }) {
 
           <If when={queue().length > 0}>
             {() => (
-              <View testID="followup-queue" class="gap-1">
+              <View testID={COMPOSER_IDS.followupQueue} class="gap-1">
                 <Each of={queue()} key={(item) => item.id}>
                   {(item, index) => (
                     <View
-                      testID={`followup-item-${item().id}`}
+                      testID={COMPOSER_IDS.followupItem(item().id)}
                       class="flex-row items-center justify-between gap-2 rounded-(--radius) bg-card px-2 py-1"
                     >
                       <View class="flex-1 flex-row items-center gap-1.5">
@@ -443,7 +462,7 @@ export function Composer(props: { store: AppStore }) {
                       </View>
                       <View class="flex-row items-center gap-1">
                         <Button
-                          testID={`followup-promote-${item().id}`}
+                          testID={COMPOSER_IDS.followupPromote(item().id)}
                           variant="ghost"
                           size="sm"
                           accessibilityLabel="立即插队"
@@ -457,7 +476,7 @@ export function Composer(props: { store: AppStore }) {
                           </View>
                         </Button>
                         <Button
-                          testID={`followup-edit-${item().id}`}
+                          testID={COMPOSER_IDS.followupEdit(item().id)}
                           variant="ghost"
                           size="sm"
                           accessibilityLabel="编辑"
@@ -469,7 +488,7 @@ export function Composer(props: { store: AppStore }) {
                           </View>
                         </Button>
                         <Button
-                          testID={`followup-remove-${item().id}`}
+                          testID={COMPOSER_IDS.followupRemove(item().id)}
                           variant="ghost"
                           size="sm"
                           accessibilityLabel="删除"
@@ -493,7 +512,7 @@ export function Composer(props: { store: AppStore }) {
           <If when={props.store.nav().overlay === "completion" && completionRows().length > 0}>
             {() => (
               <View
-                testID="composer-completion"
+                testID={COMPOSER_IDS.completion}
                 class="gap-0.5 rounded-(--radius) bg-popover p-1"
               >
                 <View class="flex-row items-center justify-between px-1">
@@ -507,7 +526,7 @@ export function Composer(props: { store: AppStore }) {
                 <Each of={completionRows()} key={(row) => row.key}>
                   {(row, index) => (
                     <Button
-                      testID={`completion-item-${row().key}`}
+                      testID={COMPOSER_IDS.completionItem(row().key)}
                       variant="ghost"
                       selected={completionIndex() === index()}
                       class={`w-full flex-row items-center justify-between rounded-(--radius) px-2 py-1 selected:bg-accent selected:font-semibold ${
@@ -555,7 +574,7 @@ export function Composer(props: { store: AppStore }) {
               }
             >
               {() => (
-                <View testID="composer-chips" class="flex-row flex-wrap items-center gap-1.5">
+                <View testID={COMPOSER_IDS.chips} class="flex-row flex-wrap items-center gap-1.5">
                   <Each
                     of={props.store.composerPasteChips()}
                     key={(chip) => chip.id}
@@ -564,7 +583,7 @@ export function Composer(props: { store: AppStore }) {
                       <View class="gap-1">
                         <View class="flex-row items-center gap-1 rounded-(--radius) bg-card px-1.5 py-0.5">
                           <Button
-                            testID={`paste-chip-toggle-${chip().id}`}
+                            testID={COMPOSER_IDS.pasteChipToggle(chip().id)}
                             variant="ghost"
                             size="sm"
                             accessibilityLabel={`粘贴文本 ${chip().lines} 行`}
@@ -582,7 +601,7 @@ export function Composer(props: { store: AppStore }) {
                             </View>
                           </Button>
                           <Button
-                            testID={`paste-chip-remove-${chip().id}`}
+                            testID={COMPOSER_IDS.pasteChipRemove(chip().id)}
                             variant="ghost"
                             size="sm"
                             accessibilityLabel="移除粘贴文本"
@@ -615,7 +634,7 @@ export function Composer(props: { store: AppStore }) {
                           {`${ref().content_type} · ${formatByteSize(ref().byte_len)}`}
                         </Text>
                         <Button
-                          testID={`attachment-remove-${ref().blake3}`}
+                          testID={COMPOSER_IDS.attachmentRemove(ref().blake3)}
                           variant="ghost"
                           size="sm"
                           accessibilityLabel="移除附件"
@@ -632,13 +651,13 @@ export function Composer(props: { store: AppStore }) {
 
             <View class="flex-row items-start gap-2">
               <Icon
-                testID="composer-prompt"
+                testID={COMPOSER_IDS.prompt}
                 name="prompt"
                 tone="primary"
                 size="sm"
               />
               <Input
-                testID="composer-input"
+                testID={COMPOSER_IDS.input}
                 class="flex-1"
                 multiline
                 placeholder={

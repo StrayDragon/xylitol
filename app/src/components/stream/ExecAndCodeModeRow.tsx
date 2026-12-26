@@ -21,6 +21,7 @@ import {
   stringField,
   truncateOutput,
 } from "./helpers";
+import { STREAM_IDS } from "./ids";
 
 const CAS_TAIL_THRESHOLD = 64 * 1024;
 
@@ -148,11 +149,11 @@ export function ExecAndCodeModeRow(props: { store: AppStore; item: () => Transcr
   });
 
   return (
-    <View testID={`exec-row-${props.item().id}`}>
+    <View testID={STREAM_IDS.execRow(props.item().id)}>
       <If when={isIndeterminate()}>
         {() => (
           <View
-            testID={`exec-indeterminate-${props.item().id}`}
+            testID={STREAM_IDS.execIndeterminate(props.item().id)}
             class="flex-row items-center gap-1.5 border-l-2 border-warning bg-muted px-2 py-1"
           >
             <Icon name="alert" tone="warning" size="xs" />
@@ -170,8 +171,8 @@ export function ExecAndCodeModeRow(props: { store: AppStore; item: () => Transcr
         {() => (
           <View class="gap-1">
             <CollapsibleRow
-              testID={`exec-collapse-${props.item().id}`}
-              triggerTestID={`exec-trigger-${props.item().id}`}
+              testID={STREAM_IDS.execCollapse(props.item().id)}
+              triggerTestID={STREAM_IDS.execTrigger(props.item().id)}
               open={isOpen()}
               title={wireName() || "exec"}
               detail={detail()}
@@ -185,8 +186,8 @@ export function ExecAndCodeModeRow(props: { store: AppStore; item: () => Transcr
                 {() => (
                   <View class="gap-1 pl-2">
                     <CollapsibleRow
-                      testID={`run-code-script-${props.item().id}`}
-                      triggerTestID={`run-code-script-trigger-${props.item().id}`}
+                      testID={STREAM_IDS.runCodeScript(props.item().id)}
+                      triggerTestID={STREAM_IDS.runCodeScriptTrigger(props.item().id)}
                       open={mapKeyOpen(`${rowKey()}:script`, false)}
                       title="脚本源码"
                       detail={`${lineCount(codeSource())} 行 JS`}
@@ -198,7 +199,7 @@ export function ExecAndCodeModeRow(props: { store: AppStore; item: () => Transcr
                       }
                     >
                       <Text
-                        testID={`run-code-source-${props.item().id}`}
+                        testID={STREAM_IDS.runCodeSource(props.item().id)}
                         class="select-text text-xs text-muted-foreground"
                       >
                         {codeSource() || "无脚本文本"}
@@ -206,8 +207,8 @@ export function ExecAndCodeModeRow(props: { store: AppStore; item: () => Transcr
                     </CollapsibleRow>
 
                     <CollapsibleRow
-                      testID={`run-code-audit-${props.item().id}`}
-                      triggerTestID={`run-code-audit-trigger-${props.item().id}`}
+                      testID={STREAM_IDS.runCodeAudit(props.item().id)}
+                      triggerTestID={STREAM_IDS.runCodeAuditTrigger(props.item().id)}
                       open={mapKeyOpen(`${rowKey()}:audit`, true)}
                       title="嵌套调用审计"
                       detail={`${nestedCalls().length} 次`}
@@ -277,8 +278,8 @@ export function ExecAndCodeModeRow(props: { store: AppStore; item: () => Transcr
                     </CollapsibleRow>
 
                     <CollapsibleRow
-                      testID={`run-code-result-${props.item().id}`}
-                      triggerTestID={`run-code-result-trigger-${props.item().id}`}
+                      testID={STREAM_IDS.runCodeResult(props.item().id)}
+                      triggerTestID={STREAM_IDS.runCodeResultTrigger(props.item().id)}
                       open={mapKeyOpen(`${rowKey()}:result`, true)}
                       title="返回值"
                       onToggle={() =>
@@ -289,7 +290,7 @@ export function ExecAndCodeModeRow(props: { store: AppStore; item: () => Transcr
                       }
                     >
                       <Text
-                        testID={`run-code-output-${props.item().id}`}
+                        testID={STREAM_IDS.runCodeOutput(props.item().id)}
                         class="select-text text-xs text-muted-foreground"
                       >
                         {truncateOutput(outputText(), 4000) || "无输出"}
@@ -315,7 +316,7 @@ export function ExecAndCodeModeRow(props: { store: AppStore; item: () => Transcr
                               const isStderr = () => chunk().stream === "stderr";
                               return (
                                 <View
-                                  testID={`exec-chunk-${props.item().id}-${index()}`}
+                                  testID={STREAM_IDS.execChunk(props.item().id, index())}
                                   class={
                                     isStderr()
                                       ? "border-l-2 border-warning pl-2"
@@ -325,8 +326,8 @@ export function ExecAndCodeModeRow(props: { store: AppStore; item: () => Transcr
                                   <Text
                                     testID={
                                       isStderr()
-                                        ? `exec-stderr-${props.item().id}-${index()}`
-                                        : `exec-stdout-${props.item().id}-${index()}`
+                                        ? STREAM_IDS.execStderr(props.item().id, index())
+                                        : STREAM_IDS.execStdout(props.item().id, index())
                                     }
                                     class={
                                       isStderr()
@@ -346,7 +347,7 @@ export function ExecAndCodeModeRow(props: { store: AppStore; item: () => Transcr
                     <If when={outputChunks().length === 0}>
                       {() => (
                         <Text
-                          testID={`exec-output-${props.item().id}`}
+                          testID={STREAM_IDS.execOutput(props.item().id)}
                           class="select-text text-xs text-muted-foreground"
                         >
                           {shownOutput() || "等待输出…"}
@@ -356,13 +357,13 @@ export function ExecAndCodeModeRow(props: { store: AppStore; item: () => Transcr
                     <If when={casLarge()}>
                       {() => (
                         <View
-                          testID={`exec-cas-${props.item().id}`}
+                          testID={STREAM_IDS.execCas(props.item().id)}
                           class="flex-row flex-wrap items-center justify-between gap-2 pt-1"
                         >
                           <Text class="select-none text-xs text-muted-foreground">{casMeta()}</Text>
                           <View class="flex-row items-center gap-2">
                             <Button
-                              testID={`exec-cas-tail-${props.item().id}`}
+                              testID={STREAM_IDS.execCasTail(props.item().id)}
                               label="查看末尾"
                               variant="secondary"
                               onPress={() => {
@@ -370,7 +371,7 @@ export function ExecAndCodeModeRow(props: { store: AppStore; item: () => Transcr
                               }}
                             />
                             <Button
-                              testID={`exec-cas-more-${props.item().id}`}
+                              testID={STREAM_IDS.execCasMore(props.item().id)}
                               label="加载更多"
                               variant="secondary"
                               onPress={() => {
@@ -389,7 +390,7 @@ export function ExecAndCodeModeRow(props: { store: AppStore; item: () => Transcr
             <If when={!isOpen() && preview().length > 0}>
               {() => (
                 <Text
-                  testID={`exec-preview-${props.item().id}`}
+                  testID={STREAM_IDS.execPreview(props.item().id)}
                   class="select-text text-xs text-muted-foreground"
                 >
                   {preview()}

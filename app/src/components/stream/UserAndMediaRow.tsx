@@ -13,6 +13,7 @@ import {
   MODALITY_LABEL,
   shortHash,
 } from "./helpers";
+import { STREAM_IDS } from "./ids";
 
 export function UserAndMediaRow(props: { store: AppStore; item: () => TranscriptItem }) {
   const text = computed(() => props.item().text ?? "");
@@ -29,14 +30,14 @@ export function UserAndMediaRow(props: { store: AppStore; item: () => Transcript
   );
 
   return (
-    <View testID={`user-row-${props.item().id}`} class="gap-1">
+    <View testID={STREAM_IDS.userRow(props.item().id)} class="gap-1">
       <View class="flex-row items-center gap-1.5">
         <Icon name="prompt" tone="primary" size="xs" />
         <Text class="select-none text-xs font-semibold text-foreground">你</Text>
         <If when={isSteer()}>
           {() => (
             <Badge
-              testID={`steer-badge-${props.item().id}`}
+              testID={STREAM_IDS.steerBadge(props.item().id)}
               label="插队"
               tone="primary"
               subtle
@@ -51,7 +52,7 @@ export function UserAndMediaRow(props: { store: AppStore; item: () => Transcript
         <If when={createdAt().length > 0}>
           {() => (
             <Text
-              testID={`user-timestamp-${props.item().id}`}
+              testID={STREAM_IDS.userTimestamp(props.item().id)}
               class="select-none text-xs text-muted-foreground"
             >
               {createdAt()}
@@ -64,8 +65,8 @@ export function UserAndMediaRow(props: { store: AppStore; item: () => Transcript
         <If when={isLongPaste()}>
           {() => (
             <CollapsibleRow
-              testID={`paste-collapse-${props.item().id}`}
-              triggerTestID={`paste-trigger-${props.item().id}`}
+              testID={STREAM_IDS.pasteCollapse(props.item().id)}
+              triggerTestID={STREAM_IDS.pasteTrigger(props.item().id)}
               open={pasteOpen()}
               title="已折叠粘贴文本"
               meta={`· ${lines()} 行`}
@@ -73,7 +74,7 @@ export function UserAndMediaRow(props: { store: AppStore; item: () => Transcript
               onToggle={() => props.store.toggleItemExpanded(pasteKey())}
             >
               <Text
-                testID={`paste-body-${props.item().id}`}
+                testID={STREAM_IDS.pasteBody(props.item().id)}
                 class="select-text text-xs text-foreground"
               >
                 {text()}
@@ -84,7 +85,7 @@ export function UserAndMediaRow(props: { store: AppStore; item: () => Transcript
         <If when={!isLongPaste()}>
           {() => (
             <Text
-              testID={`user-text-${props.item().id}`}
+              testID={STREAM_IDS.userText(props.item().id)}
               class="select-text text-sm text-foreground"
             >
               {text()}
@@ -96,7 +97,7 @@ export function UserAndMediaRow(props: { store: AppStore; item: () => Transcript
       <If when={attachments().length > 0}>
         {() => (
           <View
-            testID={`user-attachments-${props.item().id}`}
+            testID={STREAM_IDS.userAttachments(props.item().id)}
             class="flex-row flex-wrap items-center gap-2 pl-3"
           >
             <Each of={attachments()} key={(attachment) => attachment.blake3}>
@@ -116,7 +117,7 @@ export function UserAndMediaRow(props: { store: AppStore; item: () => Transcript
                     <If when={modality() === "image"}>
                       {() => (
                         <Button
-                          testID={`attachment-thumb-${props.item().id}-${index()}`}
+                          testID={STREAM_IDS.attachmentThumb(props.item().id, index())}
                           label={`查看大图 ${chipLabel()}`}
                           variant="ghost"
                           class="flex-row items-center gap-2 px-2 py-1"
@@ -124,7 +125,7 @@ export function UserAndMediaRow(props: { store: AppStore; item: () => Transcript
                         >
                           <View class="flex-row items-center gap-2">
                             <Image
-                              testID={`attachment-image-${props.item().id}-${index()}`}
+                              testID={STREAM_IDS.attachmentImage(props.item().id, index())}
                               src={attachmentSrc(attachment())}
                               accessibilityLabel={chipLabel()}
                               style={{
@@ -147,7 +148,7 @@ export function UserAndMediaRow(props: { store: AppStore; item: () => Transcript
                     <If when={modality() !== "image"}>
                       {() => (
                         <View
-                          testID={`attachment-chip-${props.item().id}-${index()}`}
+                          testID={STREAM_IDS.attachmentChip(props.item().id, index())}
                           class="flex-row items-center gap-1 rounded-(--radius) bg-muted px-2 py-1"
                         >
                           <Icon name="file" tone="primary" size="xs" />
@@ -176,7 +177,7 @@ export function ImageLightboxDialog(props: { store: AppStore }) {
 
   return (
     <Dialog
-      testID="lightbox"
+      testID={STREAM_IDS.lightbox}
       open={lightboxOpen()}
       title={
         lightbox()?.label ? `图像预览 · ${lightbox()?.label}` : "图像预览"
@@ -190,25 +191,25 @@ export function ImageLightboxDialog(props: { store: AppStore }) {
           const current = () => props.store.lightbox();
           const zoom = () => current()?.zoom ?? 1;
           return (
-            <View testID="image-lightbox" class="gap-2">
+            <View testID={STREAM_IDS.imageLightbox} class="gap-2">
               <View class="flex-row items-center gap-2">
                 <Button
-                  testID="lightbox-zoom-out"
+                  testID={STREAM_IDS.lightboxZoomOut}
                   label="-"
                   variant="secondary"
                   onPress={() => props.store.zoomLightbox(-0.25)}
                 />
-                <Text testID="lightbox-zoom-value" class="select-none text-xs text-foreground">
+                <Text testID={STREAM_IDS.lightboxZoomValue} class="select-none text-xs text-foreground">
                   {`${Math.round(zoom() * 100)}%`}
                 </Text>
                 <Button
-                  testID="lightbox-zoom-in"
+                  testID={STREAM_IDS.lightboxZoomIn}
                   label="+"
                   variant="secondary"
                   onPress={() => props.store.zoomLightbox(0.25)}
                 />
                 <Button
-                  testID="lightbox-zoom-reset"
+                  testID={STREAM_IDS.lightboxZoomReset}
                   label="1:1"
                   variant="secondary"
                   onPress={() => props.store.setLightboxZoom(1)}
@@ -216,7 +217,7 @@ export function ImageLightboxDialog(props: { store: AppStore }) {
               </View>
               <View class="items-center justify-center bg-surface-code p-2">
                 <Image
-                  testID="lightbox-image"
+                  testID={STREAM_IDS.lightboxImage}
                   src={current()?.src ?? ""}
                   accessibilityLabel={current()?.label ?? "图像预览"}
                   style={{

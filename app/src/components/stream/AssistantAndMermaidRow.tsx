@@ -6,6 +6,7 @@ import { TextView } from "nsh/base";
 import type { AppStore, TranscriptItem } from "../../store";
 import { Button, CollapsibleRow, FacetSurface, Icon, colsFromPoints } from "../../ui";
 import { finishReasonOf, formatDuration, formatElapsed } from "./helpers";
+import { STREAM_IDS } from "./ids";
 
 export interface MermaidBlock {
   id: string;
@@ -55,7 +56,7 @@ function MermaidDiagram(props: {
 
   return (
     <FacetSurface
-      testID={`mermaid-${cacheKey()}`}
+      testID={STREAM_IDS.mermaid(cacheKey())}
       tone={status() === "fallback" ? "warning" : "primary"}
       elevation="well"
     >
@@ -72,7 +73,7 @@ function MermaidDiagram(props: {
       <If when={status() === "ready"}>
         {() => (
           <Text
-            testID={`mermaid-ascii-${cacheKey()}`}
+            testID={STREAM_IDS.mermaidAscii(cacheKey())}
             class="select-text text-xs text-foreground"
           >
             {(state()?.lines ?? []).join("\n")}
@@ -83,7 +84,7 @@ function MermaidDiagram(props: {
         {() => (
           <View class="gap-1">
             <Text
-              testID={`mermaid-fallback-${cacheKey()}`}
+              testID={STREAM_IDS.mermaidFallback(cacheKey())}
               class="select-none text-xs text-warning"
             >
               图表超出可用宽度或无法解析，已降级为源码
@@ -124,7 +125,7 @@ export function AssistantAndMermaidRow(props: {
   const isError = computed(() => Boolean(props.item().isError));
 
   return (
-    <View testID={`assistant-row-${props.item().id}`} class="gap-1">
+    <View testID={STREAM_IDS.assistantRow(props.item().id)} class="gap-1">
       <View class="flex-row items-center gap-1.5">
         <Icon name="brand" tone="primary" size="xs" />
         <Text class="select-none text-xs font-semibold text-foreground">XYlitol</Text>
@@ -143,7 +144,7 @@ export function AssistantAndMermaidRow(props: {
       <If when={isLive() && reasoning().length > 0}>
         {() => (
           <View
-            testID={`reasoning-live-${props.item().id}`}
+            testID={STREAM_IDS.reasoningLive(props.item().id)}
             class="gap-0 pl-3"
           >
             <View class="flex-row items-center gap-1.5">
@@ -158,8 +159,8 @@ export function AssistantAndMermaidRow(props: {
       <If when={!isLive() && reasoning().length > 0}>
         {() => (
           <CollapsibleRow
-            testID={`reasoning-${props.item().id}`}
-            triggerTestID={`reasoning-trigger-${props.item().id}`}
+            testID={STREAM_IDS.reasoning(props.item().id)}
+            triggerTestID={STREAM_IDS.reasoningTrigger(props.item().id)}
             open={reasoningOpen()}
             title="思考过程"
             detail={reasoningDuration().length > 0 ? `· 耗时 ${reasoningDuration()}` : undefined}
@@ -173,7 +174,7 @@ export function AssistantAndMermaidRow(props: {
 
       <If when={isLive() && Boolean(heartbeat())}>
         {() => (
-          <View testID="task-heartbeat" class="flex-row items-center gap-1.5 pl-3">
+          <View testID={STREAM_IDS.taskHeartbeat} class="flex-row items-center gap-1.5 pl-3">
             <Icon name="running" tone="primary" size="xs" />
             <Text class="select-none text-xs text-muted-foreground">
               {`${heartbeat()?.phase ?? ""} · ${formatElapsed(heartbeat()?.elapsed_ms)}`}
@@ -186,7 +187,7 @@ export function AssistantAndMermaidRow(props: {
         {() => (
           <View class="pl-3">
             <TextView
-              testID={`assistant-markdown-${props.item().id}`}
+              testID={STREAM_IDS.assistantMarkdown(props.item().id)}
               markdown={markdown()}
               options={{ streaming: isLive() }}
               selectable
@@ -216,7 +217,7 @@ export function AssistantAndMermaidRow(props: {
       <If when={isTruncated()}>
         {() => (
           <View
-            testID={`truncation-tail-${props.item().id}`}
+            testID={STREAM_IDS.truncationTail(props.item().id)}
             class="flex-row items-center justify-between gap-2 rounded-(--radius) bg-muted px-2 py-1"
           >
             <View class="flex-row items-center gap-1.5">
@@ -228,7 +229,7 @@ export function AssistantAndMermaidRow(props: {
               </Text>
             </View>
             <Button
-              testID={`continue-generation-${props.item().id}`}
+              testID={STREAM_IDS.continueGeneration(props.item().id)}
               label="继续生成"
               variant="secondary"
               disabled={props.store.isReadOnly()}
@@ -241,14 +242,14 @@ export function AssistantAndMermaidRow(props: {
       <If when={isError()}>
         {() => (
           <View
-            testID={`assistant-error-${props.item().id}`}
+            testID={STREAM_IDS.assistantError(props.item().id)}
             class="flex-row items-center justify-between gap-2 border-l-2 border-destructive bg-muted px-2 py-1"
           >
             <Text class="select-text text-xs text-destructive">
               {`模型调用失败：${text()}`}
             </Text>
             <Button
-              testID={`retry-step-${props.item().id}`}
+              testID={STREAM_IDS.retryStep(props.item().id)}
               label="重试本步"
               variant="secondary"
               disabled={props.store.isReadOnly()}

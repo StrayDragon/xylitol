@@ -20,6 +20,7 @@ export { Input, type UiInputProps } from "./Input";
 export { MOTION_CLASSES, MOTION_DURATION_MS } from "./motion";
 export { safeAsyncHandler, safeHandler, type HandlerErrorSink } from "./safe";
 export { Tabs, type UiTabItem, type UiTabsProps } from "./Tabs";
+export { byId, type TestId } from "./testIds";
 export { ToastOverlay, type ToastOverlayProps } from "./ToastOverlay";
 export { TreeView, type UiTreeProps } from "./TreeView";
 export {

@@ -6,6 +6,14 @@ import type { PendingDecisionProjection } from "../protocol";
 import { partitionDecisionSummary } from "../selectors";
 import { Button, FacetSurface } from "../ui";
 
+export const DECISION_CARD_IDS = {
+  card: (token: string) => `decision-card-${token}`,
+  title: "decision-title",
+  detail: "decision-detail",
+  approve: (token: string) => `decision-approve-${token}`,
+  deny: (token: string) => `decision-deny-${token}`,
+} as const;
+
 export function DecisionCard(props: {
   decision: PendingDecisionProjection;
   readOnly?: boolean;
@@ -16,14 +24,14 @@ export function DecisionCard(props: {
 
   return (
     <FacetSurface
-      testID={`decision-card-${props.decision.decision_token}`}
+      testID={DECISION_CARD_IDS.card(props.decision.decision_token)}
       tone="warning"
       elevation="focus"
     >
-      <Text testID="decision-title" class="select-none text-sm font-semibold text-foreground">
+      <Text testID={DECISION_CARD_IDS.title} class="select-none text-sm font-semibold text-foreground">
         {`[[DecisionGate]] ${props.decision.request_kind}`}
       </Text>
-      <View testID="decision-detail" class="gap-0.5">
+      <View testID={DECISION_CARD_IDS.detail} class="gap-0.5">
         <Each of={partitioned().highlights} key={(item) => item.key}>
           {(item) => (
             <Text class="select-text text-xs font-semibold text-foreground">
@@ -50,13 +58,13 @@ export function DecisionCard(props: {
         {() => (
           <View class="flex-row gap-2 pt-1">
             <Button
-              testID={`decision-approve-${props.decision.decision_token}`}
+              testID={DECISION_CARD_IDS.approve(props.decision.decision_token)}
               label="批准"
               variant="primary"
               onPress={props.onApprove}
             />
             <Button
-              testID={`decision-deny-${props.decision.decision_token}`}
+              testID={DECISION_CARD_IDS.deny(props.decision.decision_token)}
               label="拒绝"
               variant="secondary"
               onPress={props.onDeny}

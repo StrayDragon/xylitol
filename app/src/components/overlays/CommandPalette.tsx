@@ -21,6 +21,7 @@ import {
 import { runCommand } from "../commandRunner";
 import { DOCK_WIDGETS, primaryEdgeForWidget } from "../dockWidgets";
 import { shortcutLabel } from "../shortcutLabel";
+import { OVERLAY_IDS } from "./ids";
 
 const SHORTCUT_ACTIONS: readonly string[] = Object.freeze([
   ACTION_IDS.commandPalette,
@@ -102,13 +103,13 @@ export function CommandPalette(props: { store: AppStore }) {
       tone="primary"
       closeOnEscape={false}
       closeOnBackdropPress={false}
-      testID="command-palette"
+      testID={OVERLAY_IDS.commandPalette}
       onOpenChange={(event) => {
         if (!event.open) props.store.dispatchNav({ type: "CLOSE_OVERLAY" });
       }}
     >
       <Input
-        testID="palette-search"
+        testID={OVERLAY_IDS.paletteSearch}
         value={query()}
         placeholder="搜索命令…"
         autoFocus
@@ -116,12 +117,12 @@ export function CommandPalette(props: { store: AppStore }) {
         onSubmit={() => submitSearch()}
       />
 
-      <View testID="palette-commands" class="gap-0.5">
+      <View testID={OVERLAY_IDS.paletteCommands} class="gap-0.5">
         <Text class="select-none text-xs text-muted-foreground">命令（共 {COMMANDS.length} 个）</Text>
         <Each of={matches()} key={(command) => command.id}>
           {(command) => (
             <Button
-              testID={`palette-command-${command().id}`}
+              testID={OVERLAY_IDS.paletteCommand(command().id)}
               variant="ghost"
               size="sm"
               class="w-full flex-row items-center justify-between rounded-(--radius) px-2 py-1 hover:bg-accent"
@@ -145,13 +146,13 @@ export function CommandPalette(props: { store: AppStore }) {
         </Each>
       </View>
 
-      <View testID="palette-dock-widgets" class="gap-0.5">
+      <View testID={OVERLAY_IDS.paletteDockWidgets} class="gap-0.5">
         <Text class="select-none text-xs text-muted-foreground">Dock 挂件</Text>
         <View class="flex-row flex-wrap items-center gap-1">
           <Each of={DOCK_WIDGETS} key={(widget) => widget.id}>
             {(widget) => (
               <Button
-                testID={`palette-dock-${widget().id}`}
+                testID={OVERLAY_IDS.paletteDock(widget().id)}
                 variant="ghost"
                 size="sm"
                 accessibilityLabel={`切换 Dock 挂件 ${widget().title}`}
@@ -167,7 +168,7 @@ export function CommandPalette(props: { store: AppStore }) {
         </View>
       </View>
 
-      <View testID="palette-shortcuts" class="gap-0.5">
+      <View testID={OVERLAY_IDS.paletteShortcuts} class="gap-0.5">
         <Text class="select-none text-xs text-muted-foreground">
           {`快捷键自定义 · 当前动作：${actionTitle()}`}
         </Text>
@@ -175,7 +176,7 @@ export function CommandPalette(props: { store: AppStore }) {
           <Each of={SHORTCUT_ACTIONS} key={(actionId) => actionId}>
             {(actionId) => (
               <Button
-                testID={`palette-action-${actionId().replace(/[^a-zA-Z0-9]/g, "_")}`}
+                testID={OVERLAY_IDS.paletteAction(actionId())}
                 variant="ghost"
                 size="sm"
                 selected={selectedAction() === actionId()}
@@ -186,14 +187,14 @@ export function CommandPalette(props: { store: AppStore }) {
             )}
           </Each>
         </View>
-        <Text testID="palette-current-binding" class="select-text text-xs text-muted-foreground">
+        <Text testID={OVERLAY_IDS.paletteCurrentBinding} class="select-text text-xs text-muted-foreground">
           {selectedBindings().length > 0
             ? selectedBindings().join(" / ")
             : "当前未绑定"}
         </Text>
         <View class="flex-row items-center gap-1">
           <Input
-            testID="palette-shortcut-input"
+            testID={OVERLAY_IDS.paletteShortcutInput}
             class="flex-1"
             value={shortcutDraft()}
             placeholder="输入新键位，如 mod+shift+p"
@@ -201,7 +202,7 @@ export function CommandPalette(props: { store: AppStore }) {
             onSubmit={() => saveShortcut()}
           />
           <Button
-            testID="palette-shortcut-save"
+            testID={OVERLAY_IDS.paletteShortcutSave}
             label="保存快捷键"
             variant="primary"
             size="sm"

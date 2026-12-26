@@ -4,6 +4,7 @@
 import { Text, View } from "nsh";
 import type { AppStore } from "../../store";
 import { Button, Dialog, EditorView, FacetSurface } from "../../ui";
+import { OVERLAY_IDS } from "./ids";
 
 export function EditorModal(props: { store: AppStore }) {
   return (
@@ -13,7 +14,7 @@ export function EditorModal(props: { store: AppStore }) {
       tone="primary"
       closeOnEscape={false}
       closeOnBackdropPress={false}
-      testID="editor-modal"
+      testID={OVERLAY_IDS.editorModal}
       onOpenChange={(event) => {
         if (!event.open) props.store.dispatchNav({ type: "CLOSE_OVERLAY" });
       }}
@@ -24,7 +25,7 @@ export function EditorModal(props: { store: AppStore }) {
             Ctrl+Shift+[ / ] 折叠/展开代码块
           </Text>
           <Button
-            testID="editor-modal-done"
+            testID={OVERLAY_IDS.editorModalDone}
             label="完成"
             variant="primary"
             size="sm"
@@ -34,7 +35,7 @@ export function EditorModal(props: { store: AppStore }) {
       </FacetSurface>
 
       <EditorView
-        testID="editor-modal-editor"
+        testID={OVERLAY_IDS.editorModalEditor}
         value={props.store.composerDraft()}
         language="markdown"
         placeholder="输入提示词…"

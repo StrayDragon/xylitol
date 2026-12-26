@@ -5,6 +5,7 @@ import { computed, Text, View } from "nsh";
 import type { AppStore, TranscriptItem } from "../../store";
 import { Button, CollapsibleRow, FacetSurface, Icon } from "../../ui";
 import { formatClockTime, formatDuration } from "./helpers";
+import { STREAM_IDS } from "./ids";
 
 function summaryText(item: TranscriptItem): string {
   const metrics = item.turnSummary;
@@ -52,12 +53,20 @@ export function SystemContextRow(props: {
   const summary = computed(() => summaryText(props.item()));
 
   return (
-    <View testID={`system-row-${props.item().id}`} class="gap-1">
+    <View testID={STREAM_IDS.systemRow(props.item().id)} class="gap-1">
       <If when={isEpoch()}>
         {() => (
           <CollapsibleRow
-            testID={isActiveEpoch() ? "epoch-card" : `epoch-row-${props.item().id}`}
-            triggerTestID={isActiveEpoch() ? "epoch-trigger" : `epoch-trigger-${props.item().id}`}
+            testID={
+              isActiveEpoch()
+                ? STREAM_IDS.epochCard
+                : STREAM_IDS.epochRow(props.item().id)
+            }
+            triggerTestID={
+              isActiveEpoch()
+                ? STREAM_IDS.epochTrigger
+                : STREAM_IDS.epochTriggerFor(props.item().id)
+            }
             open={isOpen()}
             title={epochTitle(props.item())}
             detail={detail()}
@@ -77,7 +86,7 @@ export function SystemContextRow(props: {
               {() => {
                 const current = () => rollup();
                 return (
-                  <View testID={`epoch-rollup-${props.item().id}`} class="gap-1 py-1">
+                  <View testID={STREAM_IDS.epochRollup(props.item().id)} class="gap-1 py-1">
                     <If when={(current()?.goal ?? "").length > 0}>
                       {() => (
                         <Text class="select-text text-xs text-muted-foreground">
@@ -131,7 +140,7 @@ export function SystemContextRow(props: {
       <If when={!isEpoch() && systemKind() === "turn_summary"}>
         {() => (
           <View
-            testID={`turn-summary-${props.item().id}`}
+            testID={STREAM_IDS.turnSummary(props.item().id)}
             class="flex-row items-center justify-between gap-2 px-1.5 py-0.5"
           >
             <Text class="select-none text-xs text-muted-foreground">
@@ -177,7 +186,7 @@ export function SystemContextRow(props: {
               <If when={Boolean(props.item().errorRetryable)}>
                 {() => (
                   <Button
-                    testID={`retry-step-${props.item().id}`}
+                    testID={STREAM_IDS.retryStep(props.item().id)}
                     label="重试本步"
                     variant="secondary"
                     disabled={props.store.isReadOnly()}
@@ -201,7 +210,7 @@ export function SystemContextRow(props: {
       >
         {() => (
           <View
-            testID={`system-micro-${props.item().id}`}
+            testID={STREAM_IDS.systemMicro(props.item().id)}
             class="flex-row items-center justify-between gap-2 px-1.5 py-0.5"
           >
             <View class="flex-row items-center gap-1.5">

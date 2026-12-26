@@ -16,6 +16,7 @@ import {
   type SemanticTone,
 } from "../../ui";
 import { formatDuration, truncateOutput } from "./helpers";
+import { STREAM_IDS } from "./ids";
 
 export type TranscriptGroupedEntry = GroupedTranscriptEntry<TranscriptItem>;
 export type ActivityGroupEntry = Extract<TranscriptGroupedEntry, { kind: "activity_group" }>;
@@ -91,7 +92,7 @@ export function ToolsAndActivityRow(props: {
   );
 
   return (
-    <View testID={`tool-row-${props.item().id}`}>
+    <View testID={STREAM_IDS.toolRow(props.item().id)}>
       <If when={renderer().kind === "surface"}>
         {() => (
           <View class="flex-row items-center gap-1.5 px-1.5 py-0.5">
@@ -108,8 +109,8 @@ export function ToolsAndActivityRow(props: {
       <If when={renderer().kind !== "surface"}>
         {() => (
           <CollapsibleRow
-            testID={`tool-collapse-${props.item().id}`}
-            triggerTestID={`tool-trigger-${props.item().id}`}
+            testID={STREAM_IDS.toolCollapse(props.item().id)}
+            triggerTestID={STREAM_IDS.toolTrigger(props.item().id)}
             open={isOpen()}
             title={displayName()}
             detail={detail()}
@@ -124,7 +125,7 @@ export function ToolsAndActivityRow(props: {
               <If when={Boolean(props.item().argumentsText)}>
                 {() => (
                   <Text
-                    testID={`tool-args-${props.item().id}`}
+                    testID={STREAM_IDS.toolArgs(props.item().id)}
                     class="select-text text-xs text-muted-foreground"
                   >
                     {truncateOutput(props.item().argumentsText ?? "", 1000)}
@@ -134,7 +135,7 @@ export function ToolsAndActivityRow(props: {
               <If when={Boolean(props.item().outputText)}>
                 {() => (
                   <Text
-                    testID={`tool-output-${props.item().id}`}
+                    testID={STREAM_IDS.toolOutput(props.item().id)}
                     class={`select-text text-xs ${outputTone()}`}
                   >
                     {truncateOutput(props.item().outputText ?? "", 2000)}
@@ -174,10 +175,10 @@ export function ToolsActivityGroupRow(props: {
   const duration = computed(() => formatDuration(props.group().totalDurationMs));
 
   return (
-    <View testID={`activity-group-${props.group().id}`}>
+    <View testID={STREAM_IDS.activityGroup(props.group().id)}>
       <CollapsibleRow
-        testID={`tool-group-${props.group().id}`}
-        triggerTestID={`tool-group-trigger-${props.group().id}`}
+        testID={STREAM_IDS.toolGroup(props.group().id)}
+        triggerTestID={STREAM_IDS.toolGroupTrigger(props.group().id)}
         open={isOpen()}
         title={props.group().summaryLabel}
         meta={duration().length > 0 ? `· ${duration()}` : undefined}

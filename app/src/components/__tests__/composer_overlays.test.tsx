@@ -12,6 +12,11 @@ import type {
   SwitchModelResponse,
 } from "../../protocol";
 import { classifyMcpState } from "../mcpState";
+import { byId } from "../../ui";
+import { COMPOSER_IDS } from "../Composer";
+import { DOCK_IDS } from "../DockContainer";
+import { EMPTY_STATE_IDS } from "../EmptyState";
+import { OVERLAY_IDS } from "../overlays/ids";
 
 const flush = async (): Promise<void> => {
   for (let index = 0; index < 8; index += 1) {
@@ -60,62 +65,62 @@ class RacingTransport extends MemoryMockTransport {
 
 test("Composer 三色补全可采纳、Esc 分级清草稿、历史上下与长粘贴折叠", async () => {
   const app = await open("../../../App.tsx", { width: 1600, height: 900 });
-  await app.type("id:empty-input", "开始");
-  await app.submit("id:empty-input");
-  expect(app.shows("id:composer")).toBe(true);
-  expect(app.shows("id:composer-prompt")).toBe(true);
+  await app.type(byId(EMPTY_STATE_IDS.input), "开始");
+  await app.submit(byId(EMPTY_STATE_IDS.input));
+  expect(app.shows(byId(COMPOSER_IDS.root))).toBe(true);
+  expect(app.shows(byId(COMPOSER_IDS.prompt))).toBe(true);
 
-  await app.type("id:composer-input", "/");
-  await app.waitFor("id:composer-completion");
+  await app.type(byId(COMPOSER_IDS.input), "/");
+  await app.waitFor(byId(COMPOSER_IDS.completion));
   expect(app.texts().some((text) => text.includes("/inspect"))).toBe(true);
-  await app.press("id:completion-item-inspect");
-  expect(app.value("id:composer-input")).toBe("/inspect ");
+  await app.press(byId(COMPOSER_IDS.completionItem("inspect")));
+  expect(app.value(byId(COMPOSER_IDS.input))).toBe("/inspect ");
 
-  await app.clear("id:composer-input");
-  await app.type("id:composer-input", "@store");
-  await app.waitFor("id:composer-completion");
+  await app.clear(byId(COMPOSER_IDS.input));
+  await app.type(byId(COMPOSER_IDS.input), "@store");
+  await app.waitFor(byId(COMPOSER_IDS.completion));
   expect(app.texts().some((text) => text.includes("@app/src/store.ts"))).toBe(true);
-  await app.press("id:completion-item-app/src/store.ts");
-  expect(app.value("id:composer-input")).toBe("@app/src/store.ts ");
+  await app.press(byId(COMPOSER_IDS.completionItem("app/src/store.ts")));
+  expect(app.value(byId(COMPOSER_IDS.input))).toBe("@app/src/store.ts ");
 
-  await app.clear("id:composer-input");
-  await app.type("id:composer-input", "$dev");
-  await app.waitFor("id:composer-completion");
+  await app.clear(byId(COMPOSER_IDS.input));
+  await app.type(byId(COMPOSER_IDS.input), "$dev");
+  await app.waitFor(byId(COMPOSER_IDS.completion));
   expect(app.texts().some((text) => text.includes("$xylitol-dev"))).toBe(true);
 
-  await app.clear("id:composer-input");
-  await app.type("id:composer-input", "/");
-  await app.waitFor("id:composer-completion");
+  await app.clear(byId(COMPOSER_IDS.input));
+  await app.type(byId(COMPOSER_IDS.input), "/");
+  await app.waitFor(byId(COMPOSER_IDS.completion));
   await app.keyboard.press("escape");
-  expect(app.shows("id:composer-completion")).toBe(false);
-  expect(app.value("id:composer-input")).toBe("/");
+  expect(app.shows(byId(COMPOSER_IDS.completion))).toBe(false);
+  expect(app.value(byId(COMPOSER_IDS.input))).toBe("/");
   await app.keyboard.press("escape");
-  expect(app.value("id:composer-input")).toBe("");
+  expect(app.value(byId(COMPOSER_IDS.input))).toBe("");
 
-  await app.type("id:composer-input", "第一条");
-  await app.submit("id:composer-input");
-  await app.clear("id:composer-input");
+  await app.type(byId(COMPOSER_IDS.input), "第一条");
+  await app.submit(byId(COMPOSER_IDS.input));
+  await app.clear(byId(COMPOSER_IDS.input));
   await app.keyboard.press("up");
-  expect(app.value("id:composer-input")).toBe("第一条");
+  expect(app.value(byId(COMPOSER_IDS.input))).toBe("第一条");
   await app.keyboard.press("down");
-  expect(app.value("id:composer-input")).toBe("");
+  expect(app.value(byId(COMPOSER_IDS.input))).toBe("");
 
   const pasted = Array.from({ length: 12 }, (_, index) => `pasted-${index}`).join("\n");
-  await app.paste("id:composer-input", { text: pasted });
+  await app.paste(byId(COMPOSER_IDS.input), { text: pasted });
   expect(app.texts().some((text) => text.includes("粘贴文本 · 12 行"))).toBe(true);
-  await app.press("id:paste-chip-toggle-paste_1");
+  await app.press(byId(COMPOSER_IDS.pasteChipToggle("paste_1")));
   expect(app.texts().some((text) => text.includes("pasted-11"))).toBe(true);
 });
 
 test("CommandPalette 全量命令、保留键拒绝与 Dock 换挂及窄屏折叠闭环", async () => {
   const app = await open("../../../App.tsx", { width: 1600, height: 900 });
-  await app.type("id:empty-input", "开始");
-  await app.submit("id:empty-input");
-  await app.type("id:composer-input", "草稿");
+  await app.type(byId(EMPTY_STATE_IDS.input), "开始");
+  await app.submit(byId(EMPTY_STATE_IDS.input));
+  await app.type(byId(COMPOSER_IDS.input), "草稿");
   await app.keyboard.press("mod+k");
-  await app.waitFor("id:command-palette");
+  await app.waitFor(byId(OVERLAY_IDS.commandPalette));
 
-  const paletteTexts = app.texts("id:command-palette");
+  const paletteTexts = app.texts(byId(OVERLAY_IDS.commandPalette));
   for (const name of [
     "/new",
     "/threads",
@@ -131,246 +136,246 @@ test("CommandPalette 全量命令、保留键拒绝与 Dock 换挂及窄屏折�
   }
   expect(paletteTexts.some((text) => text.includes("/clear"))).toBe(false);
 
-  await app.type("id:palette-shortcut-input", "Ctrl+M");
-  await app.press("id:palette-shortcut-save");
+  await app.type(byId(OVERLAY_IDS.paletteShortcutInput), "Ctrl+M");
+  await app.press(byId(OVERLAY_IDS.paletteShortcutSave));
   expect(app.texts().some((text) => text.includes("禁止绑定"))).toBe(true);
-  await app.press("id:palette-action-xylitol__composer_editorModal");
-  const beforeBinding = app.texts("id:palette-current-binding").join("");
-  await app.clear("id:palette-shortcut-input");
-  await app.type("id:palette-shortcut-input", "ctrl+shift+p");
-  await app.press("id:palette-shortcut-save");
+  await app.press(byId(OVERLAY_IDS.paletteAction(ACTION_IDS.composerEditorModal)));
+  const beforeBinding = app.texts(byId(OVERLAY_IDS.paletteCurrentBinding)).join("");
+  await app.clear(byId(OVERLAY_IDS.paletteShortcutInput));
+  await app.type(byId(OVERLAY_IDS.paletteShortcutInput), "ctrl+shift+p");
+  await app.press(byId(OVERLAY_IDS.paletteShortcutSave));
   expect(app.texts().some((text) => text.includes("已更新"))).toBe(true);
-  const afterBinding = app.texts("id:palette-current-binding").join("");
+  const afterBinding = app.texts(byId(OVERLAY_IDS.paletteCurrentBinding)).join("");
   expect(afterBinding !== beforeBinding).toBe(true);
   expect(afterBinding.length > 0).toBe(true);
 
-  await app.press("id:palette-dock-threads");
-  expect(app.shows("id:command-palette")).toBe(false);
-  await app.waitFor("id:dock-left");
-  expect(app.texts("id:dock-left").some((text) => text.includes("nsh 跨端主干"))).toBe(true);
+  await app.press(byId(OVERLAY_IDS.paletteDock("threads")));
+  expect(app.shows(byId(OVERLAY_IDS.commandPalette))).toBe(false);
+  await app.waitFor(byId(DOCK_IDS.root("left")));
+  expect(app.texts(byId(DOCK_IDS.root("left"))).some((text) => text.includes("nsh 跨端主干"))).toBe(true);
 
-  await app.type("id:dock-filter-left", "zzz");
-  expect(app.texts("id:dock-threads-left").some((text) => text.includes("暂无会话"))).toBe(true);
-  await app.clear("id:dock-filter-left");
-  expect(app.texts("id:dock-left").some((text) => text.includes("nsh 跨端主干"))).toBe(true);
+  await app.type(byId(DOCK_IDS.filter("left")), "zzz");
+  expect(app.texts(byId(DOCK_IDS.threads("left"))).some((text) => text.includes("暂无会话"))).toBe(true);
+  await app.clear(byId(DOCK_IDS.filter("left")));
+  expect(app.texts(byId(DOCK_IDS.root("left"))).some((text) => text.includes("nsh 跨端主干"))).toBe(true);
 
   await app.keyboard.press("mod+k");
-  await app.waitFor("id:command-palette");
-  await app.press("id:palette-dock-inspectSummary");
-  await app.waitFor("id:dock-right");
-  expect(app.texts("id:dock-right").some((text) => text.includes("Inspect 摘要"))).toBe(true);
+  await app.waitFor(byId(OVERLAY_IDS.commandPalette));
+  await app.press(byId(OVERLAY_IDS.paletteDock("inspectSummary")));
+  await app.waitFor(byId(DOCK_IDS.root("right")));
+  expect(app.texts(byId(DOCK_IDS.root("right"))).some((text) => text.includes("Inspect 摘要"))).toBe(true);
 
-  await app.press("id:dock-swap-left");
-  expect(app.texts("id:dock-title-left").join("")).toContain("Inspect 摘要");
-  expect(app.texts("id:dock-title-right").join("")).toContain("Threads");
+  await app.press(byId(DOCK_IDS.swap("left")));
+  expect(app.texts(byId(DOCK_IDS.title("left"))).join("")).toContain("Inspect 摘要");
+  expect(app.texts(byId(DOCK_IDS.title("right"))).join("")).toContain("Threads");
 });
 
 test("Dock 在 86 列以下视口自动折叠且无法展开", async () => {
   const app = await open("../../../App.tsx", { width: 600, height: 640 });
-  await app.type("id:empty-input", "开始");
-  await app.submit("id:empty-input");
+  await app.type(byId(EMPTY_STATE_IDS.input), "开始");
+  await app.submit(byId(EMPTY_STATE_IDS.input));
   await app.keyboard.press("mod+k");
-  await app.waitFor("id:command-palette");
-  await app.press("id:palette-dock-threads");
-  expect(app.shows("id:dock-left")).toBe(false);
-  expect(app.shows("id:dock-right")).toBe(false);
+  await app.waitFor(byId(OVERLAY_IDS.commandPalette));
+  await app.press(byId(OVERLAY_IDS.paletteDock("threads")));
+  expect(app.shows(byId(DOCK_IDS.root("left")))).toBe(false);
+  expect(app.shows(byId(DOCK_IDS.root("right")))).toBe(false);
 });
 
 test("HelpSheet 消费动态键位与命令，CommandPalette 自定义后 Esc 归还焦点", async () => {
   const app = await open("../../../App.tsx", { width: 1600, height: 900 });
-  await app.type("id:empty-input", "开始");
-  await app.submit("id:empty-input");
-  await app.type("id:composer-input", "草稿");
+  await app.type(byId(EMPTY_STATE_IDS.input), "开始");
+  await app.submit(byId(EMPTY_STATE_IDS.input));
+  await app.type(byId(COMPOSER_IDS.input), "草稿");
   await app.keyboard.press("mod+k");
-  await app.waitFor("id:command-palette");
+  await app.waitFor(byId(OVERLAY_IDS.commandPalette));
 
-  await app.press("id:palette-action-xylitol__composer_editorModal");
-  await app.type("id:palette-shortcut-input", "ctrl+shift+p");
-  await app.press("id:palette-shortcut-save");
+  await app.press(byId(OVERLAY_IDS.paletteAction(ACTION_IDS.composerEditorModal)));
+  await app.type(byId(OVERLAY_IDS.paletteShortcutInput), "ctrl+shift+p");
+  await app.press(byId(OVERLAY_IDS.paletteShortcutSave));
   expect(app.texts().some((text) => text.includes("已更新"))).toBe(true);
-  const customLabel = app.texts("id:palette-current-binding").join("");
+  const customLabel = app.texts(byId(OVERLAY_IDS.paletteCurrentBinding)).join("");
   await app.keyboard.press("escape");
-  expect(app.shows("id:command-palette")).toBe(false);
+  expect(app.shows(byId(OVERLAY_IDS.commandPalette))).toBe(false);
   await app.keyboard.press("a");
-  expect(app.value("id:composer-input")).toBe("草稿a");
+  expect(app.value(byId(COMPOSER_IDS.input))).toBe("草稿a");
 
-  await app.clear("id:composer-input");
-  await app.type("id:composer-input", "/help ");
-  await app.submit("id:composer-input");
-  await app.waitFor("id:help-sheet");
-  expect(app.texts("id:help-sheet").some((text) => text.includes("/help"))).toBe(true);
-  expect(app.texts("id:help-sheet").some((text) => text.includes("/clear"))).toBe(false);
+  await app.clear(byId(COMPOSER_IDS.input));
+  await app.type(byId(COMPOSER_IDS.input), "/help ");
+  await app.submit(byId(COMPOSER_IDS.input));
+  await app.waitFor(byId(OVERLAY_IDS.helpSheet));
+  expect(app.texts(byId(OVERLAY_IDS.helpSheet)).some((text) => text.includes("/help"))).toBe(true);
+  expect(app.texts(byId(OVERLAY_IDS.helpSheet)).some((text) => text.includes("/clear"))).toBe(false);
 
-  await app.press("id:help-tab-shortcuts");
-  await app.waitFor("id:help-shortcuts");
-  const shortcutTexts = app.texts("id:help-shortcuts");
+  await app.press(byId(OVERLAY_IDS.helpTabShortcuts));
+  await app.waitFor(byId(OVERLAY_IDS.helpShortcuts));
+  const shortcutTexts = app.texts(byId(OVERLAY_IDS.helpShortcuts));
   expect(shortcutTexts.some((text) => text.includes("打开全屏编辑弹窗"))).toBe(true);
   expect(shortcutTexts.some((text) => text.includes(customLabel))).toBe(true);
 
   await app.keyboard.press("escape");
-  expect(app.shows("id:help-sheet")).toBe(false);
+  expect(app.shows(byId(OVERLAY_IDS.helpSheet))).toBe(false);
   await app.keyboard.press("z");
-  expect(app.value("id:composer-input")).toBe("z");
+  expect(app.value(byId(COMPOSER_IDS.input))).toBe("z");
 });
 
 test("EditorModal 经 Alt+E 打开并显式占行，Esc 关闭归还输入焦点", async () => {
   const app = await open("../../../App.tsx", { width: 1600, height: 900 });
-  await app.type("id:empty-input", "开始");
-  await app.submit("id:empty-input");
-  await app.type("id:composer-input", "编辑中的草稿");
+  await app.type(byId(EMPTY_STATE_IDS.input), "开始");
+  await app.submit(byId(EMPTY_STATE_IDS.input));
+  await app.type(byId(COMPOSER_IDS.input), "编辑中的草稿");
   await app.keyboard.press("alt+e");
-  await app.waitFor("id:editor-modal");
-  expect(app.shows("id:editor-modal-editor")).toBe(true);
+  await app.waitFor(byId(OVERLAY_IDS.editorModal));
+  expect(app.shows(byId(OVERLAY_IDS.editorModalEditor))).toBe(true);
   expect(
-    app.texts("id:editor-modal").some((text) => text.includes("Ctrl+Shift+[ / ]")),
+    app.texts(byId(OVERLAY_IDS.editorModal)).some((text) => text.includes("Ctrl+Shift+[ / ]")),
   ).toBe(true);
 
   await app.keyboard.press("escape");
-  expect(app.shows("id:editor-modal")).toBe(false);
+  expect(app.shows(byId(OVERLAY_IDS.editorModal))).toBe(false);
   await app.keyboard.press("x");
-  expect(app.value("id:composer-input")).toBe("编辑中的草稿x");
+  expect(app.value(byId(COMPOSER_IDS.input))).toBe("编辑中的草稿x");
 });
 
 test("ModelPicker 极简 2+3 布局与同契约/异契约预检闭环", async () => {
   const app = await open("../../../App.tsx", { width: 1600, height: 900 });
-  await app.type("id:empty-input", "开始");
-  await app.submit("id:empty-input");
-  await app.type("id:composer-input", "/model ");
-  await app.submit("id:composer-input");
-  await app.waitFor("id:model-picker");
+  await app.type(byId(EMPTY_STATE_IDS.input), "开始");
+  await app.submit(byId(EMPTY_STATE_IDS.input));
+  await app.type(byId(COMPOSER_IDS.input), "/model ");
+  await app.submit(byId(COMPOSER_IDS.input));
+  await app.waitFor(byId(OVERLAY_IDS.modelPicker));
 
-  expect(app.shows("id:model-levels-neutral")).toBe(true);
+  expect(app.shows(byId(OVERLAY_IDS.modelLevels("neutral")))).toBe(true);
   expect(app.texts()).toContain("上下文窗口");
   expect(app.texts()).toContain("最大输出");
   expect(app.texts()).toContain("支持模态");
   expect(app.texts().some((text) => text.includes("128k tok"))).toBe(true);
 
-  await app.waitFor("id:model-confirm-inplace");
+  await app.waitFor(byId(OVERLAY_IDS.modelConfirmInplace));
   expect(
-    app.texts("id:model-preflight").some((text) => text.includes("同工具契约")),
+    app.texts(byId(OVERLAY_IDS.modelPreflight)).some((text) => text.includes("同工具契约")),
   ).toBe(true);
 
-  await app.press("id:model-select-alt-model");
-  await app.waitFor("id:model-confirm-handoff");
+  await app.press(byId(OVERLAY_IDS.modelSelect("alt-model")));
+  await app.waitFor(byId(OVERLAY_IDS.modelConfirmHandoff));
   expect(
-    app.texts("id:model-preflight").some((text) => text.includes("工具集变更")),
+    app.texts(byId(OVERLAY_IDS.modelPreflight)).some((text) => text.includes("工具集变更")),
   ).toBe(true);
-  expect(app.shows("id:model-fork-handoff")).toBe(true);
+  expect(app.shows(byId(OVERLAY_IDS.modelForkHandoff))).toBe(true);
 
-  await app.press("id:model-select-neutral");
-  await app.waitFor("id:model-levels-neutral");
-  await app.press("id:model-effort-neutral-high");
-  await app.waitFor("id:model-confirm-inplace");
+  await app.press(byId(OVERLAY_IDS.modelSelect("neutral")));
+  await app.waitFor(byId(OVERLAY_IDS.modelLevels("neutral")));
+  await app.press(byId(OVERLAY_IDS.modelEffort("neutral", "high")));
+  await app.waitFor(byId(OVERLAY_IDS.modelConfirmInplace));
   expect(
-    app.texts("id:model-preflight").some((text) => text.includes("冷缓存重建")),
+    app.texts(byId(OVERLAY_IDS.modelPreflight)).some((text) => text.includes("冷缓存重建")),
   ).toBe(true);
 
-  await app.press("id:model-confirm-inplace");
-  expect(app.shows("id:model-picker")).toBe(false);
+  await app.press(byId(OVERLAY_IDS.modelConfirmInplace));
+  expect(app.shows(byId(OVERLAY_IDS.modelPicker))).toBe(false);
   expect(app.texts().some((text) => text.includes("已切换模型"))).toBe(true);
 
-  await app.type("id:composer-input", "/model ");
-  await app.submit("id:composer-input");
-  await app.waitFor("id:model-picker");
+  await app.type(byId(COMPOSER_IDS.input), "/model ");
+  await app.submit(byId(COMPOSER_IDS.input));
+  await app.waitFor(byId(OVERLAY_IDS.modelPicker));
   await app.keyboard.press("escape");
-  expect(app.shows("id:model-picker")).toBe(false);
+  expect(app.shows(byId(OVERLAY_IDS.modelPicker))).toBe(false);
   await app.keyboard.press("z");
-  expect(app.value("id:composer-input")).toBe("z");
+  expect(app.value(byId(COMPOSER_IDS.input))).toBe("z");
 });
 
 test("ModelPicker Running 态展示排队预检并支持确认排队", async () => {
   const app = await open("./RunningHarness.tsx", { width: 1600, height: 900 });
-  await app.type("id:empty-input", "开始运行");
-  await app.submit("id:empty-input");
-  await app.type("id:composer-input", "/model ");
-  await app.submit("id:composer-input");
-  await app.waitFor("id:model-picker");
-  await app.waitFor("id:model-confirm-queued");
+  await app.type(byId(EMPTY_STATE_IDS.input), "开始运行");
+  await app.submit(byId(EMPTY_STATE_IDS.input));
+  await app.type(byId(COMPOSER_IDS.input), "/model ");
+  await app.submit(byId(COMPOSER_IDS.input));
+  await app.waitFor(byId(OVERLAY_IDS.modelPicker));
+  await app.waitFor(byId(OVERLAY_IDS.modelConfirmQueued));
   expect(
-    app.texts("id:model-preflight").some((text) => text.includes("运行中排队")),
+    app.texts(byId(OVERLAY_IDS.modelPreflight)).some((text) => text.includes("运行中排队")),
   ).toBe(true);
-  await app.press("id:model-confirm-queued");
-  expect(app.shows("id:model-picker")).toBe(false);
+  await app.press(byId(OVERLAY_IDS.modelConfirmQueued));
+  expect(app.shows(byId(OVERLAY_IDS.modelPicker))).toBe(false);
 });
 
 test("Follow-up 排队、编辑、删除、插队与暂停恢复闭环", async () => {
   const app = await open("./RunningHarness.tsx", { width: 1600, height: 900 });
-  await app.type("id:empty-input", "开始运行");
-  await app.submit("id:empty-input");
+  await app.type(byId(EMPTY_STATE_IDS.input), "开始运行");
+  await app.submit(byId(EMPTY_STATE_IDS.input));
 
-  await app.type("id:composer-input", "队列一");
+  await app.type(byId(COMPOSER_IDS.input), "队列一");
   await app.keyboard.press("alt+enter");
-  expect(app.shows("id:followup-item-follow_1")).toBe(true);
-  expect(app.texts("id:followup-item-follow_1").join("")).toContain("队列一");
-  expect(app.value("id:composer-input")).toBe("");
+  expect(app.shows(byId(COMPOSER_IDS.followupItem("follow_1")))).toBe(true);
+  expect(app.texts(byId(COMPOSER_IDS.followupItem("follow_1"))).join("")).toContain("队列一");
+  expect(app.value(byId(COMPOSER_IDS.input))).toBe("");
 
-  await app.type("id:composer-input", "队列二");
+  await app.type(byId(COMPOSER_IDS.input), "队列二");
   await app.keyboard.press("alt+enter");
-  expect(app.shows("id:followup-item-follow_2")).toBe(true);
+  expect(app.shows(byId(COMPOSER_IDS.followupItem("follow_2")))).toBe(true);
 
-  await app.press("id:followup-edit-follow_1");
-  expect(app.shows("id:followup-item-follow_1")).toBe(false);
-  expect(app.value("id:composer-input")).toBe("队列一");
-  await app.clear("id:composer-input");
-  await app.press("id:followup-remove-follow_2");
-  expect(app.shows("id:followup-item-follow_2")).toBe(false);
+  await app.press(byId(COMPOSER_IDS.followupEdit("follow_1")));
+  expect(app.shows(byId(COMPOSER_IDS.followupItem("follow_1")))).toBe(false);
+  expect(app.value(byId(COMPOSER_IDS.input))).toBe("队列一");
+  await app.clear(byId(COMPOSER_IDS.input));
+  await app.press(byId(COMPOSER_IDS.followupRemove("follow_2")));
+  expect(app.shows(byId(COMPOSER_IDS.followupItem("follow_2")))).toBe(false);
 
-  await app.type("id:composer-input", "队列三");
+  await app.type(byId(COMPOSER_IDS.input), "队列三");
   await app.keyboard.press("alt+enter");
-  await app.type("id:composer-input", "队列四");
+  await app.type(byId(COMPOSER_IDS.input), "队列四");
   await app.keyboard.press("alt+enter");
   await app.keyboard.press("mod+shift+enter");
   expect(app.texts().some((text) => text.includes("队列三"))).toBe(true);
 
   await app.keyboard.press("escape");
-  await app.waitFor("id:followup-paused");
-  expect(app.texts("id:followup-paused").join("")).toContain("自动出队已暂停");
+  await app.waitFor(byId(COMPOSER_IDS.followupPaused));
+  expect(app.texts(byId(COMPOSER_IDS.followupPaused)).join("")).toContain("自动出队已暂停");
   expect(app.texts().some((text) => text.includes("\u23F8"))).toBe(false);
 
-  await app.press("id:followup-resume");
-  expect(app.shows("id:followup-paused")).toBe(false);
+  await app.press(byId(COMPOSER_IDS.followupResume));
+  expect(app.shows(byId(COMPOSER_IDS.followupPaused))).toBe(false);
   expect(app.texts().some((text) => text.includes("队列四"))).toBe(true);
 });
 
 test("ThreadsAndMcp 扁平会话、Fork 源标、搜索与 5 态 MCP 面板闭环", async () => {
   const app = await open("./ForkThreadsHarness.tsx", { width: 1600, height: 900 });
-  await app.type("id:empty-input", "开始");
-  await app.submit("id:empty-input");
-  await app.type("id:composer-input", "/threads ");
-  await app.submit("id:composer-input");
-  await app.waitFor("id:threads-and-mcp");
+  await app.type(byId(EMPTY_STATE_IDS.input), "开始");
+  await app.submit(byId(EMPTY_STATE_IDS.input));
+  await app.type(byId(COMPOSER_IDS.input), "/threads ");
+  await app.submit(byId(COMPOSER_IDS.input));
+  await app.waitFor(byId(OVERLAY_IDS.threadsAndMcp));
 
-  expect(app.shows("id:thread-row-th_local_1")).toBe(true);
-  expect(app.shows("id:thread-row-th_fork_1")).toBe(true);
-  expect(app.texts("id:thread-fork-source-th_fork_1").join("")).toContain("Fork 自 th_local_1");
+  expect(app.shows(byId(OVERLAY_IDS.threadRow("th_local_1")))).toBe(true);
+  expect(app.shows(byId(OVERLAY_IDS.threadRow("th_fork_1")))).toBe(true);
+  expect(app.texts(byId(OVERLAY_IDS.threadForkSource("th_fork_1"))).join("")).toContain("Fork 自 th_local_1");
 
   for (const label of ["就绪", "启动中", "需要授权", "降级", "失败"]) {
     expect(app.texts().some((text) => text.includes(label))).toBe(true);
   }
-  expect(app.texts("id:mcp-row-s_connecting").join("")).toContain("启动中");
-  expect(app.texts("id:mcp-row-s_disabled").join("")).toContain("降级");
-  expect(app.texts("id:mcp-row-s_failed").join("")).toContain("失败");
+  expect(app.texts(byId(OVERLAY_IDS.mcpRow("s_connecting"))).join("")).toContain("启动中");
+  expect(app.texts(byId(OVERLAY_IDS.mcpRow("s_disabled"))).join("")).toContain("降级");
+  expect(app.texts(byId(OVERLAY_IDS.mcpRow("s_failed"))).join("")).toContain("失败");
 
-  await app.press("id:threads-search-toggle");
-  await app.waitFor("id:threads-search");
-  await app.type("id:threads-search", "分叉");
-  expect(app.shows("id:thread-row-th_fork_1")).toBe(true);
-  expect(app.shows("id:thread-row-th_local_1")).toBe(false);
+  await app.press(byId(OVERLAY_IDS.threadsSearchToggle));
+  await app.waitFor(byId(OVERLAY_IDS.threadsSearch));
+  await app.type(byId(OVERLAY_IDS.threadsSearch), "分叉");
+  expect(app.shows(byId(OVERLAY_IDS.threadRow("th_fork_1")))).toBe(true);
+  expect(app.shows(byId(OVERLAY_IDS.threadRow("th_local_1")))).toBe(false);
 
-  await app.press("id:thread-row-th_fork_1");
-  expect(app.shows("id:threads-and-mcp")).toBe(false);
+  await app.press(byId(OVERLAY_IDS.threadRow("th_fork_1")));
+  expect(app.shows(byId(OVERLAY_IDS.threadsAndMcp))).toBe(false);
   await app.keyboard.press("a");
-  expect(app.value("id:composer-input")).toBe("a");
+  expect(app.value(byId(COMPOSER_IDS.input))).toBe("a");
 
-  await app.clear("id:composer-input");
-  await app.type("id:composer-input", "/threads ");
-  await app.submit("id:composer-input");
-  await app.waitFor("id:threads-and-mcp");
-  expect(app.accessibility("id:thread-row-th_fork_1")?.selected).toBe(true);
+  await app.clear(byId(COMPOSER_IDS.input));
+  await app.type(byId(COMPOSER_IDS.input), "/threads ");
+  await app.submit(byId(COMPOSER_IDS.input));
+  await app.waitFor(byId(OVERLAY_IDS.threadsAndMcp));
+  expect(app.accessibility(byId(OVERLAY_IDS.threadRow("th_fork_1")))?.selected).toBe(true);
   await app.keyboard.press("escape");
-  expect(app.shows("id:threads-and-mcp")).toBe(false);
+  expect(app.shows(byId(OVERLAY_IDS.threadsAndMcp))).toBe(false);
   await app.keyboard.press("y");
-  expect(app.value("id:composer-input")).toBe("y");
+  expect(app.value(byId(COMPOSER_IDS.input))).toBe("y");
 });
 
 test("Store 薄动作：putCasBlob 只读、禁本地路径、16MiB 上限与成功返回 CasRef", async () => {
@@ -495,25 +500,25 @@ test("快捷键入库机械拒绝保留键，MCP 五态归类完备", async () =
 
 test("EmptyState 直接响应 /model 命令，且模态弹窗不泄漏底层 Composer 键位", async () => {
   const app = await open("../../../App.tsx", { width: 1600, height: 900 });
-  await app.type("id:empty-input", "/model");
-  await app.submit("id:empty-input");
-  await app.waitFor("id:model-picker");
+  await app.type(byId(EMPTY_STATE_IDS.input), "/model");
+  await app.submit(byId(EMPTY_STATE_IDS.input));
+  await app.waitFor(byId(OVERLAY_IDS.modelPicker));
   await app.keyboard.press("escape");
-  expect(app.shows("id:model-picker")).toBe(false);
+  expect(app.shows(byId(OVERLAY_IDS.modelPicker))).toBe(false);
 
-  await app.type("id:empty-input", "开始对话");
-  await app.submit("id:empty-input");
-  await app.type("id:composer-input", "草稿内容");
+  await app.type(byId(EMPTY_STATE_IDS.input), "开始对话");
+  await app.submit(byId(EMPTY_STATE_IDS.input));
+  await app.type(byId(COMPOSER_IDS.input), "草稿内容");
   await app.keyboard.press("alt+e");
-  await app.waitFor("id:editor-modal");
+  await app.waitFor(byId(OVERLAY_IDS.editorModal));
   expect(
-    app.texts("id:editor-modal").some((text) => text.includes("折叠/展开代码块")),
+    app.texts(byId(OVERLAY_IDS.editorModal)).some((text) => text.includes("折叠/展开代码块")),
   ).toBe(true);
   await app.keyboard.press("alt+enter");
-  expect(app.shows("id:followup-queue")).toBe(false);
+  expect(app.shows(byId(COMPOSER_IDS.followupQueue))).toBe(false);
   await app.keyboard.press("escape");
-  expect(app.shows("id:editor-modal")).toBe(false);
-  expect(app.value("id:composer-input")).toContain("草稿内容");
+  expect(app.shows(byId(OVERLAY_IDS.editorModal))).toBe(false);
+  expect(app.value(byId(COMPOSER_IDS.input))).toContain("草稿内容");
 });
 
 test("Esc 五级同步：关闭 imageLightbox 不清草稿，空闲态可关闭 Toast", async () => {

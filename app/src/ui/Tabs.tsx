@@ -6,6 +6,10 @@ import { Tab as BaseTab, Tabs as BaseTabs } from "nsh/base";
 import { MOTION_CLASSES } from "./motion";
 import { safeHandler, type HandlerErrorSink } from "./safe";
 
+export const TABS_IDS = {
+  tab: (id: string) => `tab-${id}`,
+} as const;
+
 export interface UiTabItem {
   readonly id: string;
   readonly label: string;
@@ -41,7 +45,7 @@ export function Tabs(props: UiTabsProps) {
           }, props.onError);
           return (
             <BaseTab
-              testID={item().testID ?? `tab-${item().id}`}
+              testID={item().testID ?? TABS_IDS.tab(item().id)}
               selected={isSelected()}
               disabled={item().disabled}
               class={`rounded-(--radius) px-2 py-0.5 focus-visible:outline-2 focus-visible:outline-ring selected:bg-accent ${MOTION_CLASSES.hoverSurface}`}

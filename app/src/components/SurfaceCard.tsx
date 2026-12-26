@@ -10,6 +10,25 @@ import type {
   SurfacePayload,
 } from "../protocol";
 
+export const SURFACE_CARD_IDS = {
+  card: (surfaceId: string) => `surface-card-${surfaceId}`,
+  title: "surface-title",
+  viewerBadge: (surfaceId: string) => `surface-viewer-badge-${surfaceId}`,
+  revision: (surfaceId: string) => `surface-revision-${surfaceId}`,
+  fallback: "surface-fallback",
+  action: (surfaceId: string, actionId: string) => `surface-action-${surfaceId}-${actionId}`,
+  rich: (surfaceId: string) => `surface-rich-${surfaceId}`,
+  richFallbackNotice: (surfaceId: string) => `surface-rich-fallback-notice-${surfaceId}`,
+  stateText: (surfaceId: string) => `surface-state-text-${surfaceId}`,
+  richOpen: (surfaceId: string) => `surface-rich-open-${surfaceId}`,
+  block: (surfaceId: string, index: number) => `surface-block-${surfaceId}-${index}`,
+  check: (surfaceId: string, blockId: string, itemId: string) =>
+    `surface-check-${surfaceId}-${blockId}-${itemId}`,
+  select: (surfaceId: string, blockId: string, option: string) =>
+    `surface-select-${surfaceId}-${blockId}-${option}`,
+  input: (surfaceId: string, blockId: string) => `surface-input-${surfaceId}-${blockId}`,
+} as const;
+
 type PatchHandler = (
   surfaceId: string,
   patch: SurfacePatchInput,
@@ -25,17 +44,17 @@ export function SurfaceCard(props: {
 }) {
   return (
     <View
-      testID={`surface-card-${props.payload.surface_id}`}
+      testID={SURFACE_CARD_IDS.card(props.payload.surface_id)}
       class="gap-2 rounded-md border border-border px-3 py-2"
     >
       <View class="flex-row items-center gap-2">
-        <Text testID="surface-title" class="text-sm font-semibold text-foreground">
+        <Text testID={SURFACE_CARD_IDS.title} class="text-sm font-semibold text-foreground">
           {props.payload.title ?? props.payload.kind}
         </Text>
         <If when={props.readOnly}>
           {() => (
             <Text
-              testID={`surface-viewer-badge-${props.payload.surface_id}`}
+              testID={SURFACE_CARD_IDS.viewerBadge(props.payload.surface_id)}
               class="text-xs text-muted-foreground"
             >
               只读围观
@@ -43,7 +62,7 @@ export function SurfaceCard(props: {
           )}
         </If>
         <Text
-          testID={`surface-revision-${props.payload.surface_id}`}
+          testID={SURFACE_CARD_IDS.revision(props.payload.surface_id)}
           class="text-xs text-muted-foreground"
         >
           {`rev ${props.payload.revision ?? 0}`}
@@ -68,7 +87,7 @@ export function SurfaceCard(props: {
         }
       >
         {() => (
-          <Text testID="surface-fallback" class="text-xs text-muted-foreground">
+          <Text testID={SURFACE_CARD_IDS.fallback} class="text-xs text-muted-foreground">
             {props.payload.fallback_text || props.payload.state_text}
           </Text>
         )}
@@ -79,7 +98,7 @@ export function SurfaceCard(props: {
             <Each of={props.payload.actions ?? []} key={(action) => action.id}>
               {(action) => (
                 <Button
-                  testID={`surface-action-${props.payload.surface_id}-${action().id}`}
+                  testID={SURFACE_CARD_IDS.action(props.payload.surface_id, action().id)}
                   label={action().label}
                   disabled={props.readOnly}
                   variant="ghost"
@@ -100,17 +119,17 @@ export function SurfaceCard(props: {
       >
         {() => (
           <View
-            testID={`surface-rich-${props.payload.surface_id}`}
+            testID={SURFACE_CARD_IDS.rich(props.payload.surface_id)}
             class="gap-1"
           >
             <Text
-              testID={`surface-rich-fallback-notice-${props.payload.surface_id}`}
+              testID={SURFACE_CARD_IDS.richFallbackNotice(props.payload.surface_id)}
               class="text-xs text-muted-foreground"
             >
               富视图已降级为状态文本与结构化操作
             </Text>
             <Text
-              testID={`surface-state-text-${props.payload.surface_id}`}
+              testID={SURFACE_CARD_IDS.stateText(props.payload.surface_id)}
               class="text-xs text-foreground"
             >
               {props.payload.state_text || props.payload.fallback_text}
@@ -118,7 +137,7 @@ export function SurfaceCard(props: {
             <If when={platform.os === "web"}>
               {() => (
                 <Button
-                  testID={`surface-rich-open-${props.payload.surface_id}`}
+                  testID={SURFACE_CARD_IDS.richOpen(props.payload.surface_id)}
                   label="打开富视图"
                   variant="ghost"
                   class="rounded bg-primary px-2 py-1 active:opacity-70"
@@ -154,7 +173,7 @@ function BlockView(props: {
       <If when={props.block.type === "markdown"}>
         {() => (
           <Text
-            testID={`surface-block-${props.surfaceId}-${props.index}`}
+            testID={SURFACE_CARD_IDS.block(props.surfaceId, props.index)}
             class="text-sm text-foreground"
           >
             {props.block.type === "markdown" ? props.block.text : ""}
@@ -186,9 +205,11 @@ function BlockView(props: {
             >
               {(item) => (
                 <Checkbox
-                  testID={`surface-check-${props.surfaceId}-${
-                    props.block.type === "checklist" ? props.block.id : ""
-                  }-${item().id}`}
+                  testID={SURFACE_CARD_IDS.check(
+                    props.surfaceId,
+                    props.block.type === "checklist" ? props.block.id : "",
+                    item().id,
+                  )}
                   checked={item().checked}
                   disabled={props.readOnly}
                   onCheckedChange={(checked) => {
@@ -227,9 +248,11 @@ function BlockView(props: {
               >
                 {(option) => (
                   <Button
-                    testID={`surface-select-${props.surfaceId}-${
-                      props.block.type === "select" ? props.block.id : ""
-                    }-${option().value}`}
+                    testID={SURFACE_CARD_IDS.select(
+                      props.surfaceId,
+                      props.block.type === "select" ? props.block.id : "",
+                      option().value,
+                    )}
                     label={option().label}
                     disabled={props.readOnly}
                     variant="ghost"
@@ -262,9 +285,10 @@ function BlockView(props: {
               {props.block.type === "input" ? props.block.label : ""}
             </Text>
             <Input
-              testID={`surface-input-${props.surfaceId}-${
-                props.block.type === "input" ? props.block.id : ""
-              }`}
+              testID={SURFACE_CARD_IDS.input(
+                props.surfaceId,
+                props.block.type === "input" ? props.block.id : "",
+              )}
               class="text-sm text-foreground"
               value={draft()}
               placeholder={

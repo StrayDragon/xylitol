@@ -12,6 +12,20 @@ import {
   type SemanticTone,
 } from "../ui";
 
+export const FOOTER_IDS = {
+  root: "footer",
+  statusIcon: "footer-status-icon",
+  status: "footer-status",
+  model: "footer-model",
+  effort: "footer-effort",
+  alert: "footer-alert",
+  ctx: "footer-ctx",
+  cache: "footer-cache",
+  cost: "footer-cost",
+  pluginSlot: "footer-plugin-slot",
+  online: "footer-online",
+} as const;
+
 function statusIcon(status: string, connectionState: string): IconName {
   if (connectionState === "reconnecting") return "running";
   if (connectionState === "disconnected") return "error";
@@ -67,19 +81,19 @@ export function Footer(props: {
 
   return (
     <View
-      testID="footer"
+      testID={FOOTER_IDS.root}
       class="flex-row items-center gap-2 bg-background"
       style={{ height: LAYOUT.cellHeightPt, paddingHorizontal: 8 }}
     >
       <View class="flex-row items-center gap-1">
         <Icon
-          testID="footer-status-icon"
+          testID={FOOTER_IDS.statusIcon}
           name={statusIcon(props.store.thread().status, props.store.connectionState())}
           tone={metrics().statusTone as SemanticTone}
           size="xs"
         />
         <Text
-          testID="footer-status"
+          testID={FOOTER_IDS.status}
           class={`select-none text-xs font-semibold ${toneClass().text}`}
           style={{ numberOfLines: 1 }}
         >
@@ -89,7 +103,7 @@ export function Footer(props: {
 
       <If when={!narrow()}>
         {() => (
-          <View testID="footer-model" class="flex-row items-center gap-1">
+          <View testID={FOOTER_IDS.model} class="flex-row items-center gap-1">
             <Icon name="brand" tone="primary" size="xs" />
             <Text
               class="select-none text-xs font-semibold text-foreground"
@@ -103,7 +117,7 @@ export function Footer(props: {
 
       <If when={!narrow() && Boolean(metrics().effortLabel)}>
         {() => (
-          <View testID="footer-effort" class="flex-row items-center gap-1">
+          <View testID={FOOTER_IDS.effort} class="flex-row items-center gap-1">
             <Icon name="skill" tone="skill" size="xs" />
             <Text
               class="select-none text-xs text-skill"
@@ -118,7 +132,7 @@ export function Footer(props: {
       <If when={Boolean(metrics().narrowAlert)}>
         {() => (
           <Text
-            testID="footer-alert"
+            testID={FOOTER_IDS.alert}
             class={`select-none text-xs font-semibold ${alertTone()}`}
             style={{ numberOfLines: 1 }}
           >
@@ -132,7 +146,7 @@ export function Footer(props: {
       <If when={!narrow()}>
         {() => (
           <Text
-            testID="footer-ctx"
+            testID={FOOTER_IDS.ctx}
             class="select-none text-xs text-muted-foreground"
             style={{ numberOfLines: 1 }}
           >
@@ -142,7 +156,7 @@ export function Footer(props: {
       </If>
 
       <Text
-        testID="footer-cache"
+        testID={FOOTER_IDS.cache}
         class="select-none text-xs font-semibold text-warning"
         style={{ numberOfLines: 1 }}
       >
@@ -152,7 +166,7 @@ export function Footer(props: {
       <If when={!narrow()}>
         {() => (
           <Text
-            testID="footer-cost"
+            testID={FOOTER_IDS.cost}
             class="select-none text-xs text-muted-foreground"
             style={{ numberOfLines: 1 }}
           >
@@ -163,7 +177,7 @@ export function Footer(props: {
 
       <If when={!narrow() && Boolean(props.pluginSlot)}>
         {() => (
-          <View testID="footer-plugin-slot" class="flex-row items-center gap-1">
+          <View testID={FOOTER_IDS.pluginSlot} class="flex-row items-center gap-1">
             {props.pluginSlot?.()}
           </View>
         )}

@@ -12,6 +12,7 @@ import { createAppStore } from "../../store";
 import { MemoryMockTransport } from "../../transport";
 import { TopTabs } from "../TopTabs";
 import { Transcript } from "../Transcript";
+import { STREAM_IDS } from "./ids";
 
 const HARNESS_THREAD = "th_harness";
 const BASE_TIME = 1_700_000_000_000;
@@ -501,7 +502,7 @@ const tabsStore = createAppStore(new MemoryMockTransport());
 tabsStore.dispatchNav({ type: "OPEN_INSPECT", tab: "traceAndDiff" });
 
 mount(() => (
-  <View testID="stream-harness" class="flex-1 bg-background">
+  <View testID={STREAM_IDS.harness} class="flex-1 bg-background">
     <TopTabs store={tabsStore} />
     <Transcript store={streamStore} />
   </View>

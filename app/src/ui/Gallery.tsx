@@ -20,6 +20,27 @@ import {
   type SemanticTone,
 } from "./index";
 
+export const GALLERY_IDS = {
+  tabs: "gallery-tabs",
+  exemplarFacet: "exemplar-facet",
+  exemplarBadge: "exemplar-badge",
+  exemplarCaught: "exemplar-caught",
+  exemplarBtn: "exemplar-btn",
+  collapsible: "gallery-collapsible",
+  collapsibleTrigger: "gallery-collapsible-trigger",
+  collapsibleBody: "gallery-collapsible-body",
+  exemplarChip: "exemplar-chip",
+  checkbox: "gallery-checkbox",
+  checkboxLabel: "gallery-checkbox-label",
+  tones: "gallery-tones",
+  icons: "gallery-icons",
+  tree: "gallery-tree",
+  treeView: "gallery-tree-view",
+  editor: "gallery-editor",
+  draftEcho: "draft-echo",
+  bottomInput: "bottom-input",
+} as const;
+
 const GALLERY_TONES: readonly SemanticTone[] = [
   "neutral",
   "primary",
@@ -70,21 +91,21 @@ export function UiGallery() {
     <View class="flex-1 bg-background">
       <View class="flex-1 gap-2 p-2">
         <Tabs
-          testID="gallery-tabs"
+          testID={GALLERY_IDS.tabs}
           items={GALLERY_TABS}
           selectedId={activeTab()}
           onSelect={(id) => activeTab.set(id)}
         />
-        <FacetSurface testID="exemplar-facet" tone="skill">
+        <FacetSurface testID={GALLERY_IDS.exemplarFacet} tone="skill">
           <View class="flex-row items-center gap-2">
             <Icon name="skill" tone="skill" size="sm" />
-            <Badge testID="exemplar-badge" label="skill" tone="skill" />
-            <Text testID="exemplar-caught" class="text-xs text-muted-foreground">
+            <Badge testID={GALLERY_IDS.exemplarBadge} label="skill" tone="skill" />
+            <Text testID={GALLERY_IDS.exemplarCaught} class="text-xs text-muted-foreground">
               {caught() || activeTab()}
             </Text>
           </View>
           <Button
-            testID="exemplar-btn"
+            testID={GALLERY_IDS.exemplarBtn}
             label="触发动作"
             variant="primary"
             onPress={() => {
@@ -94,8 +115,8 @@ export function UiGallery() {
           />
         </FacetSurface>
         <CollapsibleRow
-          testID="gallery-collapsible"
-          triggerTestID="gallery-collapsible-trigger"
+          testID={GALLERY_IDS.collapsible}
+          triggerTestID={GALLERY_IDS.collapsibleTrigger}
           open={detailsOpen()}
           title="上下文摘要示例"
           detail="· 3 项决策"
@@ -104,12 +125,12 @@ export function UiGallery() {
           statusTone="success"
           onToggle={() => detailsOpen.update((v) => !v)}
         >
-          <Text testID="gallery-collapsible-body" class="text-xs text-muted-foreground">
+          <Text testID={GALLERY_IDS.collapsibleBody} class="text-xs text-muted-foreground">
             展开正文内容
           </Text>
         </CollapsibleRow>
         <Button
-          testID="exemplar-chip"
+          testID={GALLERY_IDS.exemplarChip}
           label="附件芯片示例"
           variant="ghost"
           class="flex-row items-center gap-1"
@@ -120,20 +141,20 @@ export function UiGallery() {
           </View>
         </Button>
         <Checkbox
-          testID="gallery-checkbox"
+          testID={GALLERY_IDS.checkbox}
           checked={checked()}
           onCheckedChange={(value) => checked.set(value)}
         >
-          <Text testID="gallery-checkbox-label" class="text-xs text-foreground">
+          <Text testID={GALLERY_IDS.checkboxLabel} class="text-xs text-foreground">
             {checked() ? "已勾选" : "未勾选"}
           </Text>
         </Checkbox>
-        <View testID="gallery-tones" class="flex-row flex-wrap gap-1">
+        <View testID={GALLERY_IDS.tones} class="flex-row flex-wrap gap-1">
           <Each of={GALLERY_TONES} key={(tone) => tone}>
             {(tone) => <Badge label={tone()} tone={tone()} subtle />}
           </Each>
         </View>
-        <View testID="gallery-icons" class="flex-row flex-wrap gap-1">
+        <View testID={GALLERY_IDS.icons} class="flex-row flex-wrap gap-1">
           <Each of={GALLERY_ICON_KEYS} key={(key) => key}>
             {(key) => (
               <Text class="text-xs text-foreground">
@@ -142,9 +163,9 @@ export function UiGallery() {
             )}
           </Each>
         </View>
-        <View testID="gallery-tree" style={{ height: 96 }}>
+        <View testID={GALLERY_IDS.tree} style={{ height: 96 }}>
           <TreeView
-            testID="gallery-tree-view"
+            testID={GALLERY_IDS.treeView}
             items={GALLERY_TREE}
             selected={treeSelected()}
             expanded={treeExpanded()}
@@ -153,18 +174,18 @@ export function UiGallery() {
           />
         </View>
         <EditorView
-          testID="gallery-editor"
+          testID={GALLERY_IDS.editor}
           value={editorText()}
           height={72}
           onChange={(value) => editorText.set(value)}
         />
       </View>
       <View class="px-2 py-1">
-        <Text testID="draft-echo" class="text-xs text-muted-foreground">
+        <Text testID={GALLERY_IDS.draftEcho} class="text-xs text-muted-foreground">
           {draft()}
         </Text>
         <Input
-          testID="bottom-input"
+          testID={GALLERY_IDS.bottomInput}
           value={draft()}
           placeholder="type"
           autoFocus

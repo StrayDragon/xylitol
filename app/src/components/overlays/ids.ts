@@ -1,0 +1,63 @@
+// ~keep
+// 弹层 testID 常量：按单例弹层就近收口，动作 id 沿用既有字符净化规则。
+
+export const OVERLAY_IDS = {
+  commandPalette: "command-palette",
+  paletteSearch: "palette-search",
+  paletteCommands: "palette-commands",
+  paletteCommand: (id: string) => `palette-command-${id}`,
+  paletteDockWidgets: "palette-dock-widgets",
+  paletteDock: (id: string) => `palette-dock-${id}`,
+  paletteShortcuts: "palette-shortcuts",
+  paletteAction: (id: string) =>
+    `palette-action-${id.replace(/[^a-zA-Z0-9]/g, "_")}`,
+  paletteCurrentBinding: "palette-current-binding",
+  paletteShortcutInput: "palette-shortcut-input",
+  paletteShortcutSave: "palette-shortcut-save",
+
+  editorModal: "editor-modal",
+  editorModalDone: "editor-modal-done",
+  editorModalEditor: "editor-modal-editor",
+
+  helpSheet: "help-sheet",
+  helpTabs: "help-tabs",
+  helpCommands: "help-commands",
+  helpCommand: (id: string) => `help-command-${id}`,
+  helpShortcuts: "help-shortcuts",
+  helpShortcut: (id: string) =>
+    `help-shortcut-${id.replace(/[^a-zA-Z0-9]/g, "_")}`,
+  helpTabCommands: "help-tab-commands",
+  helpTabShortcuts: "help-tab-shortcuts",
+
+  modelPicker: "model-picker",
+  modelList: "model-list",
+  modelRow: (id: string) => `model-row-${id}`,
+  modelSelect: (id: string) => `model-select-${id}`,
+  modelLevels: (id: string) => `model-levels-${id}`,
+  modelEffort: (id: string, level: string) => `model-effort-${id}-${level}`,
+  modelUnavailable: (id: string) => `model-unavailable-${id}`,
+  modelExport: (id: string) => `model-export-${id}`,
+  modelCopy: (id: string) => `model-copy-${id}`,
+  modelDetail: "model-detail",
+  modelDetailContext: "model-detail-context",
+  modelDetailOutput: "model-detail-output",
+  modelDetailModalities: "model-detail-modalities",
+  modelPreflight: "model-preflight",
+  modelForkInplace: "model-fork-inplace",
+  modelConfirmInplace: "model-confirm-inplace",
+  modelForkHandoff: "model-fork-handoff",
+  modelConfirmHandoff: "model-confirm-handoff",
+  modelConfirmQueued: "model-confirm-queued",
+
+  threadsAndMcp: "threads-and-mcp",
+  threadsSection: "threads-section",
+  threadsSearchToggle: "threads-search-toggle",
+  threadsSearch: "threads-search",
+  threadRow: (id: string) => `thread-row-${id}`,
+  threadForkSource: (id: string) => `thread-fork-source-${id}`,
+  mcpSection: "mcp-section",
+  mcpStateLegend: "mcp-state-legend",
+  mcpLegend: (state: string) => `mcp-legend-${state}`,
+  mcpRow: (id: string) => `mcp-row-${id}`,
+  mcpState: (id: string) => `mcp-state-${id}`,
+} as const;

@@ -10,6 +10,7 @@ import {
   MCP_PANEL_STATES,
   MCP_PANEL_TONE,
 } from "../mcpState";
+import { OVERLAY_IDS } from "./ids";
 
 export function ThreadsAndMcp(props: { store: AppStore }) {
   const searchVisible = signal(false);
@@ -48,16 +49,16 @@ export function ThreadsAndMcp(props: { store: AppStore }) {
       tone="primary"
       closeOnEscape={false}
       closeOnBackdropPress={false}
-      testID="threads-and-mcp"
+      testID={OVERLAY_IDS.threadsAndMcp}
       onOpenChange={(event) => {
         if (!event.open) props.store.dispatchNav({ type: "CLOSE_OVERLAY" });
       }}
     >
-      <View testID="threads-section" class="gap-1">
+      <View testID={OVERLAY_IDS.threadsSection} class="gap-1">
         <View class="flex-row items-center justify-between gap-2">
           <Text class="select-none text-xs font-semibold text-foreground">会话列表</Text>
           <Button
-            testID="threads-search-toggle"
+            testID={OVERLAY_IDS.threadsSearchToggle}
             variant="ghost"
             size="sm"
             label={searchVisible() ? "收起搜索" : "搜索"}
@@ -68,7 +69,7 @@ export function ThreadsAndMcp(props: { store: AppStore }) {
         <If when={searchVisible()}>
           {() => (
             <Input
-              testID="threads-search"
+              testID={OVERLAY_IDS.threadsSearch}
               value={query()}
               placeholder="搜索标题 / 线程 ID / Fork 来源"
               onChange={({ value }) => query.set(value)}
@@ -85,7 +86,7 @@ export function ThreadsAndMcp(props: { store: AppStore }) {
             const current = () => props.store.thread().thread_id === thread().thread_id;
             return (
               <Button
-                testID={`thread-row-${thread().thread_id}`}
+                testID={OVERLAY_IDS.threadRow(thread().thread_id)}
                 variant="ghost"
                 size="sm"
                 selected={current()}
@@ -111,7 +112,7 @@ export function ThreadsAndMcp(props: { store: AppStore }) {
                   <If when={Boolean(thread().parent_thread_id)}>
                     {() => (
                       <View
-                        testID={`thread-fork-source-${thread().thread_id}`}
+                        testID={OVERLAY_IDS.threadForkSource(thread().thread_id)}
                         class="flex-row items-center gap-1"
                       >
                         <Icon name="branch" tone="skill" size="xs" />
@@ -131,15 +132,15 @@ export function ThreadsAndMcp(props: { store: AppStore }) {
         </Each>
       </View>
 
-      <View testID="mcp-section" class="gap-1">
+      <View testID={OVERLAY_IDS.mcpSection} class="gap-1">
         <Text class="select-none text-xs font-semibold text-foreground">MCP 服务</Text>
-        <View testID="mcp-state-legend" class="flex-row flex-wrap items-center gap-1">
+        <View testID={OVERLAY_IDS.mcpStateLegend} class="flex-row flex-wrap items-center gap-1">
           <Each of={MCP_PANEL_STATES} key={(state) => state}>
             {(state) => (
               <Badge
                 label={MCP_PANEL_LABEL[state()]}
                 tone={MCP_PANEL_TONE[state()]}
-                testID={`mcp-legend-${state()}`}
+                testID={OVERLAY_IDS.mcpLegend(state())}
               />
             )}
           </Each>
@@ -154,7 +155,7 @@ export function ThreadsAndMcp(props: { store: AppStore }) {
             const state = () => classifyMcpState(status());
             return (
               <View
-                testID={`mcp-row-${status().server_id}`}
+                testID={OVERLAY_IDS.mcpRow(status().server_id)}
                 class="flex-row items-center justify-between gap-2 rounded-(--radius) bg-surface-code px-2 py-1"
               >
                 <View class="flex-row items-center gap-1.5">
@@ -162,7 +163,7 @@ export function ThreadsAndMcp(props: { store: AppStore }) {
                   <Text class="select-none text-xs font-semibold text-foreground">
                     {status().server_id}
                   </Text>
-                  <View testID={`mcp-state-${status().server_id}`}>
+                  <View testID={OVERLAY_IDS.mcpState(status().server_id)}>
                     <Badge
                       label={MCP_PANEL_LABEL[state()]}
                       tone={MCP_PANEL_TONE[state()]}

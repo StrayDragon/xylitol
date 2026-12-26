@@ -8,6 +8,13 @@ import { Icon } from "./Icon";
 import type { IconName, IconTier } from "./icons";
 import { LAYOUT, TONE_CLASSES, type SemanticTone } from "./tokens";
 
+export const TOAST_IDS = {
+  overlay: "toast-overlay",
+  item: (id: string) => `toast-item-${id}`,
+  message: "toast-message",
+  stack: "toast-stack",
+} as const;
+
 const TOAST_TONE: Readonly<Record<ToastVariant, SemanticTone>> = Object.freeze({
   info: "primary",
   success: "success",
@@ -48,7 +55,7 @@ export function ToastOverlay(props: ToastOverlayProps) {
           const iconName = () => TOAST_ICON[item().variant];
           return (
             <Overlay
-              testID="toast-overlay"
+              testID={TOAST_IDS.overlay}
               style={{
                 position: "fixed",
                 top: topOffset(),
@@ -56,12 +63,12 @@ export function ToastOverlay(props: ToastOverlayProps) {
               }}
             >
               <View
-                testID={`toast-item-${item().id}`}
+                testID={TOAST_IDS.item(item().id)}
                 class="flex-row items-center gap-1 bg-popover px-1"
               >
                 <Icon name={iconName()} tone={toneKey()} size="xs" iconTier={props.iconTier} />
                 <Text
-                  testID="toast-message"
+                  testID={TOAST_IDS.message}
                   class={`select-none text-xs font-semibold ${tone().text}`}
                 >
                   {item().message}
@@ -78,7 +85,7 @@ export function ToastOverlay(props: ToastOverlayProps) {
     <If when={props.toasts().length > 0}>
       {() => (
         <Overlay
-          testID="toast-overlay"
+          testID={TOAST_IDS.overlay}
           style={{
             position: "fixed",
             top: topOffset() + 8,
@@ -86,7 +93,7 @@ export function ToastOverlay(props: ToastOverlayProps) {
           }}
         >
           <ToastStack
-            testID="toast-stack"
+            testID={TOAST_IDS.stack}
             placement="topRight"
             closeOnEscape={false}
             class="w-72 gap-2"
@@ -105,12 +112,12 @@ export function ToastOverlay(props: ToastOverlayProps) {
                     class="transition-opacity duration-200 ease-out motion-reduce:transition-none"
                   >
                     <View
-                      testID={`toast-item-${item().id}`}
+                      testID={TOAST_IDS.item(item().id)}
                       class={`flex-row items-center gap-2 rounded-(--radius) bg-popover px-3 py-1.5 ${tone().stripeBorder}`}
                     >
                       <Icon name={iconName()} tone={toneKey()} size="xs" iconTier={props.iconTier} />
                       <Text
-                        testID="toast-message"
+                        testID={TOAST_IDS.message}
                         class={`select-none text-xs font-semibold ${tone().text}`}
                       >
                         {item().message}

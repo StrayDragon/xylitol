@@ -7,10 +7,11 @@ import { ACTION_REGISTRY } from "../../keymap";
 import type { AppStore } from "../../store";
 import { Dialog, Tabs, type UiTabItem } from "../../ui";
 import { shortcutLabel } from "../shortcutLabel";
+import { OVERLAY_IDS } from "./ids";
 
 const HELP_TABS: readonly UiTabItem[] = Object.freeze([
-  { id: "commands", label: "命令", testID: "help-tab-commands" },
-  { id: "shortcuts", label: "快捷键", testID: "help-tab-shortcuts" },
+  { id: "commands", label: "命令", testID: OVERLAY_IDS.helpTabCommands },
+  { id: "shortcuts", label: "快捷键", testID: OVERLAY_IDS.helpTabShortcuts },
 ]);
 
 export function HelpSheet(props: { store: AppStore }) {
@@ -35,13 +36,13 @@ export function HelpSheet(props: { store: AppStore }) {
       tone="primary"
       closeOnEscape={false}
       closeOnBackdropPress={false}
-      testID="help-sheet"
+      testID={OVERLAY_IDS.helpSheet}
       onOpenChange={(event) => {
         if (!event.open) props.store.dispatchNav({ type: "CLOSE_OVERLAY" });
       }}
     >
       <Tabs
-        testID="help-tabs"
+        testID={OVERLAY_IDS.helpTabs}
         items={HELP_TABS}
         selectedId={activeTab()}
         accessibilityLabel="帮助分类"
@@ -50,11 +51,11 @@ export function HelpSheet(props: { store: AppStore }) {
 
       <If when={activeTab() === "commands"}>
         {() => (
-          <View testID="help-commands" class="gap-0.5">
+          <View testID={OVERLAY_IDS.helpCommands} class="gap-0.5">
             <Each of={COMMANDS} key={(command) => command.id}>
               {(command) => (
                 <View
-                  testID={`help-command-${command().id}`}
+                  testID={OVERLAY_IDS.helpCommand(command().id)}
                   class="flex-row items-start justify-between gap-2 rounded-(--radius) px-2 py-1 hover:bg-accent"
                 >
                   <View class="flex-1 gap-0.5">
@@ -81,11 +82,11 @@ export function HelpSheet(props: { store: AppStore }) {
 
       <If when={activeTab() === "shortcuts"}>
         {() => (
-          <View testID="help-shortcuts" class="gap-0.5">
+          <View testID={OVERLAY_IDS.helpShortcuts} class="gap-0.5">
             <Each of={shortcutActions()} key={(action) => action.id}>
               {(action) => (
                 <View
-                  testID={`help-shortcut-${action().id.replace(/[^a-zA-Z0-9]/g, "_")}`}
+                  testID={OVERLAY_IDS.helpShortcut(action().id)}
                   class="flex-row items-center justify-between gap-2 rounded-(--radius) px-2 py-1 hover:bg-accent"
                 >
                   <Text class="select-none text-xs text-foreground">{action().title}</Text>

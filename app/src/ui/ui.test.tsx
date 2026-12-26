@@ -2,7 +2,9 @@
 // UI Foundation 榜样层回归：验证事件护栏、三档符号表、Tabs、CollapsibleRow、无框 FacetSurface 与 TUI 右上角 ToastOverlay 不覆盖底栏输入。
 
 import { expect, open, test } from "nsh/test";
-import { ICON_TABLES, icon, safeAsyncHandler, safeHandler } from "./index";
+import { ICON_TABLES, byId, icon, safeAsyncHandler, safeHandler } from "./index";
+import { GALLERY_IDS } from "./Gallery";
+import { TABS_IDS } from "./Tabs";
 
 test("safeHandler 与 safeAsyncHandler 捕获同步与异步异常不向外抛出", async () => {
   const errors: string[] = [];
@@ -49,30 +51,30 @@ test("三档符号表完备、对齐 G1 码位、无多余尾随空格且机械�
 test("UI 榜样画廊：Tabs / CollapsibleRow / 6 色相带与符号表、异常回调不崩进程、ToastOverlay 不抢焦点", async () => {
   const view = await open("./Gallery.tsx", { width: 640, height: 420 });
 
-  expect(view.shows("id:gallery-tabs")).toBe(true);
-  expect(view.shows("id:exemplar-facet")).toBe(true);
-  expect(view.shows("id:gallery-tones")).toBe(true);
-  expect(view.shows("id:gallery-icons")).toBe(true);
+  expect(view.shows(byId(GALLERY_IDS.tabs))).toBe(true);
+  expect(view.shows(byId(GALLERY_IDS.exemplarFacet))).toBe(true);
+  expect(view.shows(byId(GALLERY_IDS.tones))).toBe(true);
+  expect(view.shows(byId(GALLERY_IDS.icons))).toBe(true);
   expect(view.texts()).toContain("skill");
   expect(view.texts()).toContain("warning");
   expect(view.texts()).toContain("‖ paused");
   expect(view.texts()).toContain("已复制");
 
-  await view.press("id:tab-payload");
+  await view.press(byId(TABS_IDS.tab("payload")));
   expect(view.texts()).toContain("payload");
 
   expect(view.texts()).not.toContain("展开正文内容");
-  await view.press("id:gallery-collapsible-trigger");
+  await view.press(byId(GALLERY_IDS.collapsibleTrigger));
   expect(view.texts()).toContain("展开正文内容");
 
-  await view.type("id:bottom-input", "ok");
+  await view.type(byId(GALLERY_IDS.bottomInput), "ok");
   expect(view.texts()).toContain("ok");
 
-  await view.press("id:exemplar-btn");
+  await view.press(byId(GALLERY_IDS.exemplarBtn));
   expect(view.texts()).toContain("handler-failed");
   expect(view.texts()).toContain("已复制");
 
   expect(view.texts()).toContain("未勾选");
-  await view.press("id:gallery-checkbox");
+  await view.press(byId(GALLERY_IDS.checkbox));
   expect(view.texts()).toContain("已勾选");
 });

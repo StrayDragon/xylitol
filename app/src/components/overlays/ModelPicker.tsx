@@ -5,6 +5,7 @@ import { batch, Clipboard, computed, effect, signal, Text, View } from "nsh";
 import type { ModelCatalogView } from "../../protocol";
 import type { AppStore } from "../../store";
 import { Button, Dialog, FacetSurface, Icon, type SemanticTone } from "../../ui";
+import { OVERLAY_IDS } from "./ids";
 
 function formatTokens(value?: number | null): string {
   if (value === null || value === undefined || value <= 0) return "—";
@@ -153,7 +154,7 @@ export function ModelPicker(props: { store: AppStore }) {
       tone="primary"
       closeOnEscape={false}
       closeOnBackdropPress={false}
-      testID="model-picker"
+      testID={OVERLAY_IDS.modelPicker}
       onOpenChange={(event) => {
         if (!event.open) props.store.dispatchNav({ type: "CLOSE_OVERLAY" });
       }}
@@ -162,20 +163,20 @@ export function ModelPicker(props: { store: AppStore }) {
         点选模型 · 点选思考档位 · 预检后确认
       </Text>
 
-      <View testID="model-list" class="gap-1">
+      <View testID={OVERLAY_IDS.modelList} class="gap-1">
         <Each of={models()} key={(model) => model.model_id}>
           {(model) => {
             const isSelected = () => selectedModelId() === model().model_id;
             return (
               <View
-                testID={`model-row-${model().model_id}`}
+                testID={OVERLAY_IDS.modelRow(model().model_id)}
                 class={`gap-1 rounded-(--radius) px-2 py-1 ${
                   isSelected() ? "bg-accent" : ""
                 } ${model().available ? "" : "opacity-55"}`}
               >
                 <View class="flex-row items-center justify-between gap-2">
                   <Button
-                    testID={`model-select-${model().model_id}`}
+                    testID={OVERLAY_IDS.modelSelect(model().model_id)}
                     variant="ghost"
                     size="sm"
                     selected={isSelected()}
@@ -202,13 +203,13 @@ export function ModelPicker(props: { store: AppStore }) {
                   <If when={isSelected() && model().reasoning_levels.length > 0}>
                     {() => (
                       <View
-                        testID={`model-levels-${model().model_id}`}
+                        testID={OVERLAY_IDS.modelLevels(model().model_id)}
                         class="flex-row flex-wrap items-center gap-1"
                       >
                         <Each of={model().reasoning_levels} key={(level) => level}>
                           {(level) => (
                             <Button
-                              testID={`model-effort-${model().model_id}-${level()}`}
+                              testID={OVERLAY_IDS.modelEffort(model().model_id, level())}
                               variant={selectedEffort() === level() ? "primary" : "ghost"}
                               size="sm"
                               selected={selectedEffort() === level()}
@@ -226,20 +227,20 @@ export function ModelPicker(props: { store: AppStore }) {
                   {() => (
                     <View class="flex-row items-center justify-between gap-2">
                       <Text
-                        testID={`model-unavailable-${model().model_id}`}
+                        testID={OVERLAY_IDS.modelUnavailable(model().model_id)}
                         class="select-none text-xs text-warning"
                       >
                         {model().unavailable_reason || "当前不可用"}
                       </Text>
                       <View class="flex-row items-center gap-1">
                         <Text
-                          testID={`model-export-${model().model_id}`}
+                          testID={OVERLAY_IDS.modelExport(model().model_id)}
                           class="select-text text-xs text-muted-foreground"
                         >
                           {exportHintFor(model())}
                         </Text>
                         <Button
-                          testID={`model-copy-${model().model_id}`}
+                          testID={OVERLAY_IDS.modelCopy(model().model_id)}
                           variant="ghost"
                           size="sm"
                           label="复制"
@@ -257,12 +258,12 @@ export function ModelPicker(props: { store: AppStore }) {
 
       <If when={Boolean(selectedModel())}>
         {() => (
-          <FacetSurface testID="model-detail" tone="primary" elevation="well">
+          <FacetSurface testID={OVERLAY_IDS.modelDetail} tone="primary" elevation="well">
             <View class="flex-row items-center gap-4">
               <View class="gap-0.5">
                 <Text class="select-none text-xs text-muted-foreground">上下文窗口</Text>
                 <Text
-                  testID="model-detail-context"
+                  testID={OVERLAY_IDS.modelDetailContext}
                   class="select-none text-xs font-semibold text-foreground"
                 >
                   {formatTokens(selectedModel()?.context_window)}
@@ -271,7 +272,7 @@ export function ModelPicker(props: { store: AppStore }) {
               <View class="gap-0.5">
                 <Text class="select-none text-xs text-muted-foreground">最大输出</Text>
                 <Text
-                  testID="model-detail-output"
+                  testID={OVERLAY_IDS.modelDetailOutput}
                   class="select-none text-xs font-semibold text-foreground"
                 >
                   {formatTokens(selectedModel()?.max_output_tokens)}
@@ -280,7 +281,7 @@ export function ModelPicker(props: { store: AppStore }) {
               <View class="gap-0.5">
                 <Text class="select-none text-xs text-muted-foreground">支持模态</Text>
                 <Text
-                  testID="model-detail-modalities"
+                  testID={OVERLAY_IDS.modelDetailModalities}
                   class="select-none text-xs font-semibold text-foreground"
                 >
                   {selectedModel() ? modalityText(selectedModel() as ModelCatalogView) : "—"}
@@ -293,7 +294,7 @@ export function ModelPicker(props: { store: AppStore }) {
 
       <If when={Boolean(preflight())}>
         {() => (
-          <FacetSurface testID="model-preflight" tone={preflightTone()} elevation="well">
+          <FacetSurface testID={OVERLAY_IDS.modelPreflight} tone={preflightTone()} elevation="well">
             <If when={preflightState() === "in_place"}>
               {() => (
                 <View class="gap-1">
@@ -311,7 +312,7 @@ export function ModelPicker(props: { store: AppStore }) {
                   </View>
                   <View class="flex-row items-center gap-2">
                     <Button
-                      testID="model-fork-inplace"
+                      testID={OVERLAY_IDS.modelForkInplace}
                       variant="secondary"
                       size="sm"
                       disabled={props.store.isReadOnly()}
@@ -319,7 +320,7 @@ export function ModelPicker(props: { store: AppStore }) {
                       onPress={forkThread}
                     />
                     <Button
-                      testID="model-confirm-inplace"
+                      testID={OVERLAY_IDS.modelConfirmInplace}
                       variant="primary"
                       size="sm"
                       disabled={props.store.isReadOnly()}
@@ -343,7 +344,7 @@ export function ModelPicker(props: { store: AppStore }) {
                   </View>
                   <View class="flex-row items-center gap-2">
                     <Button
-                      testID="model-fork-handoff"
+                      testID={OVERLAY_IDS.modelForkHandoff}
                       variant="secondary"
                       size="sm"
                       disabled={props.store.isReadOnly()}
@@ -351,7 +352,7 @@ export function ModelPicker(props: { store: AppStore }) {
                       onPress={forkThread}
                     />
                     <Button
-                      testID="model-confirm-handoff"
+                      testID={OVERLAY_IDS.modelConfirmHandoff}
                       variant="primary"
                       size="sm"
                       disabled={props.store.isReadOnly()}
@@ -375,7 +376,7 @@ export function ModelPicker(props: { store: AppStore }) {
                   </View>
                   <View class="flex-row items-center gap-2">
                     <Button
-                      testID="model-confirm-queued"
+                      testID={OVERLAY_IDS.modelConfirmQueued}
                       variant="primary"
                       size="sm"
                       disabled={props.store.isReadOnly()}

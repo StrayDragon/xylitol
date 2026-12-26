@@ -26,6 +26,15 @@ import {
   safeHandler,
 } from "./ui";
 
+export const APP_IDS = {
+  error: "app-error",
+  errorRetry: "app-error-retry",
+  shell: "app-shell",
+  viewerEmpty: "viewer-empty",
+  viewerBadge: "viewer-badge",
+  inspectPlaceholder: "inspect-placeholder",
+} as const;
+
 // ~keep Composer 自身动态注册的键位；App 只接其余全局动作，避免同键重复绑定。
 const COMPOSER_HANDLED_ACTIONS: ReadonlySet<string> = new Set([
   ACTION_IDS.composerFollowUp,
@@ -124,7 +133,7 @@ export function App(props: { store?: AppStore }) {
     <ErrorBoundary
       fallback={(error, reset) => (
         <View
-          testID="app-error"
+          testID={APP_IDS.error}
           class="flex-1 items-center justify-center gap-2 bg-background px-4"
         >
           <Icon name="error" tone="danger" size="md" />
@@ -135,7 +144,7 @@ export function App(props: { store?: AppStore }) {
             {errorMessage(error)}
           </Text>
           <Button
-            testID="app-error-retry"
+            testID={APP_IDS.errorRetry}
             label="重试"
             variant="secondary"
             onPress={reset}
@@ -143,7 +152,7 @@ export function App(props: { store?: AppStore }) {
         </View>
       )}
     >
-      <View testID="app-shell" class="flex-1 bg-background" onLayout={onLayout}>
+      <View testID={APP_IDS.shell} class="flex-1 bg-background" onLayout={onLayout}>
         <If when={screen() === "S3_Inspect"}>
           {() => <TopTabs store={store} />}
         </If>
@@ -156,7 +165,7 @@ export function App(props: { store?: AppStore }) {
             <If when={screen() === "S1_Start" && store.isReadOnly()}>
               {() => (
                 <View
-                  testID="viewer-empty"
+                  testID={APP_IDS.viewerEmpty}
                   class="flex-1 items-center justify-center gap-2 px-4"
                 >
                   <Text class="select-none text-sm text-muted-foreground">
@@ -205,7 +214,7 @@ export function App(props: { store?: AppStore }) {
 function InspectPlaceholder() {
   return (
     <View
-      testID="inspect-placeholder"
+      testID={APP_IDS.inspectPlaceholder}
       class="flex-1 items-center justify-center gap-2 px-4"
     >
       <Icon name="brand" tone="primary" size="md" />

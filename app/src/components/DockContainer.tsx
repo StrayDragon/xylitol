@@ -14,6 +14,22 @@ import {
 import { dockWidgetMeta, widgetsForEdge } from "./dockWidgets";
 import { classifyMcpState, MCP_PANEL_LABEL, MCP_PANEL_TONE } from "./mcpState";
 
+export const DOCK_IDS = {
+  root: (edge: string) => `dock-${edge}`,
+  title: (edge: string) => `dock-title-${edge}`,
+  swap: (edge: string) => `dock-swap-${edge}`,
+  close: (edge: string) => `dock-close-${edge}`,
+  widget: (edge: string, widgetId: string) => `dock-widget-${edge}-${widgetId}`,
+  threads: (edge: string) => `dock-threads-${edge}`,
+  filter: (edge: string) => `dock-filter-${edge}`,
+  threadsTree: (edge: string) => `dock-threads-tree-${edge}`,
+  mcp: (edge: string) => `dock-mcp-${edge}`,
+  mcpTree: (edge: string) => `dock-mcp-tree-${edge}`,
+  inspect: (edge: string) => `dock-inspect-${edge}`,
+  surface: (edge: string) => `dock-surface-${edge}`,
+  btw: (edge: string) => `dock-btw-${edge}`,
+} as const;
+
 interface DockTreeItem {
   id: string;
   label: string;
@@ -94,7 +110,7 @@ export function DockContainer(props: { store: AppStore; edge: "left" | "right" }
     <If when={visible()}>
       {() => (
         <View
-          testID={`dock-${props.edge}`}
+          testID={DOCK_IDS.root(props.edge)}
           class="flex-col gap-1 border-border bg-card px-2 py-1"
           style={{
             width: LAYOUT.cellWidthPt * 28,
@@ -104,14 +120,14 @@ export function DockContainer(props: { store: AppStore; edge: "left" | "right" }
         >
           <View class="flex-row items-center justify-between gap-1">
             <Text
-              testID={`dock-title-${props.edge}`}
+              testID={DOCK_IDS.title(props.edge)}
               class="select-none text-xs font-semibold text-foreground"
             >
               {widgetTitle()}
             </Text>
             <View class="flex-row items-center gap-1">
               <Button
-                testID={`dock-swap-${props.edge}`}
+                testID={DOCK_IDS.swap(props.edge)}
                 variant="ghost"
                 size="sm"
                 accessibilityLabel="左右槽换挂"
@@ -120,7 +136,7 @@ export function DockContainer(props: { store: AppStore; edge: "left" | "right" }
                 <Icon name="swap" tone="primary" size="xs" />
               </Button>
               <Button
-                testID={`dock-close-${props.edge}`}
+                testID={DOCK_IDS.close(props.edge)}
                 variant="ghost"
                 size="sm"
                 accessibilityLabel="收起边栏"
@@ -135,7 +151,7 @@ export function DockContainer(props: { store: AppStore; edge: "left" | "right" }
             <Each of={widgetsForEdge(props.edge)} key={(widget) => widget.id}>
               {(widget) => (
                 <Button
-                  testID={`dock-widget-${props.edge}-${widget().id}`}
+                  testID={DOCK_IDS.widget(props.edge, widget().id)}
                   variant="ghost"
                   size="sm"
                   selected={activeWidget() === widget().id}
@@ -153,15 +169,15 @@ export function DockContainer(props: { store: AppStore; edge: "left" | "right" }
 
           <If when={activeWidget() === "threads"}>
             {() => (
-              <View testID={`dock-threads-${props.edge}`} class="flex-1 gap-1">
+              <View testID={DOCK_IDS.threads(props.edge)} class="flex-1 gap-1">
                 <Input
-                  testID={`dock-filter-${props.edge}`}
+                  testID={DOCK_IDS.filter(props.edge)}
                   value={filter()}
                   placeholder="筛选会话…"
                   onChange={({ value }) => filter.set(value)}
                 />
                 <TreeView
-                  testID={`dock-threads-tree-${props.edge}`}
+                  testID={DOCK_IDS.threadsTree(props.edge)}
                   items={threadsItems()}
                   selected={`thread:${props.store.thread().thread_id}`}
                   accessibilityLabel="会话列表"
@@ -177,15 +193,15 @@ export function DockContainer(props: { store: AppStore; edge: "left" | "right" }
 
           <If when={activeWidget() === "mcpSkills"}>
             {() => (
-              <View testID={`dock-mcp-${props.edge}`} class="flex-1 gap-1">
+              <View testID={DOCK_IDS.mcp(props.edge)} class="flex-1 gap-1">
                 <Input
-                  testID={`dock-filter-${props.edge}`}
+                  testID={DOCK_IDS.filter(props.edge)}
                   value={filter()}
                   placeholder="筛选 MCP 与技能…"
                   onChange={({ value }) => filter.set(value)}
                 />
                 <TreeView
-                  testID={`dock-mcp-tree-${props.edge}`}
+                  testID={DOCK_IDS.mcpTree(props.edge)}
                   items={mcpItems()}
                   expanded={expanded()}
                   accessibilityLabel="MCP 与技能"
@@ -198,7 +214,7 @@ export function DockContainer(props: { store: AppStore; edge: "left" | "right" }
 
           <If when={activeWidget() === "inspectSummary"}>
             {() => (
-              <View testID={`dock-inspect-${props.edge}`} class="flex-1 gap-1">
+              <View testID={DOCK_IDS.inspect(props.edge)} class="flex-1 gap-1">
                 <InspectorRow label="状态" value={THREAD_STATUS_LABEL[props.store.thread().status]} />
                 <InspectorRow
                   label="模型"
@@ -222,7 +238,7 @@ export function DockContainer(props: { store: AppStore; edge: "left" | "right" }
 
           <If when={activeWidget() === "activeSurface"}>
             {() => (
-              <View testID={`dock-surface-${props.edge}`} class="flex-1 gap-1">
+              <View testID={DOCK_IDS.surface(props.edge)} class="flex-1 gap-1">
                 <If when={props.store.surfaces().length === 0}>
                   {() => (
                     <Text class="select-none text-xs text-muted-foreground">
@@ -254,7 +270,7 @@ export function DockContainer(props: { store: AppStore; edge: "left" | "right" }
 
           <If when={activeWidget() === "btwBranch"}>
             {() => (
-              <View testID={`dock-btw-${props.edge}`} class="flex-1 gap-1">
+              <View testID={DOCK_IDS.btw(props.edge)} class="flex-1 gap-1">
                 <View class="flex-row items-center gap-1.5">
                   <Icon name="branch" tone="skill" size="xs" />
                   <Text class="select-none text-xs font-semibold text-skill">btw 旁路槽位</Text>

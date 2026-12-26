@@ -13,6 +13,7 @@ import {
   stringField,
   truncateOutput,
 } from "./helpers";
+import { STREAM_IDS } from "./ids";
 
 function statusIcon(item: TranscriptItem): IconName {
   if (item.status === "aborted") return "aborted";
@@ -81,10 +82,10 @@ export function DiffAndWriteRow(props: { store: AppStore; item: () => Transcript
   );
 
   return (
-    <View testID={`diff-row-${props.item().id}`}>
+    <View testID={STREAM_IDS.diffRow(props.item().id)}>
       <CollapsibleRow
-        testID={`diff-collapse-${props.item().id}`}
-        triggerTestID={`diff-trigger-${props.item().id}`}
+        testID={STREAM_IDS.diffCollapse(props.item().id)}
+        triggerTestID={STREAM_IDS.diffTrigger(props.item().id)}
         open={isOpen()}
         title={displayName()}
         detail={summary().target}
@@ -107,7 +108,7 @@ export function DiffAndWriteRow(props: { store: AppStore; item: () => Transcript
               >
                 {() => (
                   <Text
-                    testID={`write-preview-${props.item().id}`}
+                    testID={STREAM_IDS.writePreview(props.item().id)}
                     class="select-text text-xs text-foreground"
                   >
                     {numberedContent()}
@@ -120,7 +121,7 @@ export function DiffAndWriteRow(props: { store: AppStore; item: () => Transcript
         <If when={!isWrite() && hasDiff()}>
           {() => (
             <DiffView
-              testID={`diff-view-${props.item().id}`}
+              testID={STREAM_IDS.diffView(props.item().id)}
               indicators="classic"
               layout={layout()}
               oldValue={oldText()}

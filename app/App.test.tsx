@@ -2,31 +2,40 @@
 // 无头单测覆盖：空态同帧退场（零旧 Mock 词）、EpochRollup 折叠、DecisionGate 批准与外端消隐、SurfacePayload 降级与 Watermark 去重。
 
 import { expect, open, test, type App } from "nsh/test";
-import { shouldShowConversation } from "./src/App";
+import { APP_IDS, shouldShowConversation } from "./src/App";
 import { createAppStore } from "./src/store";
 import { MemoryMockTransport } from "./src/transport";
 import type { AttachThreadResponse, SurfacePayload } from "./src/protocol";
+import { byId } from "./src/ui";
+import { COMPOSER_IDS } from "./src/components/Composer";
+import { DECISION_CARD_IDS } from "./src/components/DecisionCard";
+import { EMPTY_STATE_IDS } from "./src/components/EmptyState";
+import { FOOTER_IDS } from "./src/components/Footer";
+import { STREAM_IDS } from "./src/components/stream/ids";
+import { SURFACE_CARD_IDS } from "./src/components/SurfaceCard";
+import { TOP_TABS_IDS } from "./src/components/TopTabs";
+import { TRANSCRIPT_IDS } from "./src/components/Transcript";
 
 const GOAL = "目标 跑通 nsh TUI 与 Web 同源最小链路";
 
 test("空态展示项目/模型/工具概况与无内部术语，首条输入同帧退场切入对话流", async () => {
   const app = await open("./App.tsx");
 
-  expect(app.shows("id:empty-state")).toBe(true);
+  expect(app.shows(byId(EMPTY_STATE_IDS.root))).toBe(true);
   expect(app.texts()).toContain("项目");
   expect(app.texts()).toContain("xylitol");
   expect(app.texts()).toContain("Neutral");
   expect(app.texts()).toContain("MCP 2/3 就绪 · 5 个外部工具");
   expect(app.texts()).not.toContain("[[Thread]]");
   expect(app.texts()).not.toContain("[[Workspace]]");
-  expect(app.shows("id:top-tabs")).toBe(false);
+  expect(app.shows(byId(TOP_TABS_IDS.root))).toBe(false);
 
-  await app.type("id:empty-input", "跑通链路");
-  await app.submit("id:empty-input");
+  await app.type(byId(EMPTY_STATE_IDS.input), "跑通链路");
+  await app.submit(byId(EMPTY_STATE_IDS.input));
 
-  expect(app.shows("id:empty-state")).toBe(false);
-  expect(app.shows("id:top-tabs")).toBe(false);
-  expect(app.shows("id:transcript")).toBe(true);
+  expect(app.shows(byId(EMPTY_STATE_IDS.root))).toBe(false);
+  expect(app.shows(byId(TOP_TABS_IDS.root))).toBe(false);
+  expect(app.shows(byId(TRANSCRIPT_IDS.root))).toBe(true);
   expect(app.texts()).toContain("跑通链路");
   expect(app.texts()).toContain("ok: 0 warnings");
   expect(app.texts().some((text) => text.includes("已完成 · 1 步"))).toBe(true);
@@ -34,36 +43,36 @@ test("空态展示项目/模型/工具概况与无内部术语，首条输入同
 
 test("里程碑卡片默认折叠，按下后展开 [[EpochRollup]]", async () => {
   const app = await open("./App.tsx");
-  await app.type("id:empty-input", "看看里程碑");
-  await app.submit("id:empty-input");
+  await app.type(byId(EMPTY_STATE_IDS.input), "看看里程碑");
+  await app.submit(byId(EMPTY_STATE_IDS.input));
 
-  expect(app.shows("id:epoch-card")).toBe(true);
+  expect(app.shows(byId(STREAM_IDS.epochCard))).toBe(true);
   expect(app.texts()).not.toContain(GOAL);
   expect(app.texts()).not.toContain("纪元");
   expect(app.texts()).not.toContain("晶脉节点");
 
-  await app.press("id:epoch-trigger");
+  await app.press(byId(STREAM_IDS.epochTrigger));
 
   expect(app.texts()).toContain(GOAL);
   expect(app.texts()).not.toContain("纪元");
   expect(app.texts()).not.toContain("晶脉节点");
 
-  await app.press("id:epoch-trigger");
+  await app.press(byId(STREAM_IDS.epochTrigger));
 
   expect(app.texts()).not.toContain(GOAL);
 });
 
 test("一等 DecisionCard 批准后由 Fact::DecisionResolved 自动消隐", async () => {
   const app = await open("./App.tsx");
-  await app.type("id:empty-input", "改一下 Footer");
-  await app.submit("id:empty-input");
+  await app.type(byId(EMPTY_STATE_IDS.input), "改一下 Footer");
+  await app.submit(byId(EMPTY_STATE_IDS.input));
 
-  expect(app.shows("id:decision-card-dec_tok_1")).toBe(true);
-  expect(app.shows("id:decision-approve-dec_tok_1")).toBe(true);
+  expect(app.shows(byId(DECISION_CARD_IDS.card("dec_tok_1")))).toBe(true);
+  expect(app.shows(byId(DECISION_CARD_IDS.approve("dec_tok_1")))).toBe(true);
 
-  await app.press("id:decision-approve-dec_tok_1");
+  await app.press(byId(DECISION_CARD_IDS.approve("dec_tok_1")));
 
-  expect(app.shows("id:decision-card-dec_tok_1")).toBe(false);
+  expect(app.shows(byId(DECISION_CARD_IDS.card("dec_tok_1")))).toBe(false);
 });
 
 test("store 归约：外部 Fact::DecisionResolved 消隐、SurfacePayload 降级与 Watermark 去重", async () => {
@@ -195,15 +204,15 @@ test("Viewer 主体只读：isReadOnly 且提交与审批不触发传输", async
 
 test("Footer 无框单行展示状态/模型/ctx/cache/费用，移除在线人数与只读徽章 chrome", async () => {
   const app = await open("./App.tsx", { width: 1600, height: 900 });
-  expect(app.shows("id:footer")).toBe(true);
-  expect(app.shows("id:footer-status")).toBe(true);
-  expect(app.shows("id:footer-model")).toBe(true);
-  expect(app.shows("id:footer-ctx")).toBe(true);
-  expect(app.shows("id:footer-cache")).toBe(true);
-  expect(app.shows("id:footer-cost")).toBe(true);
-  expect(app.shows("id:footer-online")).toBe(false);
-  expect(app.shows("id:viewer-badge")).toBe(false);
-  const footerTexts = app.texts("id:footer");
+  expect(app.shows(byId(FOOTER_IDS.root))).toBe(true);
+  expect(app.shows(byId(FOOTER_IDS.status))).toBe(true);
+  expect(app.shows(byId(FOOTER_IDS.model))).toBe(true);
+  expect(app.shows(byId(FOOTER_IDS.ctx))).toBe(true);
+  expect(app.shows(byId(FOOTER_IDS.cache))).toBe(true);
+  expect(app.shows(byId(FOOTER_IDS.cost))).toBe(true);
+  expect(app.shows(byId(FOOTER_IDS.online))).toBe(false);
+  expect(app.shows(byId(APP_IDS.viewerBadge))).toBe(false);
+  const footerTexts = app.texts(byId(FOOTER_IDS.root));
   expect(footerTexts[0]).toMatch(/Neutral/);
   expect(footerTexts[0]).toMatch(/cache 65%/);
   expect(footerTexts[0]).toMatch(/\$0\.00/);
@@ -212,17 +221,17 @@ test("Footer 无框单行展示状态/模型/ctx/cache/费用，移除在线人�
 
 test("Footer 窄屏仅保留状态警示与 cache%，隐藏宽屏模型/ctx/费用", async () => {
   const app = await open("./App.tsx", { width: 320, height: 640 });
-  expect(app.shows("id:footer")).toBe(true);
-  expect(app.shows("id:footer-status")).toBe(true);
-  expect(app.shows("id:footer-alert")).toBe(true);
-  expect(app.shows("id:footer-cache")).toBe(true);
-  expect(app.shows("id:footer-model")).toBe(false);
-  expect(app.shows("id:footer-ctx")).toBe(false);
-  expect(app.shows("id:footer-cost")).toBe(false);
-  expect(app.shows("id:footer-online")).toBe(false);
-  expect(app.shows("id:viewer-badge")).toBe(false);
-  expect(app.texts("id:footer")[0]).toMatch(/cache 65%/);
-  expect(app.texts("id:footer")[0]).toMatch(/待决策×1/);
+  expect(app.shows(byId(FOOTER_IDS.root))).toBe(true);
+  expect(app.shows(byId(FOOTER_IDS.status))).toBe(true);
+  expect(app.shows(byId(FOOTER_IDS.alert))).toBe(true);
+  expect(app.shows(byId(FOOTER_IDS.cache))).toBe(true);
+  expect(app.shows(byId(FOOTER_IDS.model))).toBe(false);
+  expect(app.shows(byId(FOOTER_IDS.ctx))).toBe(false);
+  expect(app.shows(byId(FOOTER_IDS.cost))).toBe(false);
+  expect(app.shows(byId(FOOTER_IDS.online))).toBe(false);
+  expect(app.shows(byId(APP_IDS.viewerBadge))).toBe(false);
+  expect(app.texts(byId(FOOTER_IDS.root))[0]).toMatch(/cache 65%/);
+  expect(app.texts(byId(FOOTER_IDS.root))[0]).toMatch(/待决策×1/);
 });
 
 test("Viewer 界面移除只读徽章 chrome，同时隐藏输入器并禁用审批/写控件", async () => {
@@ -236,13 +245,13 @@ test("Viewer 界面移除只读徽章 chrome，同时隐藏输入器并禁用审
       }),
     },
   });
-  expect(app.shows("id:viewer-badge")).toBe(false);
-  expect(app.shows("id:footer-online")).toBe(false);
-  expect(app.shows("id:decision-card-dec_tok_1")).toBe(true);
-  expect(app.shows("id:decision-approve-dec_tok_1")).toBe(false);
-  expect(app.shows("id:decision-deny-dec_tok_1")).toBe(false);
-  expect(app.shows("id:composer-input")).toBe(false);
-  expect(app.shows("id:empty-input")).toBe(false);
+  expect(app.shows(byId(APP_IDS.viewerBadge))).toBe(false);
+  expect(app.shows(byId(FOOTER_IDS.online))).toBe(false);
+  expect(app.shows(byId(DECISION_CARD_IDS.card("dec_tok_1")))).toBe(true);
+  expect(app.shows(byId(DECISION_CARD_IDS.approve("dec_tok_1")))).toBe(false);
+  expect(app.shows(byId(DECISION_CARD_IDS.deny("dec_tok_1")))).toBe(false);
+  expect(app.shows(byId(COMPOSER_IDS.input))).toBe(false);
+  expect(app.shows(byId(EMPTY_STATE_IDS.input))).toBe(false);
   expect(app.texts().some((text) => text.includes("只读围观"))).toBe(true);
 });
 
@@ -296,27 +305,27 @@ function surfaceStorage(principal?: Record<string, unknown>): Record<string, str
 
 test("SurfaceCard 声明式交互：清单/选择/输入静默补丁并带修订锚点提交动作", async () => {
   const app = await open("./App.tsx", { storage: surfaceStorage() });
-  await app.type("id:empty-input", "开始");
-  await app.submit("id:empty-input");
+  await app.type(byId(EMPTY_STATE_IDS.input), "开始");
+  await app.submit(byId(EMPTY_STATE_IDS.input));
 
-  expect(app.shows("id:surface-card-surf_ui")).toBe(true);
+  expect(app.shows(byId(SURFACE_CARD_IDS.card("surf_ui")))).toBe(true);
   expect(app.texts()).toContain("发布清单");
   expect(app.texts()).toContain("发布前确认");
   expect(app.texts()).toContain("负责人: alice");
   expect(app.texts()).toContain("阶段 | 状态");
   expect(app.texts()).toContain("实现 | 进行中");
 
-  await app.press("id:surface-check-surf_ui-todo-a");
+  await app.press(byId(SURFACE_CARD_IDS.check("surf_ui", "todo", "a")));
   expect(app.texts().some((text) => text.includes("- [x] 写测试"))).toBe(true);
 
-  await app.press("id:surface-select-surf_ui-prio-low");
+  await app.press(byId(SURFACE_CARD_IDS.select("surf_ui", "prio", "low")));
   expect(app.texts().some((text) => text.includes("优先级: low"))).toBe(true);
 
-  await app.type("id:surface-input-surf_ui-note", "已补充");
-  await app.submit("id:surface-input-surf_ui-note");
+  await app.type(byId(SURFACE_CARD_IDS.input("surf_ui", "note")), "已补充");
+  await app.submit(byId(SURFACE_CARD_IDS.input("surf_ui", "note")));
   expect(app.texts().some((text) => text.includes("备注: 已补充"))).toBe(true);
 
-  await app.press("id:surface-action-surf_ui-submit");
+  await app.press(byId(SURFACE_CARD_IDS.action("surf_ui", "submit")));
   expect(
     app.texts().some((text) => text.includes("[surface:surf_ui@rev4] 按清单继续")),
   ).toBe(true);
@@ -331,26 +340,26 @@ test("Viewer 的 SurfaceCard 全部交互控件禁用并展示只读徽章", asy
       invite_id: "inv_ui",
     }),
   });
-  expect(app.shows("id:surface-card-surf_ui")).toBe(true);
-  expect(app.shows("id:surface-viewer-badge-surf_ui")).toBe(true);
-  expect(app.shows("id:surface-check-surf_ui-todo-a")).toBe(true);
-  expect(app.enabled("id:surface-check-surf_ui-todo-a")).toBe(false);
-  expect(app.enabled("id:surface-select-surf_ui-prio-low")).toBe(false);
-  expect(app.enabled("id:surface-input-surf_ui-note")).toBe(false);
-  expect(app.enabled("id:surface-action-surf_ui-submit")).toBe(false);
+  expect(app.shows(byId(SURFACE_CARD_IDS.card("surf_ui")))).toBe(true);
+  expect(app.shows(byId(SURFACE_CARD_IDS.viewerBadge("surf_ui")))).toBe(true);
+  expect(app.shows(byId(SURFACE_CARD_IDS.check("surf_ui", "todo", "a")))).toBe(true);
+  expect(app.enabled(byId(SURFACE_CARD_IDS.check("surf_ui", "todo", "a")))).toBe(false);
+  expect(app.enabled(byId(SURFACE_CARD_IDS.select("surf_ui", "prio", "low")))).toBe(false);
+  expect(app.enabled(byId(SURFACE_CARD_IDS.input("surf_ui", "note")))).toBe(false);
+  expect(app.enabled(byId(SURFACE_CARD_IDS.action("surf_ui", "submit")))).toBe(false);
 });
 
 test("含 html 的 Surface 在 TUI 降级为状态文本、动作与提示且不展示富视图入口", async () => {
   const app = await open("./App.tsx", { storage: surfaceStorage() });
-  await app.type("id:empty-input", "看看富视图");
-  await app.submit("id:empty-input");
+  await app.type(byId(EMPTY_STATE_IDS.input), "看看富视图");
+  await app.submit(byId(EMPTY_STATE_IDS.input));
 
-  expect(app.shows("id:surface-rich-surf_ui")).toBe(true);
-  expect(app.shows("id:surface-rich-fallback-notice-surf_ui")).toBe(true);
-  expect(app.shows("id:surface-state-text-surf_ui")).toBe(true);
+  expect(app.shows(byId(SURFACE_CARD_IDS.rich("surf_ui")))).toBe(true);
+  expect(app.shows(byId(SURFACE_CARD_IDS.richFallbackNotice("surf_ui")))).toBe(true);
+  expect(app.shows(byId(SURFACE_CARD_IDS.stateText("surf_ui")))).toBe(true);
   expect(app.texts().some((text) => text.includes("发布清单"))).toBe(true);
-  expect(app.shows("id:surface-action-surf_ui-submit")).toBe(true);
-  expect(app.shows("id:surface-rich-open-surf_ui")).toBe(false);
+  expect(app.shows(byId(SURFACE_CARD_IDS.action("surf_ui", "submit")))).toBe(true);
+  expect(app.shows(byId(SURFACE_CARD_IDS.richOpen("surf_ui")))).toBe(false);
 });
 
 class EmptyDecisionsTransport extends MemoryMockTransport {
@@ -564,7 +573,7 @@ test("SurfaceCard 响应式更新：块类型替换与外部 input 补丁", asyn
     ext_type: "upsert",
     data: surface(1, [{ type: "markdown", text: "第一块" }, inputBlock], "初始状态"),
   });
-  expect(app.shows("id:surface-card-surf_host")).toBe(true);
+  expect(app.shows(byId(SURFACE_CARD_IDS.card("surf_host")))).toBe(true);
   expect(app.texts()).toContain("第一块");
 
   await sendFact({
@@ -584,7 +593,7 @@ test("SurfaceCard 响应式更新：块类型替换与外部 input 补丁", asyn
       "切换后",
     ),
   });
-  expect(app.shows("id:surface-check-surf_host-todo-a")).toBe(true);
+  expect(app.shows(byId(SURFACE_CARD_IDS.check("surf_host", "todo", "a")))).toBe(true);
   expect(app.texts()).not.toContain("第一块");
 
   await sendFact({
@@ -604,5 +613,5 @@ test("SurfaceCard 响应式更新：块类型替换与外部 input 补丁", asyn
       "外部写入",
     ),
   });
-  expect(app.value("id:surface-input-surf_host-note")).toBe("外部写入");
+  expect(app.value(byId(SURFACE_CARD_IDS.input("surf_host", "note")))).toBe("外部写入");
 });

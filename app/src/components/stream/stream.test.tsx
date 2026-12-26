@@ -20,6 +20,10 @@ import {
   stripMermaidBlocks,
 } from "./AssistantAndMermaidRow";
 import { formatBytes, formatElapsed, modalityOf } from "./helpers";
+import { byId } from "../../ui";
+import { TOP_TABS_IDS } from "../TopTabs";
+import { TRANSCRIPT_IDS } from "../Transcript";
+import { STREAM_IDS } from "./ids";
 
 function envelope(seq: number, payload: FactPayload): FactEnvelope {
   return {
@@ -206,54 +210,54 @@ test("store CAS 尾读/续读、Mermaid 渲染缓存与灯箱缩放", async () =
 
 test("TopTabs 在 S3_Inspect 展开 1 行 Tabs，可切换子页并返回对话", async () => {
   const view = await open("./StreamHarness.tsx", { width: 1280, height: 4000 });
-  expect(view.shows("id:top-tabs")).toBe(true);
+  expect(view.shows(byId(TOP_TABS_IDS.root))).toBe(true);
   expect(view.texts()).toContain("轨迹与变更");
   expect(view.texts()).toContain("载荷 JSON");
   expect(view.texts()).toContain("并排对比");
   expect(view.texts()).toContain("返回对话");
-  await view.press("id:inspect-tab-payloadViewer");
-  expect(view.accessibility("id:inspect-tab-payloadViewer")?.selected).toBe(true);
-  await view.press("id:inspect-tab-compare");
-  expect(view.accessibility("id:inspect-tab-compare")?.selected).toBe(true);
-  await view.press("id:top-tabs-back");
-  expect(view.shows("id:top-tabs")).toBe(false);
+  await view.press(byId(TOP_TABS_IDS.tab("payloadViewer")));
+  expect(view.accessibility(byId(TOP_TABS_IDS.tab("payloadViewer")))?.selected).toBe(true);
+  await view.press(byId(TOP_TABS_IDS.tab("compare")));
+  expect(view.accessibility(byId(TOP_TABS_IDS.tab("compare")))?.selected).toBe(true);
+  await view.press(byId(TOP_TABS_IDS.back));
+  expect(view.shows(byId(TOP_TABS_IDS.root))).toBe(false);
 });
 
 test("用户消息与媒体灯箱：时间戳、插队、4 模态芯片、32x32 缩略图、长粘贴折叠", async () => {
   const view = await open("./StreamHarness.tsx", { width: 1280, height: 4000 });
-  expect(view.shows("id:user-row-item_1")).toBe(true);
-  expect(view.shows("id:steer-badge-item_1")).toBe(true);
-  expect(view.shows("id:user-timestamp-item_1")).toBe(true);
-  expect(view.texts("id:user-timestamp-item_1")[0]).toMatch(/^\d{2}:\d{2}:\d{2}$/);
-  expect(view.shows("id:user-attachments-item_1")).toBe(true);
-  expect(view.shows("id:attachment-thumb-item_1-0")).toBe(true);
+  expect(view.shows(byId(STREAM_IDS.userRow("item_1")))).toBe(true);
+  expect(view.shows(byId(STREAM_IDS.steerBadge("item_1")))).toBe(true);
+  expect(view.shows(byId(STREAM_IDS.userTimestamp("item_1")))).toBe(true);
+  expect(view.texts(byId(STREAM_IDS.userTimestamp("item_1")))[0]).toMatch(/^\d{2}:\d{2}:\d{2}$/);
+  expect(view.shows(byId(STREAM_IDS.userAttachments("item_1")))).toBe(true);
+  expect(view.shows(byId(STREAM_IDS.attachmentThumb("item_1", 0)))).toBe(true);
   expect(view.texts().some((text) => text.includes("图像"))).toBe(true);
   expect(view.texts()).toContain("PDF");
   expect(view.texts()).toContain("音频");
   expect(view.texts()).toContain("视频");
-  const thumbLayout = view.layout("id:attachment-image-item_1-0");
+  const thumbLayout = view.layout(byId(STREAM_IDS.attachmentImage("item_1", 0)));
   expect(thumbLayout?.width).toBe(32);
   expect(thumbLayout?.height).toBe(32);
 
-  await view.press("id:attachment-thumb-item_1-0");
-  expect(view.shows("id:lightbox")).toBe(true);
-  expect(view.shows("id:image-lightbox")).toBe(true);
-  expect(view.texts("id:lightbox-zoom-value")).toContain("100%");
-  await view.press("id:lightbox-zoom-in");
-  expect(view.texts("id:lightbox-zoom-value")).toContain("125%");
-  await view.press("id:lightbox-zoom-in");
-  expect(view.texts("id:lightbox-zoom-value")).toContain("150%");
-  await view.press("id:lightbox-zoom-out");
-  expect(view.texts("id:lightbox-zoom-value")).toContain("125%");
-  await view.press("id:lightbox-zoom-reset");
-  expect(view.texts("id:lightbox-zoom-value")).toContain("100%");
+  await view.press(byId(STREAM_IDS.attachmentThumb("item_1", 0)));
+  expect(view.shows(byId(STREAM_IDS.lightbox))).toBe(true);
+  expect(view.shows(byId(STREAM_IDS.imageLightbox))).toBe(true);
+  expect(view.texts(byId(STREAM_IDS.lightboxZoomValue))).toContain("100%");
+  await view.press(byId(STREAM_IDS.lightboxZoomIn));
+  expect(view.texts(byId(STREAM_IDS.lightboxZoomValue))).toContain("125%");
+  await view.press(byId(STREAM_IDS.lightboxZoomIn));
+  expect(view.texts(byId(STREAM_IDS.lightboxZoomValue))).toContain("150%");
+  await view.press(byId(STREAM_IDS.lightboxZoomOut));
+  expect(view.texts(byId(STREAM_IDS.lightboxZoomValue))).toContain("125%");
+  await view.press(byId(STREAM_IDS.lightboxZoomReset));
+  expect(view.texts(byId(STREAM_IDS.lightboxZoomValue))).toContain("100%");
   await view.keyboard.press("escape");
-  expect(view.shows("id:image-lightbox")).toBe(false);
+  expect(view.shows(byId(STREAM_IDS.imageLightbox))).toBe(false);
 
   expect(view.texts().some((text) => text.includes("第 12 行粘贴内容"))).toBe(false);
-  await view.press("id:paste-trigger-item_2");
+  await view.press(byId(STREAM_IDS.pasteTrigger("item_2")));
   expect(view.texts().some((text) => text.includes("第 12 行粘贴内容"))).toBe(true);
-  await view.press("id:paste-trigger-item_2");
+  await view.press(byId(STREAM_IDS.pasteTrigger("item_2")));
   expect(view.texts().some((text) => text.includes("第 12 行粘贴内容"))).toBe(false);
 });
 
@@ -261,22 +265,22 @@ test("助手与系统模块：思考折叠、心跳、Mermaid、截断尾标、�
   const view = await open("./StreamHarness.tsx", { width: 1280, height: 4000 });
   expect(view.texts()).toContain("XYlitol");
   expect(view.texts()).not.toContain("检查宽度与回退策略");
-  await view.press("id:reasoning-trigger-item_3");
+  await view.press(byId(STREAM_IDS.reasoningTrigger("item_3")));
   expect(view.texts()).toContain("检查宽度与回退策略");
   expect(view.texts()).toContain("tool · 2.5s");
 
   if (platform.idiom === "terminal") {
-    expect(view.shows("id:mermaid-item_3:mermaid:0")).toBe(true);
-    expect(view.texts("id:mermaid-ascii-item_3:mermaid:0")).toContain("[A]──▶[B]");
-    expect(view.shows("id:mermaid-fallback-item_3:mermaid:1")).toBe(true);
+    expect(view.shows(byId(STREAM_IDS.mermaid("item_3:mermaid:0")))).toBe(true);
+    expect(view.texts(byId(STREAM_IDS.mermaidAscii("item_3:mermaid:0")))).toContain("[A]──▶[B]");
+    expect(view.shows(byId(STREAM_IDS.mermaidFallback("item_3:mermaid:1")))).toBe(true);
     expect(view.texts()).toContain("图表超出可用宽度或无法解析，已降级为源码");
   } else {
-    expect(view.shows("id:assistant-markdown-item_3")).toBe(true);
+    expect(view.shows(byId(STREAM_IDS.assistantMarkdown("item_3")))).toBe(true);
   }
 
-  expect(view.shows("id:truncation-tail-item_3")).toBe(true);
+  expect(view.shows(byId(STREAM_IDS.truncationTail("item_3")))).toBe(true);
   expect(view.texts()).toContain("输出已达上限，回复可能不完整");
-  expect(view.shows("id:continue-generation-item_3")).toBe(true);
+  expect(view.shows(byId(STREAM_IDS.continueGeneration("item_3")))).toBe(true);
 
   expect(view.texts()).not.toContain("完成流式展示层");
   expect(view.texts().some((text) => text.includes("纪元"))).toBe(false);
@@ -302,38 +306,38 @@ test("工具/执行模块：只读活动组、MCP、DiffView classic、write 预
   expect(view.texts()).toContain("read");
   expect(view.texts().some((text) => text.includes("mcp:context7.query_docs"))).toBe(true);
 
-  expect(view.shows("id:diff-view-tool:tc_edit")).toBe(true);
-  expect(view.shows("id:write-preview-tool:tc_write")).toBe(false);
-  await view.press("id:diff-trigger-tool:tc_write");
-  expect(view.shows("id:write-preview-tool:tc_write")).toBe(true);
-  expect(view.texts("id:write-preview-tool:tc_write")[0]).toMatch(/1 \| 第一行/);
+  expect(view.shows(byId(STREAM_IDS.diffView("tool:tc_edit")))).toBe(true);
+  expect(view.shows(byId(STREAM_IDS.writePreview("tool:tc_write")))).toBe(false);
+  await view.press(byId(STREAM_IDS.diffTrigger("tool:tc_write")));
+  expect(view.shows(byId(STREAM_IDS.writePreview("tool:tc_write")))).toBe(true);
+  expect(view.texts(byId(STREAM_IDS.writePreview("tool:tc_write")))[0]).toMatch(/1 \| 第一行/);
 
-  expect(view.shows("id:exec-stdout-tool:tc_bash-0")).toBe(true);
-  expect(view.shows("id:exec-stderr-tool:tc_bash-1")).toBe(true);
-  expect(view.texts("id:exec-stdout-tool:tc_bash-0")[0]).toContain("ok");
-  expect(view.texts("id:exec-stderr-tool:tc_bash-1")[0]).toContain("warn");
+  expect(view.shows(byId(STREAM_IDS.execStdout("tool:tc_bash", 0)))).toBe(true);
+  expect(view.shows(byId(STREAM_IDS.execStderr("tool:tc_bash", 1)))).toBe(true);
+  expect(view.texts(byId(STREAM_IDS.execStdout("tool:tc_bash", 0)))[0]).toContain("ok");
+  expect(view.texts(byId(STREAM_IDS.execStderr("tool:tc_bash", 1)))[0]).toContain("warn");
   expect(view.texts().some((text) => text.includes("已中止"))).toBe(true);
   expect(view.texts().some((text) => text.includes("崩溃恢复状态待人工确认"))).toBe(true);
 
-  expect(view.shows("id:run-code-source-tool:tc_rc")).toBe(false);
-  await view.press("id:run-code-script-trigger-tool:tc_rc");
-  expect(view.shows("id:run-code-source-tool:tc_rc")).toBe(true);
-  expect(view.texts("id:run-code-source-tool:tc_rc")[0]).toContain("const x = 1;");
+  expect(view.shows(byId(STREAM_IDS.runCodeSource("tool:tc_rc")))).toBe(false);
+  await view.press(byId(STREAM_IDS.runCodeScriptTrigger("tool:tc_rc")));
+  expect(view.shows(byId(STREAM_IDS.runCodeSource("tool:tc_rc")))).toBe(true);
+  expect(view.texts(byId(STREAM_IDS.runCodeSource("tool:tc_rc")))[0]).toContain("const x = 1;");
   expect(view.texts().some((text) => text.includes("grep"))).toBe(true);
   expect(view.texts().some((text) => text.includes("return: 1"))).toBe(true);
 
-  expect(view.shows("id:exec-cas-tool:tc_cas")).toBe(true);
-  expect(view.shows("id:exec-cas-tail-tool:tc_cas")).toBe(true);
-  expect(view.shows("id:exec-cas-more-tool:tc_cas")).toBe(true);
-  await view.press("id:exec-cas-tail-tool:tc_cas");
+  expect(view.shows(byId(STREAM_IDS.execCas("tool:tc_cas")))).toBe(true);
+  expect(view.shows(byId(STREAM_IDS.execCasTail("tool:tc_cas")))).toBe(true);
+  expect(view.shows(byId(STREAM_IDS.execCasMore("tool:tc_cas")))).toBe(true);
+  await view.press(byId(STREAM_IDS.execCasTail("tool:tc_cas")));
   expect(view.texts().some((text) => text.includes("TAIL_MARKER"))).toBe(true);
 });
 
 test("脱底后显示非抢焦回到最新胶囊，点击后恢复粘底并清除未读", async () => {
   const view = await open("./StreamHarness.tsx", { width: 1280, height: 900 });
-  expect(view.shows("id:transcript")).toBe(true);
-  expect(view.shows("id:jump-to-bottom")).toBe(true);
+  expect(view.shows(byId(TRANSCRIPT_IDS.root))).toBe(true);
+  expect(view.shows(byId(TRANSCRIPT_IDS.jumpToBottom))).toBe(true);
   expect(view.texts()).toContain("1 条新动态");
-  await view.press("id:jump-to-bottom");
-  expect(view.shows("id:jump-to-bottom")).toBe(false);
+  await view.press(byId(TRANSCRIPT_IDS.jumpToBottom));
+  expect(view.shows(byId(TRANSCRIPT_IDS.jumpToBottom))).toBe(false);
 });
