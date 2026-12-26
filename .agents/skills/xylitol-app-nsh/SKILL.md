@@ -27,7 +27,7 @@ description: >-
    - `<List>` 多形态行必须在行回调内用 `const kind = computed(() => item().kind)` 分流，避免回收 cell 时重复重建无关子树；展开态等 per-item 状态按稳定 domain `id` 存 Store，禁止在行内新建 `signal()`。
    - 所有 `onPress`/`onSubmit`/`keymap` 回调经 `safeHandler` / `safeAsyncHandler` 包裹，防止回调抛错杀主 TUI 进程（`<ErrorBoundary>` 仅拦渲染期异常）。
 4. **原生桌面/Web 交互手感纪律**
-   - **`selectable` 最小作用域**：仅加在可复制正文、代码块、日志、值上，绝不加在整个页面或 `<List>`；容器内嵌标签、时间戳、徽章显式加 `selectable={false}`，防止按钮/元数据误显 I-beam 光标。
+   - **`selectable` / `select-text` 最小作用域**：`<View selectable>` / `<TextView selectable>` 或 `<Text class="select-text">` 仅用于可复制正文、代码块、日志与值，绝不加在整个页面或 `<List>`；控件内嵌标签、时间戳、徽章用 `select-none`，防止按钮/元数据误显 I-beam 光标。
    - **`cursor` 克制**：按钮、Tab、菜单项、可折叠行不设 `cursor-pointer`；仅真正跳出应用的外部链接 `<Link>` 使用手型指针。
    - **Web / GUI 无框滚边**：对话流 `<List>` 在 Web/GUI 启用 `fadingEdgeLength={12}`（顶部与底栏接缝 12pt 柔和淡出，禁用 `maskImage`；TUI 忽略）。
    - **Prop 提前决策**：`closeOnEscape`、`closeOnBackdropPress`、`disabled` 一律走响应式 prop，不在回调里返回 boolean。

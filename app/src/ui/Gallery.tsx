@@ -1,14 +1,17 @@
 // ~keep
-// UI Foundation 活体榜样画廊：直接消费 theme.json 与 icons.ts，供 nsh run / nsh test 实时检验 6 语义色相带、符号表、异常回调隔离与右上角 Toast 避让。
+// UI Foundation 活体榜样画廊：全部经 src/ui/ 出口组装，供 nsh run / nsh test 实时检验 6 色相带、跨端图标、Tabs、CollapsibleRow、异常隔离与右上角 Toast 避让。
 
 import { mount, signal, Text, View } from "nsh";
-import { Input } from "nsh/base";
 import type { ToastItem } from "../store";
 import {
   Badge,
   Button,
+  CollapsibleRow,
   FacetSurface,
   ICON_TABLES,
+  Icon,
+  Input,
+  Tabs,
   ToastOverlay,
   type IconName,
   type SemanticTone,
@@ -25,9 +28,17 @@ const GALLERY_TONES: readonly SemanticTone[] = [
 
 const GALLERY_ICON_KEYS = Object.keys(ICON_TABLES.unicode) as IconName[];
 
+const GALLERY_TABS = [
+  { id: "trace", label: "轨迹与变更" },
+  { id: "payload", label: "载荷 JSON" },
+  { id: "compare", label: "并排对比" },
+] as const;
+
 export function UiGallery() {
   const caught = signal("");
   const draft = signal("");
+  const activeTab = signal("trace");
+  const detailsOpen = signal(false);
   const toasts = signal<ToastItem[]>([
     { id: "gallery_1", message: "已复制", variant: "success", created_at_ms: 1 },
   ]);
@@ -35,11 +46,18 @@ export function UiGallery() {
   return (
     <View class="flex-1 bg-background">
       <View class="flex-1 gap-2 p-2">
+        <Tabs
+          testID="gallery-tabs"
+          items={GALLERY_TABS}
+          selectedId={activeTab()}
+          onSelect={(id) => activeTab.set(id)}
+        />
         <FacetSurface testID="exemplar-facet" tone="skill">
           <View class="flex-row items-center gap-2">
+            <Icon name="skill" tone="skill" size="sm" />
             <Badge testID="exemplar-badge" label="skill" tone="skill" />
             <Text testID="exemplar-caught" class="text-xs text-muted-foreground">
-              {caught() || "ready"}
+              {caught() || activeTab()}
             </Text>
           </View>
           <Button
@@ -52,6 +70,18 @@ export function UiGallery() {
             onError={(msg) => caught.set(msg)}
           />
         </FacetSurface>
+        <CollapsibleRow
+          testID="gallery-collapsible"
+          triggerTestID="gallery-collapsible-trigger"
+          open={detailsOpen()}
+          title="上下文摘要示例"
+          meta="3 项决策"
+          onToggle={() => detailsOpen.update((v) => !v)}
+        >
+          <Text testID="gallery-collapsible-body" class="text-xs text-muted-foreground">
+            展开正文内容
+          </Text>
+        </CollapsibleRow>
         <View testID="gallery-tones" class="flex-row flex-wrap gap-1">
           <Each of={GALLERY_TONES} key={(tone) => tone}>
             {(tone) => <Badge label={tone()} tone={tone()} subtle />}

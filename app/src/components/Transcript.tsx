@@ -1,31 +1,44 @@
 // ~keep
-// 对话流与工具输出视图：展示用户/助手/工具/系统条目、实时流式输出与后续输入框。
+// 统一对话流视图（TUI 与 Web 同源）：负责消息流、流式输出与内联可折叠上下文摘要（原 EpochCard 已收口内联），不耦合输入器。
 
-import { Scroll, signal, Text, View } from "nsh";
-import { Input } from "nsh/base";
+import { platform, Scroll, Text, View } from "nsh";
 import type { AppStore, TranscriptItem } from "../store";
+import { CollapsibleRow, LAYOUT } from "../ui";
 
 const ROLE_LABEL: Record<TranscriptItem["role"], string> = {
   user: "你",
   assistant: "xylitol",
   tool: "工具",
   system: "系统",
-  epoch: "里程碑",
+  epoch: "上下文",
 };
 
 export function Transcript(props: { store: AppStore }) {
-  const draft = signal("");
+  const isTerminal = platform.idiom === "terminal";
+
   return (
     <View class="flex-1">
-      <Scroll testID="transcript" class="flex-1">
+      <Scroll
+        testID="transcript"
+        class="flex-1"
+        fadingEdgeLength={isTerminal ? undefined : LAYOUT.streamFadingEdgePt}
+      >
         <View class="gap-2 px-3 py-2">
           <Each of={props.store.transcript()} key={(item) => item.id}>
             {(item) => (
               <View class="gap-0">
-                <Text class="text-xs text-muted-foreground">
-                  {item().title ? `${ROLE_LABEL[item().role]} · ${item().title}` : ROLE_LABEL[item().role]}
+                <Text class="select-none text-xs text-muted-foreground">
+                  {item().title
+                    ? `${ROLE_LABEL[item().role]} · ${item().title}`
+                    : ROLE_LABEL[item().role]}
                 </Text>
-                <Text class={item().isError ? "text-sm text-destructive" : "text-sm text-foreground"}>
+                <Text
+                  class={
+                    item().isError
+                      ? "select-text text-sm text-destructive"
+                      : "select-text text-sm text-foreground"
+                  }
+                >
                   {item().text}
                 </Text>
               </View>
@@ -34,27 +47,57 @@ export function Transcript(props: { store: AppStore }) {
           <If when={props.store.streamingText().length > 0}>
             {() => (
               <View testID="streaming-delta" class="gap-0">
-                <Text class="text-xs text-muted-foreground">xylitol · 生成中</Text>
-                <Text class="text-sm text-foreground">{props.store.streamingText()}</Text>
+                <Text class="select-none text-xs text-muted-foreground">
+                  xylitol · 生成中
+                </Text>
+                <Text class="select-text text-sm text-foreground">
+                  {props.store.streamingText()}
+                </Text>
               </View>
             )}
           </If>
+          <If when={props.store.activeEpoch()}>
+            {(epoch) => {
+              const rowId = () => `epoch:${epoch().epoch_id}`;
+              return (
+                <CollapsibleRow
+                  testID="epoch-card"
+                  triggerTestID="epoch-trigger"
+                  open={props.store.isItemExpanded(rowId())}
+                  title={`上下文摘要 · seq ${epoch().start_seq}–${epoch().end_seq ?? "now"}`}
+                  meta={props.store.compactionLabel()}
+                  accessibilityLabel="上下文摘要"
+                  onToggle={() => props.store.toggleItemExpanded(rowId())}
+                >
+                  <View class="gap-1 py-1">
+                    <If when={epoch().rollup.goal.length > 0}>
+                      {() => (
+                        <Text class="select-text text-xs text-muted-foreground">
+                          {`目标 ${epoch().rollup.goal}`}
+                        </Text>
+                      )}
+                    </If>
+                    <Each of={epoch().rollup.decisions} key={(d) => d.id}>
+                      {(decision) => (
+                        <Text class="select-text text-xs text-foreground">
+                          {`· ${decision().title}：${decision().rationale}`}
+                        </Text>
+                      )}
+                    </Each>
+                    <Each of={epoch().rollup.verifications} key={(v) => v.id}>
+                      {(ver) => (
+                        <Text class="select-text text-xs text-foreground">
+                          {`${ver().status.state === "valid" ? "✓" : "✕"} ${ver().summary}`}
+                        </Text>
+                      )}
+                    </Each>
+                  </View>
+                </CollapsibleRow>
+              );
+            }}
+          </If>
         </View>
       </Scroll>
-      <View class="flex-row items-center gap-2 border-t border-border px-3 py-1">
-        <Input
-          testID="composer-input"
-          class="flex-1 text-sm text-foreground"
-          placeholder="继续输入…"
-          value={draft()}
-          submitBehavior="submit"
-          onChange={({ value }) => draft.set(value)}
-          onSubmit={({ text }) => {
-            props.store.submit(text);
-            draft.set("");
-          }}
-        />
-      </View>
     </View>
   );
 }

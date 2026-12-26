@@ -1,5 +1,5 @@
 // ~keep
-// UI 语义 Token 映射与终端网格常量：页面组件只能引用此处定义的语义类，严禁散落裸色值。
+// UI 语义 Token 映射、公共浮层/列表选中类与终端网格常量：页面组件只能引用此处语义类，严禁散落裸色值。
 
 export type SemanticTone = "neutral" | "primary" | "success" | "skill" | "warning" | "danger";
 
@@ -9,6 +9,13 @@ export interface ToneClasses {
   readonly stripeBorder: string;
   readonly badgeBg: string;
   readonly badgeText: string;
+  readonly tokenKey:
+    | "foreground"
+    | "primary"
+    | "success"
+    | "skill"
+    | "warning"
+    | "destructive";
 }
 
 export const TONE_CLASSES: Readonly<Record<SemanticTone, ToneClasses>> = Object.freeze({
@@ -18,6 +25,7 @@ export const TONE_CLASSES: Readonly<Record<SemanticTone, ToneClasses>> = Object.
     stripeBorder: "border-l-2 border-border",
     badgeBg: "bg-muted",
     badgeText: "text-muted-foreground",
+    tokenKey: "foreground",
   }),
   primary: Object.freeze({
     text: "text-primary",
@@ -25,6 +33,7 @@ export const TONE_CLASSES: Readonly<Record<SemanticTone, ToneClasses>> = Object.
     stripeBorder: "border-l-2 border-primary",
     badgeBg: "bg-primary",
     badgeText: "text-primary-foreground",
+    tokenKey: "primary",
   }),
   success: Object.freeze({
     text: "text-success",
@@ -32,6 +41,7 @@ export const TONE_CLASSES: Readonly<Record<SemanticTone, ToneClasses>> = Object.
     stripeBorder: "border-l-2 border-success",
     badgeBg: "bg-success",
     badgeText: "text-success-foreground",
+    tokenKey: "success",
   }),
   skill: Object.freeze({
     text: "text-skill",
@@ -39,6 +49,7 @@ export const TONE_CLASSES: Readonly<Record<SemanticTone, ToneClasses>> = Object.
     stripeBorder: "border-l-2 border-skill",
     badgeBg: "bg-skill",
     badgeText: "text-skill-foreground",
+    tokenKey: "skill",
   }),
   warning: Object.freeze({
     text: "text-warning",
@@ -46,6 +57,7 @@ export const TONE_CLASSES: Readonly<Record<SemanticTone, ToneClasses>> = Object.
     stripeBorder: "border-l-2 border-warning",
     badgeBg: "bg-warning",
     badgeText: "text-warning-foreground",
+    tokenKey: "warning",
   }),
   danger: Object.freeze({
     text: "text-destructive",
@@ -53,10 +65,20 @@ export const TONE_CLASSES: Readonly<Record<SemanticTone, ToneClasses>> = Object.
     stripeBorder: "border-l-2 border-destructive",
     badgeBg: "bg-destructive",
     badgeText: "text-destructive-foreground",
+    tokenKey: "destructive",
   }),
 });
 
-// ~keep 终端默认 1 Cell = 8x16 pt；缩略图下限 32pt 规避 nsh <=20pt 图标省略规则。
+// ~keep 公共表面样式（1A：列表选中行仅使用整行高亮色带 + 加粗，不在列表项左侧叠竖条；左侧 2px 竖条专留 FacetSurface）。
+export const SURFACE_CLASSES = Object.freeze({
+  popup: "rounded-(--radius) bg-popover p-1",
+  listRow:
+    "rounded-(--radius) px-2 py-1 hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring",
+  listRowSelected:
+    "rounded-(--radius) bg-accent px-2 py-1 font-semibold text-foreground focus-visible:outline-2 focus-visible:outline-ring",
+});
+
+// ~keep 终端默认 1 Cell = 8x16 pt；缩略图下限 32pt 规避 nsh <=20pt 图标省略规则；Web/GUI 对话流渐隐边 12pt。
 export const LAYOUT = Object.freeze({
   cellWidthPt: 8,
   cellHeightPt: 16,
@@ -65,6 +87,7 @@ export const LAYOUT = Object.freeze({
   dockMinCols: 86,
   wideSplitCols: 120,
   imageThumbPt: 32,
+  streamFadingEdgePt: 12,
 });
 
 export function colsFromPoints(widthPt: number): number {

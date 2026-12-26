@@ -31,17 +31,14 @@ test("里程碑卡片默认折叠，按下后展开 [[EpochRollup]]", async () =
   await app.submit("id:empty-input");
 
   expect(app.shows("id:epoch-card")).toBe(true);
-  expect(app.texts()).toContain("▸");
   expect(app.texts()).not.toContain(GOAL);
 
   await app.press("id:epoch-trigger");
 
-  expect(app.texts()).toContain("▾");
   expect(app.texts()).toContain(GOAL);
 
   await app.press("id:epoch-trigger");
 
-  expect(app.texts()).toContain("▸");
   expect(app.texts()).not.toContain(GOAL);
 });
 

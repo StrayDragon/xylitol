@@ -621,6 +621,10 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   };
 
   const applyFact = (env: FactEnvelope) => {
+    batch(() => applyFactInner(env));
+  };
+
+  const applyFactInner = (env: FactEnvelope) => {
     if (seenGlobalSeqs.has(env.global_seq)) {
       return;
     }
@@ -1079,32 +1083,34 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   };
 
   const applyAttached = (attached: AttachThreadResponse, resetConversation: boolean) => {
-    project.set({
-      name: basename(attached.thread.project_root),
-      root: attached.thread.project_root,
+    batch(() => {
+      project.set({
+        name: basename(attached.thread.project_root),
+        root: attached.thread.project_root,
+      });
+      thread.set(attached.thread);
+      rememberThreadStatus(attached.thread.thread_id, attached.thread.status);
+      activeEpoch.set(attached.active_epoch ?? null);
+      pendingDecisions.set(attached.pending_decisions ?? []);
+      activeReasoningEffort.set(attached.active_reasoning_effort ?? null);
+      meter.update((m) => ({
+        ...m,
+        total_input_tokens: attached.thread.total_input_tokens,
+        total_output_tokens: attached.thread.total_output_tokens,
+        total_cached_tokens: attached.thread.total_cached_tokens,
+        total_cost_micros: attached.thread.total_cost_micros,
+      }));
+      if (resetConversation) {
+        transcript.set([]);
+        rawFacts.set([]);
+        streamingText.set("");
+        reasoningText.set("");
+        taskHeartbeat.set(null);
+        started.set(false);
+        lastGlobalSeq.set(0);
+        seenGlobalSeqs.clear();
+      }
     });
-    thread.set(attached.thread);
-    rememberThreadStatus(attached.thread.thread_id, attached.thread.status);
-    activeEpoch.set(attached.active_epoch ?? null);
-    pendingDecisions.set(attached.pending_decisions ?? []);
-    activeReasoningEffort.set(attached.active_reasoning_effort ?? null);
-    meter.update((m) => ({
-      ...m,
-      total_input_tokens: attached.thread.total_input_tokens,
-      total_output_tokens: attached.thread.total_output_tokens,
-      total_cached_tokens: attached.thread.total_cached_tokens,
-      total_cost_micros: attached.thread.total_cost_micros,
-    }));
-    if (resetConversation) {
-      transcript.set([]);
-      rawFacts.set([]);
-      streamingText.set("");
-      reasoningText.set("");
-      taskHeartbeat.set(null);
-      started.set(false);
-      lastGlobalSeq.set(0);
-      seenGlobalSeqs.clear();
-    }
   };
 
   const streamHandlers = (threadId: string): StreamHandlers => ({
@@ -1123,8 +1129,10 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   const refreshModels = async (): Promise<ListModelsResponse | null> => {
     try {
       const response = await transport.listModels(thread().thread_id || undefined);
-      models.set(response);
-      activeReasoningEffort.set(response.active_reasoning_effort ?? null);
+      batch(() => {
+        models.set(response);
+        activeReasoningEffort.set(response.active_reasoning_effort ?? null);
+      });
       return response;
     } catch {
       return null;

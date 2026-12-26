@@ -1,5 +1,5 @@
 // ~keep
-// UI Foundation 榜样层回归：验证事件护栏、三档符号表、无框 FacetSurface 与 TUI 右上角 ToastOverlay 不覆盖底栏输入。
+// UI Foundation 榜样层回归：验证事件护栏、三档符号表、Tabs、CollapsibleRow、无框 FacetSurface 与 TUI 右上角 ToastOverlay 不覆盖底栏输入。
 
 import { expect, open, test } from "nsh/test";
 import { ICON_TABLES, icon, safeAsyncHandler, safeHandler } from "./index";
@@ -46,9 +46,10 @@ test("三档符号表完备、对齐 G1 码位、无多余尾随空格且机械�
   expect(icon("paused", "nerd")).toBe("‖");
 });
 
-test("UI 榜样画廊：活体展示 6 色相带与符号表、异常回调不崩进程、ToastOverlay 不抢焦点", async () => {
+test("UI 榜样画廊：Tabs / CollapsibleRow / 6 色相带与符号表、异常回调不崩进程、ToastOverlay 不抢焦点", async () => {
   const view = await open("./Gallery.tsx", { width: 640, height: 420 });
 
+  expect(view.shows("id:gallery-tabs")).toBe(true);
   expect(view.shows("id:exemplar-facet")).toBe(true);
   expect(view.shows("id:gallery-tones")).toBe(true);
   expect(view.shows("id:gallery-icons")).toBe(true);
@@ -56,6 +57,13 @@ test("UI 榜样画廊：活体展示 6 色相带与符号表、异常回调不�
   expect(view.texts()).toContain("warning");
   expect(view.texts()).toContain("‖ paused");
   expect(view.texts()).toContain("已复制");
+
+  await view.press("id:tab-payload");
+  expect(view.texts()).toContain("payload");
+
+  expect(view.texts()).not.toContain("展开正文内容");
+  await view.press("id:gallery-collapsible-trigger");
+  expect(view.texts()).toContain("展开正文内容");
 
   await view.type("id:bottom-input", "ok");
   expect(view.texts()).toContain("ok");

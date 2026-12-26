@@ -1,18 +1,19 @@
 // ~keep
-// 语义按钮封装：基于 nsh/base Button 构建，禁止用裸 View role="button" 手搓，并默认套入 safeHandler 防止回调异常崩终端。
+// 语义按钮封装：基于 nsh/base Button 构建，集成动效 Token、focus-visible 与 safeHandler 异常护栏。
 
 import { Text } from "nsh";
 import { Button as BaseButton } from "nsh/base";
+import { MOTION_CLASSES } from "./motion";
 import { safeHandler, type HandlerErrorSink } from "./safe";
 
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
 export type ButtonSize = "sm" | "md";
 
 const VARIANT_CONTAINER: Readonly<Record<ButtonVariant, string>> = Object.freeze({
-  primary: "bg-primary active:opacity-80 disabled:opacity-50",
-  secondary: "bg-secondary active:opacity-80 disabled:opacity-50",
+  primary: "bg-primary hover:opacity-90 active:opacity-80 disabled:opacity-50",
+  secondary: "bg-secondary hover:bg-accent active:opacity-80 disabled:opacity-50",
   ghost: "bg-transparent hover:bg-accent active:opacity-75 disabled:opacity-50",
-  danger: "bg-destructive active:opacity-80 disabled:opacity-50",
+  danger: "bg-destructive hover:opacity-90 active:opacity-80 disabled:opacity-50",
 });
 
 const VARIANT_TEXT: Readonly<Record<ButtonVariant, string>> = Object.freeze({
@@ -56,10 +57,12 @@ export function Button(props: UiButtonProps) {
       selected={props.selected}
       busy={props.busy}
       accessibilityLabel={props.accessibilityLabel ?? props.label}
-      class={`rounded-(--radius) focus-visible:outline-2 focus-visible:outline-ring ${VARIANT_CONTAINER[variant()]} ${SIZE_CLASSES[size()]} ${props.class ?? ""}`}
+      class={`rounded-(--radius) focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.buttonPress} ${VARIANT_CONTAINER[variant()]} ${SIZE_CLASSES[size()]} ${props.class ?? ""}`}
       onPress={handlePress}
     >
-      <Text class={VARIANT_TEXT[variant()]}>{props.label}</Text>
+      <Text class={`select-none ${VARIANT_TEXT[variant()]}`}>
+        {props.label}
+      </Text>
     </BaseButton>
   );
 }

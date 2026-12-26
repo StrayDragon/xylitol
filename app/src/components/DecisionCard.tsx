@@ -1,53 +1,69 @@
 // ~keep
-// 一等 [[DecisionGate]] 交互卡片：直接消费 PendingDecisionProjection，收到 Fact::DecisionResolved 自动消隐。
+// 统一一等 [[DecisionGate]] 卡片（同时承接可写与 Viewer 只读态）：经 src/ui/ FacetSurface 与 Button 组装，零裸 View 按钮。
 
 import { Text, View } from "nsh";
 import type { PendingDecisionProjection } from "../protocol";
-
-function summarizeRequest(summary: Record<string, unknown>): string {
-  const tool = typeof summary.tool === "string" ? summary.tool : "";
-  const detail = typeof summary.detail === "string" ? summary.detail : "";
-  if (tool && detail) return `${tool} · ${detail}`;
-  if (tool) return tool;
-  return JSON.stringify(summary);
-}
+import { partitionDecisionSummary } from "../selectors";
+import { Button, FacetSurface } from "../ui";
 
 export function DecisionCard(props: {
   decision: PendingDecisionProjection;
+  readOnly?: boolean;
   onApprove: () => void;
   onDeny: () => void;
 }) {
+  const partitioned = () => partitionDecisionSummary(props.decision.request_summary);
+
   return (
-    <View
+    <FacetSurface
       testID={`decision-card-${props.decision.decision_token}`}
-      class="gap-2 rounded-md border border-border px-3 py-2"
+      tone="warning"
+      elevation="focus"
     >
-      <Text testID="decision-title" class="text-sm font-semibold text-foreground">
+      <Text testID="decision-title" class="select-none text-sm font-semibold text-foreground">
         {`[[DecisionGate]] ${props.decision.request_kind}`}
       </Text>
-      <Text testID="decision-detail" class="text-xs text-muted-foreground">
-        {summarizeRequest(props.decision.request_summary)}
-      </Text>
-      <View class="flex-row gap-2">
-        <View
-          testID={`decision-approve-${props.decision.decision_token}`}
-          role="button"
-          accessibilityLabel="批准"
-          class="rounded bg-primary px-2 py-1 active:opacity-70"
-          onPress={props.onApprove}
-        >
-          <Text class="text-sm text-primary-foreground">批准</Text>
-        </View>
-        <View
-          testID={`decision-deny-${props.decision.decision_token}`}
-          role="button"
-          accessibilityLabel="拒绝"
-          class="rounded border border-border px-2 py-1 active:opacity-70"
-          onPress={props.onDeny}
-        >
-          <Text class="text-sm text-foreground">拒绝</Text>
-        </View>
+      <View testID="decision-detail" class="gap-0.5">
+        <Each of={partitioned().highlights} key={(item) => item.key}>
+          {(item) => (
+            <Text class="select-text text-xs font-semibold text-foreground">
+              {`${item().key}: ${item().value}`}
+            </Text>
+          )}
+        </Each>
+        <Each of={partitioned().remaining} key={(item) => item.key}>
+          {(item) => (
+            <Text class="select-text text-xs text-muted-foreground">
+              {`${item().key}: ${item().value}`}
+            </Text>
+          )}
+        </Each>
       </View>
-    </View>
+      <If
+        when={!props.readOnly}
+        else={
+          <Text class="select-none text-xs text-muted-foreground">
+            只读围观：不能批准或拒绝决策
+          </Text>
+        }
+      >
+        {() => (
+          <View class="flex-row gap-2 pt-1">
+            <Button
+              testID={`decision-approve-${props.decision.decision_token}`}
+              label="批准"
+              variant="primary"
+              onPress={props.onApprove}
+            />
+            <Button
+              testID={`decision-deny-${props.decision.decision_token}`}
+              label="拒绝"
+              variant="secondary"
+              onPress={props.onDeny}
+            />
+          </View>
+        )}
+      </If>
+    </FacetSurface>
   );
 }

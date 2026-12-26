@@ -1,9 +1,10 @@
 // ~keep
-// 榜样组件：右上角非抢焦点瞬态通知浮层。实证 TUI ToastStack 会覆盖底栏输入框，故 TUI 固定用非可聚焦 Overlay 并在顶栏展开时下移 1 行避让。
+// 榜样组件：右上角非抢焦点瞬态通知浮层。实证 nsh 0.11.0 TUI ToastStack 会覆盖底栏输入框，故 TUI 固定用非可聚焦 Overlay 并在顶栏展开时下移 1 行避让。
 
 import { Overlay, platform, Text, View } from "nsh";
 import type { ToastItem, ToastVariant } from "../store";
-import { icon, type IconName, type IconTier } from "./icons";
+import { Icon } from "./Icon";
+import type { IconName, IconTier } from "./icons";
 import { LAYOUT, TONE_CLASSES, type SemanticTone } from "./tokens";
 
 const TOAST_TONE: Readonly<Record<ToastVariant, SemanticTone>> = Object.freeze({
@@ -40,8 +41,9 @@ export function ToastOverlay(props: ToastOverlayProps) {
   return (
     <If when={latest()}>
       {(item) => {
-        const tone = () => TONE_CLASSES[TOAST_TONE[item().variant]];
-        const glyph = () => icon(TOAST_ICON[item().variant], props.iconTier);
+        const toneKey = () => TOAST_TONE[item().variant];
+        const tone = () => TONE_CLASSES[toneKey()];
+        const iconName = () => TOAST_ICON[item().variant];
         return (
           <Overlay
             testID="toast-overlay"
@@ -59,8 +61,11 @@ export function ToastOverlay(props: ToastOverlayProps) {
                   : `flex-row items-center gap-2 rounded-(--radius) bg-popover px-3 py-1.5 ${tone().stripeBorder}`
               }
             >
-              <Text class={`text-xs font-semibold ${tone().text}`}>{glyph()}</Text>
-              <Text testID="toast-message" class={`text-xs font-semibold ${tone().text}`}>
+              <Icon name={iconName()} tone={toneKey()} size="xs" iconTier={props.iconTier} />
+              <Text
+                testID="toast-message"
+                class={`select-none text-xs font-semibold ${tone().text}`}
+              >
                 {item().message}
               </Text>
             </View>
