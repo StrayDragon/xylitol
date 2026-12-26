@@ -43,8 +43,17 @@ import {
   type HostTransport,
   type StreamHandlers,
 } from "./transport";
+import {
+  createInitialNavigationState,
+  transitionNavigation,
+  type DocksState,
+  type InspectTab,
+  type TransitionResult,
+  type UiNavigationEvent,
+  type UiNavigationState,
+} from "./navigation";
 
-export type InspectTab = "traceAndDiff" | "payloadViewer" | "compare";
+export type { DocksState, InspectTab, UiNavigationEvent, UiNavigationState };
 
 export type ThemeMode = "system" | "light" | "dark";
 
@@ -60,11 +69,6 @@ export interface ToastItem {
 export interface DockState {
   open: boolean;
   widget: string;
-}
-
-export interface DocksState {
-  left: DockState;
-  right: DockState;
 }
 
 export interface FollowUpItem {
@@ -178,6 +182,7 @@ export interface AppStore {
   readonly activeReasoningEffort: Signal<string | null>;
   readonly followUpQueues: Signal<Record<string, FollowUpItem[]>>;
   readonly followUpPaused: Signal<Record<string, boolean>>;
+  readonly nav: Signal<UiNavigationState>;
   readonly inspectTab: Signal<InspectTab>;
   readonly docks: Signal<DocksState>;
   readonly toasts: Signal<ToastItem[]>;
@@ -185,6 +190,7 @@ export interface AppStore {
   readonly expandedItemIds: Signal<Record<string, boolean>>;
   readonly connectionState: Signal<ConnectionState>;
   bootstrap(): Promise<void>;
+  dispatchNav(event: UiNavigationEvent): TransitionResult;
   isReadOnly(): boolean;
   isMissingApiKey(): boolean;
   setConnectionState(state: ConnectionState): void;
@@ -451,6 +457,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   const activeReasoningEffort = signal<string | null>(null);
   const followUpQueues = signal<Record<string, FollowUpItem[]>>({});
   const followUpPaused = signal<Record<string, boolean>>({});
+  const nav = signal<UiNavigationState>(createInitialNavigationState());
   const inspectTab = signal<InspectTab>("traceAndDiff");
   const docks = signal<DocksState>({
     left: { open: false, widget: "threads" },
@@ -1679,32 +1686,33 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     }
   };
 
+  const dispatchNav = (event: UiNavigationEvent): TransitionResult => {
+    const result = transitionNavigation(nav(), event);
+    if (result.changed) {
+      nav.set(result.state);
+      inspectTab.set(result.state.context.inspectTab);
+      docks.set(result.state.context.docks);
+    }
+    return result;
+  };
+
   const setInspectTab = (tab: InspectTab) => {
     if (tab === "traceAndDiff" || tab === "payloadViewer" || tab === "compare") {
-      inspectTab.set(tab);
+      dispatchNav({ type: "SWITCH_INSPECT_TAB", tab });
     }
   };
 
   const toggleDock = (side: "left" | "right") => {
-    docks.update((state) => ({
-      ...state,
-      [side]: { ...state[side], open: !state[side].open },
-    }));
+    dispatchNav({ type: "TOGGLE_DOCK", edge: side });
   };
 
   const setDockWidget = (side: "left" | "right", widget: string) => {
     if (!widget) return;
-    docks.update((state) => ({
-      ...state,
-      [side]: { ...state[side], widget },
-    }));
+    dispatchNav({ type: "SET_DOCK_WIDGET", edge: side, widget });
   };
 
   const swapDocks = () => {
-    docks.update((state) => ({
-      left: { ...state.right },
-      right: { ...state.left },
-    }));
+    dispatchNav({ type: "SWAP_DOCKS" });
   };
 
   const dispose = () => {
@@ -1746,6 +1754,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     activeReasoningEffort,
     followUpQueues,
     followUpPaused,
+    nav,
     inspectTab,
     docks,
     toasts,
@@ -1753,6 +1762,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     expandedItemIds,
     connectionState,
     bootstrap,
+    dispatchNav,
     isReadOnly,
     isMissingApiKey,
     setConnectionState,

@@ -1147,5 +1147,13 @@ test("流内补全归约：时间戳、Steer、历史思考、轮次收束、活
     missingApiKey: true,
   });
   expect(banner?.kind).toBe("missing_api_key");
+
+  store.dispatchNav({ type: "OPEN_INSPECT", tab: "payloadViewer" });
+  expect(store.nav().screen).toBe("S3_Inspect");
+  expect(store.nav().context.topTabsVisible).toBe(true);
+  expect(store.inspectTab()).toBe("payloadViewer");
+  store.dispatchNav({ type: "ESC" });
+  expect(store.nav().screen).toBe("S2_Conversation");
+  expect(store.nav().context.topTabsVisible).toBe(false);
   store.dispose();
 });

@@ -1,0 +1,11 @@
+{
+  "name": "xylitol-ui-state-check",
+  "private": true,
+  "description": "Dev-only XState v5 Model-Based Testing (xstate/graph) verifying app/src/navigation.ts with zero runtime bundle cost.",
+  "scripts": {
+    "test": "bun test"
+  },
+  "devDependencies": {
+    "xstate": "^5.19.0"
+  }
+}

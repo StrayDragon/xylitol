@@ -1,6 +1,6 @@
 # XYlitol 设计语言与符号真源（`app/DESIGN.md`）
 
-本文件是 `app/` 展示层（TUI + Web/GUI）的唯一本地设计语言与符号体系真源。所有语义色值统一定义于 [theme.json](theme.json)，符号实现统一收口于 [icons.ts](src/ui/icons.ts)，组件与页面严禁硬编码 `#hex` 或散落裸符号。
+本文件是 `app/` 展示层（TUI + Web/GUI）的唯一本地设计语言与符号体系真源。所有语义色值统一定义于 [theme.json](theme.json)，符号实现统一收口于 [icons.ts](src/ui/icons.ts)，界面流转状态机收口于 [navigation.ts](src/navigation.ts)（Dev-only XState v5 图穷举校验见 `tools/ui-state-check/`），活体标本见 [Gallery.tsx](src/ui/Gallery.tsx)，组件与页面严禁硬编码 `#hex` 或散落裸符号。
 
 ## 1. 视觉哲学（无框 Surface + 左侧 2px 语义竖条）
 

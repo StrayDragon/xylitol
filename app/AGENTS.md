@@ -1,12 +1,12 @@
 # app/ 目录 Agent 指南
 
-`app/` 是 nsh TSX 同源应用（TUI + Web），整体属 T2 变量面，不写入 `llmanspec/specs/`。
+`app/` 是 nsh TSX 同源应用（TUI + Web），整体属 T2 变量面，受项目硬定理 `ui-governance`（[ui-governance.yml](../llmanspec/theorems/architecture/ui-governance.yml)）约束，不写入 `llmanspec/specs/`。
 
 ## 三层边界
 
 | 层 | 位置 | 允许职责 |
 |---|---|---|
-| Headless Client Core | `src/{protocol,transport,store,selectors,commands,keymap,registry}.ts` | DTO 镜像、传输、状态归约、纯选择器、命令目录、键位与扩展注册表 |
+| Headless Client Core | `src/{protocol,transport,navigation,store,selectors,commands,keymap,registry}.ts` | DTO 镜像、传输、界面状态机、状态归约、纯选择器、命令目录、键位与扩展注册表 |
 | UI Foundation | `src/ui/`、`theme.json`、`DESIGN.md` | 设计语言、语义 Token、符号表与语义控件，只消费 Core |
 | Feature Views | `src/App.tsx`、`src/components/` | 页面组装与展示，只消费 Store Signal 与动作 |
 
@@ -28,5 +28,5 @@
 
 ## 验收
 
-- 组件交互与页面级设计定案及验收证据统一沉淀在 `.anyfacts/`，设计语言与符号基础沉淀在 [DESIGN.md](DESIGN.md)，均不写入 `llmanspec/specs/`。
-- 改动需通过 `just app-check`、`just app-test`，以及 `cd app && nsh test --target tui`（需同时兼容 macOS 与 Linux）。
+- 遵循硬定理 `ui-governance`：设计语言与符号基础沉淀在 [DESIGN.md](DESIGN.md)，色值/符号/界面流转状态机代码化收口于 `theme.json` 与 `src/`（活体画廊见 `src/ui/Gallery.tsx`，Dev-only XState 图穷举校验见 `tools/ui-state-check/`），组件视觉比选与实机截图验收沉淀在 `.anyfacts/`。
+- 改动需通过 `just app-check`、`cd app && nsh build`、`just app-test`、`cd app && nsh test --target tui` 以及 `just app-mbt`（需同时兼容 macOS 与 Linux）。

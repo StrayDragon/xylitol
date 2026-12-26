@@ -150,6 +150,10 @@ app-check verbosity=verbosity_default:
 app-test:
     cd app && nsh test
 
+# Dev-only XState v5 Model-Based Testing against app/src/navigation.ts (zero runtime cost).
+app-mbt:
+    cd tools/ui-state-check && bun test
+
 # Layer 2 entry: the fast set first, then the compile-heavy set, then the
 # slowest (docs) last, so a broken commit fails cheaply.
 [arg('verbosity', pattern='quiet|normal|verbose')]
