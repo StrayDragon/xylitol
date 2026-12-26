@@ -930,7 +930,7 @@ mod tests {
     }
 
     #[test]
-    fn render_mermaid_returns_lines_for_valid_and_cjk_flowchart() {
+    fn markdown_mermaid_returns_lines_for_valid_and_cjk_flowchart() {
         let rendered = render_mermaid_host_value(&json!({
             "source": "flowchart LR\n  A[请求入口] --> B[模型路由]",
             "width": 80,
@@ -948,7 +948,7 @@ mod tests {
     }
 
     #[test]
-    fn render_mermaid_degrades_invalid_input_and_zero_width_to_null() {
+    fn markdown_mermaid_degrades_invalid_input_and_zero_width_to_null() {
         let invalid = render_mermaid_host_value(&json!({
             "source": "not a diagram",
             "width": 80,
@@ -965,7 +965,7 @@ mod tests {
     }
 
     #[test]
-    fn render_mermaid_rejects_source_over_32_kib() {
+    fn markdown_mermaid_rejects_source_over_32_kib() {
         let source = format!("flowchart LR\n{}", "A --> B\n".repeat(5000));
         assert!(source.len() > MERMAID_MAX_SOURCE_BYTES);
         let error = render_mermaid_host_value(&json!({
@@ -974,6 +974,28 @@ mod tests {
         }))
         .expect_err("oversized source rejected");
         assert!(error.contains("exceeds"));
+    }
+
+    #[test]
+    fn markdown_mermaid_degrades_malformed_inputs_without_abort() {
+        for source in [
+            "",
+            "not a diagram",
+            "flowchart LR\n  A -->",
+            "graph TD\n  A[unclosed",
+            "sequenceDiagram\n  Alice->>",
+            "\0\0\0",
+        ] {
+            let rendered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                render_mermaid_host_value(&json!({
+                    "source": source,
+                    "width": 80,
+                }))
+            }))
+            .expect("merman panic must not escape the host boundary");
+            let value = rendered.expect("malformed source still resolves");
+            assert!(value.get("lines").is_some());
+        }
     }
 
     #[test]

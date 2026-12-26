@@ -1,0 +1,288 @@
+// ~keep
+// 视口 cells 测试夹具：按 Storage 场景注入确定性 Store 事实，统一挂载真实 App 外壳。
+
+import { mount, Storage, Text, View } from "nsh";
+import type {
+  AttachThreadResponse,
+  EphemeralDelta,
+  FactEnvelope,
+  FactPayload,
+  SurfacePayload,
+} from "../protocol";
+import { App } from "../App";
+import { createAppStore, FRAME_TICKET_TTL_MS, type AppStore } from "../store";
+import { MemoryMockTransport } from "../transport";
+import { Icon, type IconName } from "../ui";
+
+export const VIEWPORT_FIXTURE_IDS = {
+  root: "viewport-fixture-root",
+  icons: "viewport-fixture-icons",
+} as const;
+
+export const VIEWPORT_SCENARIO_STORAGE_KEY = "xylitol.test.viewport-scenario";
+
+const FIXTURE_THREAD = "th_viewport";
+const BASE_TIME = 1_700_000_000_000;
+const BIG_CAS_BLAKE3 = "c".repeat(64);
+const BIG_CAS_BYTE_LEN = 70 * 1024;
+
+const CORE_PUA_ICONS: readonly IconName[] = Object.freeze([
+  "brand",
+  "check",
+  "error",
+  "running",
+  "file",
+  "skill",
+  "branch",
+  "alert",
+  "mcp",
+  "prompt",
+]);
+
+function envelope(seq: number, payload: FactPayload): FactEnvelope {
+  return {
+    global_seq: seq,
+    thread_id: FIXTURE_THREAD,
+    thread_seq: seq,
+    fact_id: `fact_viewport_${seq}`,
+    fact_type: "viewport.fixture",
+    schema_version: 1,
+    correlation_id: "corr_viewport",
+    created_at_ms: BASE_TIME + seq,
+    payload,
+  };
+}
+
+function delta(payload: EphemeralDelta): EphemeralDelta {
+  return payload;
+}
+
+class ViewportTransport extends MemoryMockTransport {
+  constructor(private readonly running: boolean = false) {
+    super();
+  }
+
+  async attachThread(projectRoot: string): Promise<AttachThreadResponse> {
+    return {
+      thread: {
+        thread_id: FIXTURE_THREAD,
+        session_id: "sess_viewport",
+        project_root: projectRoot,
+        status: this.running ? "running" : "idle",
+        head_thread_seq: 0,
+        active_epoch_id: null,
+        total_input_tokens: 12_400,
+        total_output_tokens: 3_200,
+        total_cached_tokens: 8_000,
+        total_cost_micros: 0,
+        title: "视口回归线程",
+      },
+      active_epoch: null,
+      pending_decisions: [],
+    };
+  }
+
+  async renderMermaid(): Promise<string[] | null> {
+    return ["[A]──▶[B]"];
+  }
+
+  async submitInput(
+    threadId: string,
+    content: string,
+    idempotencyKey: string,
+    attachments?: Parameters<MemoryMockTransport["submitInput"]>[3],
+  ): Promise<void> {
+    if (!this.running) {
+      await super.submitInput(threadId, content, idempotencyKey, attachments);
+      return;
+    }
+    const seq = Date.now();
+    this.emitFact({
+      global_seq: seq,
+      thread_id: threadId,
+      thread_seq: seq,
+      fact_id: `fact_pty_${seq}`,
+      fact_type: "viewport.fixture",
+      schema_version: 1,
+      correlation_id: "corr_viewport",
+      created_at_ms: seq,
+      payload: {
+        kind: "user_input_accepted",
+        content: { storage: "inline", text: content },
+        attachments,
+        source: "tui",
+      },
+    });
+  }
+}
+
+function seedConversation(store: AppStore): void {
+  store.applyFact(
+    envelope(1, {
+      kind: "user_input_accepted",
+      content: { storage: "inline", text: "检查 DiffView 与 Dock 在 80/100/120 列下的布局" },
+      source: "ui",
+    }),
+  );
+  store.applyFact(
+    envelope(2, {
+      kind: "tool_call_planned",
+      step_index: 0,
+      tool_call_id: "tc_big_cas",
+      wire_name: "bash",
+      side_effect: "external_side_effect",
+      arguments: { storage: "inline", text: '{"command":"just app-test"}' },
+    }),
+  );
+  store.applyFact(
+    envelope(3, {
+      kind: "tool_call_completed",
+      tool_call_id: "tc_big_cas",
+      wire_name: "bash",
+      is_error: false,
+      output: {
+        storage: "cas",
+        blake3: BIG_CAS_BLAKE3,
+        byte_len: BIG_CAS_BYTE_LEN,
+        preview: "big output preview",
+        content_type: "text/plain",
+        truncated: true,
+      },
+      exit_code: 0,
+      duration_ms: 120,
+    }),
+  );
+  store.applyFact(
+    envelope(4, {
+      kind: "llm_call_committed",
+      step_index: 0,
+      epoch_id: "ep_viewport",
+      model_id: "neutral",
+      assistant_text: { storage: "inline", text: "历史回复：布局检查完成" },
+      reasoning: { storage: "inline", text: "核对 80/100/120 列边界" },
+      finish_reason: { reason: "stop" },
+    }),
+  );
+  store.applyFact(
+    envelope(5, {
+      kind: "tool_call_planned",
+      step_index: 1,
+      tool_call_id: "tc_diff",
+      wire_name: "edit",
+      side_effect: "project_write",
+      arguments: {
+        storage: "inline",
+        text: JSON.stringify({
+          path: "app/src/components/Footer.tsx",
+          old_string: "let width = 80;\nlet dock = false;",
+          new_string: "let width = 120;\nlet dock = true;",
+        }),
+      },
+    }),
+  );
+  store.applyFact(
+    envelope(6, {
+      kind: "tool_call_completed",
+      tool_call_id: "tc_diff",
+      wire_name: "edit",
+      is_error: false,
+      output: { storage: "inline", text: "已更新" },
+      duration_ms: 9,
+    }),
+  );
+  store.applyDelta(
+    delta({
+      kind: "assistant_text_delta",
+      thread_id: FIXTURE_THREAD,
+      correlation_id: "corr_viewport",
+      step_index: 1,
+      delta: "实时输出处理中",
+    }),
+  );
+  store.applyDelta(
+    delta({
+      kind: "task_heartbeat",
+      thread_id: FIXTURE_THREAD,
+      correlation_id: "corr_viewport",
+      phase: "tool",
+      elapsed_ms: 2500,
+    }),
+  );
+}
+
+function IconStrip() {
+  return (
+    <View testID={VIEWPORT_FIXTURE_IDS.icons} class="flex-row">
+      <Each of={CORE_PUA_ICONS} key={(name) => name}>
+        {(name) => (
+          <View class="flex-row">
+            <Text>A</Text>
+            <Icon name={name()} />
+            <Text>B</Text>
+          </View>
+        )}
+      </Each>
+    </View>
+  );
+}
+
+async function mountScenario(): Promise<void> {
+  const raw = await Storage.getItem(VIEWPORT_SCENARIO_STORAGE_KEY);
+  const scenario = raw ?? "pty";
+  const running = scenario === "pty";
+  const store = createAppStore(new ViewportTransport(running));
+
+  if (scenario === "icons") {
+    store.dispatchNav({ type: "OPEN_THREAD" });
+  } else if (scenario === "pty") {
+    const surface: SurfacePayload = {
+      surface_id: "surf_pty",
+      kind: "html",
+      schema_version: 1,
+      revision: 1,
+      title: "PTY Surface",
+      state_text: "OSC 8 链接演示",
+      fallback_text: "TUI 文本降级",
+      blocks: [],
+      actions: [],
+      html: { storage: "inline", text: "<!doctype html><html><body>ok</body></html>" },
+      data: {},
+    };
+    store.surfaces.set([surface]);
+    store.frameTickets.set({
+      surf_pty: {
+        surfaceId: "surf_pty",
+        url: "http://127.0.0.1:43210/api/surfaces/th_viewport/surf_pty/frame?ticket=t_pty",
+        issuedAtMs: Date.now(),
+        expiresAtMs: Date.now() + FRAME_TICKET_TTL_MS,
+        seq: 1,
+      },
+    });
+    store.dispatchNav({ type: "OPEN_THREAD" });
+    store.requestComposerFocus();
+  } else if (scenario !== "start") {
+    seedConversation(store);
+    if (scenario === "conversation-docks") {
+      store.setDockWidget("left", "threads");
+      store.setDockWidget("right", "inspectSummary");
+      store.toggleDock("left");
+      store.toggleDock("right");
+    }
+    if (scenario === "conversation-reconnect") store.setConnectionState("reconnecting");
+    if (scenario === "conversation-disconnect") store.setConnectionState("disconnected");
+    if (scenario === "conversation-toast" || scenario === "inspect-toast") {
+      store.pushToast("已复制 export 提示", "success", 0);
+    }
+    if (scenario === "inspect" || scenario === "inspect-toast") {
+      store.dispatchNav({ type: "OPEN_INSPECT", tab: "traceAndDiff" });
+    }
+  }
+
+  mount(() => (
+    <View testID={VIEWPORT_FIXTURE_IDS.root} class="flex-1 bg-background">
+      {scenario === "icons" ? <IconStrip /> : <App store={store} />}
+    </View>
+  ));
+}
+
+void mountScenario();

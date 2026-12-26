@@ -58,21 +58,28 @@ export function ToastOverlay(props: ToastOverlayProps) {
               testID={TOAST_IDS.overlay}
               style={{
                 position: "fixed",
-                top: topOffset(),
                 right: 0,
               }}
             >
-              <View
-                testID={TOAST_IDS.item(item().id)}
-                class="flex-row items-center gap-1 bg-popover px-1"
-              >
-                <Icon name={iconName()} tone={toneKey()} size="xs" iconTier={props.iconTier} />
-                <Text
-                  testID={TOAST_IDS.message}
-                  class={`select-none text-xs font-semibold ${tone().text}`}
+              <View class="flex-col">
+                {/* ~keep nsh 0.11.0 TUI 的 Overlay 会忽略 top 样式，用顶部留白 1 行保证顶栏展开时通知下移。 */}
+                <If when={topOffset() > 0}>
+                  {() => (
+                    <View style={{ height: topOffset() + LAYOUT.cellHeightPt }} />
+                  )}
+                </If>
+                <View
+                  testID={TOAST_IDS.item(item().id)}
+                  class="flex-row items-center gap-1 bg-popover px-1"
                 >
-                  {item().message}
-                </Text>
+                  <Icon name={iconName()} tone={toneKey()} size="xs" iconTier={props.iconTier} />
+                  <Text
+                    testID={TOAST_IDS.message}
+                    class={`select-none text-xs font-semibold ${tone().text}`}
+                  >
+                    {item().message}
+                  </Text>
+                </View>
               </View>
             </Overlay>
           );

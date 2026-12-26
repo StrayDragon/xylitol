@@ -408,9 +408,9 @@ export function Composer(props: { store: AppStore }) {
   });
 
   const runningHint = () =>
-    `Enter 插队 · ${shortcutLabel("alt+enter")} / ${shortcutLabel("ctrl+enter")} 排队 · ${shortcutLabel("shift+enter")} / ${shortcutLabel("ctrl+j")} 换行 · ${shortcutLabel("alt+e")} 放大编辑`;
+    `Enter 插队 · ${shortcutLabel("alt+enter")} 排队 · ${shortcutLabel("shift+enter")}/${shortcutLabel("ctrl+j")} 换行 · ${shortcutLabel("alt+e")} 编辑`;
   const idleHint = () =>
-    `Enter 发送 · ${shortcutLabel("alt+enter")} 加入队列 · ${shortcutLabel("shift+enter")} / ${shortcutLabel("ctrl+j")} 换行 · ${shortcutLabel("alt+e")} 放大编辑`;
+    `Enter 发送 · ${shortcutLabel("alt+enter")} 加入队列 · ${shortcutLabel("shift+enter")}/${shortcutLabel("ctrl+j")} 换行 · ${shortcutLabel("alt+e")} 编辑`;
 
   return (
     <If when={!props.store.isReadOnly()}>
