@@ -7,14 +7,17 @@ import type {
   FactEnvelope,
   FactPayload,
   ReadCasBlobResponse,
-} from "../../protocol";
-import { createAppStore } from "../../store";
-import { MemoryMockTransport } from "../../transport";
-import { TopTabs } from "../TopTabs";
-import { Transcript } from "../Transcript";
-import { STREAM_IDS } from "./ids";
+} from "../../../protocol";
+import { createAppStore } from "../../../store";
+import { MemoryMockTransport } from "../../../transport";
+import { TopTabs } from "../../TopTabs";
+import { Transcript } from "../../Transcript";
 
-const HARNESS_THREAD = "th_harness";
+export const STREAM_FIXTURE_IDS = {
+  root: "stream-fixture",
+} as const;
+
+const FIXTURE_THREAD = "th_fixture";
 const BASE_TIME = 1_700_000_000_000;
 const IMAGE_SRC = `data:image/svg+xml;utf8,${encodeURIComponent(
   "<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'><rect width='8' height='8'/></svg>",
@@ -44,18 +47,18 @@ function envelope(
 ): FactEnvelope {
   return {
     global_seq: seq,
-    thread_id: HARNESS_THREAD,
+    thread_id: FIXTURE_THREAD,
     thread_seq: seq,
-    fact_id: `fact_harness_${seq}`,
-    fact_type: "harness",
+    fact_id: `fact_fixture_${seq}`,
+    fact_type: "fixture",
     schema_version: 1,
-    correlation_id: "corr_harness",
+    correlation_id: "corr_fixture",
     created_at_ms: createdAtMs,
     payload,
   };
 }
 
-class HarnessTransport extends MemoryMockTransport {
+class StreamFixtureTransport extends MemoryMockTransport {
   async readCasBlob(
     blake3: string,
     offset?: number,
@@ -113,8 +116,8 @@ function seedStream(store: ReturnType<typeof createAppStore>) {
   );
   store.applyDelta({
     kind: "reasoning_delta",
-    thread_id: HARNESS_THREAD,
-    correlation_id: "corr_harness",
+    thread_id: FIXTURE_THREAD,
+    correlation_id: "corr_fixture",
     step_index: 0,
     delta: "先分析 bridge 宽度边界",
   });
@@ -280,14 +283,14 @@ function seedStream(store: ReturnType<typeof createAppStore>) {
   );
   store.applyDelta({
     kind: "tool_output_chunk",
-    thread_id: HARNESS_THREAD,
+    thread_id: FIXTURE_THREAD,
     tool_call_id: "tc_bash",
     stream: "stdout",
     chunk: "ok\n",
   });
   store.applyDelta({
     kind: "tool_output_chunk",
-    thread_id: HARNESS_THREAD,
+    thread_id: FIXTURE_THREAD,
     tool_call_id: "tc_bash",
     stream: "stderr",
     chunk: "warn\n",
@@ -485,14 +488,14 @@ function seedStream(store: ReturnType<typeof createAppStore>) {
   );
   store.applyDelta({
     kind: "task_heartbeat",
-    thread_id: HARNESS_THREAD,
-    correlation_id: "corr_harness",
+    thread_id: FIXTURE_THREAD,
+    correlation_id: "corr_fixture",
     phase: "tool",
     elapsed_ms: 2500,
   });
 }
 
-const streamStore = createAppStore(new HarnessTransport());
+const streamStore = createAppStore(new StreamFixtureTransport());
 seedStream(streamStore);
 streamStore.dispatchNav({ type: "OPEN_THREAD" });
 streamStore.dispatchNav({ type: "SCROLL_DETACH" });
@@ -502,7 +505,7 @@ const tabsStore = createAppStore(new MemoryMockTransport());
 tabsStore.dispatchNav({ type: "OPEN_INSPECT", tab: "traceAndDiff" });
 
 mount(() => (
-  <View testID={STREAM_IDS.harness} class="flex-1 bg-background">
+  <View testID={STREAM_FIXTURE_IDS.root} class="flex-1 bg-background">
     <TopTabs store={tabsStore} />
     <Transcript store={streamStore} />
   </View>

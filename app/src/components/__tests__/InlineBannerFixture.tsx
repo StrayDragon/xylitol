@@ -49,9 +49,13 @@ const CASES: ReadonlyArray<{ key: string; input: InlineBannerInput }> = [
   },
 ];
 
-export function InlineBannerHarness() {
+export const INLINE_BANNER_FIXTURE_IDS = {
+  root: "inline-banner-fixture",
+} as const;
+
+export function InlineBannerFixture() {
   return (
-    <View class="flex-1 gap-2 bg-background p-2">
+    <View testID={INLINE_BANNER_FIXTURE_IDS.root} class="flex-1 gap-2 bg-background p-2">
       <Each of={CASES} key={(item) => item.key}>
         {(item) => (
           <InlineBanner
@@ -64,4 +68,4 @@ export function InlineBannerHarness() {
   );
 }
 
-mount(InlineBannerHarness);
+mount(InlineBannerFixture);

@@ -36,6 +36,7 @@ description: >-
 5. **验收测试与 Finishing Checklist 纪律**
    - 交互测试优先用 `role:button[...]` / `label:...` 选择器（同步验证无障碍名称），仅在无自然语义名时退回 `testID`。
    - **就近强类型 `testID` 常量**：组件或子目录同级导出 `*_IDS = { ... } as const`（动态条目用模板函数，禁用 TS `enum` 与全局大一统常量表），测试统一经 `src/ui/testIds.ts` 的 `byId(...)` 消费，禁止新增裸串 `testID="..."` / `"id:..."`。
+   - **测试夹具统一 `*Fixture.tsx` 并隔离**：`nsh test` 独立挂载夹具统一命名为 `*Fixture.tsx` 并置于 `__tests__/`，其专属 `testID` 收纳于夹具自身的 `*_FIXTURE_IDS`，不得混入生产 `*_IDS`；禁用 `Harness`（与 `Agent Harness` 撞词）与 `Sandbox`（与外部沙箱撞词）。
    - 每个新增 Overlay / Picker / Menu / Tabs 必须测试完整闭环：点击/快捷键打开 → 键盘或点选选项 → 断言结果 → `Esc` 关闭 → 焦点归还。
    - 变更必须同时跑过 `nsh check`（类型）与 `nsh build`（捕捉 `<View>裸文本</View>`、未知 Tailwind 类、缺失 capability 等）以及 `nsh test --target tui`。
 

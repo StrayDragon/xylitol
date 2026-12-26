@@ -17,6 +17,8 @@ import { COMPOSER_IDS } from "../Composer";
 import { DOCK_IDS } from "../DockContainer";
 import { EMPTY_STATE_IDS } from "../EmptyState";
 import { OVERLAY_IDS } from "../overlays/ids";
+import { RUNNING_FIXTURE_IDS } from "./RunningFixture";
+import { FORK_THREADS_FIXTURE_IDS } from "./ForkThreadsFixture";
 
 const flush = async (): Promise<void> => {
   for (let index = 0; index < 8; index += 1) {
@@ -284,7 +286,8 @@ test("ModelPicker 极简 2+3 布局与同契约/异契约预检闭环", async ()
 });
 
 test("ModelPicker Running 态展示排队预检并支持确认排队", async () => {
-  const app = await open("./RunningHarness.tsx", { width: 1600, height: 900 });
+  const app = await open("./RunningFixture.tsx", { width: 1600, height: 900 });
+  expect(app.shows(byId(RUNNING_FIXTURE_IDS.root))).toBe(true);
   await app.type(byId(EMPTY_STATE_IDS.input), "开始运行");
   await app.submit(byId(EMPTY_STATE_IDS.input));
   await app.type(byId(COMPOSER_IDS.input), "/model ");
@@ -299,7 +302,8 @@ test("ModelPicker Running 态展示排队预检并支持确认排队", async () 
 });
 
 test("Follow-up 排队、编辑、删除、插队与暂停恢复闭环", async () => {
-  const app = await open("./RunningHarness.tsx", { width: 1600, height: 900 });
+  const app = await open("./RunningFixture.tsx", { width: 1600, height: 900 });
+  expect(app.shows(byId(RUNNING_FIXTURE_IDS.root))).toBe(true);
   await app.type(byId(EMPTY_STATE_IDS.input), "开始运行");
   await app.submit(byId(EMPTY_STATE_IDS.input));
 
@@ -338,7 +342,8 @@ test("Follow-up 排队、编辑、删除、插队与暂停恢复闭环", async (
 });
 
 test("ThreadsAndMcp 扁平会话、Fork 源标、搜索与 5 态 MCP 面板闭环", async () => {
-  const app = await open("./ForkThreadsHarness.tsx", { width: 1600, height: 900 });
+  const app = await open("./ForkThreadsFixture.tsx", { width: 1600, height: 900 });
+  expect(app.shows(byId(FORK_THREADS_FIXTURE_IDS.root))).toBe(true);
   await app.type(byId(EMPTY_STATE_IDS.input), "开始");
   await app.submit(byId(EMPTY_STATE_IDS.input));
   await app.type(byId(COMPOSER_IDS.input), "/threads ");

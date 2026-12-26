@@ -1,7 +1,7 @@
 // ~keep
 // 测试夹具：挂载 App 并注入通用结构化审批决策与断连态，用于验证 DecisionCard 通用字段与 InlineBanner 接入。
 
-import { mount } from "nsh";
+import { mount, View } from "nsh";
 import { App } from "../../App";
 import { createAppStore } from "../../store";
 import { MemoryMockTransport } from "../../transport";
@@ -39,10 +39,18 @@ class DecisionTransport extends MemoryMockTransport {
   }
 }
 
-export function DecisionHarness() {
+export const DECISION_FIXTURE_IDS = {
+  root: "decision-fixture",
+} as const;
+
+export function DecisionFixture() {
   const store = createAppStore(new DecisionTransport());
   store.setConnectionState("reconnecting");
-  return <App store={store} />;
+  return (
+    <View testID={DECISION_FIXTURE_IDS.root} class="flex-1">
+      <App store={store} />
+    </View>
+  );
 }
 
-mount(DecisionHarness);
+mount(DecisionFixture);

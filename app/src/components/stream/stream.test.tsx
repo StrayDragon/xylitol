@@ -24,6 +24,7 @@ import { byId } from "../../ui";
 import { TOP_TABS_IDS } from "../TopTabs";
 import { TRANSCRIPT_IDS } from "../Transcript";
 import { STREAM_IDS } from "./ids";
+import { STREAM_FIXTURE_IDS } from "./__tests__/StreamFixture";
 
 function envelope(seq: number, payload: FactPayload): FactEnvelope {
   return {
@@ -209,7 +210,8 @@ test("store CAS 尾读/续读、Mermaid 渲染缓存与灯箱缩放", async () =
 });
 
 test("TopTabs 在 S3_Inspect 展开 1 行 Tabs，可切换子页并返回对话", async () => {
-  const view = await open("./StreamHarness.tsx", { width: 1280, height: 4000 });
+  const view = await open("./__tests__/StreamFixture.tsx", { width: 1280, height: 4000 });
+  expect(view.shows(byId(STREAM_FIXTURE_IDS.root))).toBe(true);
   expect(view.shows(byId(TOP_TABS_IDS.root))).toBe(true);
   expect(view.texts()).toContain("轨迹与变更");
   expect(view.texts()).toContain("载荷 JSON");
@@ -224,7 +226,7 @@ test("TopTabs 在 S3_Inspect 展开 1 行 Tabs，可切换子页并返回对话"
 });
 
 test("用户消息与媒体灯箱：时间戳、插队、4 模态芯片、32x32 缩略图、长粘贴折叠", async () => {
-  const view = await open("./StreamHarness.tsx", { width: 1280, height: 4000 });
+  const view = await open("./__tests__/StreamFixture.tsx", { width: 1280, height: 4000 });
   expect(view.shows(byId(STREAM_IDS.userRow("item_1")))).toBe(true);
   expect(view.shows(byId(STREAM_IDS.steerBadge("item_1")))).toBe(true);
   expect(view.shows(byId(STREAM_IDS.userTimestamp("item_1")))).toBe(true);
@@ -262,7 +264,7 @@ test("用户消息与媒体灯箱：时间戳、插队、4 模态芯片、32x32 
 });
 
 test("助手与系统模块：思考折叠、心跳、Mermaid、截断尾标、去抽象化上下文与系统微行", async () => {
-  const view = await open("./StreamHarness.tsx", { width: 1280, height: 4000 });
+  const view = await open("./__tests__/StreamFixture.tsx", { width: 1280, height: 4000 });
   expect(view.texts()).toContain("XYlitol");
   expect(view.texts()).not.toContain("检查宽度与回退策略");
   await view.press(byId(STREAM_IDS.reasoningTrigger("item_3")));
@@ -300,7 +302,7 @@ test("助手与系统模块：思考折叠、心跳、Mermaid、截断尾标、�
 });
 
 test("工具/执行模块：只读活动组、MCP、DiffView classic、write 预览、bash 分流、Aborted、run_code 三段与 CAS 尾读", async () => {
-  const view = await open("./StreamHarness.tsx", { width: 1600, height: 5000 });
+  const view = await open("./__tests__/StreamFixture.tsx", { width: 1600, height: 5000 });
   expect(view.texts().some((text) => text.includes("探索了 3 项"))).toBe(true);
   await view.press("label:只读活动组");
   expect(view.texts()).toContain("read");
@@ -334,7 +336,7 @@ test("工具/执行模块：只读活动组、MCP、DiffView classic、write 预
 });
 
 test("脱底后显示非抢焦回到最新胶囊，点击后恢复粘底并清除未读", async () => {
-  const view = await open("./StreamHarness.tsx", { width: 1280, height: 900 });
+  const view = await open("./__tests__/StreamFixture.tsx", { width: 1280, height: 900 });
   expect(view.shows(byId(TRANSCRIPT_IDS.root))).toBe(true);
   expect(view.shows(byId(TRANSCRIPT_IDS.jumpToBottom))).toBe(true);
   expect(view.texts()).toContain("1 条新动态");

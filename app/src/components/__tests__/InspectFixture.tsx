@@ -1,7 +1,7 @@
 // ~keep
 // 测试夹具：提交一轮输入即灌入双 Turn 轨迹、debug.llm_trace 载荷引用与可 CAS 分页的 JSON 内容。
 
-import { mount } from "nsh";
+import { mount, View } from "nsh";
 import { App } from "../../App";
 import { createAppStore } from "../../store";
 import { MemoryMockTransport } from "../../transport";
@@ -72,7 +72,7 @@ class InspectTransport extends MemoryMockTransport {
       thread_id: "th_local_1",
       thread_seq: this.factSeq,
       fact_id: factId,
-      fact_type: "harness.inspect",
+      fact_type: "fixture.inspect",
       schema_version: 1,
       correlation_id: "corr_inspect",
       created_at_ms: 1_700_000_000_000 + this.factSeq,
@@ -267,9 +267,17 @@ class InspectTransport extends MemoryMockTransport {
   }
 }
 
-export function InspectHarness() {
+export const INSPECT_FIXTURE_IDS = {
+  root: "inspect-fixture",
+} as const;
+
+export function InspectFixture() {
   const store = createAppStore(new InspectTransport());
-  return <App store={store} />;
+  return (
+    <View testID={INSPECT_FIXTURE_IDS.root} class="flex-1">
+      <App store={store} />
+    </View>
+  );
 }
 
-mount(InspectHarness);
+mount(InspectFixture);

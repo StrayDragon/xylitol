@@ -1,7 +1,7 @@
 // ~keep
 // 测试夹具：提供 Fork 源标线程与 5 态 MCP 状态，用于 ThreadsAndMcp 弹层的开-选-关闭环验证。
 
-import { mount } from "nsh";
+import { mount, View } from "nsh";
 import { App } from "../../App";
 import { createAppStore } from "../../store";
 import { MemoryMockTransport } from "../../transport";
@@ -85,9 +85,17 @@ class ForkTransport extends MemoryMockTransport {
   }
 }
 
-export function ForkThreadsHarness() {
+export const FORK_THREADS_FIXTURE_IDS = {
+  root: "fork-threads-fixture",
+} as const;
+
+export function ForkThreadsFixture() {
   const store = createAppStore(new ForkTransport());
-  return <App store={store} />;
+  return (
+    <View testID={FORK_THREADS_FIXTURE_IDS.root} class="flex-1">
+      <App store={store} />
+    </View>
+  );
 }
 
-mount(ForkThreadsHarness);
+mount(ForkThreadsFixture);

@@ -1,7 +1,7 @@
 // ~keep
 // 测试夹具：挂载 App 并注入可计数的 frame.ticket 传输，用于验证 SurfaceCard 按需签发与刷新。
 
-import { mount } from "nsh";
+import { mount, View } from "nsh";
 import { App } from "../../App";
 import { createAppStore } from "../../store";
 import { MemoryMockTransport } from "../../transport";
@@ -21,9 +21,17 @@ class SurfaceTestTransport extends MemoryMockTransport {
   }
 }
 
-export function SurfaceHarness() {
+export const SURFACE_FIXTURE_IDS = {
+  root: "surface-fixture",
+} as const;
+
+export function SurfaceFixture() {
   const store = createAppStore(new SurfaceTestTransport());
-  return <App store={store} />;
+  return (
+    <View testID={SURFACE_FIXTURE_IDS.root} class="flex-1">
+      <App store={store} />
+    </View>
+  );
 }
 
-mount(SurfaceHarness);
+mount(SurfaceFixture);

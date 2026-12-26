@@ -16,6 +16,10 @@ import { INLINE_BANNER_IDS } from "../InlineBanner";
 import { SURFACE_CARD_IDS } from "../SurfaceCard";
 import { TOP_TABS_IDS } from "../TopTabs";
 import { INSPECT_IDS } from "../inspect/ids";
+import { SURFACE_FIXTURE_IDS } from "./SurfaceFixture";
+import { DECISION_FIXTURE_IDS } from "./DecisionFixture";
+import { INLINE_BANNER_FIXTURE_IDS } from "./InlineBannerFixture";
+import { INSPECT_FIXTURE_IDS } from "./InspectFixture";
 
 const SURFACE_FIXTURE = {
   surface_id: "surf_cards",
@@ -87,10 +91,11 @@ function surfaceStorage(principal?: Record<string, unknown>): Record<string, str
 }
 
 test("SurfaceCard 6 原语映射、onBlur 补丁、未知块降级与按需 frame.ticket/30s 刷新", async () => {
-  const app = await open("./SurfaceHarness.tsx", {
+  const app = await open("./SurfaceFixture.tsx", {
     storage: surfaceStorage(),
     clock: {},
   });
+  expect(app.shows(byId(SURFACE_FIXTURE_IDS.root))).toBe(true);
   await app.type(byId(EMPTY_STATE_IDS.input), "开始检查");
   await app.submit(byId(EMPTY_STATE_IDS.input));
 
@@ -160,7 +165,8 @@ test("SurfaceCard 6 原语映射、onBlur 补丁、未知块降级与按需 fram
 });
 
 test("DecisionCard 通用字段高亮/倒计时与 Viewer 只读门控，且 InlineBanner 接入会话", async () => {
-  const app = await open("./DecisionHarness.tsx", { clock: {} });
+  const app = await open("./DecisionFixture.tsx", { clock: {} });
+  expect(app.shows(byId(DECISION_FIXTURE_IDS.root))).toBe(true);
   await app.type(byId(EMPTY_STATE_IDS.input), "开始审批");
   await app.submit(byId(EMPTY_STATE_IDS.input));
 
@@ -214,7 +220,8 @@ test("DecisionCard 通用字段高亮/倒计时与 Viewer 只读门控，且 Inl
 });
 
 test("InlineBanner 5 类持久异常引导、同源标题图标与可复制 export 引导", async () => {
-  const app = await open("./InlineBannerHarness.tsx");
+  const app = await open("./InlineBannerFixture.tsx");
+  expect(app.shows(byId(INLINE_BANNER_FIXTURE_IDS.root))).toBe(true);
 
   const cases: Array<{
     kind: "missing_api_key" | "host_disconnected" | "rate_limited" | "budget_exhausted" | "needs_recovery";
@@ -271,7 +278,8 @@ test("InlineBanner 5 类持久异常引导、同源标题图标与可复制 expo
 });
 
 test("Inspect 三子视图切换、轨迹过滤/Diff 摘要、载荷分页复制与并排对比", async () => {
-  const app = await open("./InspectHarness.tsx", { width: 1600, height: 900 });
+  const app = await open("./InspectFixture.tsx", { width: 1600, height: 900 });
+  expect(app.shows(byId(INSPECT_FIXTURE_IDS.root))).toBe(true);
   await app.type(byId(EMPTY_STATE_IDS.input), "开始轨迹");
   await app.submit(byId(EMPTY_STATE_IDS.input));
 

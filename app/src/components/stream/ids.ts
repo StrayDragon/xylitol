@@ -2,8 +2,6 @@
 // 流模块 testID 常量：按原子行就近收口，动态条目保持原有前缀与拼接规则。
 
 export const STREAM_IDS = {
-  harness: "stream-harness",
-
   userRow: (id: string) => `user-row-${id}`,
   steerBadge: (id: string) => `steer-badge-${id}`,
   userTimestamp: (id: string) => `user-timestamp-${id}`,
