@@ -7,7 +7,7 @@
 | 层 | 位置 | 允许职责 |
 |---|---|---|
 | Headless Client Core | `src/{protocol,transport,store,selectors,commands,keymap,registry}.ts` | DTO 镜像、传输、状态归约、纯选择器、命令目录、键位与扩展注册表 |
-| UI Foundation | `src/ui/` | 设计 Token、语义控件与主题，只消费 Core |
+| UI Foundation | `src/ui/`、`theme.json`、`DESIGN.md` | 设计语言、语义 Token、符号表与语义控件，只消费 Core |
 | Feature Views | `src/App.tsx`、`src/components/` | 页面组装与展示，只消费 Store Signal 与动作 |
 
 - Headless Core 零 UI 组件、零列宽与像素假设，必须跨 TUI 与 Web 复用。
@@ -21,7 +21,12 @@
 - 终端与窗口/Web 用 `platform.idiom === "terminal"` 区分，禁用 `platform.desktop`。
 - 严禁绑定 `Ctrl+M` 与 `Ctrl+G`，严禁手写第二套终端事件循环或私改 raw mode，严禁使用 `<WebView>`。
 
+## 设计语言与符号真源
+
+- 视觉底色、6 语义色相带、三档符号表（含零 Emoji 红线与暂停符 `‖` `U+2016`）及无框 Surface 规则以 [DESIGN.md](DESIGN.md) 与 [theme.json](theme.json) 为唯一真源；改动或新增组件前必须先读 [DESIGN.md](DESIGN.md)。
+- 禁止在组件中硬编码 `#hex` 色值或散落裸符号，统一通过 `src/ui/tokens.ts` 与 `src/ui/icons.ts` 读取。
+
 ## 验收
 
-- 设计决策与 UI 验收证据统一沉淀在 `.anyfacts/`，不从 `llmanspec/specs/` 取真源。
-- 改动需通过 `just app-check`、`just app-test`，以及 `cd app && nsh test --target tui`。
+- 组件交互与页面级设计定案及验收证据统一沉淀在 `.anyfacts/`，设计语言与符号基础沉淀在 [DESIGN.md](DESIGN.md)，均不写入 `llmanspec/specs/`。
+- 改动需通过 `just app-check`、`just app-test`，以及 `cd app && nsh test --target tui`（需同时兼容 macOS 与 Linux）。
