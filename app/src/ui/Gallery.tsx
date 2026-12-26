@@ -13,6 +13,9 @@ import {
   ICON_TABLES,
   Icon,
   Input,
+  Link,
+  Radio,
+  RadioGroup,
   Tabs,
   ToastOverlay,
   TreeView,
@@ -39,7 +42,16 @@ export const GALLERY_IDS = {
   editor: "gallery-editor",
   draftEcho: "draft-echo",
   bottomInput: "bottom-input",
+  radioGroup: "gallery-radio-group",
+  radio: (id: string) => `gallery-radio-${id}`,
+  radioEcho: "gallery-radio-echo",
+  link: "gallery-link",
 } as const;
+
+const GALLERY_RADIOS = [
+  { value: "stable", label: "稳定通道" },
+  { value: "canary", label: "预览通道" },
+] as const;
 
 const GALLERY_TONES: readonly SemanticTone[] = [
   "neutral",
@@ -80,6 +92,7 @@ export function UiGallery() {
   const activeTab = signal("trace");
   const detailsOpen = signal(false);
   const checked = signal(false);
+  const choice = signal("stable");
   const treeSelected = signal("tree-thread-1");
   const treeExpanded = signal(["threads"]);
   const editorText = signal("# 草稿");
@@ -149,6 +162,32 @@ export function UiGallery() {
             {checked() ? "已勾选" : "未勾选"}
           </Text>
         </Checkbox>
+        <View class="gap-1">
+          <RadioGroup
+            testID={GALLERY_IDS.radioGroup}
+            axis="vertical"
+            accessibilityLabel="发布通道"
+          >
+            <Each of={GALLERY_RADIOS} key={(item) => item.value}>
+              {(item) => (
+                <Radio
+                  testID={GALLERY_IDS.radio(item().value)}
+                  label={item().label}
+                  checked={choice() === item().value}
+                  onCheckedChange={(next) => {
+                    if (next) choice.set(item().value);
+                  }}
+                />
+              )}
+            </Each>
+          </RadioGroup>
+          <Text testID={GALLERY_IDS.radioEcho} class="text-xs text-muted-foreground">
+            {choice()}
+          </Text>
+          <Link testID={GALLERY_IDS.link} href="https://example.com/xylitol">
+            <Text class="text-xs text-primary underline">外部链接示例</Text>
+          </Link>
+        </View>
         <View testID={GALLERY_IDS.tones} class="flex-row flex-wrap gap-1">
           <Each of={GALLERY_TONES} key={(tone) => tone}>
             {(tone) => <Badge label={tone()} tone={tone()} subtle />}

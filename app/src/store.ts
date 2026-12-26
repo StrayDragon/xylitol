@@ -140,6 +140,17 @@ export interface ModelSwitchPreflightInput {
 
 export type ConnectionState = "connected" | "reconnecting" | "disconnected";
 
+export const FRAME_TICKET_TTL_MS = 30_000;
+export const CAS_PAGE_MAX_BYTES = 64 * 1024;
+
+export interface FrameTicketRecord {
+  surfaceId: string;
+  url: string;
+  issuedAtMs: number;
+  expiresAtMs: number;
+  seq: number;
+}
+
 export type TranscriptSystemKind =
   | "info"
   | "error"
@@ -229,6 +240,7 @@ export interface AppStore {
   readonly inspectTab: Signal<InspectTab>;
   readonly docks: Signal<DocksState>;
   readonly toasts: Signal<ToastItem[]>;
+  readonly frameTickets: Signal<Record<string, FrameTicketRecord>>;
   readonly themeMode: Signal<ThemeMode>;
   readonly expandedItemIds: Signal<Record<string, boolean>>;
   readonly connectionState: Signal<ConnectionState>;
@@ -265,6 +277,12 @@ export interface AppStore {
     pendingPatch?: SurfacePatchInput,
   ): void;
   openRichView(surface: SurfacePayload): Promise<void>;
+  requestFrameTicket(surfaceId: string): Promise<FrameTicketRecord | null>;
+  readCasBlob(
+    blake3: string,
+    offset?: number,
+    maxBytes?: number,
+  ): Promise<ReadCasBlobResponse | null>;
   applyFact(env: FactEnvelope): void;
   applyDelta(delta: EphemeralDelta): void;
   dispose(): void;
@@ -560,6 +578,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     right: { open: false, widget: "inspectSummary" },
   });
   const toasts = signal<ToastItem[]>([]);
+  const frameTickets = signal<Record<string, FrameTicketRecord>>({});
   const themeMode = signal<ThemeMode>("system");
   const expandedItemIds = signal<Record<string, boolean>>({});
   const connectionState = signal<ConnectionState>("connected");
@@ -587,6 +606,9 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   let skillQueryKey = "";
   let preflightSeq = 0;
   let preflightQueryKey = "";
+  let frameTicketSeq = 0;
+  const frameTicketSeqBySurface: Record<string, number> = {};
+  const casReadSeqByBlake3: Record<string, number> = {};
   const richOpen = new Set<string>();
   const autoDequeueInFlight = new Set<string>();
   const toastTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -1461,6 +1483,11 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
         completionFiles.set([]);
         completionSkills.set([]);
         modelPreflight.set(null);
+        frameTickets.set({});
+        frameTicketSeq += 1;
+        for (const key of Object.keys(frameTicketSeqBySurface)) {
+          delete frameTicketSeqBySurface[key];
+        }
       }
     });
     syncNavFlags({
@@ -1662,6 +1689,67 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
         text: `打开富视图失败：${errorMessage(err)}`,
         isError: true,
       });
+    }
+  };
+
+  // ~keep 按需签发富视图链接：按 surfaceId 维护单调请求序号，旧响应晚到时不覆盖最新票证。
+  const requestFrameTicket = async (
+    surfaceId: string,
+  ): Promise<FrameTicketRecord | null> => {
+    const seq = (frameTicketSeq += 1);
+    frameTicketSeqBySurface[surfaceId] = seq;
+    const tid = thread().thread_id;
+    if (!tid) return null;
+    try {
+      const response = await transport.requestFrameTicket(tid, surfaceId);
+      if (frameTicketSeqBySurface[surfaceId] !== seq || thread().thread_id !== tid) {
+        return null;
+      }
+      const issuedAtMs = Date.now();
+      const record: FrameTicketRecord = {
+        surfaceId,
+        url: response.frame_url,
+        issuedAtMs,
+        expiresAtMs: issuedAtMs + FRAME_TICKET_TTL_MS,
+        seq,
+      };
+      frameTickets.update((map) => ({ ...map, [surfaceId]: record }));
+      return record;
+    } catch (err) {
+      if (frameTicketSeqBySurface[surfaceId] !== seq) return null;
+      pushItem({
+        role: "system",
+        text: `签发富视图链接失败：${errorMessage(err)}`,
+        isError: true,
+      });
+      return null;
+    }
+  };
+
+  // ~keep 按 blake3 记录请求序号：节点切换后旧分页请求晚到一律丢弃，避免回写覆盖当前 JSON。
+  const readCasBlob = async (
+    blake3: string,
+    offset?: number,
+    maxBytes?: number,
+  ): Promise<ReadCasBlobResponse | null> => {
+    const seq = (casReadSeqByBlake3[blake3] ?? 0) + 1;
+    casReadSeqByBlake3[blake3] = seq;
+    try {
+      const response = await transport.readCasBlob(
+        blake3,
+        offset ?? 0,
+        maxBytes ?? CAS_PAGE_MAX_BYTES,
+      );
+      if (casReadSeqByBlake3[blake3] !== seq) return null;
+      return response;
+    } catch (err) {
+      if (casReadSeqByBlake3[blake3] !== seq) return null;
+      pushItem({
+        role: "system",
+        text: `读取载荷分页失败：${errorMessage(err)}`,
+        isError: true,
+      });
+      return null;
     }
   };
 
@@ -2195,6 +2283,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     inspectTab,
     docks,
     toasts,
+    frameTickets,
     themeMode,
     expandedItemIds,
     connectionState,
@@ -2223,6 +2312,8 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     patchSurface,
     triggerSurfaceAction,
     openRichView,
+    requestFrameTicket,
+    readCasBlob,
     applyFact,
     applyDelta,
     dispose,

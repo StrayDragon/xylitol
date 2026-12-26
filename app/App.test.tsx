@@ -311,9 +311,12 @@ test("SurfaceCard 声明式交互：清单/选择/输入静默补丁并带修订
   expect(app.shows(byId(SURFACE_CARD_IDS.card("surf_ui")))).toBe(true);
   expect(app.texts()).toContain("发布清单");
   expect(app.texts()).toContain("发布前确认");
-  expect(app.texts()).toContain("负责人: alice");
-  expect(app.texts()).toContain("阶段 | 状态");
-  expect(app.texts()).toContain("实现 | 进行中");
+  expect(app.texts()).toContain("负责人");
+  expect(app.texts()).toContain("alice");
+  expect(app.texts()).toContain("阶段");
+  expect(app.texts()).toContain("状态");
+  expect(app.texts()).toContain("实现");
+  expect(app.texts()).toContain("进行中");
 
   await app.press(byId(SURFACE_CARD_IDS.check("surf_ui", "todo", "a")));
   expect(app.texts().some((text) => text.includes("- [x] 写测试"))).toBe(true);
@@ -359,7 +362,9 @@ test("含 html 的 Surface 在 TUI 降级为状态文本、动作与提示且不
   expect(app.shows(byId(SURFACE_CARD_IDS.stateText("surf_ui")))).toBe(true);
   expect(app.texts().some((text) => text.includes("发布清单"))).toBe(true);
   expect(app.shows(byId(SURFACE_CARD_IDS.action("surf_ui", "submit")))).toBe(true);
-  expect(app.shows(byId(SURFACE_CARD_IDS.richOpen("surf_ui")))).toBe(false);
+  const richOpen = app.shows(byId(SURFACE_CARD_IDS.richOpen("surf_ui")));
+  const richTicket = app.shows(byId(SURFACE_CARD_IDS.richTicket("surf_ui")));
+  expect(richOpen !== richTicket).toBe(true);
 });
 
 class EmptyDecisionsTransport extends MemoryMockTransport {

@@ -1,0 +1,185 @@
+// ~keep
+// Inspect · 轨迹与变更：左侧应用侧过滤重建 <Tree flex-1>，右侧原生 <DiffView indicators="classic"> 按视口宽度分流 split/unified。
+
+import { computed, effect, signal, Text, View } from "nsh";
+import { DiffView } from "nsh/base";
+import { buildTraceTree, type TraceNode } from "../../selectors";
+import type { AppStore } from "../../store";
+import { Input, LAYOUT, TreeView } from "../../ui";
+import { INSPECT_IDS } from "./ids";
+import {
+  collectFolderIds,
+  filterTraceTree,
+  flattenTraceNodes,
+  formatCost,
+  formatDuration,
+  traceDiffModel,
+  traceMetrics,
+} from "./trace";
+
+function firstSelectableNode(root: TraceNode): TraceNode | null {
+  if (root.children.length === 0) return null;
+  const rows = flattenTraceNodes(root);
+  return (
+    rows.find((node) => node.kind === "tool_call") ??
+    rows.find((node) => node.kind === "llm_call") ??
+    rows.find((node) => node.kind === "turn") ??
+    rows.find((node) => node.id !== root.id) ??
+    null
+  );
+}
+
+export function TraceAndDiffView(props: { store: AppStore }) {
+  const tree = computed(() => buildTraceTree(props.store.rawFacts()));
+  const filter = signal("");
+  const expanded = signal<string[]>([]);
+  const selectedId = signal<string | null>(null);
+  const knownFolders = new Set<string>();
+
+  // ~keep 新出现的目录节点自动展开，用户手动收起后的状态保持在 expanded 中不再强制覆盖。
+  effect(() => {
+    const folders = collectFolderIds(tree());
+    const current = expanded();
+    const next = current.slice();
+    let changed = false;
+    for (const id of folders) {
+      if (!knownFolders.has(id)) {
+        knownFolders.add(id);
+        next.push(id);
+        changed = true;
+      }
+    }
+    if (changed) expanded.set(next);
+  });
+
+  effect(() => {
+    if (selectedId() !== null) return;
+    const node = firstSelectableNode(tree());
+    if (node) selectedId.set(node.id);
+  });
+
+  const items = computed(() => filterTraceTree(tree(), filter()));
+
+  const selectedNode = computed(() => {
+    const id = selectedId();
+    if (!id) return null;
+    return flattenTraceNodes(tree()).find((node) => node.id === id) ?? null;
+  });
+
+  // ~keep 单条分流收敛：节点 kind → diff 投影、指标摘要与标题全部在此 computed 内一次完成。
+  const detail = computed(() => {
+    const node = selectedNode();
+    if (!node) return null;
+    const own = traceMetrics(node);
+    const hasOwnMetrics =
+      own.modelId !== null ||
+      own.durationMs !== null ||
+      own.inputTokens + own.outputTokens > 0 ||
+      own.costMicros > 0;
+    const metrics = hasOwnMetrics ? own : traceMetrics(tree());
+    const diff = traceDiffModel(node);
+    const summaryParts: string[] = [
+      `耗时 ${
+        metrics.durationMs !== null ? formatDuration(metrics.durationMs) : "—"
+      }`,
+      `tokens ${metrics.inputTokens + metrics.outputTokens}`,
+      `费用 ${formatCost(metrics.costMicros)}`,
+    ];
+    return {
+      title: diff.title,
+      language: diff.language,
+      oldValue: diff.oldValue,
+      newValue: diff.newValue,
+      summary: summaryParts.join(" · "),
+    };
+  });
+
+  const detailTitle = () => detail()?.title ?? "";
+  const detailLanguage = () => detail()?.language ?? "text";
+  const detailOldValue = () => detail()?.oldValue ?? "";
+  const detailNewValue = () => detail()?.newValue ?? "";
+  const detailSummary = () => detail()?.summary ?? "";
+
+  const diffLayout = computed<"split" | "unified">(() =>
+    props.store.nav().context.viewportCols >= LAYOUT.wideSplitCols
+      ? "split"
+      : "unified",
+  );
+
+  return (
+    <View
+      testID={INSPECT_IDS.view("traceAndDiff")}
+      class="flex-1 flex-row gap-2 p-2"
+    >
+      <View class="flex-1 gap-1">
+        <Input
+          testID={INSPECT_IDS.traceFilter}
+          value={filter()}
+          placeholder="过滤轨迹节点"
+          onChange={({ value }) => filter.set(value)}
+        />
+        <TreeView
+          testID={INSPECT_IDS.traceTree}
+          items={items()}
+          selected={selectedId()}
+          expanded={expanded()}
+          accessibilityLabel="执行轨迹树"
+          empty={
+            <Text
+              testID={INSPECT_IDS.traceEmpty}
+              class="text-xs text-muted-foreground"
+            >
+              暂无轨迹节点
+            </Text>
+          }
+          onSelectedChange={(id) => selectedId.set(id)}
+          onExpandedChange={(ids) => expanded.set(ids)}
+        />
+      </View>
+      <View class="flex-1 gap-1">
+        <If
+          when={detail() !== null}
+          else={
+            <Text
+              testID={INSPECT_IDS.traceDetailEmpty}
+              class="text-xs text-muted-foreground"
+            >
+              选择左侧节点查看差异
+            </Text>
+          }
+        >
+          {() => (
+            <View class="flex-1 gap-1">
+              <View class="flex-row items-center justify-between gap-2">
+                <Text
+                  testID={INSPECT_IDS.traceDetailTitle}
+                  class="text-xs font-semibold text-foreground"
+                >
+                  {detailTitle()}
+                </Text>
+                <Text
+                  testID={INSPECT_IDS.traceSummary}
+                  class="text-xs text-muted-foreground"
+                >
+                  {detailSummary()}
+                </Text>
+              </View>
+              <View class="flex-1">
+                <DiffView
+                  testID={INSPECT_IDS.traceDiff}
+                  oldValue={detailOldValue()}
+                  newValue={detailNewValue()}
+                  language={detailLanguage()}
+                  layout={diffLayout()}
+                  indicators="classic"
+                  softWrap
+                  class="flex-1"
+                />
+              </View>
+            </View>
+          )}
+        </If>
+      </View>
+    </View>
+  );
+}

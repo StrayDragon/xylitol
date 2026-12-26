@@ -5,6 +5,8 @@ import type { JSX } from "nsh";
 import { Tree as BaseTree, type TreeEntry, type TreeItem } from "nsh/base";
 import { safeHandler, type HandlerErrorSink } from "./safe";
 
+export type { TreeItem };
+
 export interface UiTreeProps {
   items: readonly TreeItem[];
   selected?: string | null;

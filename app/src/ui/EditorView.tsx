@@ -4,6 +4,8 @@
 import { Editor as BaseEditor, type EditorSearch } from "nsh/base";
 import { safeHandler, type HandlerErrorSink } from "./safe";
 
+export type { EditorSearch };
+
 export interface UiEditorProps {
   value: string;
   language?: string;

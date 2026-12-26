@@ -10,9 +10,15 @@ import { DecisionCard } from "./components/DecisionCard";
 import { DockContainer } from "./components/DockContainer";
 import { EmptyState } from "./components/EmptyState";
 import { Footer } from "./components/Footer";
+import {
+  InlineBanner,
+  exportGuideFromStore,
+  inlineBannerInputFromStore,
+} from "./components/InlineBanner";
 import { SurfaceCard } from "./components/SurfaceCard";
 import { TopTabs } from "./components/TopTabs";
 import { Transcript } from "./components/Transcript";
+import { InspectWorkspace } from "./components/inspect/InspectWorkspace";
 import { CommandPalette } from "./components/overlays/CommandPalette";
 import { EditorModal } from "./components/overlays/EditorModal";
 import { HelpSheet } from "./components/overlays/HelpSheet";
@@ -32,7 +38,6 @@ export const APP_IDS = {
   shell: "app-shell",
   viewerEmpty: "viewer-empty",
   viewerBadge: "viewer-badge",
-  inspectPlaceholder: "inspect-placeholder",
 } as const;
 
 // ~keep Composer 自身动态注册的键位；App 只接其余全局动作，避免同键重复绑定。
@@ -181,7 +186,7 @@ export function App(props: { store?: AppStore }) {
               {() => <Conversation store={store} />}
             </If>
             <If when={screen() === "S3_Inspect"}>
-              {() => <InspectPlaceholder />}
+              {() => <InspectWorkspace store={store} />}
             </If>
           </View>
           <DockContainer store={store} edge="right" />
@@ -211,26 +216,28 @@ export function App(props: { store?: AppStore }) {
   );
 }
 
-function InspectPlaceholder() {
-  return (
-    <View
-      testID={APP_IDS.inspectPlaceholder}
-      class="flex-1 items-center justify-center gap-2 px-4"
-    >
-      <Icon name="brand" tone="primary" size="md" />
-      <Text class="select-none text-sm font-semibold text-foreground">
-        Inspect 代码工作视图
-      </Text>
-      <Text class="select-none text-xs text-muted-foreground">
-        轨迹与变更、载荷 JSON 与并排对比将在此接入
-      </Text>
-    </View>
-  );
-}
-
 function Conversation(props: { store: AppStore }) {
   return (
     <View class="flex-1">
+      <InlineBanner
+        input={inlineBannerInputFromStore(props.store)}
+        exportGuide={exportGuideFromStore(props.store)}
+        onOpenModel={() =>
+          props.store.dispatchNav({ type: "OPEN_OVERLAY", kind: "modelPicker" })
+        }
+        onOpenInspect={() =>
+          props.store.dispatchNav({ type: "OPEN_INSPECT", tab: "traceAndDiff" })
+        }
+        onReconnect={() => {
+          void props.store.bootstrap();
+        }}
+        onReviewRecovery={() =>
+          props.store.dispatchNav({ type: "OPEN_INSPECT", tab: "traceAndDiff" })
+        }
+        onExportCopied={() => {
+          props.store.pushToast("已复制 export 提示", "success");
+        }}
+      />
       <Transcript store={props.store} />
       <View class="gap-2 px-3 pb-2">
         <Each of={props.store.pendingDecisions()} key={(d) => d.decision_token}>
@@ -260,6 +267,10 @@ function Conversation(props: { store: AppStore }) {
               }
               onOpenRich={(current) => {
                 void props.store.openRichView(current);
+              }}
+              frameTicket={props.store.frameTickets()[surface().surface_id] ?? null}
+              onRequestFrameTicket={(surfaceId) => {
+                void props.store.requestFrameTicket(surfaceId);
               }}
             />
           )}
