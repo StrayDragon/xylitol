@@ -150,7 +150,11 @@ app-check verbosity=verbosity_default:
 app-test:
     cd app && nsh test
 
-# Dev-only XState v5 Model-Based Testing against app/src/navigation.ts (zero runtime cost).
+# Rebuild deterministic vendored pure-JS runtime bundles (e.g. XState v5 pure subset).
+app-vendor:
+    cd tools/ui-state-check && bun run build-vendor.ts
+
+# Dev-only XState v5 Model-Based Testing against runtime app/src/navigation.ts.
 app-mbt:
     cd tools/ui-state-check && bun test
 

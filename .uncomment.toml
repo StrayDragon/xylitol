@@ -40,6 +40,8 @@ exclude = [
   "llmanspec/theorems/**",
   # 理由：nsh 构建期自动生成的 TypeScript 类型声明与 runner 产物，非手写源码。
   "app/.nsh/**",
+  # 理由：由 tools/ui-state-check/build-vendor.ts 从锁定 bun.lock 确定性打包的上游纯 JS 运行时产物，非手写源码。
+  "app/src/vendor/*.js",
   # 理由：SVG 等静态视觉资产中的图层备注属于设计素材元信息，不属于代码注释。
   "assets/**",
 ]

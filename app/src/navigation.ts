@@ -1,5 +1,18 @@
 // ~keep
-// 零依赖纯 TS 界面流转状态机（运行时 SSOT）：严禁引入 nsh 或第三方 npm 包，既由 store.ts 直接驱动，也可被 dev-only XState v5 MBT 直接导入穷举校验。
+// XState v5 纯转换子集界面流转状态机（唯一真源）：运行时与 dev-only xstate/graph MBT 消费完全同一份 machine，零双写、零 actor 实例。
+
+import {
+  and,
+  assign,
+  initialTransition,
+  not,
+  setup,
+  stateIn,
+  transition,
+  type ExecutableActionObject,
+  type PureMachineSnapshot,
+  type PureStateMachine,
+} from "./vendor/xstate";
 
 export type ScreenState = "S1_Start" | "S2_Conversation" | "S3_Inspect";
 
@@ -87,7 +100,13 @@ export type UiNavigationEvent =
   | { type: "TOAST_TIMEOUT" }
   | { type: "RESIZE"; viewportClass: ViewportClass }
   | { type: "SWITCH_SURFACE"; surface: SurfaceKind }
-  | { type: "SYNC_FLAGS"; isReadOnly?: boolean; hasDraft?: boolean; isRunning?: boolean; hasPendingDecision?: boolean };
+  | {
+      type: "SYNC_FLAGS";
+      isReadOnly?: boolean;
+      hasDraft?: boolean;
+      isRunning?: boolean;
+      hasPendingDecision?: boolean;
+    };
 
 export interface TransitionResult {
   state: UiNavigationState;
@@ -113,325 +132,405 @@ export function isTopTabsVisible(state: Pick<UiNavigationState, "screen">): bool
   return state.screen === "S3_Inspect";
 }
 
-export function createInitialNavigationState(
+function buildInitialContext(
   overrides?: Partial<UiNavigationContext>,
-): UiNavigationState {
+): UiNavigationContext {
   const viewportClass = overrides?.viewportClass ?? "wide";
   return {
-    screen: "S1_Start",
-    overlay: "none",
-    toast: "idle",
-    context: {
-      surface: overrides?.surface ?? "tui",
-      viewportClass,
-      docks: overrides?.docks ?? {
-        left: { open: false, widget: "threads" },
-        right: { open: false, widget: "inspectSummary" },
+    surface: overrides?.surface ?? "tui",
+    viewportClass,
+    docks: overrides?.docks
+      ? {
+          left: { ...overrides.docks.left },
+          right: { ...overrides.docks.right },
+        }
+      : {
+          left: { open: false, widget: "threads" },
+          right: { open: false, widget: "inspectSummary" },
+        },
+    inspectTab: overrides?.inspectTab ?? "traceAndDiff",
+    isReadOnly: overrides?.isReadOnly ?? false,
+    hasDraft: overrides?.hasDraft ?? false,
+    isRunning: overrides?.isRunning ?? false,
+    hasPendingDecision: overrides?.hasPendingDecision ?? false,
+    isPinnedToBottom: overrides?.isPinnedToBottom ?? true,
+    unreadStreamCount: overrides?.unreadStreamCount ?? 0,
+    diffLayout: overrides?.diffLayout ?? (viewportClass === "wide" ? "split" : "unified"),
+    topTabsVisible: overrides?.topTabsVisible ?? false,
+  };
+}
+
+const OVERLAY_KINDS: readonly Exclude<OverlayState, "none">[] = [
+  "completion",
+  "commandPalette",
+  "modelPicker",
+  "threadsAndMcp",
+  "editorModal",
+  "helpSheet",
+  "imageLightbox",
+];
+
+// ~keep 与运行时和 xstate/graph MBT 共享的唯一 XState v5 并行状态机定义。
+export function createUiNavigationMachine(
+  overrides?: Partial<UiNavigationContext>,
+): PureStateMachine<UiNavigationContext, UiNavigationEvent> {
+  const initialContext = buildInitialContext(overrides);
+
+  const openOverlayTransitions = OVERLAY_KINDS.map((kind) => ({
+    guard: ({ event }: { event: Extract<UiNavigationEvent, { type: "OPEN_OVERLAY" }> }) =>
+      event.kind === kind,
+    target: `.${kind}`,
+  }));
+
+  const overlayStates: Record<
+    string,
+    {
+      on?: {
+        ESC?: string;
+        CLOSE_OVERLAY?: string;
+        OPEN_INSPECT?: string;
+        NEW_THREAD?: { guard: "canMutate"; target: string };
+      };
+    }
+  > = {
+    none: {},
+  };
+  for (const kind of OVERLAY_KINDS) {
+    overlayStates[kind] = {
+      on: {
+        ESC: "none",
+        CLOSE_OVERLAY: "none",
+        OPEN_INSPECT: "none",
+        NEW_THREAD: { guard: "canMutate", target: "none" },
       },
-      inspectTab: overrides?.inspectTab ?? "traceAndDiff",
-      isReadOnly: overrides?.isReadOnly ?? false,
-      hasDraft: overrides?.hasDraft ?? false,
-      isRunning: overrides?.isRunning ?? false,
-      hasPendingDecision: overrides?.hasPendingDecision ?? false,
-      isPinnedToBottom: overrides?.isPinnedToBottom ?? true,
-      unreadStreamCount: overrides?.unreadStreamCount ?? 0,
-      diffLayout: overrides?.diffLayout ?? (viewportClass === "wide" ? "split" : "unified"),
-      topTabsVisible: false,
+    };
+  }
+
+  return setup({
+    types: {
+      context: {} as UiNavigationContext,
+      events: {} as UiNavigationEvent,
+    },
+    guards: {
+      canMutate: ({ context }) => !context.isReadOnly,
+      hasDraft: ({ context }) => context.hasDraft,
+      isRunning: ({ context }) => context.isRunning,
+      canToggleDock: ({ context, event }) => {
+        if (event.type !== "TOGGLE_DOCK") return false;
+        const slot = context.docks[event.edge];
+        return slot.open || supportsDocks(context);
+      },
+    },
+    actions: {
+      clear_draft: () => {},
+      cancel_turn_and_pause_queue: () => {},
+    },
+  }).createMachine({
+    id: "xylitolUi",
+    type: "parallel",
+    context: initialContext,
+    on: {
+      ESC: [
+        {
+          guard: and([stateIn({ overlay: "none" }), "hasDraft"]),
+          actions: [assign({ hasDraft: false }), "clear_draft"],
+        },
+        {
+          guard: and([stateIn({ overlay: "none" }), not("hasDraft"), "isRunning"]),
+          actions: [assign({ isRunning: false }), "cancel_turn_and_pause_queue"],
+        },
+      ],
+      SWITCH_INSPECT_TAB: {
+        actions: assign({
+          inspectTab: ({ context, event }) =>
+            event.type === "SWITCH_INSPECT_TAB" ? event.tab : context.inspectTab,
+        }),
+      },
+      TOGGLE_DOCK: {
+        guard: "canToggleDock",
+        actions: assign({
+          docks: ({ context, event }) => {
+            if (event.type !== "TOGGLE_DOCK") return context.docks;
+            const slot = context.docks[event.edge];
+            return {
+              ...context.docks,
+              [event.edge]: { ...slot, open: !slot.open },
+            };
+          },
+        }),
+      },
+      SET_DOCK_WIDGET: {
+        guard: ({ event }) => event.type === "SET_DOCK_WIDGET" && event.widget.length > 0,
+        actions: assign({
+          docks: ({ context, event }) => {
+            if (event.type !== "SET_DOCK_WIDGET") return context.docks;
+            return {
+              ...context.docks,
+              [event.edge]: { ...context.docks[event.edge], widget: event.widget },
+            };
+          },
+        }),
+      },
+      SWAP_DOCKS: {
+        actions: assign({
+          docks: ({ context }) => ({
+            left: { ...context.docks.right },
+            right: { ...context.docks.left },
+          }),
+        }),
+      },
+      SCROLL_DETACH: {
+        guard: ({ context }) => context.isPinnedToBottom,
+        actions: assign({ isPinnedToBottom: false }),
+      },
+      STREAM_APPEND: {
+        guard: ({ context }) => !context.isPinnedToBottom,
+        actions: assign({
+          unreadStreamCount: ({ context }) => context.unreadStreamCount + 1,
+        }),
+      },
+      JUMP_TO_BOTTOM: {
+        guard: ({ context }) => !context.isPinnedToBottom || context.unreadStreamCount > 0,
+        actions: assign({ isPinnedToBottom: true, unreadStreamCount: 0 }),
+      },
+      RESIZE: {
+        actions: assign(({ context, event }) => {
+          if (event.type !== "RESIZE") return {};
+          const wide = event.viewportClass === "wide";
+          return {
+            viewportClass: event.viewportClass,
+            diffLayout: wide ? "split" : "unified",
+            docks: wide
+              ? context.docks
+              : {
+                  left: { ...context.docks.left, open: false },
+                  right: { ...context.docks.right, open: false },
+                },
+          };
+        }),
+      },
+      SWITCH_SURFACE: {
+        actions: assign({
+          surface: ({ context, event }) =>
+            event.type === "SWITCH_SURFACE" ? event.surface : context.surface,
+        }),
+      },
+      SYNC_FLAGS: {
+        actions: assign(({ event }) => {
+          if (event.type !== "SYNC_FLAGS") return {};
+          return {
+            ...(event.isReadOnly !== undefined ? { isReadOnly: event.isReadOnly } : {}),
+            ...(event.hasDraft !== undefined ? { hasDraft: event.hasDraft } : {}),
+            ...(event.isRunning !== undefined ? { isRunning: event.isRunning } : {}),
+            ...(event.hasPendingDecision !== undefined
+              ? { hasPendingDecision: event.hasPendingDecision }
+              : {}),
+          };
+        }),
+      },
+    },
+    states: {
+      screen: {
+        initial: "S1_Start",
+        states: {
+          S1_Start: {
+            on: {
+              SUBMIT_PROMPT: {
+                guard: "canMutate",
+                target: "S2_Conversation",
+                actions: assign({ hasDraft: false }),
+              },
+              OPEN_THREAD: "S2_Conversation",
+              OPEN_INSPECT: {
+                target: "S3_Inspect",
+                actions: assign({
+                  inspectTab: ({ context, event }) =>
+                    event.type === "OPEN_INSPECT" && event.tab ? event.tab : context.inspectTab,
+                }),
+              },
+            },
+          },
+          S2_Conversation: {
+            on: {
+              NEW_THREAD: {
+                guard: "canMutate",
+                target: "S1_Start",
+                actions: assign({ isPinnedToBottom: true, unreadStreamCount: 0 }),
+              },
+              FORK_THREAD: {
+                guard: "canMutate",
+                actions: assign({ isPinnedToBottom: true, unreadStreamCount: 0 }),
+              },
+              OPEN_INSPECT: {
+                target: "S3_Inspect",
+                actions: assign({
+                  inspectTab: ({ context, event }) =>
+                    event.type === "OPEN_INSPECT" && event.tab ? event.tab : context.inspectTab,
+                }),
+              },
+            },
+          },
+          S3_Inspect: {
+            entry: assign({ topTabsVisible: true }),
+            exit: assign({ topTabsVisible: false }),
+            on: {
+              NEW_THREAD: {
+                guard: "canMutate",
+                target: "S1_Start",
+                actions: assign({ isPinnedToBottom: true, unreadStreamCount: 0 }),
+              },
+              OPEN_THREAD: "S2_Conversation",
+              OPEN_INSPECT: {
+                actions: assign({
+                  inspectTab: ({ context, event }) =>
+                    event.type === "OPEN_INSPECT" && event.tab ? event.tab : context.inspectTab,
+                }),
+              },
+              CLOSE_INSPECT: "S2_Conversation",
+              ESC: {
+                guard: and([stateIn({ overlay: "none" }), not("hasDraft"), not("isRunning")]),
+                target: "S2_Conversation",
+              },
+            },
+          },
+        },
+      },
+      overlay: {
+        initial: "none",
+        on: {
+          OPEN_OVERLAY: openOverlayTransitions,
+        },
+        states: overlayStates,
+      },
+      toast: {
+        initial: "idle",
+        states: {
+          idle: {
+            on: {
+              PUSH_TOAST: "visible",
+            },
+          },
+          visible: {
+            on: {
+              TOAST_TIMEOUT: "idle",
+              ESC: {
+                guard: and([
+                  stateIn({ overlay: "none" }),
+                  not("hasDraft"),
+                  not("isRunning"),
+                  not(stateIn({ screen: "S3_Inspect" })),
+                ]),
+                target: "idle",
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+}
+
+export const uiNavigationMachine = createUiNavigationMachine();
+
+export function projectNavigationSnapshot(
+  snapshot: PureMachineSnapshot<UiNavigationContext, UiNavigationEvent>,
+): UiNavigationState {
+  const value = snapshot.value as {
+    screen: ScreenState;
+    overlay: OverlayState;
+    toast: ToastState;
+  };
+  const screen = value.screen;
+  return {
+    screen,
+    overlay: value.overlay,
+    toast: value.toast,
+    context: {
+      ...snapshot.context,
+      docks: {
+        left: { ...snapshot.context.docks.left },
+        right: { ...snapshot.context.docks.right },
+      },
+      topTabsVisible: screen === "S3_Inspect",
     },
   };
 }
 
-function withContext(
-  state: UiNavigationState,
-  patch: Partial<UiNavigationContext>,
-  next?: Partial<Pick<UiNavigationState, "screen" | "overlay" | "toast">>,
+export function isSameNavigationState(a: UiNavigationState, b: UiNavigationState): boolean {
+  if (a.screen !== b.screen || a.overlay !== b.overlay || a.toast !== b.toast) return false;
+  const ca = a.context;
+  const cb = b.context;
+  return (
+    ca.surface === cb.surface &&
+    ca.viewportClass === cb.viewportClass &&
+    ca.inspectTab === cb.inspectTab &&
+    ca.isReadOnly === cb.isReadOnly &&
+    ca.hasDraft === cb.hasDraft &&
+    ca.isRunning === cb.isRunning &&
+    ca.hasPendingDecision === cb.hasPendingDecision &&
+    ca.isPinnedToBottom === cb.isPinnedToBottom &&
+    ca.unreadStreamCount === cb.unreadStreamCount &&
+    ca.diffLayout === cb.diffLayout &&
+    ca.topTabsVisible === cb.topTabsVisible &&
+    ca.docks.left.open === cb.docks.left.open &&
+    ca.docks.left.widget === cb.docks.left.widget &&
+    ca.docks.right.open === cb.docks.right.open &&
+    ca.docks.right.widget === cb.docks.right.widget
+  );
+}
+
+export function createInitialNavigationState(
+  overrides?: Partial<UiNavigationContext>,
 ): UiNavigationState {
-  const screen = next?.screen ?? state.screen;
-  const overlay = next?.overlay ?? state.overlay;
-  const toast = next?.toast ?? state.toast;
-  return {
-    screen,
-    overlay,
-    toast,
-    context: {
-      ...state.context,
-      ...patch,
-      topTabsVisible: screen === "S3_Inspect",
-    },
-  };
+  const machine = overrides ? createUiNavigationMachine(overrides) : uiNavigationMachine;
+  const [snap] = initialTransition(machine);
+  return projectNavigationSnapshot(snap);
+}
+
+function hydrateSnapshotFromState(
+  state: UiNavigationState,
+): {
+  machine: PureStateMachine<UiNavigationContext, UiNavigationEvent>;
+  snapshot: PureMachineSnapshot<UiNavigationContext, UiNavigationEvent>;
+} {
+  const machine = createUiNavigationMachine(state.context);
+  let [snap] = initialTransition(machine);
+  if (state.screen === "S2_Conversation") {
+    [snap] = transition(machine, snap, { type: "OPEN_THREAD" });
+  } else if (state.screen === "S3_Inspect") {
+    [snap] = transition(machine, snap, { type: "OPEN_INSPECT", tab: state.context.inspectTab });
+  }
+  if (state.overlay !== "none") {
+    [snap] = transition(machine, snap, { type: "OPEN_OVERLAY", kind: state.overlay });
+  }
+  if (state.toast === "visible") {
+    [snap] = transition(machine, snap, { type: "PUSH_TOAST" });
+  }
+  return { machine, snapshot: snap };
+}
+
+function extractNavEffects(actions: readonly ExecutableActionObject[]): UiNavigationEffect[] {
+  const effects: UiNavigationEffect[] = [];
+  for (const action of actions) {
+    if (action.type === "clear_draft" || action.type === "cancel_turn_and_pause_queue") {
+      effects.push(action.type);
+    }
+  }
+  return effects;
 }
 
 export function transitionNavigation(
   state: UiNavigationState,
   event: UiNavigationEvent,
 ): TransitionResult {
-  const ctx = state.context;
-  const effects: UiNavigationEffect[] = [];
-
-  switch (event.type) {
-    case "SUBMIT_PROMPT": {
-      if (state.screen !== "S1_Start" || !canMutate(ctx)) {
-        return { state, effects, changed: false };
-      }
-      return {
-        state: withContext(state, { hasDraft: false }, { screen: "S2_Conversation" }),
-        effects,
-        changed: true,
-      };
-    }
-    case "OPEN_THREAD": {
-      if (state.screen === "S2_Conversation") {
-        return { state, effects, changed: false };
-      }
-      return {
-        state: withContext(state, {}, { screen: "S2_Conversation" }),
-        effects,
-        changed: true,
-      };
-    }
-    case "NEW_THREAD": {
-      if (state.screen === "S1_Start" || !canMutate(ctx)) {
-        return { state, effects, changed: false };
-      }
-      return {
-        state: withContext(
-          state,
-          { isPinnedToBottom: true, unreadStreamCount: 0 },
-          { screen: "S1_Start", overlay: "none" },
-        ),
-        effects,
-        changed: true,
-      };
-    }
-    case "FORK_THREAD": {
-      if (state.screen !== "S2_Conversation" || !canMutate(ctx)) {
-        return { state, effects, changed: false };
-      }
-      return {
-        state: withContext(state, { isPinnedToBottom: true, unreadStreamCount: 0 }),
-        effects,
-        changed: true,
-      };
-    }
-    case "OPEN_INSPECT": {
-      const nextTab = event.tab ?? ctx.inspectTab;
-      if (state.screen === "S3_Inspect" && nextTab === ctx.inspectTab) {
-        return { state, effects, changed: false };
-      }
-      return {
-        state: withContext(
-          state,
-          { inspectTab: nextTab },
-          { screen: "S3_Inspect", overlay: "none" },
-        ),
-        effects,
-        changed: true,
-      };
-    }
-    case "SWITCH_INSPECT_TAB": {
-      if (event.tab === ctx.inspectTab) {
-        return { state, effects, changed: false };
-      }
-      return {
-        state: withContext(state, { inspectTab: event.tab }),
-        effects,
-        changed: true,
-      };
-    }
-    case "CLOSE_INSPECT": {
-      if (state.screen !== "S3_Inspect") {
-        return { state, effects, changed: false };
-      }
-      return {
-        state: withContext(state, {}, { screen: "S2_Conversation" }),
-        effects,
-        changed: true,
-      };
-    }
-    case "OPEN_OVERLAY": {
-      if (state.overlay === event.kind) {
-        return { state, effects, changed: false };
-      }
-      return {
-        state: withContext(state, {}, { overlay: event.kind }),
-        effects,
-        changed: true,
-      };
-    }
-    case "CLOSE_OVERLAY": {
-      if (state.overlay === "none") {
-        return { state, effects, changed: false };
-      }
-      return {
-        state: withContext(state, {}, { overlay: "none" }),
-        effects,
-        changed: true,
-      };
-    }
-    case "ESC": {
-      if (state.overlay !== "none") {
-        return {
-          state: withContext(state, {}, { overlay: "none" }),
-          effects,
-          changed: true,
-        };
-      }
-      if (ctx.hasDraft) {
-        effects.push("clear_draft");
-        return {
-          state: withContext(state, { hasDraft: false }),
-          effects,
-          changed: true,
-        };
-      }
-      if (ctx.isRunning) {
-        effects.push("cancel_turn_and_pause_queue");
-        return {
-          state: withContext(state, { isRunning: false }),
-          effects,
-          changed: true,
-        };
-      }
-      if (state.screen === "S3_Inspect") {
-        return {
-          state: withContext(state, {}, { screen: "S2_Conversation" }),
-          effects,
-          changed: true,
-        };
-      }
-      if (state.toast === "visible") {
-        return {
-          state: withContext(state, {}, { toast: "idle" }),
-          effects,
-          changed: true,
-        };
-      }
-      return { state, effects, changed: false };
-    }
-    case "TOGGLE_DOCK": {
-      const slot = ctx.docks[event.edge];
-      if (!slot.open && !supportsDocks(ctx)) {
-        return { state, effects, changed: false };
-      }
-      return {
-        state: withContext(state, {
-          docks: {
-            ...ctx.docks,
-            [event.edge]: { ...slot, open: !slot.open },
-          },
-        }),
-        effects,
-        changed: true,
-      };
-    }
-    case "SET_DOCK_WIDGET": {
-      if (!event.widget) return { state, effects, changed: false };
-      return {
-        state: withContext(state, {
-          docks: {
-            ...ctx.docks,
-            [event.edge]: { ...ctx.docks[event.edge], widget: event.widget },
-          },
-        }),
-        effects,
-        changed: true,
-      };
-    }
-    case "SWAP_DOCKS": {
-      return {
-        state: withContext(state, {
-          docks: {
-            left: { ...ctx.docks.right },
-            right: { ...ctx.docks.left },
-          },
-        }),
-        effects,
-        changed: true,
-      };
-    }
-    case "SCROLL_DETACH": {
-      if (!ctx.isPinnedToBottom) return { state, effects, changed: false };
-      return {
-        state: withContext(state, { isPinnedToBottom: false }),
-        effects,
-        changed: true,
-      };
-    }
-    case "STREAM_APPEND": {
-      if (ctx.isPinnedToBottom) return { state, effects, changed: false };
-      return {
-        state: withContext(state, { unreadStreamCount: ctx.unreadStreamCount + 1 }),
-        effects,
-        changed: true,
-      };
-    }
-    case "JUMP_TO_BOTTOM": {
-      if (ctx.isPinnedToBottom && ctx.unreadStreamCount === 0) {
-        return { state, effects, changed: false };
-      }
-      return {
-        state: withContext(state, { isPinnedToBottom: true, unreadStreamCount: 0 }),
-        effects,
-        changed: true,
-      };
-    }
-    case "PUSH_TOAST": {
-      if (state.toast === "visible") return { state, effects, changed: false };
-      return {
-        state: withContext(state, {}, { toast: "visible" }),
-        effects,
-        changed: true,
-      };
-    }
-    case "TOAST_TIMEOUT": {
-      if (state.toast === "idle") return { state, effects, changed: false };
-      return {
-        state: withContext(state, {}, { toast: "idle" }),
-        effects,
-        changed: true,
-      };
-    }
-    case "RESIZE": {
-      const wide = event.viewportClass === "wide";
-      const nextDocks = wide
-        ? ctx.docks
-        : {
-            left: { ...ctx.docks.left, open: false },
-            right: { ...ctx.docks.right, open: false },
-          };
-      return {
-        state: withContext(state, {
-          viewportClass: event.viewportClass,
-          diffLayout: wide ? "split" : "unified",
-          docks: nextDocks,
-        }),
-        effects,
-        changed: true,
-      };
-    }
-    case "SWITCH_SURFACE": {
-      if (ctx.surface === event.surface) return { state, effects, changed: false };
-      return {
-        state: withContext(state, { surface: event.surface }),
-        effects,
-        changed: true,
-      };
-    }
-    case "SYNC_FLAGS": {
-      return {
-        state: withContext(state, {
-          ...(event.isReadOnly !== undefined ? { isReadOnly: event.isReadOnly } : {}),
-          ...(event.hasDraft !== undefined ? { hasDraft: event.hasDraft } : {}),
-          ...(event.isRunning !== undefined ? { isRunning: event.isRunning } : {}),
-          ...(event.hasPendingDecision !== undefined
-            ? { hasPendingDecision: event.hasPendingDecision }
-            : {}),
-        }),
-        effects,
-        changed: true,
-      };
-    }
-    default:
-      return { state, effects, changed: false };
-  }
+  const { machine, snapshot } = hydrateSnapshotFromState(state);
+  const [nextSnap, actions] = transition(machine, snapshot, event);
+  const nextState = projectNavigationSnapshot(nextSnap);
+  const effects = extractNavEffects(actions);
+  const changed = !isSameNavigationState(state, nextState) || effects.length > 0;
+  return {
+    state: changed ? nextState : state,
+    effects,
+    changed,
+  };
 }

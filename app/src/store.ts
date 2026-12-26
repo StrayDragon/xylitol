@@ -1,7 +1,7 @@
 // ~keep
 // 实例级响应式前端状态仓库：严格消费 FactEnvelope + EphemeralDelta，带 Watermark 去重水位。
 
-import { Storage, signal, type Signal } from "nsh";
+import { batch, Storage, signal, type Signal } from "nsh";
 import {
   normalizeSurfacePayload,
   payloadText,
@@ -44,14 +44,17 @@ import {
   type StreamHandlers,
 } from "./transport";
 import {
-  createInitialNavigationState,
-  transitionNavigation,
+  createUiNavigationMachine,
+  isSameNavigationState,
+  projectNavigationSnapshot,
   type DocksState,
   type InspectTab,
   type TransitionResult,
+  type UiNavigationEffect,
   type UiNavigationEvent,
   type UiNavigationState,
 } from "./navigation";
+import { mountPureMachine } from "./state/machine";
 
 export type { DocksState, InspectTab, UiNavigationEvent, UiNavigationState };
 
@@ -182,7 +185,7 @@ export interface AppStore {
   readonly activeReasoningEffort: Signal<string | null>;
   readonly followUpQueues: Signal<Record<string, FollowUpItem[]>>;
   readonly followUpPaused: Signal<Record<string, boolean>>;
-  readonly nav: Signal<UiNavigationState>;
+  readonly nav: () => UiNavigationState;
   readonly inspectTab: Signal<InspectTab>;
   readonly docks: Signal<DocksState>;
   readonly toasts: Signal<ToastItem[]>;
@@ -457,7 +460,11 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   const activeReasoningEffort = signal<string | null>(null);
   const followUpQueues = signal<Record<string, FollowUpItem[]>>({});
   const followUpPaused = signal<Record<string, boolean>>({});
-  const nav = signal<UiNavigationState>(createInitialNavigationState());
+  const navMachine = mountPureMachine(createUiNavigationMachine(), {
+    project: projectNavigationSnapshot,
+    isSameState: isSameNavigationState,
+  });
+  const nav = navMachine.state;
   const inspectTab = signal<InspectTab>("traceAndDiff");
   const docks = signal<DocksState>({
     left: { open: false, widget: "threads" },
@@ -1687,13 +1694,21 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   };
 
   const dispatchNav = (event: UiNavigationEvent): TransitionResult => {
-    const result = transitionNavigation(nav(), event);
-    if (result.changed) {
-      nav.set(result.state);
-      inspectTab.set(result.state.context.inspectTab);
-      docks.set(result.state.context.docks);
+    const res = navMachine.dispatch(event);
+    const effects = res.effects.filter(
+      (e): e is UiNavigationEffect => e === "clear_draft" || e === "cancel_turn_and_pause_queue",
+    );
+    if (res.changed) {
+      batch(() => {
+        inspectTab.set(res.state.context.inspectTab);
+        docks.set(res.state.context.docks);
+      });
     }
-    return result;
+    return {
+      state: res.state,
+      effects,
+      changed: res.changed,
+    };
   };
 
   const setInspectTab = (tab: InspectTab) => {

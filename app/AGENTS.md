@@ -6,7 +6,7 @@
 
 | 层 | 位置 | 唯一职责 |
 |---|---|---|
-| Headless Client Core | `src/{protocol,transport,navigation,store,selectors,commands,keymap,registry}.ts` | DTO 镜像、传输、界面状态机、状态归约、纯选择器、命令单源、键位与注册表 |
+| Headless Client Core | `src/{protocol,transport,navigation,store,selectors,commands,keymap,registry}.ts`、`src/state/`、`src/vendor/` | DTO 镜像、传输、单真源 XState v5 纯状态机与引擎桥、状态归约、纯选择器、命令单源、键位与注册表 |
 | UI Foundation | `src/ui/`、`theme.json`、`DESIGN.md` | 设计语言、语义 Token、符号/SVG 图标、动效标尺与受控 UI 控件（活体画廊见 `src/ui/Gallery.tsx`） |
 | Feature Views | `src/App.tsx`、`src/components/` | 页面组装与展示，只消费 Store Signal/动作 与 `src/ui/` |
 
@@ -22,7 +22,7 @@
 | 视觉语言、6 语义色相带、符号表、动效清单与有据例外 | [DESIGN.md](DESIGN.md) 与 [theme.json](theme.json) |
 | 通用 NSH 框架 API 与设计规范 | skill `nsh` 与 `nsh-design-guides`、`app/.nsh/types` |
 | 本仓 NSH 编码微规范与版本化实证边界（含过期清理条件） | skill `xylitol-app-nsh`（[.agents/skills/xylitol-app-nsh/SKILL.md](../.agents/skills/xylitol-app-nsh/SKILL.md)） |
-| 界面流转状态机与 Dev-only 校验 | `src/navigation.ts` 与 `tools/ui-state-check/` |
+| 界面流转状态机与 Dev-only 校验 | `src/navigation.ts`、`src/state/machine.ts`（`just app-vendor` 维护 `src/vendor/xstate.js`）与 `tools/ui-state-check/` |
 | 视觉设计稿与实机验收 | Stitch 设计画布（初稿参考）与 `.anyfacts/`（实机截图对照验收） |
 
 ## 验收门禁

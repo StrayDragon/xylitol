@@ -1,14 +1,13 @@
-# XYlitol UI 状态机 Dev-Only 校验（XState v5 MBT）
+# `tools/ui-state-check`（单真源 XState v5 构建与 MBT 校验）
 
-本目录独立于 `app/` 运行时打包范围，用于在开发期以 **0 字节运行时税**对 [app/src/navigation.ts](../../app/src/navigation.ts) 执行形式化图遍历校验（Model-Based Testing）：
+本目录同时承担两项开发期职责：
 
-- `ui-ux.machine.ts`：标准 XState v5 规范状态机（可直接粘贴进 Stately Visualizer 可视化审阅）。
-- `navigation.mbt.test.ts`：利用 `xstate/graph` 的 `getShortestPaths` 穷举所有可达 `(screen, overlay, toast)` 状态与关键守卫（`Viewer` 只读、窄屏收起 Dock、分级 `ESC`），逐条重放到真实的零依赖运行时 `app/src/navigation.ts` 断言 100% 等价。
+1. **确定性 Vendor 构建（`just app-vendor`）**：通过 `build-vendor.ts` 从锁定的 `bun.lock` 打包 `xstate@5.33.5` 的纯转换子集（`setup`/`createMachine`/`assign`/`initialTransition`/`transition`/`stateIn`/`and`/`not`）至 `app/src/vendor/xstate.js`，并机械检查加固 QuickJS 禁令（零 `eval` / `new Function` / `Function(`）。
+2. **模型驱动穷举测试（`just app-mbt`）**：直接消费运行时 `app/src/navigation.ts` 导出的唯一真源 `createUiNavigationMachine()`，经 `xstate/graph` `getShortestPaths` 穷举全可达状态不变量、ESC 5 级优先级与 Viewer 只读守卫——彻底零双写。
 
-## 运行方式（macOS / Linux 通用）
+## 运行
 
-```bash
-cd tools/ui-state-check && bun install && bun test
-# 或在仓库根目录运行：
-just app-mbt
+```sh
+just app-vendor   # 升级 xstate 版本后重新确定性打包 app/src/vendor/xstate.js
+just app-mbt      # 穷举校验运行时状态机不变量
 ```

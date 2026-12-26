@@ -1,15 +1,15 @@
 // ~keep
-// 模型驱动穷举校验（MBT）：用 xstate/graph 自动生成全可达状态最短路径，逐条重放到零依赖运行时 app/src/navigation.ts 断言 100% 状态等价。
+// 单真源 XState v5 模型驱动穷举校验（MBT）：直接消费运行时 app/src/navigation.ts 导出的 createUiNavigationMachine，零双写镜像。
 
 import { describe, expect, test } from "bun:test";
 import { getShortestPaths } from "xstate/graph";
 import {
   createInitialNavigationState,
+  createUiNavigationMachine,
   transitionNavigation,
   type OverlayState,
   type UiNavigationEvent,
 } from "../../app/src/navigation";
-import { createFormalUiMachine, type FormalUiEvent } from "./ui-ux.machine";
 
 const OVERLAY_KINDS: Exclude<OverlayState, "none">[] = [
   "completion",
@@ -23,27 +23,27 @@ const OVERLAY_KINDS: Exclude<OverlayState, "none">[] = [
 
 function replayEvents(
   initialOverrides: Parameters<typeof createInitialNavigationState>[0],
-  events: readonly FormalUiEvent[],
+  events: readonly UiNavigationEvent[],
 ) {
   let state = createInitialNavigationState(initialOverrides);
   for (const event of events) {
     if (String(event.type).startsWith("xstate.")) continue;
-    state = transitionNavigation(state, event as UiNavigationEvent).state;
+    state = transitionNavigation(state, event).state;
   }
   return state;
 }
 
-describe("XState v5 xstate/graph MBT vs app/src/navigation.ts", () => {
-  test("普通可写角色：图遍历全部可达 (screen, overlay, toast) 状态与运行时 100% 等价", () => {
-    const machine = createFormalUiMachine({ isReadOnly: false, viewportClass: "wide" });
-    const paths = getShortestPaths(machine, {
+describe("XState v5 single-source MBT on app/src/navigation.ts", () => {
+  test("全可达状态图不变量验证与纯函数重放 100% 一致", () => {
+    const machine = createUiNavigationMachine({ isReadOnly: false, viewportClass: "wide" });
+    const paths = getShortestPaths(machine as never, {
       events: [
         { type: "SUBMIT_PROMPT" },
         { type: "OPEN_THREAD" },
         { type: "NEW_THREAD" },
         { type: "OPEN_INSPECT", tab: "payloadViewer" },
         { type: "CLOSE_INSPECT" },
-        ...OVERLAY_KINDS.map((kind): FormalUiEvent => ({ type: "OPEN_OVERLAY", kind })),
+        ...OVERLAY_KINDS.map((kind): UiNavigationEvent => ({ type: "OPEN_OVERLAY", kind })),
         { type: "PUSH_TOAST" },
         { type: "TOAST_TIMEOUT" },
         { type: "RESIZE", viewportClass: "narrow" },
@@ -56,20 +56,31 @@ describe("XState v5 xstate/graph MBT vs app/src/navigation.ts", () => {
     expect(paths.length).toBeGreaterThan(20);
 
     for (const path of paths) {
-      const steps = path.steps.map((step) => step.event);
+      const steps = path.steps.map((step) => step.event as UiNavigationEvent);
       const actual = replayEvents({ isReadOnly: false, viewportClass: "wide" }, steps);
       const expectedValue = path.state.value as {
         screen: string;
         overlay: string;
         toast: string;
       };
+      const ctx = path.state.context;
+
+      // ~keep 校验结构不变量：顶栏仅在 S3_Inspect 展示；窄屏强制关闭双侧 Dock 且 Diff 退回 unified。
+      expect(ctx.topTabsVisible).toBe(expectedValue.screen === "S3_Inspect");
+      if (ctx.viewportClass !== "wide") {
+        expect(ctx.docks.left.open).toBe(false);
+        expect(ctx.docks.right.open).toBe(false);
+        expect(ctx.diffLayout).toBe("unified");
+      } else {
+        expect(ctx.diffLayout).toBe("split");
+      }
 
       expect(actual.screen).toBe(expectedValue.screen);
       expect(actual.overlay).toBe(expectedValue.overlay);
       expect(actual.toast).toBe(expectedValue.toast);
-      expect(actual.context.topTabsVisible).toBe(path.state.context.topTabsVisible);
-      expect(actual.context.diffLayout).toBe(path.state.context.diffLayout);
-      expect(actual.context.docks.left.open).toBe(path.state.context.leftDockOpen);
+      expect(actual.context.topTabsVisible).toBe(ctx.topTabsVisible);
+      expect(actual.context.diffLayout).toBe(ctx.diffLayout);
+      expect(actual.context.docks.left.open).toBe(ctx.docks.left.open);
     }
   });
 
@@ -84,9 +95,9 @@ describe("XState v5 xstate/graph MBT vs app/src/navigation.ts", () => {
     }
   });
 
-  test("只读 Viewer 角色严格拦截 SUBMIT_PROMPT 与 NEW_THREAD，但允许只读导航与 Inspect", () => {
-    const machine = createFormalUiMachine({ isReadOnly: true });
-    const paths = getShortestPaths(machine, {
+  test("只读 Viewer 角色严格拦截 SUBMIT_PROMPT 与 NEW_THREAD，允许只读导航与 Inspect", () => {
+    const machine = createUiNavigationMachine({ isReadOnly: true });
+    const paths = getShortestPaths(machine as never, {
       events: [
         { type: "SUBMIT_PROMPT" },
         { type: "OPEN_THREAD" },
@@ -96,7 +107,7 @@ describe("XState v5 xstate/graph MBT vs app/src/navigation.ts", () => {
       ],
     });
     for (const path of paths) {
-      const steps = path.steps.map((step) => step.event);
+      const steps = path.steps.map((step) => step.event as UiNavigationEvent);
       const actual = replayEvents({ isReadOnly: true }, steps);
       const expectedValue = path.state.value as { screen: string };
       expect(actual.screen).toBe(expectedValue.screen);
