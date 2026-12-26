@@ -8,12 +8,14 @@ import {
   Button,
   Checkbox,
   CollapsibleRow,
+  EditorView,
   FacetSurface,
   ICON_TABLES,
   Icon,
   Input,
   Tabs,
   ToastOverlay,
+  TreeView,
   type IconName,
   type SemanticTone,
 } from "./index";
@@ -35,12 +37,31 @@ const GALLERY_TABS = [
   { id: "compare", label: "并排对比" },
 ] as const;
 
+const GALLERY_TREE = [
+  {
+    id: "threads",
+    label: "线程",
+    children: [
+      { id: "tree-thread-1", label: "nsh 跨端主干" },
+      { id: "tree-thread-2", label: "发布清单" },
+    ],
+  },
+  {
+    id: "mcp",
+    label: "MCP & Skills",
+    children: [{ id: "tree-mcp-1", label: "本地服务" }],
+  },
+];
+
 export function UiGallery() {
   const caught = signal("");
   const draft = signal("");
   const activeTab = signal("trace");
   const detailsOpen = signal(false);
   const checked = signal(false);
+  const treeSelected = signal("tree-thread-1");
+  const treeExpanded = signal(["threads"]);
+  const editorText = signal("# 草稿");
   const toasts = signal<ToastItem[]>([
     { id: "gallery_1", message: "已复制", variant: "success", created_at_ms: 1 },
   ]);
@@ -121,6 +142,22 @@ export function UiGallery() {
             )}
           </Each>
         </View>
+        <View testID="gallery-tree" style={{ height: 96 }}>
+          <TreeView
+            testID="gallery-tree-view"
+            items={GALLERY_TREE}
+            selected={treeSelected()}
+            expanded={treeExpanded()}
+            onSelectedChange={(id) => treeSelected.set(id)}
+            onExpandedChange={(ids) => treeExpanded.set(ids)}
+          />
+        </View>
+        <EditorView
+          testID="gallery-editor"
+          value={editorText()}
+          height={72}
+          onChange={(value) => editorText.set(value)}
+        />
       </View>
       <View class="px-2 py-1">
         <Text testID="draft-echo" class="text-xs text-muted-foreground">

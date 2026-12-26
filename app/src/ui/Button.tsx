@@ -29,7 +29,7 @@ const SIZE_CLASSES: Readonly<Record<ButtonSize, string>> = Object.freeze({
 });
 
 export interface UiButtonProps {
-  label: string;
+  label?: string;
   variant?: ButtonVariant;
   size?: ButtonSize;
   disabled?: boolean;
@@ -57,7 +57,7 @@ export function Button(props: UiButtonProps) {
       disabled={props.disabled}
       selected={props.selected}
       busy={props.busy}
-      accessibilityLabel={props.accessibilityLabel ?? props.label}
+      accessibilityLabel={props.accessibilityLabel ?? props.label ?? "按钮"}
       class={`rounded-(--radius) focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.buttonPress} ${VARIANT_CONTAINER[variant()]} ${SIZE_CLASSES[size()]} ${props.class ?? ""}`}
       onPress={handlePress}
     >

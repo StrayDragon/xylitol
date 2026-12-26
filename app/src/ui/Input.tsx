@@ -1,6 +1,7 @@
 // ~keep
-// 受控输入壳：包裹 nsh/base Input，收口语义色与 safeHandler 异常护栏，防止 Feature Views 直接导入 nsh/base 交互控件。
+// 受控输入壳：包裹 nsh/base Input，收口语义色与 safeHandler 异常护栏，并支持选区追踪与浮层关闭后的焦点归还。
 
+import { effect, type InputRef, signal } from "nsh";
 import type { PasteBehavior, PasteEvent, SubmitBehavior } from "nsh";
 import { Input as BaseInput } from "nsh/base";
 import { safeHandler, type HandlerErrorSink } from "./safe";
@@ -15,17 +16,22 @@ export interface UiInputProps {
   pasteBehavior?: PasteBehavior;
   pasteMaxSize?: number;
   maxLength?: number;
+  selectedRange?: { start: number; end?: number };
   testID?: string;
   accessibilityLabel?: string;
   class?: string;
+  focusRequest?: () => number;
   onChange?: (e: { value: string }) => void;
   onSubmit?: (e: { text: string }) => void;
   onPaste?: (e: PasteEvent) => void;
+  onSelectionChange?: (e: { start: number; end: number }) => void;
+  onKeyPress?: (e: { key: string }) => void;
   onBlur?: () => void;
   onError?: HandlerErrorSink;
 }
 
 export function Input(props: UiInputProps) {
+  const inputRef = signal<InputRef | null>(null);
   const handleChange = safeHandler((e: { value: string }) => {
     props.onChange?.(e);
   }, props.onError);
@@ -35,12 +41,27 @@ export function Input(props: UiInputProps) {
   const handlePaste = safeHandler((e: PasteEvent) => {
     props.onPaste?.(e);
   }, props.onError);
+  const handleSelection = safeHandler((e: { start: number; end: number }) => {
+    props.onSelectionChange?.(e);
+  }, props.onError);
+  const handleKeyPress = safeHandler((e: { key: string }) => {
+    props.onKeyPress?.(e);
+  }, props.onError);
   const handleBlur = safeHandler(() => {
     props.onBlur?.();
   }, props.onError);
 
+  // ~keep 浮层关闭后由 store 递增请求序号，输入器以此归还焦点。
+  const focusRequest = props.focusRequest;
+  if (focusRequest) {
+    effect(() => {
+      if (focusRequest() > 0) inputRef()?.focus();
+    });
+  }
+
   return (
     <BaseInput
+      ref={(ref: InputRef) => inputRef.set(ref)}
       testID={props.testID}
       accessibilityLabel={props.accessibilityLabel}
       value={props.value}
@@ -52,10 +73,13 @@ export function Input(props: UiInputProps) {
       pasteBehavior={props.pasteBehavior}
       pasteMaxSize={props.pasteMaxSize}
       maxLength={props.maxLength}
+      selectedRange={props.selectedRange}
       class={`text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring ${props.class ?? ""}`}
       onChange={handleChange}
       onSubmit={handleSubmit}
       onPaste={props.onPaste ? handlePaste : undefined}
+      onSelectionChange={props.onSelectionChange ? handleSelection : undefined}
+      onKeyPress={props.onKeyPress ? handleKeyPress : undefined}
       onBlur={props.onBlur ? handleBlur : undefined}
     />
   );

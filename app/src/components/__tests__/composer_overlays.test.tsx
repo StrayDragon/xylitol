@@ -1,0 +1,540 @@
+// ~keep
+// 交互闭环回归：Composer 三色补全/粘贴折叠/历史、5 个单例弹层开-选-关-还焦、Follow-up 队列、ModelPicker 预检与 Dock 窄屏折叠。
+
+import { expect, open, test } from "nsh/test";
+import { ACTION_IDS } from "../../keymap";
+import { createAppStore } from "../../store";
+import { MemoryMockTransport } from "../../transport";
+import type {
+  ListProjectFilesRequest,
+  ProjectFileEntry,
+  SwitchModelRequest,
+  SwitchModelResponse,
+} from "../../protocol";
+import { classifyMcpState } from "../mcpState";
+
+const flush = async (): Promise<void> => {
+  for (let index = 0; index < 8; index += 1) {
+    await Promise.resolve();
+  }
+};
+
+class RacingTransport extends MemoryMockTransport {
+  filePending: Array<{ resolve: (rows: ProjectFileEntry[]) => void }> = [];
+  modelPending: Array<{ resolve: () => void }> = [];
+
+  async listProjectFiles(
+    _req: ListProjectFilesRequest,
+  ): Promise<ProjectFileEntry[]> {
+    return await new Promise<ProjectFileEntry[]>((resolve) => {
+      this.filePending.push({ resolve });
+    });
+  }
+
+  async switchModel(req: SwitchModelRequest): Promise<SwitchModelResponse> {
+    if (!req.dry_run) return await super.switchModel(req);
+    return await new Promise<SwitchModelResponse>((resolve) => {
+      this.modelPending.push({
+        resolve: () => {
+          resolve({
+            thread_id: req.thread_id,
+            forked_thread_id: null,
+            previous_model_id: "neutral",
+            target_model_id: req.model_id,
+            profile_name: req.profile_name ?? "default",
+            reasoning_effort: req.reasoning_effort ?? null,
+            active_reasoning_effort: req.reasoning_effort ?? null,
+            recommended_mode: req.model_id === "alt-model" ? "handoff" : "in_place",
+            resolved_mode: req.model_id === "alt-model" ? "handoff" : "in_place",
+            dry_run: true,
+            applied_immediately: false,
+            effective_at: "none",
+            tool_manifest_changed: req.model_id === "alt-model",
+            cold_cache_est_tokens: 0,
+          });
+        },
+      });
+    });
+  }
+}
+
+test("Composer 三色补全可采纳、Esc 分级清草稿、历史上下与长粘贴折叠", async () => {
+  const app = await open("../../../App.tsx", { width: 1600, height: 900 });
+  await app.type("id:empty-input", "开始");
+  await app.submit("id:empty-input");
+  expect(app.shows("id:composer")).toBe(true);
+  expect(app.shows("id:composer-prompt")).toBe(true);
+
+  await app.type("id:composer-input", "/");
+  await app.waitFor("id:composer-completion");
+  expect(app.texts().some((text) => text.includes("/inspect"))).toBe(true);
+  await app.press("id:completion-item-inspect");
+  expect(app.value("id:composer-input")).toBe("/inspect ");
+
+  await app.clear("id:composer-input");
+  await app.type("id:composer-input", "@store");
+  await app.waitFor("id:composer-completion");
+  expect(app.texts().some((text) => text.includes("@app/src/store.ts"))).toBe(true);
+  await app.press("id:completion-item-app/src/store.ts");
+  expect(app.value("id:composer-input")).toBe("@app/src/store.ts ");
+
+  await app.clear("id:composer-input");
+  await app.type("id:composer-input", "$dev");
+  await app.waitFor("id:composer-completion");
+  expect(app.texts().some((text) => text.includes("$xylitol-dev"))).toBe(true);
+
+  await app.clear("id:composer-input");
+  await app.type("id:composer-input", "/");
+  await app.waitFor("id:composer-completion");
+  await app.keyboard.press("escape");
+  expect(app.shows("id:composer-completion")).toBe(false);
+  expect(app.value("id:composer-input")).toBe("/");
+  await app.keyboard.press("escape");
+  expect(app.value("id:composer-input")).toBe("");
+
+  await app.type("id:composer-input", "第一条");
+  await app.submit("id:composer-input");
+  await app.clear("id:composer-input");
+  await app.keyboard.press("up");
+  expect(app.value("id:composer-input")).toBe("第一条");
+  await app.keyboard.press("down");
+  expect(app.value("id:composer-input")).toBe("");
+
+  const pasted = Array.from({ length: 12 }, (_, index) => `pasted-${index}`).join("\n");
+  await app.paste("id:composer-input", { text: pasted });
+  expect(app.texts().some((text) => text.includes("粘贴文本 · 12 行"))).toBe(true);
+  await app.press("id:paste-chip-toggle-paste_1");
+  expect(app.texts().some((text) => text.includes("pasted-11"))).toBe(true);
+});
+
+test("CommandPalette 全量命令、保留键拒绝与 Dock 换挂及窄屏折叠闭环", async () => {
+  const app = await open("../../../App.tsx", { width: 1600, height: 900 });
+  await app.type("id:empty-input", "开始");
+  await app.submit("id:empty-input");
+  await app.type("id:composer-input", "草稿");
+  await app.keyboard.press("mod+k");
+  await app.waitFor("id:command-palette");
+
+  const paletteTexts = app.texts("id:command-palette");
+  for (const name of [
+    "/new",
+    "/threads",
+    "/fork",
+    "/model",
+    "/compact",
+    "/mcp",
+    "/inspect",
+    "/theme",
+    "/help",
+  ]) {
+    expect(paletteTexts.some((text) => text.includes(name))).toBe(true);
+  }
+  expect(paletteTexts.some((text) => text.includes("/clear"))).toBe(false);
+
+  await app.type("id:palette-shortcut-input", "Ctrl+M");
+  await app.press("id:palette-shortcut-save");
+  expect(app.texts().some((text) => text.includes("禁止绑定"))).toBe(true);
+  await app.press("id:palette-action-xylitol__composer_editorModal");
+  const beforeBinding = app.texts("id:palette-current-binding").join("");
+  await app.clear("id:palette-shortcut-input");
+  await app.type("id:palette-shortcut-input", "ctrl+shift+p");
+  await app.press("id:palette-shortcut-save");
+  expect(app.texts().some((text) => text.includes("已更新"))).toBe(true);
+  const afterBinding = app.texts("id:palette-current-binding").join("");
+  expect(afterBinding !== beforeBinding).toBe(true);
+  expect(afterBinding.length > 0).toBe(true);
+
+  await app.press("id:palette-dock-threads");
+  expect(app.shows("id:command-palette")).toBe(false);
+  await app.waitFor("id:dock-left");
+  expect(app.texts("id:dock-left").some((text) => text.includes("nsh 跨端主干"))).toBe(true);
+
+  await app.type("id:dock-filter-left", "zzz");
+  expect(app.texts("id:dock-threads-left").some((text) => text.includes("暂无会话"))).toBe(true);
+  await app.clear("id:dock-filter-left");
+  expect(app.texts("id:dock-left").some((text) => text.includes("nsh 跨端主干"))).toBe(true);
+
+  await app.keyboard.press("mod+k");
+  await app.waitFor("id:command-palette");
+  await app.press("id:palette-dock-inspectSummary");
+  await app.waitFor("id:dock-right");
+  expect(app.texts("id:dock-right").some((text) => text.includes("Inspect 摘要"))).toBe(true);
+
+  await app.press("id:dock-swap-left");
+  expect(app.texts("id:dock-title-left").join("")).toContain("Inspect 摘要");
+  expect(app.texts("id:dock-title-right").join("")).toContain("Threads");
+});
+
+test("Dock 在 86 列以下视口自动折叠且无法展开", async () => {
+  const app = await open("../../../App.tsx", { width: 600, height: 640 });
+  await app.type("id:empty-input", "开始");
+  await app.submit("id:empty-input");
+  await app.keyboard.press("mod+k");
+  await app.waitFor("id:command-palette");
+  await app.press("id:palette-dock-threads");
+  expect(app.shows("id:dock-left")).toBe(false);
+  expect(app.shows("id:dock-right")).toBe(false);
+});
+
+test("HelpSheet 消费动态键位与命令，CommandPalette 自定义后 Esc 归还焦点", async () => {
+  const app = await open("../../../App.tsx", { width: 1600, height: 900 });
+  await app.type("id:empty-input", "开始");
+  await app.submit("id:empty-input");
+  await app.type("id:composer-input", "草稿");
+  await app.keyboard.press("mod+k");
+  await app.waitFor("id:command-palette");
+
+  await app.press("id:palette-action-xylitol__composer_editorModal");
+  await app.type("id:palette-shortcut-input", "ctrl+shift+p");
+  await app.press("id:palette-shortcut-save");
+  expect(app.texts().some((text) => text.includes("已更新"))).toBe(true);
+  const customLabel = app.texts("id:palette-current-binding").join("");
+  await app.keyboard.press("escape");
+  expect(app.shows("id:command-palette")).toBe(false);
+  await app.keyboard.press("a");
+  expect(app.value("id:composer-input")).toBe("草稿a");
+
+  await app.clear("id:composer-input");
+  await app.type("id:composer-input", "/help ");
+  await app.submit("id:composer-input");
+  await app.waitFor("id:help-sheet");
+  expect(app.texts("id:help-sheet").some((text) => text.includes("/help"))).toBe(true);
+  expect(app.texts("id:help-sheet").some((text) => text.includes("/clear"))).toBe(false);
+
+  await app.press("id:help-tab-shortcuts");
+  await app.waitFor("id:help-shortcuts");
+  const shortcutTexts = app.texts("id:help-shortcuts");
+  expect(shortcutTexts.some((text) => text.includes("打开全屏编辑弹窗"))).toBe(true);
+  expect(shortcutTexts.some((text) => text.includes(customLabel))).toBe(true);
+
+  await app.keyboard.press("escape");
+  expect(app.shows("id:help-sheet")).toBe(false);
+  await app.keyboard.press("z");
+  expect(app.value("id:composer-input")).toBe("z");
+});
+
+test("EditorModal 经 Alt+E 打开并显式占行，Esc 关闭归还输入焦点", async () => {
+  const app = await open("../../../App.tsx", { width: 1600, height: 900 });
+  await app.type("id:empty-input", "开始");
+  await app.submit("id:empty-input");
+  await app.type("id:composer-input", "编辑中的草稿");
+  await app.keyboard.press("alt+e");
+  await app.waitFor("id:editor-modal");
+  expect(app.shows("id:editor-modal-editor")).toBe(true);
+  expect(
+    app.texts("id:editor-modal").some((text) => text.includes("Ctrl+Shift+[ / ]")),
+  ).toBe(true);
+
+  await app.keyboard.press("escape");
+  expect(app.shows("id:editor-modal")).toBe(false);
+  await app.keyboard.press("x");
+  expect(app.value("id:composer-input")).toBe("编辑中的草稿x");
+});
+
+test("ModelPicker 极简 2+3 布局与同契约/异契约预检闭环", async () => {
+  const app = await open("../../../App.tsx", { width: 1600, height: 900 });
+  await app.type("id:empty-input", "开始");
+  await app.submit("id:empty-input");
+  await app.type("id:composer-input", "/model ");
+  await app.submit("id:composer-input");
+  await app.waitFor("id:model-picker");
+
+  expect(app.shows("id:model-levels-neutral")).toBe(true);
+  expect(app.texts()).toContain("上下文窗口");
+  expect(app.texts()).toContain("最大输出");
+  expect(app.texts()).toContain("支持模态");
+  expect(app.texts().some((text) => text.includes("128k tok"))).toBe(true);
+
+  await app.waitFor("id:model-confirm-inplace");
+  expect(
+    app.texts("id:model-preflight").some((text) => text.includes("同工具契约")),
+  ).toBe(true);
+
+  await app.press("id:model-select-alt-model");
+  await app.waitFor("id:model-confirm-handoff");
+  expect(
+    app.texts("id:model-preflight").some((text) => text.includes("工具集变更")),
+  ).toBe(true);
+  expect(app.shows("id:model-fork-handoff")).toBe(true);
+
+  await app.press("id:model-select-neutral");
+  await app.waitFor("id:model-levels-neutral");
+  await app.press("id:model-effort-neutral-high");
+  await app.waitFor("id:model-confirm-inplace");
+  expect(
+    app.texts("id:model-preflight").some((text) => text.includes("冷缓存重建")),
+  ).toBe(true);
+
+  await app.press("id:model-confirm-inplace");
+  expect(app.shows("id:model-picker")).toBe(false);
+  expect(app.texts().some((text) => text.includes("已切换模型"))).toBe(true);
+
+  await app.type("id:composer-input", "/model ");
+  await app.submit("id:composer-input");
+  await app.waitFor("id:model-picker");
+  await app.keyboard.press("escape");
+  expect(app.shows("id:model-picker")).toBe(false);
+  await app.keyboard.press("z");
+  expect(app.value("id:composer-input")).toBe("z");
+});
+
+test("ModelPicker Running 态展示排队预检并支持确认排队", async () => {
+  const app = await open("./RunningHarness.tsx", { width: 1600, height: 900 });
+  await app.type("id:empty-input", "开始运行");
+  await app.submit("id:empty-input");
+  await app.type("id:composer-input", "/model ");
+  await app.submit("id:composer-input");
+  await app.waitFor("id:model-picker");
+  await app.waitFor("id:model-confirm-queued");
+  expect(
+    app.texts("id:model-preflight").some((text) => text.includes("运行中排队")),
+  ).toBe(true);
+  await app.press("id:model-confirm-queued");
+  expect(app.shows("id:model-picker")).toBe(false);
+});
+
+test("Follow-up 排队、编辑、删除、插队与暂停恢复闭环", async () => {
+  const app = await open("./RunningHarness.tsx", { width: 1600, height: 900 });
+  await app.type("id:empty-input", "开始运行");
+  await app.submit("id:empty-input");
+
+  await app.type("id:composer-input", "队列一");
+  await app.keyboard.press("alt+enter");
+  expect(app.shows("id:followup-item-follow_1")).toBe(true);
+  expect(app.texts("id:followup-item-follow_1").join("")).toContain("队列一");
+  expect(app.value("id:composer-input")).toBe("");
+
+  await app.type("id:composer-input", "队列二");
+  await app.keyboard.press("alt+enter");
+  expect(app.shows("id:followup-item-follow_2")).toBe(true);
+
+  await app.press("id:followup-edit-follow_1");
+  expect(app.shows("id:followup-item-follow_1")).toBe(false);
+  expect(app.value("id:composer-input")).toBe("队列一");
+  await app.clear("id:composer-input");
+  await app.press("id:followup-remove-follow_2");
+  expect(app.shows("id:followup-item-follow_2")).toBe(false);
+
+  await app.type("id:composer-input", "队列三");
+  await app.keyboard.press("alt+enter");
+  await app.type("id:composer-input", "队列四");
+  await app.keyboard.press("alt+enter");
+  await app.keyboard.press("mod+shift+enter");
+  expect(app.texts().some((text) => text.includes("队列三"))).toBe(true);
+
+  await app.keyboard.press("escape");
+  await app.waitFor("id:followup-paused");
+  expect(app.texts("id:followup-paused").join("")).toContain("自动出队已暂停");
+  expect(app.texts().some((text) => text.includes("\u23F8"))).toBe(false);
+
+  await app.press("id:followup-resume");
+  expect(app.shows("id:followup-paused")).toBe(false);
+  expect(app.texts().some((text) => text.includes("队列四"))).toBe(true);
+});
+
+test("ThreadsAndMcp 扁平会话、Fork 源标、搜索与 5 态 MCP 面板闭环", async () => {
+  const app = await open("./ForkThreadsHarness.tsx", { width: 1600, height: 900 });
+  await app.type("id:empty-input", "开始");
+  await app.submit("id:empty-input");
+  await app.type("id:composer-input", "/threads ");
+  await app.submit("id:composer-input");
+  await app.waitFor("id:threads-and-mcp");
+
+  expect(app.shows("id:thread-row-th_local_1")).toBe(true);
+  expect(app.shows("id:thread-row-th_fork_1")).toBe(true);
+  expect(app.texts("id:thread-fork-source-th_fork_1").join("")).toContain("Fork 自 th_local_1");
+
+  for (const label of ["就绪", "启动中", "需要授权", "降级", "失败"]) {
+    expect(app.texts().some((text) => text.includes(label))).toBe(true);
+  }
+  expect(app.texts("id:mcp-row-s_connecting").join("")).toContain("启动中");
+  expect(app.texts("id:mcp-row-s_disabled").join("")).toContain("降级");
+  expect(app.texts("id:mcp-row-s_failed").join("")).toContain("失败");
+
+  await app.press("id:threads-search-toggle");
+  await app.waitFor("id:threads-search");
+  await app.type("id:threads-search", "分叉");
+  expect(app.shows("id:thread-row-th_fork_1")).toBe(true);
+  expect(app.shows("id:thread-row-th_local_1")).toBe(false);
+
+  await app.press("id:thread-row-th_fork_1");
+  expect(app.shows("id:threads-and-mcp")).toBe(false);
+  await app.keyboard.press("a");
+  expect(app.value("id:composer-input")).toBe("a");
+
+  await app.clear("id:composer-input");
+  await app.type("id:composer-input", "/threads ");
+  await app.submit("id:composer-input");
+  await app.waitFor("id:threads-and-mcp");
+  expect(app.accessibility("id:thread-row-th_fork_1")?.selected).toBe(true);
+  await app.keyboard.press("escape");
+  expect(app.shows("id:threads-and-mcp")).toBe(false);
+  await app.keyboard.press("y");
+  expect(app.value("id:composer-input")).toBe("y");
+});
+
+test("Store 薄动作：putCasBlob 只读、禁本地路径、16MiB 上限与成功返回 CasRef", async () => {
+  const viewerStore = createAppStore(
+    new MemoryMockTransport({
+      actor_id: "invite:viewer",
+      role: "viewer",
+      scope: { kind: "all" },
+      invite_id: "viewer",
+    }),
+  );
+  await viewerStore.bootstrap();
+  expect(
+    await viewerStore.putCasBlob({ data_base64: btoa("x"), content_type: "text/plain" }),
+  ).toBeNull();
+  expect(
+    viewerStore.toasts().some((toast) => toast.variant === "error" && toast.message.includes("只读")),
+  ).toBe(true);
+  viewerStore.dispose();
+
+  const store = createAppStore(new MemoryMockTransport());
+  await store.bootstrap();
+  expect(
+    await store.putCasBlob({ local_path: "a.png", content_type: "image/png" }),
+  ).toBeNull();
+  expect(store.toasts().some((toast) => toast.message.includes("本地路径"))).toBe(true);
+
+  const oversized = "A".repeat(24 * 1024 * 1024);
+  expect(
+    await store.putCasBlob({ data_base64: oversized, content_type: "text/plain" }),
+  ).toBeNull();
+  expect(store.toasts().some((toast) => toast.message.includes("16 MiB"))).toBe(true);
+
+  const ok = await store.putCasBlob({
+    data_base64: btoa("hello"),
+    content_type: "text/plain",
+    filename: "hello.txt",
+  });
+  expect(ok).toBeTruthy();
+  expect(ok?.byte_len).toBe(5);
+  store.dispose();
+});
+
+test("补全候选与模型预检按单调序号/查询键丢弃乱序旧结果", async () => {
+  const transport = new RacingTransport();
+  const store = createAppStore(transport);
+  await store.bootstrap();
+
+  const firstFiles = store.listProjectFiles("store");
+  const secondFiles = store.listProjectFiles("transport");
+  expect(transport.filePending.length).toBe(2);
+  transport.filePending[1].resolve([{ path: "app/src/transport.ts" }]);
+  await flush();
+  expect(store.completionFiles()[0].path).toBe("app/src/transport.ts");
+  transport.filePending[0].resolve([{ path: "app/src/store.ts" }]);
+  await flush();
+  expect(store.completionFiles()[0].path).toBe("app/src/transport.ts");
+  await firstFiles;
+  await secondFiles;
+
+  const firstPreview = store.previewModelSwitch("neutral", "high");
+  const secondPreview = store.previewModelSwitch("alt-model", "");
+  expect(transport.modelPending.length).toBe(2);
+  transport.modelPending[1].resolve();
+  await flush();
+  expect(store.modelPreflight()?.modelId).toBe("alt-model");
+  transport.modelPending[0].resolve();
+  await flush();
+  expect(store.modelPreflight()?.modelId).toBe("alt-model");
+  expect(await firstPreview).toBeNull();
+  expect((await secondPreview)?.modelId).toBe("alt-model");
+  store.dispose();
+});
+
+test("快捷键入库机械拒绝保留键，MCP 五态归类完备", async () => {
+  const store = createAppStore(new MemoryMockTransport());
+  await store.bootstrap();
+  const rejected = store.setKeybinding(ACTION_IDS.composerEditorModal, "Ctrl+M");
+  expect(rejected.valid).toBe(false);
+  expect(rejected.reason ?? "").toContain("禁止绑定");
+  const rejectedG = store.setKeybinding(ACTION_IDS.composerEditorModal, "ctrl+g");
+  expect(rejectedG.valid).toBe(false);
+  const accepted = store.setKeybinding(ACTION_IDS.composerEditorModal, "ctrl+shift+p");
+  expect(accepted.valid).toBe(true);
+  expect(accepted.normalized).toBe("ctrl+shift+p");
+  expect(
+    store
+      .keybindings()
+      .some(
+        (row) =>
+          row.actionId === ACTION_IDS.composerEditorModal &&
+          row.binding === "ctrl+shift+p",
+      ),
+  ).toBe(true);
+  store.dispose();
+
+  expect(classifyMcpState({ server_id: "a", phase: "ready", tool_count: 1, generation: 1 })).toBe(
+    "ready",
+  );
+  expect(
+    classifyMcpState({ server_id: "b", phase: "connecting", tool_count: 0, generation: 1 }),
+  ).toBe("starting");
+  expect(
+    classifyMcpState({ server_id: "c", phase: "needs_auth", tool_count: 0, generation: 1 }),
+  ).toBe("needs_auth");
+  expect(
+    classifyMcpState({
+      server_id: "d",
+      phase: "ready",
+      tool_count: 0,
+      generation: 1,
+      last_error: "err",
+    }),
+  ).toBe("degraded");
+  expect(
+    classifyMcpState({ server_id: "e", phase: "disabled", tool_count: 0, generation: 1 }),
+  ).toBe("degraded");
+  expect(
+    classifyMcpState({ server_id: "f", phase: "failed", tool_count: 0, generation: 1 }),
+  ).toBe("failed");
+});
+
+test("EmptyState 直接响应 /model 命令，且模态弹窗不泄漏底层 Composer 键位", async () => {
+  const app = await open("../../../App.tsx", { width: 1600, height: 900 });
+  await app.type("id:empty-input", "/model");
+  await app.submit("id:empty-input");
+  await app.waitFor("id:model-picker");
+  await app.keyboard.press("escape");
+  expect(app.shows("id:model-picker")).toBe(false);
+
+  await app.type("id:empty-input", "开始对话");
+  await app.submit("id:empty-input");
+  await app.type("id:composer-input", "草稿内容");
+  await app.keyboard.press("alt+e");
+  await app.waitFor("id:editor-modal");
+  expect(
+    app.texts("id:editor-modal").some((text) => text.includes("折叠/展开代码块")),
+  ).toBe(true);
+  await app.keyboard.press("alt+enter");
+  expect(app.shows("id:followup-queue")).toBe(false);
+  await app.keyboard.press("escape");
+  expect(app.shows("id:editor-modal")).toBe(false);
+  expect(app.value("id:composer-input")).toContain("草稿内容");
+});
+
+test("Esc 五级同步：关闭 imageLightbox 不清草稿，空闲态可关闭 Toast", async () => {
+  const store = createAppStore(new MemoryMockTransport());
+  await store.bootstrap();
+  store.setComposerDraft("保留草稿");
+  store.openLightbox("lb_1", "data:image/png;base64,iVBORw0KGgo=", "预览");
+  expect(store.nav().overlay).toBe("imageLightbox");
+  store.dispatchNav({ type: "ESC" });
+  expect(store.nav().overlay).toBe("none");
+  expect(store.lightbox()).toBeNull();
+  expect(store.composerDraft()).toBe("保留草稿");
+
+  store.dispatchNav({ type: "ESC" });
+  expect(store.composerDraft()).toBe("");
+
+  store.pushToast("提示", "info", 0);
+  expect(store.nav().toast).toBe("visible");
+  expect(store.toasts().length).toBe(1);
+  store.dispatchNav({ type: "ESC" });
+  expect(store.nav().toast).toBe("idle");
+  expect(store.toasts().length).toBe(0);
+  store.dispose();
+});

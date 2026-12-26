@@ -4,6 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { getShortestPaths } from "xstate/graph";
 import {
+  DOCK_MIN_COLS,
   createInitialNavigationState,
   createUiNavigationMachine,
   transitionNavigation,
@@ -46,8 +47,10 @@ describe("XState v5 single-source MBT on app/src/navigation.ts", () => {
         ...OVERLAY_KINDS.map((kind): UiNavigationEvent => ({ type: "OPEN_OVERLAY", kind })),
         { type: "PUSH_TOAST" },
         { type: "TOAST_TIMEOUT" },
-        { type: "RESIZE", viewportClass: "narrow" },
-        { type: "RESIZE", viewportClass: "wide" },
+        { type: "RESIZE", viewportClass: "narrow", cols: 79 },
+        { type: "RESIZE", viewportClass: "standard", cols: 85 },
+        { type: "RESIZE", viewportClass: "standard", cols: 100 },
+        { type: "RESIZE", viewportClass: "wide", cols: 120 },
         { type: "TOGGLE_DOCK", edge: "left" },
         { type: "ESC" },
       ],
@@ -65,11 +68,13 @@ describe("XState v5 single-source MBT on app/src/navigation.ts", () => {
       };
       const ctx = path.state.context;
 
-      // ~keep 校验结构不变量：顶栏仅在 S3_Inspect 展示；窄屏强制关闭双侧 Dock 且 Diff 退回 unified。
+      // ~keep 校验结构不变量：顶栏仅在 S3_Inspect 展示；<86 列强制关闭双侧 Dock；宽屏 Diff 用 split，其余 unified。
       expect(ctx.topTabsVisible).toBe(expectedValue.screen === "S3_Inspect");
-      if (ctx.viewportClass !== "wide") {
+      if (ctx.viewportCols < DOCK_MIN_COLS) {
         expect(ctx.docks.left.open).toBe(false);
         expect(ctx.docks.right.open).toBe(false);
+      }
+      if (ctx.viewportClass !== "wide") {
         expect(ctx.diffLayout).toBe("unified");
       } else {
         expect(ctx.diffLayout).toBe("split");

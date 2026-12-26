@@ -1,0 +1,90 @@
+// ~keep
+// V1.0 命令执行器：命令面板与 Composer 斜杠输入共用同一套薄动作分派，不直调 HostTransport。
+
+import type { CommandDefinition } from "../commands";
+import type { InspectTab } from "../navigation";
+import type { AppStore, ThemeMode } from "../store";
+
+const INSPECT_TABS: readonly InspectTab[] = Object.freeze([
+  "traceAndDiff",
+  "payloadViewer",
+  "compare",
+]);
+
+function parseThemeMode(value: string | undefined): ThemeMode | null {
+  if (value === "light" || value === "dark" || value === "system") return value;
+  return null;
+}
+
+export function runCommand(
+  store: AppStore,
+  command: CommandDefinition,
+  args: readonly string[] = [],
+): void {
+  const argText = args.join(" ").trim();
+  switch (command.id) {
+    case "new": {
+      void store.newThread({ title: argText || null }).then((created) => {
+        if (!created) return;
+        store.dispatchNav({ type: "NEW_THREAD" });
+        store.pushToast("已新建线程", "success");
+      });
+      return;
+    }
+    case "threads":
+      store.dispatchNav({ type: "OPEN_OVERLAY", kind: "threadsAndMcp" });
+      void store.refreshThreads();
+      return;
+    case "fork": {
+      const parent = store.thread();
+      void store
+        .newThread({
+          parent_thread_id: parent.thread_id,
+          fork_at_seq: parent.head_thread_seq,
+          title: argText || null,
+        })
+        .then((created) => {
+          if (!created) return;
+          store.dispatchNav({ type: "FORK_THREAD" });
+          store.pushToast("已从当前线程分叉", "success");
+        });
+      return;
+    }
+    case "model":
+      store.dispatchNav({ type: "OPEN_OVERLAY", kind: "modelPicker" });
+      void store.refreshModels();
+      return;
+    case "compact":
+      void store.compactEpoch(argText || undefined).then((response) => {
+        if (!response) return;
+        store.pushToast(
+          `上下文已压缩 ${response.tokens_before} → ${response.tokens_after}`,
+          "success",
+        );
+      });
+      return;
+    case "mcp":
+      store.dispatchNav({ type: "OPEN_OVERLAY", kind: "threadsAndMcp" });
+      return;
+    case "inspect": {
+      const requested = args[0];
+      const tab = INSPECT_TABS.find((item) => item === requested) ?? "traceAndDiff";
+      store.dispatchNav({ type: "OPEN_INSPECT", tab });
+      return;
+    }
+    case "theme": {
+      const requested = parseThemeMode(args[0]);
+      const current = store.themeMode();
+      const next: ThemeMode =
+        requested ?? (current === "system" ? "dark" : current === "dark" ? "light" : "system");
+      store.setThemeMode(next);
+      store.pushToast(`主题：${next}`, "info");
+      return;
+    }
+    case "help":
+      store.dispatchNav({ type: "OPEN_OVERLAY", kind: "helpSheet" });
+      return;
+    default:
+      store.pushToast(`未知命令：${command.name}`, "error");
+  }
+}

@@ -24,10 +24,13 @@ import {
   type PresenceEntry,
   type Principal,
   type PrincipalRole,
+  type ProjectFileEntry,
   type ProjectSummary,
+  type PutCasBlobRequest,
   type ReadCasBlobResponse,
   type ResourceMeter,
   type SideEffectClass,
+  type SkillSummary,
   type SurfaceAction,
   type SurfacePatchInput,
   type SurfacePayload,
@@ -40,6 +43,7 @@ import {
 } from "./protocol";
 import {
   createDefaultTransport,
+  MAX_CAS_BLOB_BYTES,
   type HostTransport,
   type StreamHandlers,
 } from "./transport";
@@ -54,6 +58,12 @@ import {
   type UiNavigationEvent,
   type UiNavigationState,
 } from "./navigation";
+import {
+  defaultKeymapBindings,
+  validateActionId,
+  validateKeybinding,
+  type KeymapBinding,
+} from "./keymap";
 import { mountPureMachine } from "./state/machine";
 
 export type { DocksState, InspectTab, UiNavigationEvent, UiNavigationState };
@@ -96,6 +106,22 @@ export interface FollowUpItem {
   idempotency_key: string;
   attachments?: CasRef[];
   created_at_ms: number;
+}
+
+export interface PasteChip {
+  id: string;
+  text: string;
+  lines: number;
+  expanded: boolean;
+}
+
+export interface ModelPreflightResult {
+  seq: number;
+  queryKey: string;
+  modelId: string;
+  reasoningEffort: string | null;
+  response: SwitchModelResponse;
+  state: ModelSwitchState;
 }
 
 export type ModelSwitchState = "in_place" | "handoff" | "queued";
@@ -208,6 +234,15 @@ export interface AppStore {
   readonly connectionState: Signal<ConnectionState>;
   readonly lightbox: Signal<LightboxState | null>;
   readonly mermaidBlocks: Signal<Record<string, MermaidRenderState>>;
+  readonly composerDraft: Signal<string>;
+  readonly composerAttachments: Signal<CasRef[]>;
+  readonly composerPasteChips: Signal<PasteChip[]>;
+  readonly composerHistory: Signal<string[]>;
+  readonly composerFocusRequest: Signal<number>;
+  readonly completionFiles: Signal<ProjectFileEntry[]>;
+  readonly completionSkills: Signal<SkillSummary[]>;
+  readonly modelPreflight: Signal<ModelPreflightResult | null>;
+  readonly keybindings: Signal<KeymapBinding[]>;
   bootstrap(): Promise<void>;
   dispatchNav(event: UiNavigationEvent): TransitionResult;
   isReadOnly(): boolean;
@@ -272,6 +307,26 @@ export interface AppStore {
   pushToast(message: string, variant?: ToastVariant, durationMs?: number): string;
   dismissToast(id: string): void;
   setThemeMode(mode: ThemeMode): void;
+  setComposerDraft(text: string): void;
+  clearComposerDraft(): void;
+  pushComposerHistory(text: string): void;
+  addComposerAttachment(ref: CasRef): void;
+  removeComposerAttachment(blake3: string): void;
+  addComposerPasteChip(text: string): void;
+  toggleComposerPasteChip(id: string): void;
+  removeComposerPasteChip(id: string): void;
+  putCasBlob(req: PutCasBlobRequest): Promise<CasRef | null>;
+  listProjectFiles(query?: string): Promise<ProjectFileEntry[]>;
+  listSkills(): Promise<SkillSummary[]>;
+  previewModelSwitch(
+    modelId: string,
+    reasoningEffort?: string | null,
+  ): Promise<ModelPreflightResult | null>;
+  requestComposerFocus(): void;
+  setKeybinding(
+    actionId: string,
+    binding: string,
+  ): { valid: boolean; normalized: string; reason?: string };
 }
 
 export const THREAD_STATUS_LABEL: Record<ThreadStatus, string> = {
@@ -350,6 +405,15 @@ export function preflightModelSwitch(input: ModelSwitchPreflightInput): ModelSwi
     return "handoff";
   }
   return "in_place";
+}
+
+function base64DecodedByteLength(value: string): number {
+  const length = /\s/.test(value) ? value.replace(/\s+/g, "").length : value.length;
+  if (length === 0) return 0;
+  let padding = 0;
+  if (value.endsWith("==")) padding = 2;
+  else if (value.endsWith("=")) padding = 1;
+  return Math.floor((length * 3) / 4) - padding;
 }
 
 export function classifySwitchResponse(response: SwitchModelResponse): ModelSwitchState {
@@ -493,7 +557,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   const inspectTab = signal<InspectTab>("traceAndDiff");
   const docks = signal<DocksState>({
     left: { open: false, widget: "threads" },
-    right: { open: false, widget: "inspect" },
+    right: { open: false, widget: "inspectSummary" },
   });
   const toasts = signal<ToastItem[]>([]);
   const themeMode = signal<ThemeMode>("system");
@@ -501,12 +565,28 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   const connectionState = signal<ConnectionState>("connected");
   const lightbox = signal<LightboxState | null>(null);
   const mermaidBlocks = signal<Record<string, MermaidRenderState>>({});
+  const composerDraft = signal("");
+  const composerAttachments = signal<CasRef[]>([]);
+  const composerPasteChips = signal<PasteChip[]>([]);
+  const composerHistory = signal<string[]>([]);
+  const composerFocusRequest = signal(0);
+  const completionFiles = signal<ProjectFileEntry[]>([]);
+  const completionSkills = signal<SkillSummary[]>([]);
+  const modelPreflight = signal<ModelPreflightResult | null>(null);
+  const keybindings = signal<KeymapBinding[]>(defaultKeymapBindings());
 
   const seenGlobalSeqs = new Set<number>();
   let unsubscribe: (() => void) | null = null;
   let localCounter = 1;
   let followUpCounter = 1;
   let toastCounter = 1;
+  let pasteChipCounter = 1;
+  let fileQuerySeq = 0;
+  let fileQueryKey = "";
+  let skillQuerySeq = 0;
+  let skillQueryKey = "";
+  let preflightSeq = 0;
+  let preflightQueryKey = "";
   const richOpen = new Set<string>();
   const autoDequeueInFlight = new Set<string>();
   const toastTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -515,6 +595,47 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   let turnStartedAtMs: number | null = null;
   let turnStartTokens = 0;
   let lastFailedLlmError: string | null = null;
+
+  const dispatchNav = (event: UiNavigationEvent): TransitionResult => {
+    const prevOverlay = nav().overlay;
+    const prevToast = nav().toast;
+    const res = navMachine.dispatch(event);
+    const effects = res.effects.filter(
+      (e): e is UiNavigationEffect =>
+        e === "clear_draft" || e === "cancel_turn_and_pause_queue",
+    );
+    if (res.changed) {
+      batch(() => {
+        inspectTab.set(res.state.context.inspectTab);
+        docks.set(res.state.context.docks);
+      });
+    }
+    if (prevOverlay === "imageLightbox" && res.state.overlay === "none" && lightbox() !== null) {
+      lightbox.set(null);
+    }
+    if (prevToast === "visible" && res.state.toast === "idle" && toasts().length > 0) {
+      for (const timer of toastTimers.values()) clearTimeout(timer);
+      toastTimers.clear();
+      toasts.set([]);
+    }
+    for (const effect of effects) {
+      if (effect === "clear_draft") clearComposerDraft();
+      if (effect === "cancel_turn_and_pause_queue") cancel();
+    }
+    if (prevOverlay !== "none" && res.state.overlay === "none") {
+      composerFocusRequest.update((n) => n + 1);
+    }
+    return { state: res.state, effects, changed: res.changed };
+  };
+
+  const syncNavFlags = (patch: {
+    isReadOnly?: boolean;
+    hasDraft?: boolean;
+    isRunning?: boolean;
+    hasPendingDecision?: boolean;
+  }) => {
+    dispatchNav({ type: "SYNC_FLAGS", ...patch });
+  };
 
   const rememberThreadStatus = (threadId: string, status: ThreadStatus) => {
     if (threadId) threadStatusById[threadId] = status;
@@ -526,6 +647,9 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     thread.update((current) =>
       current.thread_id === threadId ? { ...current, status } : current,
     );
+    if (thread().thread_id === threadId) {
+      syncNavFlags({ isRunning: status === "running" });
+    }
   };
 
   const pushItem = (item: Omit<TranscriptItem, "id">) => {
@@ -533,6 +657,198 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   };
 
   const isReadOnly = () => principal().role === "viewer";
+
+  const syncComposerFlags = () => {
+    syncNavFlags({
+      hasDraft:
+        composerDraft().trim().length > 0 ||
+        composerAttachments().length > 0 ||
+        composerPasteChips().length > 0,
+    });
+  };
+
+  const setComposerDraft = (text: string) => {
+    composerDraft.set(text);
+    syncComposerFlags();
+  };
+
+  const clearComposerDraft = () => {
+    batch(() => {
+      composerDraft.set("");
+      composerAttachments.set([]);
+      composerPasteChips.set([]);
+    });
+    syncComposerFlags();
+  };
+
+  const pushComposerHistory = (text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    composerHistory.update((rows) => {
+      const last = rows[rows.length - 1];
+      if (last === trimmed) return rows;
+      return [...rows.slice(-49), trimmed];
+    });
+  };
+
+  const addComposerAttachment = (ref: CasRef) => {
+    composerAttachments.update((rows) => {
+      if (rows.some((item) => item.blake3 === ref.blake3)) return rows;
+      return [...rows, ref];
+    });
+    syncComposerFlags();
+  };
+
+  const removeComposerAttachment = (blake3: string) => {
+    composerAttachments.update((rows) => rows.filter((item) => item.blake3 !== blake3));
+    syncComposerFlags();
+  };
+
+  const addComposerPasteChip = (text: string) => {
+    const lines = text.split("\n").length;
+    const chip: PasteChip = {
+      id: `paste_${pasteChipCounter++}`,
+      text,
+      lines,
+      expanded: false,
+    };
+    composerPasteChips.update((rows) => [...rows, chip]);
+    syncComposerFlags();
+  };
+
+  const toggleComposerPasteChip = (id: string) => {
+    composerPasteChips.update((rows) =>
+      rows.map((chip) => (chip.id === id ? { ...chip, expanded: !chip.expanded } : chip)),
+    );
+  };
+
+  const removeComposerPasteChip = (id: string) => {
+    composerPasteChips.update((rows) => rows.filter((chip) => chip.id !== id));
+    syncComposerFlags();
+  };
+
+  const putCasBlob = async (req: PutCasBlobRequest): Promise<CasRef | null> => {
+    if (isReadOnly()) {
+      pushToast("只读模式无法上传附件", "error");
+      return null;
+    }
+    if (typeof req.local_path === "string" && req.local_path.length > 0) {
+      pushToast("附件只接受剪贴板字节，不支持本地路径", "error");
+      return null;
+    }
+    if (typeof req.data_base64 !== "string" || req.data_base64.length === 0) {
+      pushToast("附件内容为空", "error");
+      return null;
+    }
+    if (base64DecodedByteLength(req.data_base64) > MAX_CAS_BLOB_BYTES) {
+      pushToast("附件超过 16 MiB 上限", "error");
+      return null;
+    }
+    try {
+      const response = await transport.putCasBlob(req);
+      return response.cas_ref;
+    } catch (err) {
+      pushToast(`附件上传失败：${errorMessage(err)}`, "error");
+      return null;
+    }
+  };
+
+  const listProjectFiles = async (query?: string): Promise<ProjectFileEntry[]> => {
+    const q = (query ?? "").trim();
+    const key = `${thread().thread_id || "th_local_1"}:${q}`;
+    const seq = ++fileQuerySeq;
+    fileQueryKey = key;
+    try {
+      const rows = await transport.listProjectFiles({
+        thread_id: thread().thread_id || null,
+        project_root: transport.projectRoot,
+        query: q || null,
+        limit: 50,
+      });
+      if (seq !== fileQuerySeq || key !== fileQueryKey) return rows;
+      completionFiles.set(rows);
+      return rows;
+    } catch {
+      return [];
+    }
+  };
+
+  const listSkills = async (): Promise<SkillSummary[]> => {
+    const key = transport.projectRoot;
+    const seq = ++skillQuerySeq;
+    skillQueryKey = key;
+    try {
+      const rows = await transport.listSkills(transport.projectRoot);
+      if (seq !== skillQuerySeq || key !== skillQueryKey) return rows;
+      completionSkills.set(rows);
+      return rows;
+    } catch {
+      return [];
+    }
+  };
+
+  const previewModelSwitch = async (
+    modelId: string,
+    reasoningEffort?: string | null,
+  ): Promise<ModelPreflightResult | null> => {
+    const status = threadStatusById[thread().thread_id] ?? thread().status;
+    const key = `${thread().thread_id}:${status}:${modelId}:${reasoningEffort ?? ""}`;
+    const seq = ++preflightSeq;
+    preflightQueryKey = key;
+    const response = await switchModel({
+      model_id: modelId,
+      reasoning_effort: reasoningEffort ?? undefined,
+      dry_run: true,
+    });
+    if (!response) return null;
+    if (seq !== preflightSeq || key !== preflightQueryKey) return null;
+    const state = classifySwitchResponse(response);
+    const result: ModelPreflightResult = {
+      seq,
+      queryKey: key,
+      modelId,
+      reasoningEffort: reasoningEffort ?? null,
+      response,
+      state,
+    };
+    modelPreflight.set(result);
+    return result;
+  };
+
+  const requestComposerFocus = () => {
+    composerFocusRequest.update((n) => n + 1);
+  };
+
+  const setKeybinding = (
+    actionId: string,
+    binding: string,
+  ): { valid: boolean; normalized: string; reason?: string } => {
+    if (!validateActionId(actionId)) {
+      return { valid: false, normalized: binding, reason: `未注册的动作 ID：${actionId}` };
+    }
+    const validation = validateKeybinding(binding);
+    if (!validation.valid) {
+      return {
+        valid: false,
+        normalized: validation.normalized,
+        reason: validation.reason ?? "键位非法",
+      };
+    }
+    keybindings.update((rows) => {
+      const index = rows.findIndex((row) => row.actionId === actionId);
+      if (index < 0) {
+        return [...rows, { actionId, binding: validation.normalized }];
+      }
+      const next = rows.slice();
+      next[index] = {
+        actionId,
+        binding: validation.normalized,
+        when: rows[index].when,
+      };
+      return next;
+    });
+    return { valid: true, normalized: validation.normalized };
+  };
 
   const isMissingApiKey = (): boolean => {
     const catalog = models();
@@ -820,11 +1136,13 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
             },
           ];
         });
+        syncNavFlags({ hasPendingDecision: pendingDecisions().length > 0 });
         break;
       case "decision_resolved": {
         pendingDecisions.update((list) =>
           list.filter((decision) => decision.decision_token !== p.decision_token),
         );
+        syncNavFlags({ hasPendingDecision: pendingDecisions().length > 0 });
         if (pendingDecisions().length === 0) {
           setThreadStatus(env.thread_id, "running");
         }
@@ -1110,6 +1428,10 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   };
 
   const applyAttached = (attached: AttachThreadResponse, resetConversation: boolean) => {
+    preflightSeq += 1;
+    preflightQueryKey = "";
+    fileQuerySeq += 1;
+    skillQuerySeq += 1;
     batch(() => {
       project.set({
         name: basename(attached.thread.project_root),
@@ -1136,7 +1458,15 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
         started.set(false);
         lastGlobalSeq.set(0);
         seenGlobalSeqs.clear();
+        completionFiles.set([]);
+        completionSkills.set([]);
+        modelPreflight.set(null);
       }
+    });
+    syncNavFlags({
+      isReadOnly: principal().role === "viewer",
+      isRunning: attached.thread.status === "running",
+      hasPendingDecision: (attached.pending_decisions ?? []).length > 0,
     });
   };
 
@@ -1184,6 +1514,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       if (preview) sessionPrincipal = preview;
     }
     principal.set(sessionPrincipal);
+    syncNavFlags({ isReadOnly: sessionPrincipal.role === "viewer" });
     if (transport.mode === "mock") {
       const previewSurfaces = await readPreviewSurfaces();
       if (previewSurfaces) surfaces.set(previewSurfaces);
@@ -1225,6 +1556,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     const tid = thread().thread_id;
     if (!tid) return;
     followUpPaused.update((paused) => ({ ...paused, [tid]: true }));
+    syncNavFlags({ isRunning: false });
     void transport.cancelTurn(tid);
   };
 
@@ -1378,7 +1710,9 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     };
     try {
       const response = await transport.switchModel(request);
-      activeReasoningEffort.set(response.active_reasoning_effort ?? null);
+      if (!response.dry_run) {
+        activeReasoningEffort.set(response.active_reasoning_effort ?? null);
+      }
       if (!response.dry_run && response.resolved_mode === "in_place") {
         const effortSuffix = response.active_reasoning_effort
           ? `effort: ${response.active_reasoning_effort}`
@@ -1732,10 +2066,14 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
 
   const openLightbox = (id: string, src: string, label: string) => {
     lightbox.set({ id, src, label, zoom: 1 });
+    dispatchNav({ type: "OPEN_OVERLAY", kind: "imageLightbox" });
   };
 
   const closeLightbox = () => {
     lightbox.set(null);
+    if (nav().overlay === "imageLightbox") {
+      dispatchNav({ type: "CLOSE_OVERLAY" });
+    }
   };
 
   const setLightboxZoom = (zoom: number) => {
@@ -1758,6 +2096,9 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       toastTimers.delete(id);
     }
     toasts.update((items) => items.filter((item) => item.id !== id));
+    if (toasts().length === 0 && nav().toast === "visible") {
+      dispatchNav({ type: "TOAST_TIMEOUT" });
+    }
   };
 
   const pushToast = (
@@ -1770,10 +2111,16 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       ...items.slice(-2),
       { id, message, variant, created_at_ms: Date.now() },
     ]);
+    if (nav().toast !== "visible") {
+      dispatchNav({ type: "PUSH_TOAST" });
+    }
     if (durationMs > 0) {
       const timer = setTimeout(() => {
         toastTimers.delete(id);
         toasts.update((items) => items.filter((item) => item.id !== id));
+        if (toasts().length === 0 && nav().toast === "visible") {
+          dispatchNav({ type: "TOAST_TIMEOUT" });
+        }
       }, durationMs);
       toastTimers.set(id, timer);
     }
@@ -1784,24 +2131,6 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     if (mode === "system" || mode === "light" || mode === "dark") {
       themeMode.set(mode);
     }
-  };
-
-  const dispatchNav = (event: UiNavigationEvent): TransitionResult => {
-    const res = navMachine.dispatch(event);
-    const effects = res.effects.filter(
-      (e): e is UiNavigationEffect => e === "clear_draft" || e === "cancel_turn_and_pause_queue",
-    );
-    if (res.changed) {
-      batch(() => {
-        inspectTab.set(res.state.context.inspectTab);
-        docks.set(res.state.context.docks);
-      });
-    }
-    return {
-      state: res.state,
-      effects,
-      changed: res.changed,
-    };
   };
 
   const setInspectTab = (tab: InspectTab) => {
@@ -1871,6 +2200,15 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     connectionState,
     lightbox,
     mermaidBlocks,
+    composerDraft,
+    composerAttachments,
+    composerPasteChips,
+    composerHistory,
+    composerFocusRequest,
+    completionFiles,
+    completionSkills,
+    modelPreflight,
+    keybindings,
     bootstrap,
     dispatchNav,
     isReadOnly,
@@ -1917,5 +2255,19 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     pushToast,
     dismissToast,
     setThemeMode,
+    setComposerDraft,
+    clearComposerDraft,
+    pushComposerHistory,
+    addComposerAttachment,
+    removeComposerAttachment,
+    addComposerPasteChip,
+    toggleComposerPasteChip,
+    removeComposerPasteChip,
+    putCasBlob,
+    listProjectFiles,
+    listSkills,
+    previewModelSwitch,
+    requestComposerFocus,
+    setKeybinding,
   };
 }

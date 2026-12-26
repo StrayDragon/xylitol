@@ -56,6 +56,7 @@ export interface DocksState {
 export interface UiNavigationContext {
   surface: SurfaceKind;
   viewportClass: ViewportClass;
+  viewportCols: number;
   docks: DocksState;
   inspectTab: InspectTab;
   isReadOnly: boolean;
@@ -98,7 +99,7 @@ export type UiNavigationEvent =
   | { type: "JUMP_TO_BOTTOM" }
   | { type: "PUSH_TOAST" }
   | { type: "TOAST_TIMEOUT" }
-  | { type: "RESIZE"; viewportClass: ViewportClass }
+  | { type: "RESIZE"; viewportClass: ViewportClass; cols?: number }
   | { type: "SWITCH_SURFACE"; surface: SurfaceKind }
   | {
       type: "SYNC_FLAGS";
@@ -120,8 +121,15 @@ export function viewportClassFromCols(cols: number): ViewportClass {
   return "standard";
 }
 
-export function supportsDocks(ctx: Pick<UiNavigationContext, "viewportClass">): boolean {
-  return ctx.viewportClass === "wide";
+export const DOCK_MIN_COLS = 86;
+
+export function supportsDocks(
+  ctx: Pick<UiNavigationContext, "viewportClass"> & { viewportCols?: number },
+): boolean {
+  const cols =
+    ctx.viewportCols ??
+    (ctx.viewportClass === "wide" ? 120 : ctx.viewportClass === "standard" ? 100 : 79);
+  return cols >= DOCK_MIN_COLS;
 }
 
 export function canMutate(ctx: Pick<UiNavigationContext, "isReadOnly">): boolean {
@@ -136,9 +144,13 @@ function buildInitialContext(
   overrides?: Partial<UiNavigationContext>,
 ): UiNavigationContext {
   const viewportClass = overrides?.viewportClass ?? "wide";
+  const viewportCols =
+    overrides?.viewportCols ??
+    (viewportClass === "narrow" ? 79 : viewportClass === "standard" ? 100 : 120);
   return {
     surface: overrides?.surface ?? "tui",
     viewportClass,
+    viewportCols,
     docks: overrides?.docks
       ? {
           left: { ...overrides.docks.left },
@@ -297,10 +309,19 @@ export function createUiNavigationMachine(
         actions: assign(({ context, event }) => {
           if (event.type !== "RESIZE") return {};
           const wide = event.viewportClass === "wide";
+          const cols =
+            event.cols ??
+            (event.viewportClass === "narrow"
+              ? 79
+              : event.viewportClass === "standard"
+                ? 100
+                : 120);
+          const docksAllowed = cols >= DOCK_MIN_COLS;
           return {
             viewportClass: event.viewportClass,
+            viewportCols: cols,
             diffLayout: wide ? "split" : "unified",
-            docks: wide
+            docks: docksAllowed
               ? context.docks
               : {
                   left: { ...context.docks.left, open: false },
@@ -463,6 +484,7 @@ export function isSameNavigationState(a: UiNavigationState, b: UiNavigationState
   return (
     ca.surface === cb.surface &&
     ca.viewportClass === cb.viewportClass &&
+    ca.viewportCols === cb.viewportCols &&
     ca.inspectTab === cb.inspectTab &&
     ca.isReadOnly === cb.isReadOnly &&
     ca.hasDraft === cb.hasDraft &&

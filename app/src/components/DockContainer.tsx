@@ -1,0 +1,286 @@
+// ~keep
+// 可换挂左右 Dock 容器：默认左 Threads / MCP & Skills，右 Inspect 摘要 / Active Surface，预留 btw 槽位；<86 列自动折叠保主栏最小宽度。
+
+import { computed, effect, signal, Text, View } from "nsh";
+import { DOCK_MIN_COLS } from "../navigation";
+import { THREAD_STATUS_LABEL, type AppStore } from "../store";
+import {
+  Button,
+  Icon,
+  Input,
+  LAYOUT,
+  TreeView,
+} from "../ui";
+import { dockWidgetMeta, widgetsForEdge } from "./dockWidgets";
+import { classifyMcpState, MCP_PANEL_LABEL, MCP_PANEL_TONE } from "./mcpState";
+
+interface DockTreeItem {
+  id: string;
+  label: string;
+  children?: DockTreeItem[];
+}
+
+export function DockContainer(props: { store: AppStore; edge: "left" | "right" }) {
+  const filter = signal("");
+  const expanded = signal(["mcp", "skills"]);
+
+  const widgetId = () => props.store.nav().context.docks[props.edge].widget;
+  const visible = () =>
+    props.store.nav().context.docks[props.edge].open &&
+    props.store.nav().context.viewportCols >= DOCK_MIN_COLS;
+  const widgetTitle = () => dockWidgetMeta(widgetId())?.title ?? widgetId();
+
+  effect(() => {
+    if (!visible()) return;
+    const id = widgetId();
+    if (id === "threads") void props.store.refreshThreads();
+    if (id === "mcpSkills") void props.store.listSkills();
+  });
+
+  const threadsItems = computed<DockTreeItem[]>(() => {
+    const needle = filter().trim().toLowerCase();
+    return props.store
+      .threads()
+      .filter((thread) => {
+        if (!needle) return true;
+        const title = (thread.title ?? "").toLowerCase();
+        return title.includes(needle) || thread.thread_id.toLowerCase().includes(needle);
+      })
+      .map((thread) => ({
+        id: `thread:${thread.thread_id}`,
+        label: thread.title || thread.thread_id,
+      }));
+  });
+
+  const mcpItems = computed<DockTreeItem[]>(() => {
+    const needle = filter().trim().toLowerCase();
+    const mcpChildren: DockTreeItem[] = props.store
+      .mcpStatuses()
+      .filter((status) => {
+        if (!needle) return true;
+        return (
+          status.server_id.toLowerCase().includes(needle) ||
+          MCP_PANEL_LABEL[classifyMcpState(status)].includes(needle)
+        );
+      })
+      .map((status) => ({
+        id: `mcp:${status.server_id}`,
+        label: `${status.server_id} · ${MCP_PANEL_LABEL[classifyMcpState(status)]}`,
+      }));
+    const skillChildren: DockTreeItem[] = props.store
+      .completionSkills()
+      .filter((skill) => {
+        if (!needle) return true;
+        return (
+          skill.name.toLowerCase().includes(needle) ||
+          (skill.description ?? "").toLowerCase().includes(needle)
+        );
+      })
+      .map((skill) => ({
+        id: `skill:${skill.name}`,
+        label: `$${skill.name} · ${(skill.description ?? "").split("\n")[0]}`,
+      }));
+    const items: DockTreeItem[] = [];
+    if (mcpChildren.length > 0) items.push({ id: "mcp", label: "MCP", children: mcpChildren });
+    if (skillChildren.length > 0) {
+      items.push({ id: "skills", label: "Skills", children: skillChildren });
+    }
+    return items;
+  });
+
+  const activeWidget = () => props.store.nav().context.docks[props.edge].widget;
+
+  return (
+    <If when={visible()}>
+      {() => (
+        <View
+          testID={`dock-${props.edge}`}
+          class="flex-col gap-1 border-border bg-card px-2 py-1"
+          style={{
+            width: LAYOUT.cellWidthPt * 28,
+            borderLeftWidth: props.edge === "right" ? 1 : 0,
+            borderRightWidth: props.edge === "left" ? 1 : 0,
+          }}
+        >
+          <View class="flex-row items-center justify-between gap-1">
+            <Text
+              testID={`dock-title-${props.edge}`}
+              class="select-none text-xs font-semibold text-foreground"
+            >
+              {widgetTitle()}
+            </Text>
+            <View class="flex-row items-center gap-1">
+              <Button
+                testID={`dock-swap-${props.edge}`}
+                variant="ghost"
+                size="sm"
+                accessibilityLabel="左右槽换挂"
+                onPress={() => props.store.swapDocks()}
+              >
+                <Icon name="swap" tone="primary" size="xs" />
+              </Button>
+              <Button
+                testID={`dock-close-${props.edge}`}
+                variant="ghost"
+                size="sm"
+                accessibilityLabel="收起边栏"
+                onPress={() => props.store.toggleDock(props.edge)}
+              >
+                <Text class="select-none text-xs text-muted-foreground">收起</Text>
+              </Button>
+            </View>
+          </View>
+
+          <View class="flex-row flex-wrap items-center gap-1">
+            <Each of={widgetsForEdge(props.edge)} key={(widget) => widget.id}>
+              {(widget) => (
+                <Button
+                  testID={`dock-widget-${props.edge}-${widget().id}`}
+                  variant="ghost"
+                  size="sm"
+                  selected={activeWidget() === widget().id}
+                  class={
+                    activeWidget() === widget().id
+                      ? "bg-accent font-semibold"
+                      : undefined
+                  }
+                  label={widget().title}
+                  onPress={() => props.store.setDockWidget(props.edge, widget().id)}
+                />
+              )}
+            </Each>
+          </View>
+
+          <If when={activeWidget() === "threads"}>
+            {() => (
+              <View testID={`dock-threads-${props.edge}`} class="flex-1 gap-1">
+                <Input
+                  testID={`dock-filter-${props.edge}`}
+                  value={filter()}
+                  placeholder="筛选会话…"
+                  onChange={({ value }) => filter.set(value)}
+                />
+                <TreeView
+                  testID={`dock-threads-tree-${props.edge}`}
+                  items={threadsItems()}
+                  selected={`thread:${props.store.thread().thread_id}`}
+                  accessibilityLabel="会话列表"
+                  onItemPress={(id) => {
+                    const threadId = id.startsWith("thread:") ? id.slice(7) : id;
+                    void props.store.switchThread(threadId);
+                  }}
+                  empty={<Text class="text-xs text-muted-foreground">暂无会话</Text>}
+                />
+              </View>
+            )}
+          </If>
+
+          <If when={activeWidget() === "mcpSkills"}>
+            {() => (
+              <View testID={`dock-mcp-${props.edge}`} class="flex-1 gap-1">
+                <Input
+                  testID={`dock-filter-${props.edge}`}
+                  value={filter()}
+                  placeholder="筛选 MCP 与技能…"
+                  onChange={({ value }) => filter.set(value)}
+                />
+                <TreeView
+                  testID={`dock-mcp-tree-${props.edge}`}
+                  items={mcpItems()}
+                  expanded={expanded()}
+                  accessibilityLabel="MCP 与技能"
+                  onExpandedChange={(ids) => expanded.set(ids)}
+                  empty={<Text class="text-xs text-muted-foreground">暂无 MCP 或技能</Text>}
+                />
+              </View>
+            )}
+          </If>
+
+          <If when={activeWidget() === "inspectSummary"}>
+            {() => (
+              <View testID={`dock-inspect-${props.edge}`} class="flex-1 gap-1">
+                <InspectorRow label="状态" value={THREAD_STATUS_LABEL[props.store.thread().status]} />
+                <InspectorRow
+                  label="模型"
+                  value={props.store.models()?.default_model_id ?? "—"}
+                />
+                <InspectorRow
+                  label="待决策"
+                  value={String(props.store.pendingDecisions().length)}
+                />
+                <InspectorRow
+                  label="活动 Surface"
+                  value={String(props.store.surfaces().length)}
+                />
+                <InspectorRow
+                  label="对话条目"
+                  value={String(props.store.transcript().length)}
+                />
+              </View>
+            )}
+          </If>
+
+          <If when={activeWidget() === "activeSurface"}>
+            {() => (
+              <View testID={`dock-surface-${props.edge}`} class="flex-1 gap-1">
+                <If when={props.store.surfaces().length === 0}>
+                  {() => (
+                    <Text class="select-none text-xs text-muted-foreground">
+                      暂无活动 Surface
+                    </Text>
+                  )}
+                </If>
+                <Each of={props.store.surfaces()} key={(surface) => surface.surface_id}>
+                  {(surface) => (
+                    <View class="gap-0.5 rounded-(--radius) bg-surface-code px-1.5 py-1">
+                      <Text
+                        class="select-none text-xs font-semibold text-foreground"
+                        style={{ numberOfLines: 1 }}
+                      >
+                        {surface().title || surface().kind}
+                      </Text>
+                      <Text
+                        class="select-text text-xs text-muted-foreground"
+                        style={{ numberOfLines: 2 }}
+                      >
+                        {surface().state_text || surface().fallback_text}
+                      </Text>
+                    </View>
+                  )}
+                </Each>
+              </View>
+            )}
+          </If>
+
+          <If when={activeWidget() === "btwBranch"}>
+            {() => (
+              <View testID={`dock-btw-${props.edge}`} class="flex-1 gap-1">
+                <View class="flex-row items-center gap-1.5">
+                  <Icon name="branch" tone="skill" size="xs" />
+                  <Text class="select-none text-xs font-semibold text-skill">btw 旁路槽位</Text>
+                </View>
+                <Text class="select-none text-xs text-muted-foreground">
+                  预留旁路分支视图，后续接入
+                </Text>
+              </View>
+            )}
+          </If>
+        </View>
+      )}
+    </If>
+  );
+}
+
+function InspectorRow(props: { label: string; value: string }) {
+  return (
+    <View class="flex-row items-center justify-between gap-2">
+      <Text class="select-none text-xs text-muted-foreground">{props.label}</Text>
+      <Text
+        class="select-text text-xs font-semibold text-foreground"
+        style={{ numberOfLines: 1 }}
+      >
+        {props.value}
+      </Text>
+    </View>
+  );
+}

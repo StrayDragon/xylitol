@@ -1,0 +1,217 @@
+// ~keep
+// 命令面板：全量 V1.0 命令、Dock 挂件切换与快捷键自定义；消费 keymap.ts 校验并拒绝终端保留键。
+
+import { computed, signal, Text, View } from "nsh";
+import { COMMANDS } from "../../commands";
+import {
+  ACTION_IDS,
+  ACTION_REGISTRY,
+  getAction,
+  type KeymapBinding,
+} from "../../keymap";
+import { filterCompletions } from "../../selectors";
+import type { AppStore } from "../../store";
+import {
+  Button,
+  Dialog,
+  Icon,
+  Input,
+  TONE_CLASSES,
+} from "../../ui";
+import { runCommand } from "../commandRunner";
+import { DOCK_WIDGETS, primaryEdgeForWidget } from "../dockWidgets";
+import { shortcutLabel } from "../shortcutLabel";
+
+const SHORTCUT_ACTIONS: readonly string[] = Object.freeze([
+  ACTION_IDS.commandPalette,
+  ACTION_IDS.composerFollowUp,
+  ACTION_IDS.composerNewline,
+  ACTION_IDS.composerNewlineFallback,
+  ACTION_IDS.composerEditorModal,
+  ACTION_IDS.composerCancel,
+  ACTION_IDS.composerHistoryPrev,
+  ACTION_IDS.composerHistoryNext,
+  ACTION_IDS.followUpPromote,
+  ACTION_IDS.toggleToolFold,
+  ACTION_IDS.focusCards,
+  ACTION_IDS.dockToggleLeft,
+  ACTION_IDS.dockToggleRight,
+]);
+
+// ~keep 这些命令自身会切换 screen/overlay，面板不预先关闭以免触发中间态抢焦。
+const OVERLAY_TRANSITION_COMMANDS: ReadonlySet<string> = new Set([
+  "threads",
+  "model",
+  "mcp",
+  "inspect",
+  "help",
+]);
+
+function bindingsFor(rows: readonly KeymapBinding[], actionId: string): string[] {
+  return rows
+    .filter((row) => row.actionId === actionId)
+    .map((row) => shortcutLabel(row.binding));
+}
+
+export function CommandPalette(props: { store: AppStore }) {
+  const query = signal("");
+  const shortcutDraft = signal("");
+  const selectedAction = signal<string>(ACTION_IDS.commandPalette);
+
+  const matches = computed(() => filterCompletions("command", query(), COMMANDS));
+  const actionTitle = () => getAction(selectedAction())?.title ?? selectedAction();
+  const selectedBindings = () => bindingsFor(props.store.keybindings(), selectedAction());
+
+  const runSelectedCommand = (commandId: string) => {
+    const command = COMMANDS.find((item) => item.id === commandId);
+    if (!command) return;
+    if (!OVERLAY_TRANSITION_COMMANDS.has(command.id)) {
+      props.store.dispatchNav({ type: "CLOSE_OVERLAY" });
+    }
+    runCommand(props.store, command, []);
+  };
+
+  const submitSearch = (): void => {
+    const first = matches()[0];
+    if (first) runSelectedCommand(first.id);
+  };
+
+  const saveShortcut = (): void => {
+    const result = props.store.setKeybinding(selectedAction(), shortcutDraft());
+    if (!result.valid) {
+      props.store.pushToast(result.reason ?? "键位非法", "error");
+      return;
+    }
+    props.store.pushToast(`已更新：${shortcutLabel(result.normalized)}`, "success");
+    shortcutDraft.set("");
+  };
+
+  const chooseDockWidget = (widgetId: string): void => {
+    const edge = primaryEdgeForWidget(widgetId);
+    props.store.dispatchNav({ type: "CLOSE_OVERLAY" });
+    props.store.setDockWidget(edge, widgetId);
+    if (!props.store.nav().context.docks[edge].open) {
+      props.store.toggleDock(edge);
+    }
+  };
+
+  return (
+    <Dialog
+      open={props.store.nav().overlay === "commandPalette"}
+      title="命令面板"
+      tone="primary"
+      closeOnEscape={false}
+      closeOnBackdropPress={false}
+      testID="command-palette"
+      onOpenChange={(event) => {
+        if (!event.open) props.store.dispatchNav({ type: "CLOSE_OVERLAY" });
+      }}
+    >
+      <Input
+        testID="palette-search"
+        value={query()}
+        placeholder="搜索命令…"
+        autoFocus
+        onChange={({ value }) => query.set(value)}
+        onSubmit={() => submitSearch()}
+      />
+
+      <View testID="palette-commands" class="gap-0.5">
+        <Text class="select-none text-xs text-muted-foreground">命令（共 {COMMANDS.length} 个）</Text>
+        <Each of={matches()} key={(command) => command.id}>
+          {(command) => (
+            <Button
+              testID={`palette-command-${command().id}`}
+              variant="ghost"
+              size="sm"
+              class="w-full flex-row items-center justify-between rounded-(--radius) px-2 py-1 hover:bg-accent"
+              accessibilityLabel={`执行 ${command().name}`}
+              onPress={() => runSelectedCommand(command().id)}
+            >
+              <View class="flex-row items-center gap-1.5">
+                <Icon name="prompt" tone="primary" size="xs" />
+                <Text class={`select-none text-xs font-semibold ${TONE_CLASSES.primary.text}`}>
+                  {command().name}
+                </Text>
+                <Text class="select-none text-xs text-muted-foreground">
+                  {command().description}
+                </Text>
+              </View>
+              <Text class="select-none text-xs text-muted-foreground">
+                {command().category}
+              </Text>
+            </Button>
+          )}
+        </Each>
+      </View>
+
+      <View testID="palette-dock-widgets" class="gap-0.5">
+        <Text class="select-none text-xs text-muted-foreground">Dock 挂件</Text>
+        <View class="flex-row flex-wrap items-center gap-1">
+          <Each of={DOCK_WIDGETS} key={(widget) => widget.id}>
+            {(widget) => (
+              <Button
+                testID={`palette-dock-${widget().id}`}
+                variant="ghost"
+                size="sm"
+                accessibilityLabel={`切换 Dock 挂件 ${widget().title}`}
+                onPress={() => chooseDockWidget(widget().id)}
+              >
+                <View class="flex-row items-center gap-1">
+                  <Icon name="surface" tone="skill" size="xs" />
+                  <Text class="select-none text-xs text-foreground">{widget().title}</Text>
+                </View>
+              </Button>
+            )}
+          </Each>
+        </View>
+      </View>
+
+      <View testID="palette-shortcuts" class="gap-0.5">
+        <Text class="select-none text-xs text-muted-foreground">
+          {`快捷键自定义 · 当前动作：${actionTitle()}`}
+        </Text>
+        <View class="flex-row flex-wrap items-center gap-1">
+          <Each of={SHORTCUT_ACTIONS} key={(actionId) => actionId}>
+            {(actionId) => (
+              <Button
+                testID={`palette-action-${actionId().replace(/[^a-zA-Z0-9]/g, "_")}`}
+                variant="ghost"
+                size="sm"
+                selected={selectedAction() === actionId()}
+                class={selectedAction() === actionId() ? "bg-accent font-semibold" : undefined}
+                label={getAction(actionId())?.title ?? actionId()}
+                onPress={() => selectedAction.set(actionId())}
+              />
+            )}
+          </Each>
+        </View>
+        <Text testID="palette-current-binding" class="select-text text-xs text-muted-foreground">
+          {selectedBindings().length > 0
+            ? selectedBindings().join(" / ")
+            : "当前未绑定"}
+        </Text>
+        <View class="flex-row items-center gap-1">
+          <Input
+            testID="palette-shortcut-input"
+            class="flex-1"
+            value={shortcutDraft()}
+            placeholder="输入新键位，如 mod+shift+p"
+            onChange={({ value }) => shortcutDraft.set(value)}
+            onSubmit={() => saveShortcut()}
+          />
+          <Button
+            testID="palette-shortcut-save"
+            label="保存快捷键"
+            variant="primary"
+            size="sm"
+            onPress={() => saveShortcut()}
+          />
+        </View>
+        <Text class="select-none text-xs text-muted-foreground">
+          {`共 ${ACTION_REGISTRY.length} 个动作；终端保留键 Ctrl+M 与 Ctrl+G 会被机械拒绝`}
+        </Text>
+      </View>
+    </Dialog>
+  );
+}

@@ -6,6 +6,7 @@ export { Button, type ButtonSize, type ButtonVariant, type UiButtonProps } from 
 export { Checkbox, type UiCheckboxProps } from "./Checkbox";
 export { CollapsibleRow, type UiCollapsibleRowProps } from "./CollapsibleRow";
 export { Dialog, type UiDialogProps } from "./Dialog";
+export { EditorView, type UiEditorProps } from "./EditorView";
 export { FacetSurface, type FacetElevation, type FacetSurfaceProps } from "./FacetSurface";
 export { Icon, type IconSize, type UiIconProps } from "./Icon";
 export {
@@ -20,6 +21,7 @@ export { MOTION_CLASSES, MOTION_DURATION_MS } from "./motion";
 export { safeAsyncHandler, safeHandler, type HandlerErrorSink } from "./safe";
 export { Tabs, type UiTabItem, type UiTabsProps } from "./Tabs";
 export { ToastOverlay, type ToastOverlayProps } from "./ToastOverlay";
+export { TreeView, type UiTreeProps } from "./TreeView";
 export {
   LAYOUT,
   SURFACE_CLASSES,

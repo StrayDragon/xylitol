@@ -2,8 +2,10 @@
 // 独立非持久起始空态（S1_Start）：无框 Surface、项目/模型/工具概况与快捷键提示，首条输入同帧退场且不写入历史流。
 
 import { signal, Text, View } from "nsh";
+import { commandArguments, findCommand } from "../commands";
 import type { AppStore } from "../store";
 import { Button, FacetSurface, Icon, Input } from "../ui";
+import { runCommand } from "./commandRunner";
 
 export function EmptyState(props: { store: AppStore }) {
   const draft = signal("");
@@ -34,6 +36,13 @@ export function EmptyState(props: { store: AppStore }) {
   const submitDraft = (raw: string) => {
     const trimmed = raw.trim();
     if (trimmed.length === 0) return;
+    const command = findCommand(trimmed);
+    if (command) {
+      props.store.pushComposerHistory(trimmed);
+      draft.set("");
+      runCommand(props.store, command, commandArguments(trimmed));
+      return;
+    }
     props.store.submit(trimmed);
     props.store.dispatchNav({ type: "SUBMIT_PROMPT" });
     draft.set("");
@@ -84,6 +93,7 @@ export function EmptyState(props: { store: AppStore }) {
               value={draft()}
               submitBehavior="submit"
               autoFocus
+              focusRequest={props.store.composerFocusRequest}
               onChange={({ value }) => draft.set(value)}
               onSubmit={({ text }) => submitDraft(text)}
             />
