@@ -5,6 +5,7 @@ import { Storage, signal, type Signal } from "nsh";
 import {
   normalizeSurfacePayload,
   payloadText,
+  type AbortReason,
   type AttachThreadResponse,
   type CasRef,
   type CompactEpochResponse,
@@ -13,9 +14,11 @@ import {
   type DecisionOutcome,
   type EphemeralDelta,
   type FactEnvelope,
+  type FinishReason,
   type ListModelsResponse,
   type McpServerStatus,
   type ModelCatalogView,
+  type NestedCallAuditEntry,
   type PendingDecisionProjection,
   type PresenceEntry,
   type Principal,
@@ -23,6 +26,7 @@ import {
   type ProjectSummary,
   type ReadCasBlobResponse,
   type ResourceMeter,
+  type SideEffectClass,
   type SurfaceAction,
   type SurfacePatchInput,
   type SurfacePayload,
@@ -86,18 +90,33 @@ export interface ModelSwitchPreflightInput {
   recommendedMode?: string | null;
 }
 
+export type TranscriptSystemKind =
+  | "info"
+  | "error"
+  | "decision"
+  | "rewind"
+  | "skill"
+  | "cancel"
+  | "indeterminate";
+
 export interface TranscriptItem {
   id: string;
   role: "user" | "assistant" | "tool" | "system" | "epoch";
+  systemKind?: TranscriptSystemKind;
+  epochKind?: "compacted" | "handoff";
   title?: string;
   text: string;
   source?: string;
   attachments?: CasRef[];
+  finishReason?: FinishReason | string | null;
   epochId?: string;
   isError?: boolean;
   toolCallId?: string;
   wireName?: string;
+  sideEffect?: SideEffectClass | string;
   status?: "planned" | "running" | "completed" | "aborted";
+  abortReason?: AbortReason | string;
+  durationMs?: number;
   argumentsText?: string;
   outputText?: string;
   exitCode?: number | null;
@@ -105,6 +124,9 @@ export interface TranscriptItem {
   loadedTail?: boolean;
   offset?: number;
   casRef?: CasRef | null;
+  nestedCalls?: NestedCallAuditEntry[];
+  skillName?: string;
+  invalidatedVerificationCount?: number;
 }
 
 export interface AppStore {
@@ -545,8 +567,14 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       case "llm_call_committed": {
         streamingText.set("");
         const text = payloadText(p.assistant_text);
-        if (text.length > 0) {
-          pushItem({ role: "assistant", text });
+        const finishTag =
+          typeof p.finish_reason === "string"
+            ? p.finish_reason
+            : p.finish_reason && typeof p.finish_reason === "object"
+              ? p.finish_reason.reason
+              : null;
+        if (text.length > 0 || finishTag === "length" || finishTag === "content_filter") {
+          pushItem({ role: "assistant", text, finishReason: p.finish_reason ?? null });
         }
         if (p.reasoning) {
           reasoningText.set(payloadText(p.reasoning));
@@ -559,6 +587,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
           return {
             ...item,
             wireName: p.wire_name,
+            sideEffect: p.side_effect,
             title: `调用 ${p.wire_name}`,
             argumentsText: args,
             text: args,
@@ -589,7 +618,9 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
             text: output,
             isError: p.is_error,
             exitCode: p.exit_code ?? null,
+            durationMs: p.duration_ms,
             status: "completed",
+            expanded: p.is_error ? true : item.expanded,
             casRef,
             loadedTail: casRef ? item.loadedTail ?? false : false,
             // ~keep 首次续读从 preview 之后继续，避免 offset=0 重复拼接预览片段。
@@ -605,14 +636,19 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
             wireName: p.wire_name,
             title: `${p.wire_name} 已中止`,
             text: `原因: ${p.reason}${partial ? `\n${partial}` : ""}`,
+            abortReason: p.reason,
+            durationMs: p.duration_ms,
             isError: true,
             status: "aborted",
+            expanded: true,
           };
         });
         break;
       case "tool_call_indeterminate":
         pushItem({
           role: "system",
+          systemKind: "indeterminate",
+          toolCallId: p.tool_call_id,
           text: `工具调用 ${p.tool_call_id} 状态待恢复：${p.inspect_summary}`,
           isError: true,
         });
@@ -651,6 +687,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
         const actor = p.actor ? `(${p.actor})` : "";
         pushItem({
           role: "system",
+          systemKind: "decision",
           text: `决策 ${p.decision_token} 已收口：${p.outcome.status}${actor}`,
         });
         if (pendingDecisions().length === 0) {
@@ -671,8 +708,21 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
         taskHeartbeat.set(null);
         followUpPaused.update((paused) => ({ ...paused, [env.thread_id]: true }));
         setThreadStatus(env.thread_id, "idle");
-        pushItem({ role: "system", text: `轮次已取消：${p.reason}` });
+        pushItem({ role: "system", systemKind: "cancel", text: `轮次已取消：${p.reason}` });
         break;
+      case "checkpoint_recorded":
+        break;
+      case "project_rewound": {
+        const invalidated = p.invalidated_verification_ids.length;
+        const suffix = invalidated > 0 ? `（${invalidated} 条旧验证结果已失效）` : "";
+        pushItem({
+          role: "system",
+          systemKind: "rewind",
+          invalidatedVerificationCount: invalidated,
+          text: `已回退项目文件至检查点 ${p.to_checkpoint_id}${suffix}`,
+        });
+        break;
+      }
       case "budget_exhausted":
         streamingText.set("");
         reasoningText.set("");
@@ -691,12 +741,25 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
           status: "active",
           rollup: p.rollup,
         });
+        if (
+          p.open_reason === "tool_manifest_changed" ||
+          p.open_reason === "model_or_config_switch"
+        ) {
+          pushItem({
+            role: "epoch",
+            epochKind: "handoff",
+            epochId: p.epoch_id,
+            title: `上下文已交接（${p.model_id}）`,
+            text: p.rollup.goal || "模型或工具集变更，已开启干净上下文段",
+          });
+        }
         break;
       case "context_epoch_compacted":
         compactionLabel.set(`上下文已压缩（${p.strategy}）`);
         activeEpoch.update((epoch) => (epoch ? { ...epoch, end_seq: p.end_seq } : epoch));
         pushItem({
           role: "epoch",
+          epochKind: "compacted",
           epochId: p.closed_epoch_id,
           title: `上下文已压缩（${p.strategy}）`,
           text: `${p.tokens_before} → ${p.tokens_after} tokens`,
@@ -722,6 +785,41 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
             surfaces.update((list) => upsertSurface(list, data));
           }
           syncRichOverlay();
+        } else if (p.namespace === "context.delta" && p.ext_type === "skill_trigger") {
+          const name =
+            typeof p.data?.skill_name === "string"
+              ? p.data.skill_name
+              : typeof p.data?.name === "string"
+                ? p.data.name
+                : null;
+          if (name) {
+            const desc =
+              typeof p.data?.description === "string" && p.data.description.trim()
+                ? `（${p.data.description.trim()}）`
+                : "";
+            pushItem({
+              role: "system",
+              systemKind: "skill",
+              skillName: name,
+              text: `已加载技能 $${name}${desc}`,
+            });
+          }
+        } else if (p.namespace === "codemode" && p.ext_type === "execution_audit") {
+          const entries = Array.isArray(p.data?.entries)
+            ? (p.data.entries as NestedCallAuditEntry[])
+            : null;
+          if (entries && entries.length > 0) {
+            transcript.update((rows) => {
+              for (let index = rows.length - 1; index >= 0; index -= 1) {
+                if (rows[index].role === "tool" && rows[index].wireName === "run_code") {
+                  const next = rows.slice();
+                  next[index] = { ...rows[index], nestedCalls: entries };
+                  return next;
+                }
+              }
+              return rows;
+            });
+          }
         }
         break;
       default:

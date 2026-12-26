@@ -308,6 +308,50 @@ export interface ReasoningDelta {
   delta: string;
 }
 
+export type SideEffectClass = "read_only" | "project_write" | "external_side_effect";
+
+export type AbortReason =
+  | "cancelled"
+  | "decision_denied"
+  | "decision_expired"
+  | "decision_invalidated"
+  | "timeout"
+  | "driver_error"
+  | "crash_recovery_aborted";
+
+export type FinishReason =
+  | { reason: "stop" }
+  | { reason: "tool_use" }
+  | { reason: "length" }
+  | { reason: "content_filter" }
+  | { reason: "other"; detail: string };
+
+export type EpochOpenReason =
+  | "initial"
+  | "model_or_config_switch"
+  | "tool_manifest_changed"
+  | "compacted"
+  | "idle_cache_refresh";
+
+export type RewindScope =
+  | { mode: "full_project" }
+  | { mode: "selected_paths"; paths: string[] };
+
+export interface SnapshotAnchor {
+  backend: string;
+  object_ref: string;
+  [key: string]: unknown;
+}
+
+export interface NestedCallAuditEntry {
+  call_index?: number;
+  wire_name: string;
+  ok?: boolean;
+  is_error?: boolean;
+  duration_ms?: number;
+  [key: string]: unknown;
+}
+
 export interface DebugLlmTraceData {
   epoch_id?: string;
   step_index?: number;
@@ -346,7 +390,7 @@ export type FactPayload =
       reasoning?: PayloadOrCas | null;
       tool_calls?: Array<{ tool_call_id: string; wire_name: string; arguments: PayloadOrCas }>;
       usage?: unknown;
-      finish_reason?: unknown;
+      finish_reason?: FinishReason | string | null;
     }
   | {
       kind: "tool_call_planned";
@@ -355,7 +399,7 @@ export type FactPayload =
       wire_name: string;
       plugin_id?: string;
       tool_version?: string;
-      side_effect?: string;
+      side_effect?: SideEffectClass | string;
       idempotent_hint?: boolean;
       arguments: PayloadOrCas;
     }
@@ -373,7 +417,7 @@ export type FactPayload =
       kind: "tool_call_aborted";
       tool_call_id: string;
       wire_name: string;
-      reason: string;
+      reason: AbortReason | string;
       partial_output?: PayloadOrCas | null;
       duration_ms?: number;
     }
@@ -404,6 +448,20 @@ export type FactPayload =
   | { kind: "step_completed"; step_index: number; has_more_work: boolean }
   | { kind: "turn_completed"; total_steps: number; final_checkpoint_id?: string | null }
   | { kind: "turn_cancelled"; reason: string; final_checkpoint_id?: string | null }
+  | {
+      kind: "checkpoint_recorded";
+      checkpoint_id: string;
+      anchor: SnapshotAnchor;
+      reason: string;
+    }
+  | {
+      kind: "project_rewound";
+      from_checkpoint_id: string;
+      to_checkpoint_id: string;
+      scope: RewindScope;
+      invalidated_verification_ids: string[];
+      diff_summary: Record<string, unknown>;
+    }
   | { kind: "budget_exhausted"; meter: ResourceMeter; reason?: unknown }
   | {
       kind: "context_epoch_opened";
@@ -413,7 +471,7 @@ export type FactPayload =
       start_seq: number;
       rollup: EpochRollup;
       handoff_cas_ref?: CasRef | null;
-      open_reason?: unknown;
+      open_reason?: EpochOpenReason | string;
     }
   | {
       kind: "context_epoch_compacted";

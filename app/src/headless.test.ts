@@ -797,13 +797,14 @@ test("reasoning_delta 与 task_heartbeat 被消费且未知 ExtensionFact 静默
   store.dispose();
 });
 
-test("UI 扩展注册表只读且可按 slot 查询 Dock 挂件", () => {
+test("UI 扩展注册表只读且可按 slot 查询 Dock 挂件与 toolRenderer", () => {
   const registry = createUiExtensionRegistry([
     {
       id: "ext.alpha",
       name: "Alpha",
       version: "1.0.0",
       surfaceRenderers: [{ id: "renderer.html", surfaceKind: "html", title: "HTML" }],
+      toolRenderers: [{ id: "tool.web_search", wireName: "web_search", title: "Search" }],
       commands: [{ id: "ext.alpha.cmd", name: "/alpha" }],
       dockWidgets: [
         { id: "widget.inspect", title: "Inspect", slot: "right" },
@@ -813,9 +814,155 @@ test("UI 扩展注册表只读且可按 slot 查询 Dock 挂件", () => {
   ]);
   expect(registry.surfaceRenderer("html")?.id).toBe("renderer.html");
   expect(registry.surfaceRenderer("missing")).toBeNull();
+  expect(registry.toolRenderer("web_search")?.id).toBe("tool.web_search");
+  expect(registry.toolRenderer("missing")).toBeNull();
   expect(registry.commands().length).toBe(1);
   expect(registry.dockWidgets("left").map((widget) => widget.id)).toEqual(["widget.threads"]);
   expect(registry.dockWidgets("right").length).toBe(2);
   expect(registry.extension("ext.alpha")?.version).toBe("1.0.0");
   expect(Object.isFrozen(registry)).toBe(true);
+});
+
+test("新增 Fact（FinishReason/ProjectRewound/Handoff/SkillTrigger/CodeMode Audit/Aborted）归约", async () => {
+  const transport = new IsolatedTransport();
+  const store = createAppStore(transport);
+  await store.bootstrap();
+
+  transport.emitFact(
+    envelope(
+      7001,
+      {
+        kind: "llm_call_committed",
+        model_id: "claude-sonnet-4",
+        assistant_text: { storage: "inline", text: "部分输出" },
+        finish_reason: { reason: "length" },
+      },
+      "th_local_1",
+    ),
+  );
+  transport.emitFact(
+    envelope(
+      7002,
+      {
+        kind: "tool_call_planned",
+        tool_call_id: "tc_rc",
+        wire_name: "run_code",
+        side_effect: "read_only",
+        arguments: { storage: "inline", text: "{\"code\":\"return 1\"}" },
+      },
+      "th_local_1",
+    ),
+  );
+  transport.emitFact(
+    envelope(
+      7003,
+      {
+        kind: "tool_call_completed",
+        tool_call_id: "tc_rc",
+        wire_name: "run_code",
+        is_error: false,
+        duration_ms: 145,
+        output: { storage: "inline", text: "{\"result\":1}" },
+      },
+      "th_local_1",
+    ),
+  );
+  transport.emitFact(
+    envelope(
+      7004,
+      {
+        kind: "extension_fact",
+        namespace: "codemode",
+        ext_type: "execution_audit",
+        data: {
+          entries: [
+            { call_index: 0, wire_name: "grep", ok: true, duration_ms: 24 },
+            { call_index: 1, wire_name: "read", ok: true, duration_ms: 11 },
+          ],
+        },
+      },
+      "th_local_1",
+    ),
+  );
+  transport.emitFact(
+    envelope(
+      7005,
+      {
+        kind: "tool_call_aborted",
+        tool_call_id: "tc_abort",
+        wire_name: "bash",
+        reason: "timeout",
+        duration_ms: 30_000,
+      },
+      "th_local_1",
+    ),
+  );
+  transport.emitFact(
+    envelope(
+      7006,
+      {
+        kind: "checkpoint_recorded",
+        checkpoint_id: "cp_4",
+        anchor: { backend: "git_shadow", object_ref: "abc123" },
+        reason: "turn_end",
+      },
+      "th_local_1",
+    ),
+  );
+  transport.emitFact(
+    envelope(
+      7007,
+      {
+        kind: "project_rewound",
+        from_checkpoint_id: "cp_5",
+        to_checkpoint_id: "cp_4",
+        scope: { mode: "full_project" },
+        invalidated_verification_ids: ["v1"],
+        diff_summary: { files_changed: 2 },
+      },
+      "th_local_1",
+    ),
+  );
+  transport.emitFact(
+    envelope(
+      7008,
+      {
+        kind: "context_epoch_opened",
+        epoch_id: "ep_handoff",
+        epoch_index: 2,
+        model_id: "gpt-5",
+        start_seq: 7008,
+        open_reason: "tool_manifest_changed",
+        rollup: { goal: "继续重构", progress: [], decisions: [], verifications: [], open_questions: [] },
+      },
+      "th_local_1",
+    ),
+  );
+  transport.emitFact(
+    envelope(
+      7009,
+      {
+        kind: "extension_fact",
+        namespace: "context.delta",
+        ext_type: "skill_trigger",
+        data: { skill_name: "xylitol-dev", description: "门禁规范" },
+      },
+      "th_local_1",
+    ),
+  );
+
+  const rows = store.transcript();
+  expect(rows.find((row) => row.role === "assistant")?.finishReason).toEqual({ reason: "length" });
+  const rc = rows.find((row) => row.toolCallId === "tc_rc")!;
+  expect(rc.sideEffect).toBe("read_only");
+  expect(rc.durationMs).toBe(145);
+  expect(rc.nestedCalls?.length).toBe(2);
+  const aborted = rows.find((row) => row.toolCallId === "tc_abort")!;
+  expect(aborted.abortReason).toBe("timeout");
+  expect(aborted.expanded).toBe(true);
+  expect(rows.some((row) => row.systemKind === "rewind" && row.invalidatedVerificationCount === 1)).toBe(true);
+  expect(rows.some((row) => row.role === "epoch" && row.epochKind === "handoff")).toBe(true);
+  expect(rows.some((row) => row.systemKind === "skill" && row.skillName === "xylitol-dev")).toBe(true);
+  expect(rows.some((row) => row.text.includes("cp_4") && row.systemKind !== "rewind")).toBe(false);
+  store.dispose();
 });
