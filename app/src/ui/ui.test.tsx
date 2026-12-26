@@ -27,13 +27,15 @@ test("safeHandler 与 safeAsyncHandler 捕获同步与异步异常不向外抛�
   expect(errors).toEqual(["boom-sync", "boom-async"]);
 });
 
-test("三档符号表完备、对齐 G1 码位、无多余尾随空格且禁用 Emoji", () => {
+test("三档符号表完备、对齐 G1 码位、无多余尾随空格且机械禁用 Emoji", () => {
+  const emojiPresentation = /[\p{Emoji_Presentation}\uFE0F\u23E9-\u23FA]/u;
   for (const key of Object.keys(ICON_TABLES.nerd) as Array<keyof typeof ICON_TABLES.nerd>) {
-    const glyph = icon(key, "nerd");
-    expect(glyph.length > 0).toBe(true);
-    expect(glyph.endsWith(" ")).toBe(false);
-    expect(icon(key, "unicode").length > 0).toBe(true);
-    expect(icon(key, "ascii").length > 0).toBe(true);
+    for (const tier of ["nerd", "unicode", "ascii"] as const) {
+      const glyph = icon(key, tier);
+      expect(glyph.length > 0).toBe(true);
+      expect(glyph.endsWith(" ")).toBe(false);
+      expect(emojiPresentation.test(glyph)).toBe(false);
+    }
   }
   expect(icon("check", "nerd")).toBe("\u{F49E}");
   expect(icon("error", "nerd")).toBe("\u{F49F}");
@@ -44,11 +46,15 @@ test("三档符号表完备、对齐 G1 码位、无多余尾随空格且禁用 
   expect(icon("paused", "nerd")).toBe("‖");
 });
 
-test("UI 榜样画廊：异常回调不崩进程、ToastOverlay 不抢焦点且保留底栏输入", async () => {
-  const view = await open("./Gallery.tsx", { width: 640, height: 320 });
+test("UI 榜样画廊：活体展示 6 色相带与符号表、异常回调不崩进程、ToastOverlay 不抢焦点", async () => {
+  const view = await open("./Gallery.tsx", { width: 640, height: 420 });
 
   expect(view.shows("id:exemplar-facet")).toBe(true);
+  expect(view.shows("id:gallery-tones")).toBe(true);
+  expect(view.shows("id:gallery-icons")).toBe(true);
   expect(view.texts()).toContain("skill");
+  expect(view.texts()).toContain("warning");
+  expect(view.texts()).toContain("‖ paused");
   expect(view.texts()).toContain("已复制");
 
   await view.type("id:bottom-input", "ok");
