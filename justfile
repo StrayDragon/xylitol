@@ -154,9 +154,9 @@ app-test:
 app-vendor:
     cd tools/ui-state-check && bun run build-vendor.ts
 
-# Dev-only XState v5 Model-Based Testing against runtime app/src/navigation.ts.
+# Dev-only XState v5 vendor drift check + Model-Based Testing against runtime app/src/navigation.ts.
 app-mbt:
-    cd tools/ui-state-check && bun test
+    cd tools/ui-state-check && bun run build-vendor.ts --check && bun test
 
 # Layer 2 entry: the fast set first, then the compile-heavy set, then the
 # slowest (docs) last, so a broken commit fails cheaply.

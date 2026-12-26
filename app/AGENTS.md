@@ -22,7 +22,7 @@
 | 视觉语言、6 语义色相带、符号表、动效清单与有据例外 | [DESIGN.md](DESIGN.md) 与 [theme.json](theme.json) |
 | 通用 NSH 框架 API 与设计规范 | skill `nsh` 与 `nsh-design-guides`、`app/.nsh/types` |
 | 本仓 NSH 编码微规范与版本化实证边界（含过期清理条件） | skill `xylitol-app-nsh`（[.agents/skills/xylitol-app-nsh/SKILL.md](../.agents/skills/xylitol-app-nsh/SKILL.md)） |
-| 界面流转状态机与 Dev-only 校验 | `src/navigation.ts`、`src/state/machine.ts`（`just app-vendor` 维护 `src/vendor/xstate.js`）与 `tools/ui-state-check/` |
+| 界面流转状态机与 Dev-only 校验 | `src/navigation.ts`、`src/state/machine.ts`（`just app-vendor` 维护 `src/vendor/xstate/`）与 `tools/ui-state-check/` |
 | 视觉设计稿与实机验收 | Stitch 设计画布（初稿参考）与 `.anyfacts/`（实机截图对照验收） |
 
 ## 验收门禁

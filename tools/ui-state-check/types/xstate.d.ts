@@ -1,5 +1,5 @@
 // ~keep
-// XState v5 纯转换子集的类型声明：零外部 npm 依赖，供 nsh check 与 bun test 对齐运行时 app/src/vendor/xstate.js。
+// XState v5 纯转换子集的类型声明模板：由 build-vendor.ts 同步输出至 app/src/vendor/xstate/index.d.ts。
 
 export type EventObject = { type: string };
 
