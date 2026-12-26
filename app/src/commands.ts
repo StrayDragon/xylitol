@@ -48,7 +48,7 @@ export const COMMANDS: readonly CommandDefinition[] = Object.freeze([
     id: "compact",
     name: "/compact",
     aliases: [],
-    description: "压缩当前上下文纪元",
+    description: "压缩当前上下文",
     usage: "/compact [instructions]",
     category: "model",
   },

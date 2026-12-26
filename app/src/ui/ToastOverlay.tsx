@@ -3,6 +3,7 @@
 
 import { Overlay, platform, Text, View } from "nsh";
 import type { ToastItem, ToastVariant } from "../store";
+import { icon, type IconName, type IconTier } from "./icons";
 import { LAYOUT, TONE_CLASSES, type SemanticTone } from "./tokens";
 
 const TOAST_TONE: Readonly<Record<ToastVariant, SemanticTone>> = Object.freeze({
@@ -12,9 +13,17 @@ const TOAST_TONE: Readonly<Record<ToastVariant, SemanticTone>> = Object.freeze({
   error: "danger",
 });
 
+const TOAST_ICON: Readonly<Record<ToastVariant, IconName>> = Object.freeze({
+  info: "brand",
+  success: "check",
+  warning: "alert",
+  error: "error",
+});
+
 export interface ToastOverlayProps {
   toasts: () => ToastItem[];
   topTabsVisible?: () => boolean;
+  iconTier?: IconTier;
 }
 
 export function ToastOverlay(props: ToastOverlayProps) {
@@ -32,6 +41,7 @@ export function ToastOverlay(props: ToastOverlayProps) {
     <If when={latest()}>
       {(item) => {
         const tone = () => TONE_CLASSES[TOAST_TONE[item().variant]];
+        const glyph = () => icon(TOAST_ICON[item().variant], props.iconTier);
         return (
           <Overlay
             testID="toast-overlay"
@@ -45,10 +55,11 @@ export function ToastOverlay(props: ToastOverlayProps) {
               testID={`toast-item-${item().id}`}
               class={
                 isTerminal
-                  ? "flex-row items-center bg-popover px-1"
-                  : `flex-row items-center rounded-(--radius) bg-popover px-3 py-1.5 ${tone().stripeBorder}`
+                  ? "flex-row items-center gap-1 bg-popover px-1"
+                  : `flex-row items-center gap-2 rounded-(--radius) bg-popover px-3 py-1.5 ${tone().stripeBorder}`
               }
             >
+              <Text class={`text-xs font-semibold ${tone().text}`}>{glyph()}</Text>
               <Text testID="toast-message" class={`text-xs font-semibold ${tone().text}`}>
                 {item().message}
               </Text>

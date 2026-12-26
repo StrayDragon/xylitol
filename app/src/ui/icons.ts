@@ -1,5 +1,5 @@
 // ~keep
-// 三档终端符号表：默认 Tier 1 激进 Nerd Font（实证 10 码位均为 1 Cell，不固定补尾随空格），依次回退 Unicode 与 7-bit ASCII。
+// 三档终端符号表（对齐 Stitch G1）：默认 Tier 1 Nerd Font（实证 10 核心 PUA 均为 1 Cell，不补尾随空格），依次回退 Unicode 与 7-bit ASCII；全端严禁 Emoji（暂停固定用 ‖ U+2016）。
 
 export type IconTier = "nerd" | "unicode" | "ascii";
 
@@ -12,30 +12,52 @@ export type IconName =
   | "file"
   | "skill"
   | "branch"
+  | "alert"
   | "mcp"
   | "agent"
   | "prompt"
   | "expanded"
   | "collapsed"
   | "stripe"
-  | "rule";
+  | "rule"
+  | "aborted"
+  | "ready"
+  | "pending"
+  | "surface"
+  | "rewind"
+  | "swap"
+  | "promote"
+  | "paused"
+  | "edit"
+  | "externalLink";
 
 const NERD_ICONS: Readonly<Record<IconName, string>> = Object.freeze({
   brand: "\u{F02D9}",
-  tool: "\u{F49E}",
-  check: "\u{F49F}",
-  error: "\u{F0772}",
-  running: "\u{EB99}",
+  tool: "◆",
+  check: "\u{F49E}",
+  error: "\u{F49F}",
+  running: "\u{F0772}",
   file: "\u{F40D}",
-  skill: "\u{F0483}",
+  skill: "\u{EB99}",
   branch: "\u{F418}",
+  alert: "\u{F0483}",
   mcp: "\u{F06A5}",
   agent: "\u{EB70}",
-  prompt: "❯",
+  prompt: "\u{EB70}",
   expanded: "▾",
   collapsed: "▸",
   stripe: "▎",
   rule: "─",
+  aborted: "⊘",
+  ready: "●",
+  pending: "○",
+  surface: "◇",
+  rewind: "↺",
+  swap: "⇄",
+  promote: "⇧",
+  paused: "‖",
+  edit: "✎",
+  externalLink: "↗",
 });
 
 const UNICODE_ICONS: Readonly<Record<IconName, string>> = Object.freeze({
@@ -43,17 +65,28 @@ const UNICODE_ICONS: Readonly<Record<IconName, string>> = Object.freeze({
   tool: "◆",
   check: "✓",
   error: "✕",
-  running: "●",
-  file: "◇",
+  running: "◉",
+  file: "@",
   skill: "✦",
-  branch: "⎇",
+  branch: "⑂",
+  alert: "◬",
   mcp: "◈",
-  agent: "▸",
+  agent: "❯",
   prompt: "❯",
   expanded: "▾",
   collapsed: "▸",
   stripe: "▎",
   rule: "─",
+  aborted: "⊘",
+  ready: "●",
+  pending: "○",
+  surface: "◇",
+  rewind: "↺",
+  swap: "⇄",
+  promote: "⇧",
+  paused: "‖",
+  edit: "✎",
+  externalLink: "↗",
 });
 
 const ASCII_ICONS: Readonly<Record<IconName, string>> = Object.freeze({
@@ -61,10 +94,11 @@ const ASCII_ICONS: Readonly<Record<IconName, string>> = Object.freeze({
   tool: "+",
   check: "ok",
   error: "err",
-  running: "~",
+  running: "..",
   file: "@",
   skill: "$",
-  branch: "git",
+  branch: "fork",
+  alert: "!",
   mcp: "mcp",
   agent: ">",
   prompt: ">",
@@ -72,6 +106,16 @@ const ASCII_ICONS: Readonly<Record<IconName, string>> = Object.freeze({
   collapsed: ">",
   stripe: "|",
   rule: "-",
+  aborted: "!",
+  ready: "*",
+  pending: "o",
+  surface: "<>",
+  rewind: "undo",
+  swap: "<->",
+  promote: "^",
+  paused: "||",
+  edit: "edit",
+  externalLink: "->",
 });
 
 export const ICON_TABLES: Readonly<Record<IconTier, Readonly<Record<IconName, string>>>> =

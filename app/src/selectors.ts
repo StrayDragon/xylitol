@@ -7,6 +7,9 @@ import {
   type DebugLlmTraceData,
   type FactEnvelope,
   type FactPayload,
+  type ListModelsResponse,
+  type ResourceMeter,
+  type ThreadStatus,
 } from "./protocol";
 
 export type TraceNodeKind =
@@ -159,7 +162,7 @@ export function buildTraceTree(facts: readonly FactEnvelope[]): TraceThread {
       kind: "epoch",
       id: `epoch:implicit:${env.thread_id}`,
       epochId: "epoch_implicit",
-      label: "上下文纪元",
+      label: "上下文段",
       factSeqs: [env.global_seq],
       children: [],
       status: "active",
@@ -507,7 +510,7 @@ export function buildTraceTree(facts: readonly FactEnvelope[]): TraceThread {
           modelId: payload.model_id,
           status: "active",
           startSeq: payload.start_seq,
-          label: `纪元 ${payload.epoch_index}`,
+          label: `上下文段 ${payload.epoch_index}`,
           factSeqs: [env.global_seq],
           correlationId: env.correlation_id,
           children: [],
@@ -854,4 +857,330 @@ export function filterCompletions<T extends CompletionLike>(
   });
   scored.sort((a, b) => a.score - b.score || a.order - b.order);
   return scored.map((entry) => entry.item);
+}
+
+// ~keep 以下纯选择器为 Wave 1 展示层提供无头归约：连续只读活动组聚合、安全工具参数解析、Footer 指标与 5 类异常横幅。
+
+export interface ToolSummaryInput {
+  wireName?: string;
+  argumentsText?: string;
+  outputText?: string;
+  sideEffect?: string;
+  durationMs?: number;
+  exitCode?: number | null;
+}
+
+export interface ToolCallSummary {
+  wireName: string;
+  target: string;
+  meta: string;
+  addedLines?: number;
+  removedLines?: number;
+  writtenLines?: number;
+  codeSource?: string;
+  codeLineCount?: number;
+}
+
+function tryParseJsonObject(raw?: string): Record<string, unknown> | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("{")) return null;
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function lineCount(text: string): number {
+  if (!text) return 0;
+  return text.split("\n").length;
+}
+
+export function summarizeToolCall(input: ToolSummaryInput): ToolCallSummary {
+  const wireName = input.wireName ?? "tool";
+  const args = tryParseJsonObject(input.argumentsText);
+  const str = (key: string): string => {
+    const val = args?.[key];
+    return typeof val === "string" ? val : "";
+  };
+  const num = (key: string): number | null => {
+    const val = args?.[key];
+    return typeof val === "number" && Number.isFinite(val) ? val : null;
+  };
+
+  const filePath = str("path") || str("file_path") || str("target_file");
+  if (wireName === "read") {
+    const offset = num("offset") ?? num("start_line");
+    const limit = num("limit") ?? num("end_line");
+    const range =
+      offset !== null && limit !== null
+        ? ` (L${offset}–L${offset + limit - 1})`
+        : offset !== null
+          ? ` (L${offset}+)`
+          : "";
+    return { wireName, target: `${filePath}${range}`.trim(), meta: "" };
+  }
+  if (wireName === "edit" || wireName === "edit_guided") {
+    const oldStr = str("old_string") || str("target") || str("old_text");
+    const newStr = str("new_string") || str("replacement") || str("new_text");
+    const added = newStr ? lineCount(newStr) : 0;
+    const removed = oldStr ? lineCount(oldStr) : 0;
+    const meta = added > 0 || removed > 0 ? `+${added} -${removed}` : "";
+    return { wireName, target: filePath, meta, addedLines: added, removedLines: removed };
+  }
+  if (wireName === "write") {
+    const content = str("content");
+    const lines = content ? lineCount(content) : 0;
+    return {
+      wireName,
+      target: filePath,
+      meta: lines > 0 ? `新建 ${lines} 行` : "",
+      writtenLines: lines,
+    };
+  }
+  if (wireName === "glob") {
+    const pattern = str("pattern") || str("glob") || filePath;
+    return { wireName, target: pattern, meta: "" };
+  }
+  if (wireName === "grep") {
+    const pattern = str("pattern") || str("query");
+    const scope = filePath ? ` in ${filePath}` : "";
+    return { wireName, target: pattern ? `"${pattern}"${scope}` : scope.trim(), meta: "" };
+  }
+  if (wireName === "bash" || wireName === "shell") {
+    const cmd = str("command") || str("cmd") || (input.argumentsText ?? "").trim();
+    const meta =
+      typeof input.exitCode === "number" && input.exitCode !== 0 ? `exit ${input.exitCode}` : "";
+    return { wireName, target: cmd, meta };
+  }
+  if (wireName === "run_code") {
+    const code = str("code") || str("script");
+    const lines = code ? lineCount(code) : 0;
+    return {
+      wireName,
+      target: "脚本执行",
+      meta: lines > 0 ? `${lines} 行 JS` : "",
+      codeSource: code || undefined,
+      codeLineCount: lines,
+    };
+  }
+  return {
+    wireName,
+    target: filePath || (input.argumentsText ?? "").slice(0, 80),
+    meta: "",
+  };
+}
+
+export interface GroupableTranscriptItem {
+  id: string;
+  role: string;
+  wireName?: string;
+  sideEffect?: string;
+  durationMs?: number;
+  isError?: boolean;
+}
+
+export type GroupedTranscriptEntry<T extends GroupableTranscriptItem> =
+  | { kind: "item"; item: T }
+  | {
+      kind: "activity_group";
+      id: string;
+      items: T[];
+      counts: Record<string, number>;
+      summaryLabel: string;
+      totalDurationMs: number;
+    };
+
+const READ_ONLY_WIRE_NAMES = new Set(["read", "glob", "grep"]);
+
+function isReadOnlyGroupable(item: GroupableTranscriptItem): boolean {
+  if (item.role !== "tool" || item.isError) return false;
+  if (item.sideEffect === "read_only") return true;
+  return typeof item.wireName === "string" && READ_ONLY_WIRE_NAMES.has(item.wireName);
+}
+
+export function groupTranscriptItems<T extends GroupableTranscriptItem>(
+  items: readonly T[],
+): GroupedTranscriptEntry<T>[] {
+  const out: GroupedTranscriptEntry<T>[] = [];
+  let run: T[] = [];
+
+  const flush = () => {
+    if (run.length === 0) return;
+    if (run.length === 1) {
+      out.push({ kind: "item", item: run[0] });
+    } else {
+      const counts: Record<string, number> = {};
+      let totalDurationMs = 0;
+      for (const entry of run) {
+        const name = entry.wireName ?? "tool";
+        counts[name] = (counts[name] ?? 0) + 1;
+        totalDurationMs += entry.durationMs ?? 0;
+      }
+      const breakdown = Object.entries(counts)
+        .map(([name, count]) => `${name}×${count}`)
+        .join(", ");
+      out.push({
+        kind: "activity_group",
+        id: `group:${run[0].id}:${run.length}`,
+        items: run.slice(),
+        counts,
+        summaryLabel: `探索了 ${run.length} 项 · ${breakdown}`,
+        totalDurationMs,
+      });
+    }
+    run = [];
+  };
+
+  for (const item of items) {
+    if (isReadOnlyGroupable(item)) {
+      run.push(item);
+    } else {
+      flush();
+      out.push({ kind: "item", item });
+    }
+  }
+  flush();
+  return out;
+}
+
+export interface FooterMetricsInput {
+  threadStatus: ThreadStatus;
+  activeModelId?: string | null;
+  activeReasoningEffort?: string | null;
+  models?: ListModelsResponse | null;
+  meter: ResourceMeter;
+  pendingDecisionCount: number;
+  connectionState?: "connected" | "reconnecting" | "disconnected";
+}
+
+export interface FooterMetrics {
+  statusLabel: string;
+  statusTone: "success" | "primary" | "warning" | "danger";
+  modelLabel: string;
+  effortLabel: string | null;
+  contextPercent: number | null;
+  contextBar: string;
+  cachePercent: number | null;
+  costText: string;
+  narrowAlert: string | null;
+}
+
+export function formatFooterMetrics(input: FooterMetricsInput): FooterMetrics {
+  const statusMap: Record<
+    ThreadStatus,
+    { label: string; tone: FooterMetrics["statusTone"]; alert: string | null }
+  > = {
+    idle: { label: "ready", tone: "success", alert: null },
+    running: { label: "running", tone: "primary", alert: null },
+    waiting_decision: { label: "decision", tone: "warning", alert: "待决策" },
+    needs_recovery: { label: "recovery", tone: "danger", alert: "待恢复" },
+    budget_exhausted: { label: "limit", tone: "danger", alert: "预算熔断" },
+    archived: { label: "archived", tone: "warning", alert: null },
+  };
+  const base = statusMap[input.threadStatus] ?? statusMap.idle;
+  const activeModelId =
+    input.activeModelId || input.models?.default_model_id || "model";
+  const catalogEntry = input.models?.models.find((item) => item.model_id === activeModelId);
+  const modelLabel = catalogEntry?.display_name || activeModelId;
+  const windowLimit =
+    input.meter.context_window_limit ?? catalogEntry?.context_window ?? null;
+  const contextPercent =
+    windowLimit && windowLimit > 0
+      ? Math.min(100, Math.round((input.meter.active_context_tokens_est / windowLimit) * 100))
+      : null;
+  const filled = contextPercent !== null ? Math.round((contextPercent / 100) * 6) : 0;
+  const contextBar = `${"━".repeat(filled)}${"─".repeat(Math.max(0, 6 - filled))}`;
+  const totalIn = input.meter.total_input_tokens;
+  const cachePercent =
+    totalIn > 0
+      ? Math.min(100, Math.round((input.meter.total_cached_tokens / totalIn) * 100))
+      : null;
+  const costText = `$${(input.meter.total_cost_micros / 1_000_000).toFixed(2)}`;
+  let narrowAlert = base.alert;
+  if (input.connectionState === "disconnected") narrowAlert = "已断连";
+  else if (input.connectionState === "reconnecting") narrowAlert = "重连中";
+  else if (input.pendingDecisionCount > 0) narrowAlert = `待决策×${input.pendingDecisionCount}`;
+
+  return {
+    statusLabel: base.label,
+    statusTone:
+      input.connectionState && input.connectionState !== "connected" ? "warning" : base.tone,
+    modelLabel,
+    effortLabel: input.activeReasoningEffort || null,
+    contextPercent,
+    contextBar,
+    cachePercent,
+    costText,
+    narrowAlert,
+  };
+}
+
+export type InlineBannerKind =
+  | "missing_api_key"
+  | "host_disconnected"
+  | "rate_limited"
+  | "budget_exhausted"
+  | "needs_recovery";
+
+export interface InlineBannerState {
+  kind: InlineBannerKind;
+  tone: "warning" | "danger";
+  title: string;
+  detail: string;
+}
+
+export interface InlineBannerInput {
+  threadStatus: ThreadStatus;
+  connectionState: "connected" | "reconnecting" | "disconnected";
+  missingApiKey: boolean;
+  rateLimitMessage?: string | null;
+}
+
+export function classifyInlineBanner(input: InlineBannerInput): InlineBannerState | null {
+  if (input.connectionState !== "connected") {
+    return {
+      kind: "host_disconnected",
+      tone: "warning",
+      title: input.connectionState === "reconnecting" ? "正在重连本地守护进程" : "与本地守护进程断开连接",
+      detail: "连接恢复后将自动按水位补齐遗漏事件，历史内容仍可浏览。",
+    };
+  }
+  if (input.threadStatus === "needs_recovery") {
+    return {
+      kind: "needs_recovery",
+      tone: "danger",
+      title: "会话存在未确认的异常中断任务",
+      detail: "请先在下方确认或放弃待恢复动作，再继续执行。",
+    };
+  }
+  if (input.threadStatus === "budget_exhausted") {
+    return {
+      kind: "budget_exhausted",
+      tone: "danger",
+      title: "已触发资源或重试熔断上限",
+      detail: "可在 Inspect 查看详细开销，或新建/分叉对话继续。",
+    };
+  }
+  if (input.rateLimitMessage) {
+    return {
+      kind: "rate_limited",
+      tone: "warning",
+      title: "模型服务触发限流 (HTTP 429)",
+      detail: input.rateLimitMessage,
+    };
+  }
+  if (input.missingApiKey) {
+    return {
+      kind: "missing_api_key",
+      tone: "warning",
+      title: "当前未配置可用模型 API Key",
+      detail: "你仍可自由浏览历史对话，按 /model 查看所需环境变量配置提示。",
+    };
+  }
+  return null;
 }

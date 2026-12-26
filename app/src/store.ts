@@ -13,6 +13,7 @@ import {
   type CreateThreadRequest,
   type DecisionOutcome,
   type EphemeralDelta,
+  type EpochRollup,
   type FactEnvelope,
   type FinishReason,
   type ListModelsResponse,
@@ -90,6 +91,8 @@ export interface ModelSwitchPreflightInput {
   recommendedMode?: string | null;
 }
 
+export type ConnectionState = "connected" | "reconnecting" | "disconnected";
+
 export type TranscriptSystemKind =
   | "info"
   | "error"
@@ -97,20 +100,40 @@ export type TranscriptSystemKind =
   | "rewind"
   | "skill"
   | "cancel"
-  | "indeterminate";
+  | "indeterminate"
+  | "turn_summary";
+
+export interface OutputStreamChunk {
+  stream: string;
+  text: string;
+}
+
+export interface TurnSummaryMetrics {
+  steps: number;
+  durationMs: number;
+  totalTokens: number;
+}
 
 export interface TranscriptItem {
   id: string;
   role: "user" | "assistant" | "tool" | "system" | "epoch";
   systemKind?: TranscriptSystemKind;
   epochKind?: "compacted" | "handoff";
+  createdAtMs?: number;
+  isSteer?: boolean;
   title?: string;
   text: string;
   source?: string;
   attachments?: CasRef[];
+  modelId?: string | null;
+  reasoningEffort?: string | null;
+  reasoningText?: string;
+  reasoningDurationMs?: number;
   finishReason?: FinishReason | string | null;
   epochId?: string;
+  rollup?: EpochRollup | null;
   isError?: boolean;
+  errorRetryable?: boolean;
   toolCallId?: string;
   wireName?: string;
   sideEffect?: SideEffectClass | string;
@@ -119,6 +142,7 @@ export interface TranscriptItem {
   durationMs?: number;
   argumentsText?: string;
   outputText?: string;
+  outputChunks?: OutputStreamChunk[];
   exitCode?: number | null;
   expanded?: boolean;
   loadedTail?: boolean;
@@ -127,6 +151,7 @@ export interface TranscriptItem {
   nestedCalls?: NestedCallAuditEntry[];
   skillName?: string;
   invalidatedVerificationCount?: number;
+  turnSummary?: TurnSummaryMetrics;
 }
 
 export interface AppStore {
@@ -157,8 +182,15 @@ export interface AppStore {
   readonly docks: Signal<DocksState>;
   readonly toasts: Signal<ToastItem[]>;
   readonly themeMode: Signal<ThemeMode>;
+  readonly expandedItemIds: Signal<Record<string, boolean>>;
+  readonly connectionState: Signal<ConnectionState>;
   bootstrap(): Promise<void>;
   isReadOnly(): boolean;
+  isMissingApiKey(): boolean;
+  setConnectionState(state: ConnectionState): void;
+  isItemExpanded(id: string): boolean;
+  setItemExpanded(id: string, expanded: boolean): void;
+  toggleItemExpanded(id: string): boolean;
   submit(text: string, attachments?: CasRef[]): void;
   cancel(): void;
   resolveDecision(token: string, approve: boolean): void;
@@ -203,7 +235,7 @@ export interface AppStore {
   toggleDock(side: "left" | "right"): void;
   setDockWidget(side: "left" | "right", widget: string): void;
   swapDocks(): void;
-  pushToast(message: string, variant?: ToastVariant): string;
+  pushToast(message: string, variant?: ToastVariant, durationMs?: number): string;
   dismissToast(id: string): void;
   setThemeMode(mode: ThemeMode): void;
 }
@@ -413,7 +445,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   const taskHeartbeat = signal<TaskHeartbeat | null>(null);
   const surfaces = signal<SurfacePayload[]>([]);
   const started = signal(false);
-  const compactionLabel = signal("上下文纪元");
+  const compactionLabel = signal("上下文整理");
   const lastGlobalSeq = signal(0);
   const models = signal<ListModelsResponse | null>(null);
   const activeReasoningEffort = signal<string | null>(null);
@@ -426,6 +458,8 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   });
   const toasts = signal<ToastItem[]>([]);
   const themeMode = signal<ThemeMode>("system");
+  const expandedItemIds = signal<Record<string, boolean>>({});
+  const connectionState = signal<ConnectionState>("connected");
 
   const seenGlobalSeqs = new Set<number>();
   let unsubscribe: (() => void) | null = null;
@@ -434,7 +468,12 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   let toastCounter = 1;
   const richOpen = new Set<string>();
   const autoDequeueInFlight = new Set<string>();
+  const toastTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const threadStatusById: Record<string, ThreadStatus> = {};
+  let reasoningStartedAtMs: number | null = null;
+  let turnStartedAtMs: number | null = null;
+  let turnStartTokens = 0;
+  let lastFailedLlmError: string | null = null;
 
   const rememberThreadStatus = (threadId: string, status: ThreadStatus) => {
     if (threadId) threadStatusById[threadId] = status;
@@ -453,6 +492,36 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   };
 
   const isReadOnly = () => principal().role === "viewer";
+
+  const isMissingApiKey = (): boolean => {
+    const catalog = models();
+    if (!catalog || catalog.models.length === 0) return false;
+    if (catalog.models.every((item) => !item.available)) return true;
+    const active = catalog.models.find((item) => item.model_id === catalog.default_model_id);
+    return active ? !active.available : false;
+  };
+
+  const setConnectionState = (state: ConnectionState) => {
+    connectionState.set(state);
+  };
+
+  const isItemExpanded = (id: string): boolean => Boolean(expandedItemIds()[id]);
+
+  const setItemExpanded = (id: string, expanded: boolean) => {
+    expandedItemIds.update((map) => ({ ...map, [id]: expanded }));
+    if (id.startsWith("tool:")) {
+      const toolCallId = id.slice(5);
+      transcript.update((rows) =>
+        rows.map((item) => (item.toolCallId === toolCallId ? { ...item, expanded } : item)),
+      );
+    }
+  };
+
+  const toggleItemExpanded = (id: string): boolean => {
+    const next = !isItemExpanded(id);
+    setItemExpanded(id, next);
+    return next;
+  };
 
   const syncRichOverlay = () => {
     const api = richOverlayApi();
@@ -549,20 +618,30 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
 
     const p = env.payload;
     switch (p.kind) {
-      case "user_input_accepted":
+      case "user_input_accepted": {
         started.set(true);
+        const curStatus =
+          threadStatusById[env.thread_id] ??
+          (thread().thread_id === env.thread_id ? thread().status : "idle");
         pushItem({
           role: "user",
+          createdAtMs: env.created_at_ms,
+          isSteer: curStatus === "running" || p.source === "steer",
           text: payloadText(p.content),
           source: p.source,
           attachments: p.attachments,
         });
         break;
+      }
       case "turn_started":
+        turnStartedAtMs = env.created_at_ms || Date.now();
+        turnStartTokens = meter().total_input_tokens + meter().total_output_tokens;
+        lastFailedLlmError = null;
         setThreadStatus(env.thread_id, "running");
         break;
       case "step_started":
         reasoningText.set("");
+        reasoningStartedAtMs = null;
         break;
       case "llm_call_committed": {
         streamingText.set("");
@@ -573,12 +652,32 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
             : p.finish_reason && typeof p.finish_reason === "object"
               ? p.finish_reason.reason
               : null;
-        if (text.length > 0 || finishTag === "length" || finishTag === "content_filter") {
-          pushItem({ role: "assistant", text, finishReason: p.finish_reason ?? null });
+        const committedReasoning = p.reasoning ? payloadText(p.reasoning) : reasoningText();
+        const reasoningDurationMs =
+          reasoningStartedAtMs !== null
+            ? Math.max(0, (env.created_at_ms || Date.now()) - reasoningStartedAtMs)
+            : undefined;
+        if (
+          text.length > 0 ||
+          committedReasoning.length > 0 ||
+          finishTag === "length" ||
+          finishTag === "content_filter"
+        ) {
+          pushItem({
+            role: "assistant",
+            createdAtMs: env.created_at_ms,
+            modelId: p.model_id,
+            reasoningEffort: activeReasoningEffort(),
+            reasoningText: committedReasoning || undefined,
+            reasoningDurationMs,
+            text,
+            finishReason: p.finish_reason ?? null,
+          });
         }
         if (p.reasoning) {
           reasoningText.set(payloadText(p.reasoning));
         }
+        reasoningStartedAtMs = null;
         break;
       }
       case "tool_call_planned":
@@ -695,21 +794,56 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
         }
         break;
       }
-      case "turn_completed":
+      case "turn_completed": {
         streamingText.set("");
         reasoningText.set("");
+        reasoningStartedAtMs = null;
         taskHeartbeat.set(null);
+        const durationMs =
+          turnStartedAtMs !== null
+            ? Math.max(0, (env.created_at_ms || Date.now()) - turnStartedAtMs)
+            : 0;
+        const curTokens = meter().total_input_tokens + meter().total_output_tokens;
+        const deltaTokens = Math.max(0, curTokens - turnStartTokens);
+        const tokPart = deltaTokens > 0 ? ` · ${(deltaTokens / 1000).toFixed(1)}k tok` : "";
+        const durPart = durationMs > 0 ? ` · ${(durationMs / 1000).toFixed(1)}s` : "";
+        pushItem({
+          role: "system",
+          systemKind: "turn_summary",
+          createdAtMs: env.created_at_ms,
+          text: `已完成 · ${p.total_steps} 步${durPart}${tokPart}`,
+          turnSummary: {
+            steps: p.total_steps,
+            durationMs,
+            totalTokens: deltaTokens,
+          },
+        });
+        turnStartedAtMs = null;
         setThreadStatus(env.thread_id, "idle");
         void maybeDequeueFollowUp(env.thread_id);
         break;
-      case "turn_cancelled":
+      }
+      case "turn_cancelled": {
         streamingText.set("");
         reasoningText.set("");
+        reasoningStartedAtMs = null;
+        turnStartedAtMs = null;
         taskHeartbeat.set(null);
         followUpPaused.update((paused) => ({ ...paused, [env.thread_id]: true }));
         setThreadStatus(env.thread_id, "idle");
-        pushItem({ role: "system", systemKind: "cancel", text: `轮次已取消：${p.reason}` });
+        const isProviderFatal = p.reason.startsWith("provider_fatal:");
+        pushItem({
+          role: "system",
+          systemKind: isProviderFatal ? "error" : "cancel",
+          createdAtMs: env.created_at_ms,
+          isError: isProviderFatal,
+          errorRetryable: isProviderFatal,
+          text: isProviderFatal
+            ? `模型调用失败（${p.reason.replace(/^provider_fatal:\s*/, "")}）`
+            : `轮次已取消：${p.reason}`,
+        });
         break;
+      }
       case "checkpoint_recorded":
         break;
       case "project_rewound": {
@@ -718,18 +852,39 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
         pushItem({
           role: "system",
           systemKind: "rewind",
+          createdAtMs: env.created_at_ms,
           invalidatedVerificationCount: invalidated,
           text: `已回退项目文件至检查点 ${p.to_checkpoint_id}${suffix}`,
         });
         break;
       }
-      case "budget_exhausted":
+      case "budget_exhausted": {
         streamingText.set("");
         reasoningText.set("");
+        reasoningStartedAtMs = null;
+        turnStartedAtMs = null;
         taskHeartbeat.set(null);
         setThreadStatus(env.thread_id, "budget_exhausted");
         meter.set(p.meter);
+        const reasonObj = p.reason as Record<string, unknown> | undefined;
+        const maxRetries =
+          reasonObj &&
+          (reasonObj.kind === "max_retries_exceeded" ||
+            reasonObj.reason === "max_retries_exceeded" ||
+            "MaxRetriesExceeded" in reasonObj);
+        if (maxRetries || lastFailedLlmError) {
+          pushItem({
+            role: "system",
+            systemKind: "error",
+            createdAtMs: env.created_at_ms,
+            isError: true,
+            errorRetryable: true,
+            text: `模型调用失败（${lastFailedLlmError ?? "重试次数已耗尽"}）`,
+          });
+          lastFailedLlmError = null;
+        }
         break;
+      }
       case "context_epoch_opened":
         activeEpoch.set({
           epoch_id: p.epoch_id,
@@ -741,14 +896,27 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
           status: "active",
           rollup: p.rollup,
         });
-        if (
+        if (p.open_reason === "compacted") {
+          transcript.update((rows) => {
+            for (let index = rows.length - 1; index >= 0; index -= 1) {
+              if (rows[index].role === "epoch" && rows[index].epochKind === "compacted") {
+                const next = rows.slice();
+                next[index] = { ...rows[index], rollup: p.rollup };
+                return next;
+              }
+            }
+            return rows;
+          });
+        } else if (
           p.open_reason === "tool_manifest_changed" ||
           p.open_reason === "model_or_config_switch"
         ) {
           pushItem({
             role: "epoch",
             epochKind: "handoff",
+            createdAtMs: env.created_at_ms,
             epochId: p.epoch_id,
+            rollup: p.rollup,
             title: `上下文已交接（${p.model_id}）`,
             text: p.rollup.goal || "模型或工具集变更，已开启干净上下文段",
           });
@@ -760,6 +928,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
         pushItem({
           role: "epoch",
           epochKind: "compacted",
+          createdAtMs: env.created_at_ms,
           epochId: p.closed_epoch_id,
           title: `上下文已压缩（${p.strategy}）`,
           text: `${p.tokens_before} → ${p.tokens_after} tokens`,
@@ -804,6 +973,10 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
               text: `已加载技能 $${name}${desc}`,
             });
           }
+        } else if (p.namespace === "debug.llm_trace" && p.ext_type === "call") {
+          if (p.data?.ok === false && typeof p.data?.error === "string" && p.data.error.trim()) {
+            lastFailedLlmError = p.data.error.trim();
+          }
         } else if (p.namespace === "codemode" && p.ext_type === "execution_audit") {
           const entries = Array.isArray(p.data?.entries)
             ? (p.data.entries as NestedCallAuditEntry[])
@@ -833,15 +1006,23 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       return;
     }
     if (delta.kind === "reasoning_delta" && typeof delta.delta === "string") {
+      if (reasoningStartedAtMs === null) reasoningStartedAtMs = Date.now();
       reasoningText.update((text) => text + delta.delta);
       return;
     }
     if (delta.kind === "tool_output_chunk" && typeof delta.tool_call_id === "string") {
       upsertToolItem(delta.tool_call_id, (item) => {
         const nextOutput = `${item.outputText ?? ""}${delta.chunk}`;
+        const prevChunks = item.outputChunks ?? [];
+        const last = prevChunks[prevChunks.length - 1];
+        const nextChunks =
+          last && last.stream === delta.stream
+            ? [...prevChunks.slice(0, -1), { stream: last.stream, text: last.text + delta.chunk }]
+            : [...prevChunks, { stream: delta.stream, text: delta.chunk }];
         return {
           ...item,
           outputText: nextOutput,
+          outputChunks: nextChunks,
           text: nextOutput,
           status: "running",
           title: item.title ?? "工具输出",
@@ -1149,6 +1330,22 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     try {
       const response = await transport.switchModel(request);
       activeReasoningEffort.set(response.active_reasoning_effort ?? null);
+      if (!response.dry_run && response.resolved_mode === "in_place") {
+        const effortSuffix = response.active_reasoning_effort
+          ? `effort: ${response.active_reasoning_effort}`
+          : "";
+        const cacheSuffix =
+          response.cold_cache_est_tokens > 0
+            ? `缓存重建约 ${Math.round(response.cold_cache_est_tokens / 1000)}k tok`
+            : "";
+        const details = [effortSuffix, cacheSuffix].filter(Boolean).join(" · ");
+        pushItem({
+          role: "system",
+          systemKind: "info",
+          createdAtMs: Date.now(),
+          text: `已切换模型 → ${response.target_model_id}${details ? `（${details}）` : ""}`,
+        });
+      }
       return response;
     } catch (err) {
       pushItem({
@@ -1363,6 +1560,9 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
         return { ...item, expanded };
       }),
     );
+    if (found) {
+      expandedItemIds.update((map) => ({ ...map, [`tool:${toolCallId}`]: expanded }));
+    }
     return found;
   };
 
@@ -1444,14 +1644,33 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     }
   };
 
-  const pushToast = (message: string, variant: ToastVariant = "info"): string => {
-    const id = `toast_${toastCounter++}`;
-    toasts.update((items) => [...items.slice(-2), { id, message, variant, created_at_ms: Date.now() }]);
-    return id;
+  const dismissToast = (id: string) => {
+    const timer = toastTimers.get(id);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      toastTimers.delete(id);
+    }
+    toasts.update((items) => items.filter((item) => item.id !== id));
   };
 
-  const dismissToast = (id: string) => {
-    toasts.update((items) => items.filter((item) => item.id !== id));
+  const pushToast = (
+    message: string,
+    variant: ToastVariant = "info",
+    durationMs = 2500,
+  ): string => {
+    const id = `toast_${toastCounter++}`;
+    toasts.update((items) => [
+      ...items.slice(-2),
+      { id, message, variant, created_at_ms: Date.now() },
+    ]);
+    if (durationMs > 0) {
+      const timer = setTimeout(() => {
+        toastTimers.delete(id);
+        toasts.update((items) => items.filter((item) => item.id !== id));
+      }, durationMs);
+      toastTimers.set(id, timer);
+    }
+    return id;
   };
 
   const setThemeMode = (mode: ThemeMode) => {
@@ -1499,6 +1718,8 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     }
     richOpen.clear();
     autoDequeueInFlight.clear();
+    for (const timer of toastTimers.values()) clearTimeout(timer);
+    toastTimers.clear();
   };
 
   return {
@@ -1529,8 +1750,15 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     docks,
     toasts,
     themeMode,
+    expandedItemIds,
+    connectionState,
     bootstrap,
     isReadOnly,
+    isMissingApiKey,
+    setConnectionState,
+    isItemExpanded,
+    setItemExpanded,
+    toggleItemExpanded,
     submit,
     cancel,
     resolveDecision,

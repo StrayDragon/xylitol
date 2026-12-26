@@ -19,9 +19,13 @@ import type {
 import { MemoryMockTransport } from "./transport";
 import {
   buildTraceTree,
+  classifyInlineBanner,
   compareTraceNodes,
   filterCompletions,
+  formatFooterMetrics,
+  groupTranscriptItems,
   partitionDecisionSummary,
+  summarizeToolCall,
 } from "./selectors";
 import { COMMANDS, findCommand } from "./commands";
 import {
@@ -964,5 +968,184 @@ test("新增 Fact（FinishReason/ProjectRewound/Handoff/SkillTrigger/CodeMode Au
   expect(rows.some((row) => row.role === "epoch" && row.epochKind === "handoff")).toBe(true);
   expect(rows.some((row) => row.systemKind === "skill" && row.skillName === "xylitol-dev")).toBe(true);
   expect(rows.some((row) => row.text.includes("cp_4") && row.systemKind !== "rewind")).toBe(false);
+  store.dispose();
+});
+
+test("流内补全归约：时间戳、Steer、历史思考、轮次收束、活动组、参数摘要与 Footer/Banner", async () => {
+  const transport = new IsolatedTransport();
+  const store = createAppStore(transport);
+  await store.bootstrap();
+
+  transport.emitFact(envelope(8001, { kind: "turn_started" }, "th_local_1"));
+  transport.emitFact(
+    envelope(
+      8002,
+      {
+        kind: "user_input_accepted",
+        content: { storage: "inline", text: "插队先跑 cli 测试" },
+        source: "ui",
+      },
+      "th_local_1",
+    ),
+  );
+  transport.emitDelta({
+    kind: "reasoning_delta",
+    thread_id: "th_local_1",
+    correlation_id: "c1",
+    step_index: 0,
+    delta: "分析 bridge 宽度约束",
+  });
+  transport.emitFact(
+    envelope(
+      8003,
+      {
+        kind: "llm_call_committed",
+        step_index: 0,
+        epoch_id: "ep_1",
+        model_id: "claude-sonnet-4",
+        assistant_text: { storage: "inline", text: "结论如下" },
+        finish_reason: { reason: "stop" },
+      },
+      "th_local_1",
+    ),
+  );
+  transport.emitDelta({
+    kind: "tool_output_chunk",
+    thread_id: "th_local_1",
+    tool_call_id: "tc_bash",
+    stream: "stdout",
+    chunk: "ok\n",
+  });
+  transport.emitDelta({
+    kind: "tool_output_chunk",
+    thread_id: "th_local_1",
+    tool_call_id: "tc_bash",
+    stream: "stderr",
+    chunk: "warn\n",
+  });
+  transport.emitFact(
+    envelope(8004, { kind: "turn_completed", total_steps: 2 }, "th_local_1"),
+  );
+  transport.emitFact(
+    envelope(
+      8005,
+      {
+        kind: "context_epoch_compacted",
+        closed_epoch_id: "ep_1",
+        end_seq: 8004,
+        strategy: "manual",
+        tokens_before: 84_000,
+        tokens_after: 18_000,
+      },
+      "th_local_1",
+    ),
+  );
+  transport.emitFact(
+    envelope(
+      8006,
+      {
+        kind: "context_epoch_opened",
+        epoch_id: "ep_2",
+        epoch_index: 2,
+        model_id: "claude-sonnet-4",
+        start_seq: 8006,
+        open_reason: "compacted",
+        rollup: {
+          goal: "完成流式展示层",
+          progress: [],
+          decisions: [],
+          verifications: [],
+          open_questions: [],
+        },
+      },
+      "th_local_1",
+    ),
+  );
+
+  const rows = store.transcript();
+  const steerRow = rows.find((r) => r.role === "user")!;
+  expect(steerRow.isSteer).toBe(true);
+  expect(typeof steerRow.createdAtMs).toBe("number");
+
+  const assistantRow = rows.find((r) => r.role === "assistant")!;
+  expect(assistantRow.modelId).toBe("claude-sonnet-4");
+  expect(assistantRow.reasoningText).toBe("分析 bridge 宽度约束");
+
+  const bashRow = rows.find((r) => r.toolCallId === "tc_bash")!;
+  expect(bashRow.outputChunks?.length).toBe(2);
+  expect(bashRow.outputChunks?.[1]).toEqual({ stream: "stderr", text: "warn\n" });
+
+  const summaryRow = rows.find((r) => r.systemKind === "turn_summary")!;
+  expect(summaryRow.turnSummary?.steps).toBe(2);
+  expect(summaryRow.text).toContain("已完成 · 2 步");
+
+  const epochRow = rows.find((r) => r.role === "epoch" && r.epochKind === "compacted")!;
+  expect(epochRow.rollup?.goal).toBe("完成流式展示层");
+
+  expect(store.toggleItemExpanded("paste:1")).toBe(true);
+  expect(store.isItemExpanded("paste:1")).toBe(true);
+
+  const grouped = groupTranscriptItems([
+    { id: "t1", role: "tool", wireName: "read", sideEffect: "read_only", durationMs: 10 },
+    { id: "t2", role: "tool", wireName: "glob", sideEffect: "read_only", durationMs: 8 },
+    { id: "t3", role: "tool", wireName: "edit", sideEffect: "project_write", durationMs: 9 },
+  ]);
+  expect(grouped.length).toBe(2);
+  expect(grouped[0].kind).toBe("activity_group");
+  if (grouped[0].kind === "activity_group") {
+    expect(grouped[0].summaryLabel).toContain("探索了 2 项");
+    expect(grouped[0].totalDurationMs).toBe(18);
+  }
+
+  const editSummary = summarizeToolCall({
+    wireName: "edit",
+    argumentsText: JSON.stringify({
+      path: "crates/xylitol-cli/src/bridge.rs",
+      old_string: "a\nb",
+      new_string: "a\nb\nc",
+    }),
+  });
+  expect(editSummary.target).toBe("crates/xylitol-cli/src/bridge.rs");
+  expect(editSummary.meta).toBe("+3 -2");
+
+  const footer = formatFooterMetrics({
+    threadStatus: "idle",
+    activeModelId: "claude-sonnet-4",
+    activeReasoningEffort: "high",
+    models: {
+      default_model_id: "claude-sonnet-4",
+      profiles: [],
+      models: [
+        {
+          model_id: "claude-sonnet-4",
+          profile_name: "default",
+          context_window: 200_000,
+          reasoning_levels: ["low", "medium", "high"],
+          available: true,
+          modalities: { image: true, pdf: true, audio: false, video: false },
+        },
+      ],
+    },
+    meter: {
+      total_input_tokens: 100_000,
+      total_output_tokens: 4_000,
+      total_cached_tokens: 82_000,
+      total_cost_micros: 140_000,
+      active_context_tokens_est: 76_000,
+      elapsed_ms: 4_200,
+    },
+    pendingDecisionCount: 0,
+    connectionState: "connected",
+  });
+  expect(footer.contextPercent).toBe(38);
+  expect(footer.cachePercent).toBe(82);
+  expect(footer.costText).toBe("$0.14");
+
+  const banner = classifyInlineBanner({
+    threadStatus: "idle",
+    connectionState: "connected",
+    missingApiKey: true,
+  });
+  expect(banner?.kind).toBe("missing_api_key");
   store.dispose();
 });

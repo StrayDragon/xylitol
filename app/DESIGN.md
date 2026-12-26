@@ -17,7 +17,8 @@
 
 ## 2. 符号表与图标层级
 - 默认 **Tier 1（激进 Nerd Font）**；实证 10 个核心 PUA 码位在 `nsh 0.11` 均为 1 Cell，**不在符号后固定补空格**。
-- 回退顺序：`nerd` → `unicode`（`⬡ ◆ ● ▸ ▾ ✓ ✕ ❯ ▎ ─`）→ `ascii`（7-bit 纯文本，用于 `NO_COLOR`/极简终端）。
+- 回退顺序：`nerd` → `unicode`（`⬡ ✓ ✕ ◉ @ ✦ ⑂ ◬ ◈ ❯ ▸ ▾ ▎ ─`）→ `ascii`（7-bit 纯文本，用于 `NO_COLOR`/极简终端）。
+- **高频微符号与零 Emoji 红线**：全端禁止 Emoji；暂停固定用 `‖`（`U+2016`，禁 `⏸` `U+23F8`），高频操作统一用 `● / ○ / ◇ / ⊘ / ↺ / ⇄ / ⇧ / ‖ / ✎ / ↗`；静态 HTML 设计画布（Stitch / `.anyfacts/`）不裸写 PUA 码位，展示对应 Unicode / SVG 并标注 PUA 码位。
 
 ## 3. `nsh 0.11` 组件与布局硬约束
 - **分层纪律**：Feature Views 只消费 `src/store.ts` 与 `src/ui/`，不直接手搓 `<View role="button">`，不解构 props，所有回调经 `safeHandler` 包装。

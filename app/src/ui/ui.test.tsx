@@ -27,7 +27,7 @@ test("safeHandler 与 safeAsyncHandler 捕获同步与异步异常不向外抛�
   expect(errors).toEqual(["boom-sync", "boom-async"]);
 });
 
-test("三档符号表完备且 Nerd Font 符号不带多余尾随空格", () => {
+test("三档符号表完备、对齐 G1 码位、无多余尾随空格且禁用 Emoji", () => {
   for (const key of Object.keys(ICON_TABLES.nerd) as Array<keyof typeof ICON_TABLES.nerd>) {
     const glyph = icon(key, "nerd");
     expect(glyph.length > 0).toBe(true);
@@ -35,6 +35,13 @@ test("三档符号表完备且 Nerd Font 符号不带多余尾随空格", () => 
     expect(icon(key, "unicode").length > 0).toBe(true);
     expect(icon(key, "ascii").length > 0).toBe(true);
   }
+  expect(icon("check", "nerd")).toBe("\u{F49E}");
+  expect(icon("error", "nerd")).toBe("\u{F49F}");
+  expect(icon("running", "nerd")).toBe("\u{F0772}");
+  expect(icon("skill", "nerd")).toBe("\u{EB99}");
+  expect(icon("alert", "nerd")).toBe("\u{F0483}");
+  expect(icon("paused", "unicode")).toBe("‖");
+  expect(icon("paused", "nerd")).toBe("‖");
 });
 
 test("UI 榜样画廊：异常回调不崩进程、ToastOverlay 不抢焦点且保留底栏输入", async () => {
