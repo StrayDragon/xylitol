@@ -3,6 +3,7 @@
 
 export { Badge, type UiBadgeProps } from "./Badge";
 export { Button, type ButtonSize, type ButtonVariant, type UiButtonProps } from "./Button";
+export { Checkbox, type UiCheckboxProps } from "./Checkbox";
 export { CollapsibleRow, type UiCollapsibleRowProps } from "./CollapsibleRow";
 export { Dialog, type UiDialogProps } from "./Dialog";
 export { FacetSurface, type FacetElevation, type FacetSurfaceProps } from "./FacetSurface";

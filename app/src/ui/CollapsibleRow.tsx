@@ -4,7 +4,7 @@
 import { Text, View, type JSX } from "nsh";
 import { Button as BaseButton, Collapsible } from "nsh/base";
 import { Icon } from "./Icon";
-import type { IconTier } from "./icons";
+import type { IconName, IconTier } from "./icons";
 import { MOTION_CLASSES } from "./motion";
 import { safeHandler, type HandlerErrorSink } from "./safe";
 import { TONE_CLASSES, type SemanticTone } from "./tokens";
@@ -12,8 +12,11 @@ import { TONE_CLASSES, type SemanticTone } from "./tokens";
 export interface UiCollapsibleRowProps {
   open: boolean;
   title: string;
+  detail?: string;
   meta?: string;
   tone?: SemanticTone;
+  statusIcon?: IconName;
+  statusTone?: SemanticTone;
   iconTier?: IconTier;
   testID?: string;
   triggerTestID?: string;
@@ -51,9 +54,26 @@ export function CollapsibleRow(props: UiCollapsibleRowProps) {
           size="xs"
           iconTier={props.iconTier}
         />
+        <If when={Boolean(props.statusIcon)}>
+          {() => (
+            <Icon
+              name={props.statusIcon ?? "collapsed"}
+              tone={props.statusTone ?? "neutral"}
+              size="xs"
+              iconTier={props.iconTier}
+            />
+          )}
+        </If>
         <Text class={`select-none text-xs font-semibold ${tone().text}`}>
           {props.title}
         </Text>
+        <If when={Boolean(props.detail)}>
+          {() => (
+            <Text class="select-none text-xs text-muted-foreground">
+              {props.detail}
+            </Text>
+          )}
+        </If>
         <If when={Boolean(props.meta)}>
           {() => (
             <Text class="select-none text-xs text-muted-foreground">

@@ -2,6 +2,7 @@
 // 榜样组件：右上角非抢焦点瞬态通知浮层。实证 nsh 0.11.0 TUI ToastStack 会覆盖底栏输入框，故 TUI 固定用非可聚焦 Overlay 并在顶栏展开时下移 1 行避让。
 
 import { Overlay, platform, Text, View } from "nsh";
+import { Toast, ToastStack } from "nsh/base";
 import type { ToastItem, ToastVariant } from "../store";
 import { Icon } from "./Icon";
 import type { IconName, IconTier } from "./icons";
@@ -38,40 +39,90 @@ export function ToastOverlay(props: ToastOverlayProps) {
     return tabsOpen ? LAYOUT.topTabsHeightPt : 0;
   };
 
-  return (
-    <If when={latest()}>
-      {(item) => {
-        const toneKey = () => TOAST_TONE[item().variant];
-        const tone = () => TONE_CLASSES[toneKey()];
-        const iconName = () => TOAST_ICON[item().variant];
-        return (
-          <Overlay
-            testID="toast-overlay"
-            style={{
-              position: "fixed",
-              top: topOffset(),
-              right: isTerminal ? 0 : 12,
-            }}
-          >
-            <View
-              testID={`toast-item-${item().id}`}
-              class={
-                isTerminal
-                  ? "flex-row items-center gap-1 bg-popover px-1"
-                  : `flex-row items-center gap-2 rounded-(--radius) bg-popover px-3 py-1.5 ${tone().stripeBorder}`
-              }
+  if (isTerminal) {
+    return (
+      <If when={latest()}>
+        {(item) => {
+          const toneKey = () => TOAST_TONE[item().variant];
+          const tone = () => TONE_CLASSES[toneKey()];
+          const iconName = () => TOAST_ICON[item().variant];
+          return (
+            <Overlay
+              testID="toast-overlay"
+              style={{
+                position: "fixed",
+                top: topOffset(),
+                right: 0,
+              }}
             >
-              <Icon name={iconName()} tone={toneKey()} size="xs" iconTier={props.iconTier} />
-              <Text
-                testID="toast-message"
-                class={`select-none text-xs font-semibold ${tone().text}`}
+              <View
+                testID={`toast-item-${item().id}`}
+                class="flex-row items-center gap-1 bg-popover px-1"
               >
-                {item().message}
-              </Text>
-            </View>
-          </Overlay>
-        );
-      }}
+                <Icon name={iconName()} tone={toneKey()} size="xs" iconTier={props.iconTier} />
+                <Text
+                  testID="toast-message"
+                  class={`select-none text-xs font-semibold ${tone().text}`}
+                >
+                  {item().message}
+                </Text>
+              </View>
+            </Overlay>
+          );
+        }}
+      </If>
+    );
+  }
+
+  return (
+    <If when={props.toasts().length > 0}>
+      {() => (
+        <Overlay
+          testID="toast-overlay"
+          style={{
+            position: "fixed",
+            top: topOffset() + 8,
+            right: 12,
+          }}
+        >
+          <ToastStack
+            testID="toast-stack"
+            placement="topRight"
+            closeOnEscape={false}
+            class="w-72 gap-2"
+          >
+            <Each of={props.toasts()} key={(item) => item.id}>
+              {(item) => {
+                const toneKey = () => TOAST_TONE[item().variant];
+                const tone = () => TONE_CLASSES[toneKey()];
+                const iconName = () => TOAST_ICON[item().variant];
+                return (
+                  <Toast
+                    transitionStatus="present"
+                    accessibilityLabel={item().message}
+                    startingClass="opacity-0"
+                    endingClass="opacity-0"
+                    class="transition-opacity duration-200 ease-out motion-reduce:transition-none"
+                  >
+                    <View
+                      testID={`toast-item-${item().id}`}
+                      class={`flex-row items-center gap-2 rounded-(--radius) bg-popover px-3 py-1.5 ${tone().stripeBorder}`}
+                    >
+                      <Icon name={iconName()} tone={toneKey()} size="xs" iconTier={props.iconTier} />
+                      <Text
+                        testID="toast-message"
+                        class={`select-none text-xs font-semibold ${tone().text}`}
+                      >
+                        {item().message}
+                      </Text>
+                    </View>
+                  </Toast>
+                );
+              }}
+            </Each>
+          </ToastStack>
+        </Overlay>
+      )}
     </If>
   );
 }

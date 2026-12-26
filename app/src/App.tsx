@@ -1,14 +1,24 @@
 // ~keep
-// 应用外壳：收口为统一 Transcript + 独立可隐藏 Composer + 3 屏幕调度外壳 + 全局右上角 ToastOverlay（旧 ViewerTranscript/ViewerDecisionCard/EpochCard 已移除）。
+// 应用外壳：ErrorBoundary 保护 + S1/S2/S3 单真源路由 + 按需 TopTabs/Footer/ToastOverlay + onLayout 视口档位同步。
 
-import { signal, Text, View } from "nsh";
+import { effect, ErrorBoundary, signal, Text, View } from "nsh";
+import { viewportClassFromCols } from "./navigation";
 import { createAppStore, type AppStore } from "./store";
 import { DecisionCard } from "./components/DecisionCard";
 import { EmptyState } from "./components/EmptyState";
 import { Footer } from "./components/Footer";
 import { SurfaceCard } from "./components/SurfaceCard";
+import { TopTabs } from "./components/TopTabs";
 import { Transcript } from "./components/Transcript";
-import { FacetSurface, Input, ToastOverlay } from "./ui";
+import {
+  Button,
+  FacetSurface,
+  Icon,
+  Input,
+  ToastOverlay,
+  colsFromPoints,
+  safeHandler,
+} from "./ui";
 
 export function shouldShowConversation(store: AppStore): boolean {
   if (store.started()) return true;
@@ -20,42 +30,118 @@ export function shouldShowConversation(store: AppStore): boolean {
   );
 }
 
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 export function App(props: { store?: AppStore }) {
   const store = props.store ?? createAppStore();
   void store.bootstrap();
+
+  const screen = () => store.nav().screen;
+  const onLayout = safeHandler(
+    (event: { bounds: { size: { width: number } } }) => {
+      const viewportClass = viewportClassFromCols(
+        colsFromPoints(event.bounds.size.width),
+      );
+      if (store.nav().context.viewportClass !== viewportClass) {
+        store.dispatchNav({ type: "RESIZE", viewportClass });
+      }
+    },
+  );
+
+  effect(() => {
+    if (store.nav().screen === "S1_Start" && shouldShowConversation(store)) {
+      store.dispatchNav({ type: "OPEN_THREAD" });
+    }
+  });
+
   return (
-    <View class="flex-1 bg-background">
-      <View class="flex-1">
-        <If when={shouldShowConversation(store)}>
-          {() => <Conversation store={store} />}
+    <ErrorBoundary
+      fallback={(error, reset) => (
+        <View
+          testID="app-error"
+          class="flex-1 items-center justify-center gap-2 bg-background px-4"
+        >
+          <Icon name="error" tone="danger" size="md" />
+          <Text class="select-none text-sm font-semibold text-destructive">
+            界面渲染出错
+          </Text>
+          <Text class="select-text text-xs text-muted-foreground">
+            {errorMessage(error)}
+          </Text>
+          <Button
+            testID="app-error-retry"
+            label="重试"
+            variant="secondary"
+            onPress={reset}
+          />
+        </View>
+      )}
+    >
+      <View testID="app-shell" class="flex-1 bg-background" onLayout={onLayout}>
+        <If when={screen() === "S3_Inspect"}>
+          {() => <TopTabs store={store} />}
         </If>
-        <If when={!shouldShowConversation(store) && store.isReadOnly()}>
-          {() => (
-            <View testID="viewer-empty" class="flex-1 items-center justify-center gap-2 px-4">
-              <Text class="select-none text-sm text-muted-foreground">
-                只读围观
-              </Text>
-              <Text class="select-none text-xs text-muted-foreground">
-                当前连接仅可查看对话与事实流，不能提交输入或审批决策
-              </Text>
-            </View>
-          )}
-        </If>
-        <If when={!store.started() && !store.isReadOnly()}>
-          {() => <EmptyState store={store} />}
-        </If>
+        <View class="flex-1">
+          <If when={screen() === "S1_Start" && !store.isReadOnly()}>
+            {() => <EmptyState store={store} />}
+          </If>
+          <If when={screen() === "S1_Start" && store.isReadOnly()}>
+            {() => (
+              <View
+                testID="viewer-empty"
+                class="flex-1 items-center justify-center gap-2 px-4"
+              >
+                <Text class="select-none text-sm text-muted-foreground">
+                  只读围观
+                </Text>
+                <Text class="select-none text-xs text-muted-foreground">
+                  当前连接仅可查看对话与事实流，不能提交输入或审批决策
+                </Text>
+              </View>
+            )}
+          </If>
+          <If when={screen() === "S2_Conversation"}>
+            {() => <Conversation store={store} />}
+          </If>
+          <If when={screen() === "S3_Inspect"}>
+            {() => <InspectPlaceholder />}
+          </If>
+        </View>
+        <Footer store={store} />
+        <ToastOverlay
+          toasts={store.toasts}
+          topTabsVisible={() => store.nav().context.topTabsVisible}
+        />
       </View>
-      <Footer store={store} />
-      <ToastOverlay
-        toasts={store.toasts}
-        topTabsVisible={() => store.nav().context.topTabsVisible}
-      />
+    </ErrorBoundary>
+  );
+}
+
+function InspectPlaceholder() {
+  return (
+    <View
+      testID="inspect-placeholder"
+      class="flex-1 items-center justify-center gap-2 px-4"
+    >
+      <Icon name="brand" tone="primary" size="md" />
+      <Text class="select-none text-sm font-semibold text-foreground">
+        Inspect 代码工作视图
+      </Text>
+      <Text class="select-none text-xs text-muted-foreground">
+        轨迹与变更、载荷 JSON 与并排对比将在此接入
+      </Text>
     </View>
   );
 }
 
 function ComposerBar(props: { store: AppStore }) {
   const draft = signal("");
+  const submit = (text: string) => {
+    props.store.submit(text);
+    draft.set("");
+  };
   return (
     <View class="px-3 pb-1">
       <FacetSurface tone="primary" elevation="well">
@@ -66,10 +152,7 @@ function ComposerBar(props: { store: AppStore }) {
           value={draft()}
           submitBehavior="submit"
           onChange={({ value }) => draft.set(value)}
-          onSubmit={({ text }) => {
-            props.store.submit(text);
-            draft.set("");
-          }}
+          onSubmit={({ text }) => submit(text)}
         />
       </FacetSurface>
     </View>
@@ -86,8 +169,12 @@ function Conversation(props: { store: AppStore }) {
             <DecisionCard
               decision={decision()}
               readOnly={props.store.isReadOnly()}
-              onApprove={() => props.store.resolveDecision(decision().decision_token, true)}
-              onDeny={() => props.store.resolveDecision(decision().decision_token, false)}
+              onApprove={() =>
+                props.store.resolveDecision(decision().decision_token, true)
+              }
+              onDeny={() =>
+                props.store.resolveDecision(decision().decision_token, false)
+              }
             />
           )}
         </Each>

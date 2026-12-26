@@ -1,27 +1,171 @@
 // ~keep
-// 底部 1 行常驻 Footer：[[Thread]] 状态、MCP 计数与 ResourceMeter 摘要；高度钉成 16pt = 终端 1 Cell。
+// 无框单行常驻 Footer（16pt / 1 Cell）：消费 formatFooterMetrics，展示状态、模型、effort、ctx 进度、cache% 与费用；不含 MCP 数。
 
-import { Text, View } from "nsh";
-import { formatFooterLine, type AppStore } from "../store";
+import { computed, Text, View, type JSX } from "nsh";
+import { formatFooterMetrics } from "../selectors";
+import type { AppStore } from "../store";
+import {
+  Icon,
+  LAYOUT,
+  TONE_CLASSES,
+  type IconName,
+  type SemanticTone,
+} from "../ui";
 
-export function Footer(props: { store: AppStore }) {
+function statusIcon(status: string, connectionState: string): IconName {
+  if (connectionState === "reconnecting") return "running";
+  if (connectionState === "disconnected") return "error";
+  switch (status) {
+    case "running":
+      return "running";
+    case "waiting_decision":
+      return "alert";
+    case "needs_recovery":
+      return "error";
+    case "budget_exhausted":
+      return "error";
+    case "archived":
+      return "pending";
+    case "idle":
+      return "ready";
+    default:
+      return "ready";
+  }
+}
+
+export function Footer(props: {
+  store: AppStore;
+  pluginSlot?: () => JSX.Element;
+}) {
+  const metrics = computed(() =>
+    formatFooterMetrics({
+      threadStatus: props.store.thread().status,
+      activeModelId: props.store.models()?.default_model_id ?? null,
+      activeReasoningEffort: props.store.activeReasoningEffort(),
+      models: props.store.models(),
+      meter: props.store.meter(),
+      pendingDecisionCount: props.store.pendingDecisions().length,
+      connectionState: props.store.connectionState(),
+    }),
+  );
+  const narrow = computed(
+    () => props.store.nav().context.viewportClass === "narrow",
+  );
+  const toneClass = () => TONE_CLASSES[metrics().statusTone as SemanticTone];
+  const alertTone = () =>
+    metrics().statusTone === "danger" ? "text-destructive" : "text-warning";
+  const cacheText = () => {
+    const percent = metrics().cachePercent;
+    return percent === null ? "cache --" : `cache ${percent}%`;
+  };
+  const contextText = () => {
+    const percent = metrics().contextPercent;
+    return percent === null
+      ? `ctx ${metrics().contextBar}`
+      : `ctx ${metrics().contextBar} ${percent}%`;
+  };
+
   return (
     <View
       testID="footer"
-      class="flex-row items-center border-t border-border"
-      style={{ height: 16, paddingHorizontal: 8 }}
+      class="flex-row items-center gap-2 bg-background"
+      style={{ height: LAYOUT.cellHeightPt, paddingHorizontal: 8 }}
     >
-      <Text testID="footer-summary" class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
-        {formatFooterLine(props.store)}
-      </Text>
-      <Text testID="footer-online" class="ml-2 text-xs text-muted-foreground">
-        {`在线 ${props.store.presences().length}`}
-      </Text>
-      <If when={props.store.isReadOnly()}>
+      <View class="flex-row items-center gap-1">
+        <Icon
+          testID="footer-status-icon"
+          name={statusIcon(props.store.thread().status, props.store.connectionState())}
+          tone={metrics().statusTone as SemanticTone}
+          size="xs"
+        />
+        <Text
+          testID="footer-status"
+          class={`select-none text-xs font-semibold ${toneClass().text}`}
+          style={{ numberOfLines: 1 }}
+        >
+          {metrics().statusLabel}
+        </Text>
+      </View>
+
+      <If when={!narrow()}>
         {() => (
-          <Text testID="viewer-badge" class="ml-2 rounded bg-muted px-1 text-xs text-muted-foreground">
-            只读围观
+          <View testID="footer-model" class="flex-row items-center gap-1">
+            <Icon name="brand" tone="primary" size="xs" />
+            <Text
+              class="select-none text-xs font-semibold text-foreground"
+              style={{ numberOfLines: 1 }}
+            >
+              {metrics().modelLabel}
+            </Text>
+          </View>
+        )}
+      </If>
+
+      <If when={!narrow() && Boolean(metrics().effortLabel)}>
+        {() => (
+          <View testID="footer-effort" class="flex-row items-center gap-1">
+            <Icon name="skill" tone="skill" size="xs" />
+            <Text
+              class="select-none text-xs text-skill"
+              style={{ numberOfLines: 1 }}
+            >
+              {`effort: ${metrics().effortLabel}`}
+            </Text>
+          </View>
+        )}
+      </If>
+
+      <If when={Boolean(metrics().narrowAlert)}>
+        {() => (
+          <Text
+            testID="footer-alert"
+            class={`select-none text-xs font-semibold ${alertTone()}`}
+            style={{ numberOfLines: 1 }}
+          >
+            {metrics().narrowAlert ?? ""}
           </Text>
+        )}
+      </If>
+
+      <View class="flex-1" />
+
+      <If when={!narrow()}>
+        {() => (
+          <Text
+            testID="footer-ctx"
+            class="select-none text-xs text-muted-foreground"
+            style={{ numberOfLines: 1 }}
+          >
+            {contextText()}
+          </Text>
+        )}
+      </If>
+
+      <Text
+        testID="footer-cache"
+        class="select-none text-xs font-semibold text-warning"
+        style={{ numberOfLines: 1 }}
+      >
+        {cacheText()}
+      </Text>
+
+      <If when={!narrow()}>
+        {() => (
+          <Text
+            testID="footer-cost"
+            class="select-none text-xs text-muted-foreground"
+            style={{ numberOfLines: 1 }}
+          >
+            {metrics().costText}
+          </Text>
+        )}
+      </If>
+
+      <If when={!narrow() && Boolean(props.pluginSlot)}>
+        {() => (
+          <View testID="footer-plugin-slot" class="flex-row items-center gap-1">
+            {props.pluginSlot?.()}
+          </View>
         )}
       </If>
     </View>

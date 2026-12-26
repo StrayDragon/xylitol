@@ -2,7 +2,7 @@
 // 声明式 SurfaceCard：6 种固定原语与 actions；含 html 时兼作 TUI 降级视图与 Web 富视图入口。
 
 import { effect, platform, signal, Text, View } from "nsh";
-import { Button, Checkbox, Input } from "nsh/base";
+import { Button, Checkbox, Input } from "../ui";
 import type {
   SurfaceAction,
   SurfaceBlock,
@@ -80,7 +80,9 @@ export function SurfaceCard(props: {
               {(action) => (
                 <Button
                   testID={`surface-action-${props.payload.surface_id}-${action().id}`}
+                  label={action().label}
                   disabled={props.readOnly}
+                  variant="ghost"
                   class="rounded border border-border px-2 py-1 active:opacity-70"
                   onPress={() => props.onAction(props.payload, action())}
                 >
@@ -117,6 +119,8 @@ export function SurfaceCard(props: {
               {() => (
                 <Button
                   testID={`surface-rich-open-${props.payload.surface_id}`}
+                  label="打开富视图"
+                  variant="ghost"
                   class="rounded bg-primary px-2 py-1 active:opacity-70"
                   onPress={() => props.onOpenRich?.(props.payload)}
                 >
@@ -187,7 +191,7 @@ function BlockView(props: {
                   }-${item().id}`}
                   checked={item().checked}
                   disabled={props.readOnly}
-                  onChange={({ checked }) => {
+                  onCheckedChange={(checked) => {
                     if (props.block.type !== "checklist") return;
                     props.onPatch(
                       props.surfaceId,
@@ -226,7 +230,9 @@ function BlockView(props: {
                     testID={`surface-select-${props.surfaceId}-${
                       props.block.type === "select" ? props.block.id : ""
                     }-${option().value}`}
+                    label={option().label}
                     disabled={props.readOnly}
+                    variant="ghost"
                     class="rounded border border-border px-2 py-1 active:opacity-70"
                     onPress={() => {
                       if (props.block.type !== "select") return;

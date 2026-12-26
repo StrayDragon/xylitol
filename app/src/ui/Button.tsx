@@ -1,7 +1,7 @@
 // ~keep
 // 语义按钮封装：基于 nsh/base Button 构建，集成动效 Token、focus-visible 与 safeHandler 异常护栏。
 
-import { Text } from "nsh";
+import { Text, type JSX } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { MOTION_CLASSES } from "./motion";
 import { safeHandler, type HandlerErrorSink } from "./safe";
@@ -38,6 +38,7 @@ export interface UiButtonProps {
   testID?: string;
   accessibilityLabel?: string;
   class?: string;
+  children?: JSX.Element;
   onPress?: () => void;
   onError?: HandlerErrorSink;
 }
@@ -60,9 +61,13 @@ export function Button(props: UiButtonProps) {
       class={`rounded-(--radius) focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.buttonPress} ${VARIANT_CONTAINER[variant()]} ${SIZE_CLASSES[size()]} ${props.class ?? ""}`}
       onPress={handlePress}
     >
-      <Text class={`select-none ${VARIANT_TEXT[variant()]}`}>
-        {props.label}
-      </Text>
+      <If when={Boolean(props.children)} else={
+        <Text class={`select-none ${VARIANT_TEXT[variant()]}`}>
+          {props.label}
+        </Text>
+      }>
+        {() => props.children}
+      </If>
     </BaseButton>
   );
 }

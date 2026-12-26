@@ -71,4 +71,8 @@ test("UI 榜样画廊：Tabs / CollapsibleRow / 6 色相带与符号表、异常
   await view.press("id:exemplar-btn");
   expect(view.texts()).toContain("handler-failed");
   expect(view.texts()).toContain("已复制");
+
+  expect(view.texts()).toContain("未勾选");
+  await view.press("id:gallery-checkbox");
+  expect(view.texts()).toContain("已勾选");
 });

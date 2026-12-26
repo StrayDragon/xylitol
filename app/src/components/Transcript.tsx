@@ -1,103 +1,219 @@
 // ~keep
-// 统一对话流视图（TUI 与 Web 同源）：负责消息流、流式输出与内联可折叠上下文摘要（原 EpochCard 已收口内联），不耦合输入器。
+// 统一对话流视图（TUI 与 Web 同源）：虚拟化 List + 粘底自动滚/脱底回底胶囊，按 role/toolRenderers 分发 6 个原子流模块。
 
-import { platform, Scroll, Text, View } from "nsh";
+import { computed, effect, List, platform, Text, View } from "nsh";
+import { resolveToolRenderer } from "../registry";
 import type { AppStore, TranscriptItem } from "../store";
-import { CollapsibleRow, LAYOUT } from "../ui";
+import { Badge, Button, LAYOUT, safeHandler } from "../ui";
+import { AssistantAndMermaidRow } from "./stream/AssistantAndMermaidRow";
+import { DiffAndWriteRow } from "./stream/DiffAndWriteRow";
+import { ExecAndCodeModeRow } from "./stream/ExecAndCodeModeRow";
+import { SystemContextRow } from "./stream/SystemContextRow";
+import {
+  foldReadOnlyActivities,
+  ToolsActivityGroupRow,
+  ToolsAndActivityRow,
+  type ActivityGroupEntry,
+  type TranscriptGroupedEntry,
+} from "./stream/ToolsAndActivityRow";
+import { ImageLightboxDialog, UserAndMediaRow } from "./stream/UserAndMediaRow";
 
-const ROLE_LABEL: Record<TranscriptItem["role"], string> = {
-  user: "你",
-  assistant: "xylitol",
-  tool: "工具",
-  system: "系统",
-  epoch: "上下文",
-};
+interface JumpListRef {
+  scrollToEnd(options?: { animated?: boolean }): void;
+}
+
+function entryKey(entry: TranscriptGroupedEntry): string {
+  return entry.kind === "activity_group" ? entry.id : entry.item.id;
+}
+
+type StreamRowKind =
+  | "user"
+  | "assistant"
+  | "system"
+  | "diff"
+  | "exec"
+  | "tool";
+
+function StreamItemRow(props: { store: AppStore; item: () => TranscriptItem }) {
+  const rowKind = computed<StreamRowKind>(() => {
+    const item = props.item();
+    if (item.role === "user") return "user";
+    if (item.role === "assistant") return "assistant";
+    if (item.role === "system" && item.systemKind === "indeterminate") return "exec";
+    if (item.role === "system" || item.role === "epoch") return "system";
+    const toolKind = resolveToolRenderer(item.wireName ?? "").kind;
+    if (toolKind === "edit" || toolKind === "write") return "diff";
+    if (toolKind === "exec" || toolKind === "codeMode") return "exec";
+    return "tool";
+  });
+
+  return (
+    <View testID={`stream-item-${props.item().id}`}>
+      <If when={rowKind() === "user"}>
+        {() => <UserAndMediaRow store={props.store} item={props.item} />}
+      </If>
+      <If when={rowKind() === "assistant"}>
+        {() => <AssistantAndMermaidRow store={props.store} item={props.item} />}
+      </If>
+      <If when={rowKind() === "system"}>
+        {() => <SystemContextRow store={props.store} item={props.item} />}
+      </If>
+      <If when={rowKind() === "diff"}>
+        {() => <DiffAndWriteRow store={props.store} item={props.item} />}
+      </If>
+      <If when={rowKind() === "exec"}>
+        {() => <ExecAndCodeModeRow store={props.store} item={props.item} />}
+      </If>
+      <If when={rowKind() === "tool"}>
+        {() => <ToolsAndActivityRow store={props.store} item={props.item} />}
+      </If>
+    </View>
+  );
+}
 
 export function Transcript(props: { store: AppStore }) {
   const isTerminal = platform.idiom === "terminal";
+  let listRef: JumpListRef | null = null;
+
+  const entries = computed<TranscriptGroupedEntry[]>(() => {
+    const list: TranscriptGroupedEntry[] = [
+      ...foldReadOnlyActivities(props.store.transcript()),
+    ];
+    const streaming = props.store.streamingText();
+    const reasoning = props.store.reasoningText();
+    const heartbeat = props.store.taskHeartbeat();
+    if (streaming.length > 0 || reasoning.length > 0 || Boolean(heartbeat)) {
+      const live: TranscriptItem = {
+        id: "stream:live",
+        role: "assistant",
+        text: streaming,
+        reasoningText: reasoning || undefined,
+        modelId: props.store.models()?.default_model_id ?? null,
+        reasoningEffort: props.store.activeReasoningEffort(),
+      };
+      list.push({ kind: "item", item: live });
+    }
+    const epoch = props.store.activeEpoch();
+    if (epoch) {
+      list.push({
+        kind: "item",
+        item: {
+          id: `epoch-active:${epoch.epoch_id}`,
+          role: "epoch",
+          title: `上下文摘要 · seq ${epoch.start_seq}–${epoch.end_seq ?? "now"}`,
+          text: props.store.compactionLabel(),
+          epochId: epoch.epoch_id,
+          rollup: epoch.rollup,
+        },
+      });
+    }
+    return list;
+  });
+
+  const pinned = computed(() => props.store.nav().context.isPinnedToBottom);
+  const unread = computed(() => props.store.nav().context.unreadStreamCount);
+
+  let lastCount: number | null = null;
+  let userDetached = false;
+  effect(() => {
+    const count =
+      props.store.transcript().length +
+      props.store.streamingText().length +
+      props.store.reasoningText().length;
+    if (lastCount !== null && count > lastCount) {
+      props.store.dispatchNav({ type: "STREAM_APPEND" });
+    }
+    lastCount = count;
+  });
+
+  const handleScroll = safeHandler(
+    (event: {
+      offset: { x: number; y: number };
+      contentSize: { width: number; height: number };
+      size: { width: number; height: number };
+    }) => {
+      const distance =
+        event.contentSize.height - (event.offset.y + event.size.height);
+      if (distance > 8) {
+        props.store.dispatchNav({ type: "SCROLL_DETACH" });
+        userDetached = true;
+      } else if (distance <= 4 && !pinned() && userDetached) {
+        props.store.dispatchNav({ type: "JUMP_TO_BOTTOM" });
+        userDetached = false;
+      }
+    },
+  );
+
+  const jumpToBottom = safeHandler(() => {
+    props.store.dispatchNav({ type: "JUMP_TO_BOTTOM" });
+    listRef?.scrollToEnd({ animated: true });
+  });
 
   return (
     <View class="flex-1">
-      <Scroll
+      <List
         testID="transcript"
         class="flex-1"
+        each={entries()}
+        keyExtractor={(entry) => entryKey(entry)}
+        contentClass="gap-1 py-2"
         fadingEdgeLength={isTerminal ? undefined : LAYOUT.streamFadingEdgePt}
+        initialScrollAtEnd
+        maintainVisibleContentPosition={{
+          autoscrollToBottomThreshold: 24,
+          animated: true,
+        }}
+        onScroll={handleScroll}
+        ref={(node) => {
+          listRef = node as JumpListRef;
+        }}
       >
-        <View class="gap-2 px-3 py-2">
-          <Each of={props.store.transcript()} key={(item) => item.id}>
-            {(item) => (
-              <View class="gap-0">
-                <Text class="select-none text-xs text-muted-foreground">
-                  {item().title
-                    ? `${ROLE_LABEL[item().role]} · ${item().title}`
-                    : ROLE_LABEL[item().role]}
-                </Text>
-                <Text
-                  class={
-                    item().isError
-                      ? "select-text text-sm text-destructive"
-                      : "select-text text-sm text-foreground"
-                  }
-                >
-                  {item().text}
-                </Text>
-              </View>
-            )}
-          </Each>
-          <If when={props.store.streamingText().length > 0}>
-            {() => (
-              <View testID="streaming-delta" class="gap-0">
-                <Text class="select-none text-xs text-muted-foreground">
-                  xylitol · 生成中
-                </Text>
-                <Text class="select-text text-sm text-foreground">
-                  {props.store.streamingText()}
-                </Text>
-              </View>
-            )}
-          </If>
-          <If when={props.store.activeEpoch()}>
-            {(epoch) => {
-              const rowId = () => `epoch:${epoch().epoch_id}`;
-              return (
-                <CollapsibleRow
-                  testID="epoch-card"
-                  triggerTestID="epoch-trigger"
-                  open={props.store.isItemExpanded(rowId())}
-                  title={`上下文摘要 · seq ${epoch().start_seq}–${epoch().end_seq ?? "now"}`}
-                  meta={props.store.compactionLabel()}
-                  accessibilityLabel="上下文摘要"
-                  onToggle={() => props.store.toggleItemExpanded(rowId())}
-                >
-                  <View class="gap-1 py-1">
-                    <If when={epoch().rollup.goal.length > 0}>
-                      {() => (
-                        <Text class="select-text text-xs text-muted-foreground">
-                          {`目标 ${epoch().rollup.goal}`}
-                        </Text>
-                      )}
-                    </If>
-                    <Each of={epoch().rollup.decisions} key={(d) => d.id}>
-                      {(decision) => (
-                        <Text class="select-text text-xs text-foreground">
-                          {`· ${decision().title}：${decision().rationale}`}
-                        </Text>
-                      )}
-                    </Each>
-                    <Each of={epoch().rollup.verifications} key={(v) => v.id}>
-                      {(ver) => (
-                        <Text class="select-text text-xs text-foreground">
-                          {`${ver().status.state === "valid" ? "✓" : "✕"} ${ver().summary}`}
-                        </Text>
-                      )}
-                    </Each>
-                  </View>
-                </CollapsibleRow>
-              );
-            }}
-          </If>
-        </View>
-      </Scroll>
+        {(item) => {
+          const kind = computed(() => item().kind);
+          return (
+            <View class="px-3 py-1">
+              <If when={kind() === "activity_group"}>
+                {() => (
+                  <ToolsActivityGroupRow
+                    store={props.store}
+                    group={() => item() as ActivityGroupEntry}
+                  />
+                )}
+              </If>
+              <If when={kind() === "item"}>
+                {() => (
+                  <StreamItemRow
+                    store={props.store}
+                    item={() =>
+                      (item() as Extract<TranscriptGroupedEntry, { kind: "item" }>).item
+                    }
+                  />
+                )}
+              </If>
+            </View>
+          );
+        }}
+      </List>
+      <If when={!pinned()}>
+        {() => (
+          <View
+            testID="jump-to-bottom-bar"
+            class="flex-row items-center justify-end gap-2 px-3 pb-1"
+          >
+            <If when={unread() > 0}>
+              {() => <Badge testID="unread-count" label={`${unread()} 条新动态`} tone="primary" subtle />}
+            </If>
+            <Button
+              testID="jump-to-bottom"
+              label="↓ 回到最新"
+              variant="primary"
+              size="sm"
+              onPress={jumpToBottom}
+            />
+          </View>
+        )}
+      </If>
+      <ImageLightboxDialog store={props.store} />
     </View>
   );
 }

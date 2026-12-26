@@ -6,6 +6,7 @@ import type { ToastItem } from "../store";
 import {
   Badge,
   Button,
+  Checkbox,
   CollapsibleRow,
   FacetSurface,
   ICON_TABLES,
@@ -39,6 +40,7 @@ export function UiGallery() {
   const draft = signal("");
   const activeTab = signal("trace");
   const detailsOpen = signal(false);
+  const checked = signal(false);
   const toasts = signal<ToastItem[]>([
     { id: "gallery_1", message: "已复制", variant: "success", created_at_ms: 1 },
   ]);
@@ -75,13 +77,36 @@ export function UiGallery() {
           triggerTestID="gallery-collapsible-trigger"
           open={detailsOpen()}
           title="上下文摘要示例"
+          detail="· 3 项决策"
           meta="3 项决策"
+          statusIcon="check"
+          statusTone="success"
           onToggle={() => detailsOpen.update((v) => !v)}
         >
           <Text testID="gallery-collapsible-body" class="text-xs text-muted-foreground">
             展开正文内容
           </Text>
         </CollapsibleRow>
+        <Button
+          testID="exemplar-chip"
+          label="附件芯片示例"
+          variant="ghost"
+          class="flex-row items-center gap-1"
+        >
+          <View class="flex-row items-center gap-1">
+            <Icon name="file" tone="primary" size="xs" />
+            <Text class="text-xs text-foreground">附件芯片</Text>
+          </View>
+        </Button>
+        <Checkbox
+          testID="gallery-checkbox"
+          checked={checked()}
+          onCheckedChange={(value) => checked.set(value)}
+        >
+          <Text testID="gallery-checkbox-label" class="text-xs text-foreground">
+            {checked() ? "已勾选" : "未勾选"}
+          </Text>
+        </Checkbox>
         <View testID="gallery-tones" class="flex-row flex-wrap gap-1">
           <Each of={GALLERY_TONES} key={(tone) => tone}>
             {(tone) => <Badge label={tone()} tone={tone()} subtle />}

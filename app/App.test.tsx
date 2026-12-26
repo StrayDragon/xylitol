@@ -9,20 +9,27 @@ import type { AttachThreadResponse, SurfacePayload } from "./src/protocol";
 
 const GOAL = "目标 跑通 nsh TUI 与 Web 同源最小链路";
 
-test("空态展示 Project 与 [[Thread]]，首条输入同帧退场切入对话流与工具输出", async () => {
+test("空态展示项目/模型/工具概况与无内部术语，首条输入同帧退场切入对话流", async () => {
   const app = await open("./App.tsx");
 
   expect(app.shows("id:empty-state")).toBe(true);
-  expect(app.texts()).toContain("Project");
+  expect(app.texts()).toContain("项目");
+  expect(app.texts()).toContain("xylitol");
+  expect(app.texts()).toContain("Neutral");
+  expect(app.texts()).toContain("MCP 2/3 就绪 · 5 个外部工具");
+  expect(app.texts()).not.toContain("[[Thread]]");
   expect(app.texts()).not.toContain("[[Workspace]]");
+  expect(app.shows("id:top-tabs")).toBe(false);
 
   await app.type("id:empty-input", "跑通链路");
   await app.submit("id:empty-input");
 
   expect(app.shows("id:empty-state")).toBe(false);
+  expect(app.shows("id:top-tabs")).toBe(false);
   expect(app.shows("id:transcript")).toBe(true);
   expect(app.texts()).toContain("跑通链路");
   expect(app.texts()).toContain("ok: 0 warnings");
+  expect(app.texts().some((text) => text.includes("已完成 · 1 步"))).toBe(true);
 });
 
 test("里程碑卡片默认折叠，按下后展开 [[EpochRollup]]", async () => {
@@ -32,10 +39,14 @@ test("里程碑卡片默认折叠，按下后展开 [[EpochRollup]]", async () =
 
   expect(app.shows("id:epoch-card")).toBe(true);
   expect(app.texts()).not.toContain(GOAL);
+  expect(app.texts()).not.toContain("纪元");
+  expect(app.texts()).not.toContain("晶脉节点");
 
   await app.press("id:epoch-trigger");
 
   expect(app.texts()).toContain(GOAL);
+  expect(app.texts()).not.toContain("纪元");
+  expect(app.texts()).not.toContain("晶脉节点");
 
   await app.press("id:epoch-trigger");
 
@@ -182,14 +193,39 @@ test("Viewer 主体只读：isReadOnly 且提交与审批不触发传输", async
   store.dispose();
 });
 
-test("Admin 界面展示在线人数且不出现只读徽章", async () => {
-  const app = await open("./App.tsx");
-  expect(app.shows("id:footer-online")).toBe(true);
+test("Footer 无框单行展示状态/模型/ctx/cache/费用，移除在线人数与只读徽章 chrome", async () => {
+  const app = await open("./App.tsx", { width: 1600, height: 900 });
+  expect(app.shows("id:footer")).toBe(true);
+  expect(app.shows("id:footer-status")).toBe(true);
+  expect(app.shows("id:footer-model")).toBe(true);
+  expect(app.shows("id:footer-ctx")).toBe(true);
+  expect(app.shows("id:footer-cache")).toBe(true);
+  expect(app.shows("id:footer-cost")).toBe(true);
+  expect(app.shows("id:footer-online")).toBe(false);
   expect(app.shows("id:viewer-badge")).toBe(false);
-  expect(app.texts()).toContain("在线 1");
+  const footerTexts = app.texts("id:footer");
+  expect(footerTexts[0]).toMatch(/Neutral/);
+  expect(footerTexts[0]).toMatch(/cache 65%/);
+  expect(footerTexts[0]).toMatch(/\$0\.00/);
+  expect(footerTexts[0]).not.toMatch(/MCP/);
 });
 
-test("Viewer 界面展示只读徽章并隐藏输入与决策操作", async () => {
+test("Footer 窄屏仅保留状态警示与 cache%，隐藏宽屏模型/ctx/费用", async () => {
+  const app = await open("./App.tsx", { width: 320, height: 640 });
+  expect(app.shows("id:footer")).toBe(true);
+  expect(app.shows("id:footer-status")).toBe(true);
+  expect(app.shows("id:footer-alert")).toBe(true);
+  expect(app.shows("id:footer-cache")).toBe(true);
+  expect(app.shows("id:footer-model")).toBe(false);
+  expect(app.shows("id:footer-ctx")).toBe(false);
+  expect(app.shows("id:footer-cost")).toBe(false);
+  expect(app.shows("id:footer-online")).toBe(false);
+  expect(app.shows("id:viewer-badge")).toBe(false);
+  expect(app.texts("id:footer")[0]).toMatch(/cache 65%/);
+  expect(app.texts("id:footer")[0]).toMatch(/待决策×1/);
+});
+
+test("Viewer 界面移除只读徽章 chrome，同时隐藏输入器并禁用审批/写控件", async () => {
   const app = await open("./App.tsx", {
     storage: {
       "xylitol.preview.principal": JSON.stringify({
@@ -200,13 +236,14 @@ test("Viewer 界面展示只读徽章并隐藏输入与决策操作", async () =
       }),
     },
   });
-  expect(app.shows("id:viewer-badge")).toBe(true);
+  expect(app.shows("id:viewer-badge")).toBe(false);
+  expect(app.shows("id:footer-online")).toBe(false);
   expect(app.shows("id:decision-card-dec_tok_1")).toBe(true);
   expect(app.shows("id:decision-approve-dec_tok_1")).toBe(false);
   expect(app.shows("id:decision-deny-dec_tok_1")).toBe(false);
   expect(app.shows("id:composer-input")).toBe(false);
   expect(app.shows("id:empty-input")).toBe(false);
-  expect(app.texts()).toContain("只读围观");
+  expect(app.texts().some((text) => text.includes("只读围观"))).toBe(true);
 });
 
 // ---- F4：声明式 SurfaceCard 交互、Viewer 禁用与 TUI 富视图降级 ---- ~keep

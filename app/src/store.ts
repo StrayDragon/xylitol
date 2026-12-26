@@ -69,6 +69,20 @@ export interface ToastItem {
   created_at_ms: number;
 }
 
+export interface MermaidRenderState {
+  source: string;
+  width: number;
+  status: "loading" | "ready" | "fallback";
+  lines: string[] | null;
+}
+
+export interface LightboxState {
+  id: string;
+  src: string;
+  label: string;
+  zoom: number;
+}
+
 export interface DockState {
   open: boolean;
   widget: string;
@@ -192,6 +206,8 @@ export interface AppStore {
   readonly themeMode: Signal<ThemeMode>;
   readonly expandedItemIds: Signal<Record<string, boolean>>;
   readonly connectionState: Signal<ConnectionState>;
+  readonly lightbox: Signal<LightboxState | null>;
+  readonly mermaidBlocks: Signal<Record<string, MermaidRenderState>>;
   bootstrap(): Promise<void>;
   dispatchNav(event: UiNavigationEvent): TransitionResult;
   isReadOnly(): boolean;
@@ -238,8 +254,17 @@ export interface AppStore {
   resumeFollowUpQueue(threadId?: string): Promise<boolean>;
   setToolExpanded(toolCallId: string, expanded: boolean): boolean;
   toggleToolExpanded(toolCallId: string): boolean;
-  loadToolOutputTail(toolCallId: string, maxBytes?: number): Promise<ReadCasBlobResponse | null>;
-  loadToolOutputChunk(toolCallId: string, maxBytes?: number): Promise<ReadCasBlobResponse | null>;
+  readCasTail(toolCallId: string, maxBytes?: number): Promise<ReadCasBlobResponse | null>;
+  readCasMore(toolCallId: string, maxBytes?: number): Promise<ReadCasBlobResponse | null>;
+  renderMermaid(
+    source: string,
+    width: number,
+    cacheKey?: string,
+  ): Promise<string[] | null>;
+  openLightbox(id: string, src: string, label: string): void;
+  closeLightbox(): void;
+  setLightboxZoom(zoom: number): void;
+  zoomLightbox(delta: number): void;
   setInspectTab(tab: InspectTab): void;
   toggleDock(side: "left" | "right"): void;
   setDockWidget(side: "left" | "right", widget: string): void;
@@ -474,6 +499,8 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   const themeMode = signal<ThemeMode>("system");
   const expandedItemIds = signal<Record<string, boolean>>({});
   const connectionState = signal<ConnectionState>("connected");
+  const lightbox = signal<LightboxState | null>(null);
+  const mermaidBlocks = signal<Record<string, MermaidRenderState>>({});
 
   const seenGlobalSeqs = new Set<number>();
   let unsubscribe: (() => void) | null = null;
@@ -1595,7 +1622,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     return true;
   };
 
-  const loadToolOutputTail = async (
+  const readCasTail = async (
     toolCallId: string,
     maxBytes?: number,
   ): Promise<ReadCasBlobResponse | null> => {
@@ -1631,7 +1658,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     }
   };
 
-  const loadToolOutputChunk = async (
+  const readCasMore = async (
     toolCallId: string,
     maxBytes?: number,
   ): Promise<ReadCasBlobResponse | null> => {
@@ -1664,6 +1691,64 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       });
       return null;
     }
+  };
+
+  const renderMermaid = async (
+    source: string,
+    width: number,
+    cacheKey?: string,
+  ): Promise<string[] | null> => {
+    if (cacheKey) {
+      mermaidBlocks.update((blocks) => ({
+        ...blocks,
+        [cacheKey]: { source, width, status: "loading", lines: null },
+      }));
+    }
+    let lines: string[] | null = null;
+    try {
+      lines = await transport.renderMermaid(source, width);
+    } catch {
+      lines = null;
+    }
+    if (cacheKey) {
+      mermaidBlocks.update((blocks) => {
+        const latest = blocks[cacheKey];
+        if (latest && (latest.source !== source || latest.width !== width)) {
+          return blocks;
+        }
+        return {
+          ...blocks,
+          [cacheKey]: {
+            source,
+            width,
+            status: lines && lines.length > 0 ? "ready" : "fallback",
+            lines: lines && lines.length > 0 ? lines : null,
+          },
+        };
+      });
+    }
+    return lines;
+  };
+
+  const openLightbox = (id: string, src: string, label: string) => {
+    lightbox.set({ id, src, label, zoom: 1 });
+  };
+
+  const closeLightbox = () => {
+    lightbox.set(null);
+  };
+
+  const setLightboxZoom = (zoom: number) => {
+    const current = lightbox();
+    if (!current) return;
+    const clamped = Math.min(2, Math.max(0.5, Math.round(zoom * 100) / 100));
+    lightbox.set({ ...current, zoom: clamped });
+  };
+
+  const zoomLightbox = (delta: number) => {
+    const current = lightbox();
+    if (!current) return;
+    setLightboxZoom(current.zoom + delta);
   };
 
   const dismissToast = (id: string) => {
@@ -1784,6 +1869,8 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     themeMode,
     expandedItemIds,
     connectionState,
+    lightbox,
+    mermaidBlocks,
     bootstrap,
     dispatchNav,
     isReadOnly,
@@ -1816,8 +1903,13 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     resumeFollowUpQueue,
     setToolExpanded,
     toggleToolExpanded,
-    loadToolOutputTail,
-    loadToolOutputChunk,
+    readCasTail,
+    readCasMore,
+    renderMermaid,
+    openLightbox,
+    closeLightbox,
+    setLightboxZoom,
+    zoomLightbox,
     setInspectTab,
     toggleDock,
     setDockWidget,
@@ -1826,18 +1918,4 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     dismissToast,
     setThemeMode,
   };
-}
-
-export function formatFooterLine(store: AppStore): string {
-  const th = store.thread();
-  const status = THREAD_STATUS_LABEL[th.status] ?? th.status;
-  const mcps = store.mcpStatuses();
-  const ready = mcps.filter((s) => s.phase === "ready").length;
-  const m = store.meter();
-  const totalTok = m.total_input_tokens + m.total_output_tokens;
-  const tokLabel = `tok ${(totalTok / 1000).toFixed(1)}k`;
-  const seconds = Math.round(m.elapsed_ms / 1000);
-  const minutes = Math.floor(seconds / 60);
-  const elapsed = `${minutes}m${String(seconds % 60).padStart(2, "0")}s`;
-  return `${status} · MCP ${ready}/${mcps.length} · ${tokLabel} · ${elapsed}`;
 }

@@ -662,13 +662,13 @@ test("工具生命周期按 tool_call_id 合并并跟踪展开与 CAS 分页", a
   expect(casBefore.loadedTail).toBe(false);
   expect(casBefore.offset).toBe(6);
 
-  const chunk = await store.loadToolOutputChunk("tc_cas", 5);
+  const chunk = await store.readCasMore("tc_cas", 5);
   expect(chunk?.content).toBe("world");
   const casChunked = store.transcript().find((item) => item.toolCallId === "tc_cas")!;
   expect(casChunked.outputText).toBe("hello world");
   expect(casChunked.offset).toBe(11);
 
-  const tail = await store.loadToolOutputTail("tc_cas", 5);
+  const tail = await store.readCasTail("tc_cas", 5);
   expect(tail?.content).toBe("world");
   const casTail = store.transcript().find((item) => item.toolCallId === "tc_cas")!;
   expect(casTail.loadedTail).toBe(true);
