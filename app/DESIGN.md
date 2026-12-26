@@ -9,7 +9,7 @@ XYlitol 的界面哲学是**克制、高信噪比、拒绝「方框堆叠」**�
 1. **开放画布（`surface`）**：正文、思考流与折叠工具行直接落在 1px 左侧时间轴导轨上。
 2. **微下沉槽位（`surface-code` + 左侧 2px 语义竖条）**：`<DiffView>`、代码块、Mermaid 图表与补全浮层采用轻色带对比 + 左侧竖条（TUI 用单列 `▎`，Web/GUI 用 `border-l-2`）。
 3. **介入态凝聚（`surface-variant` + 左侧 2px 语义竖条）**：需要人工决策或输入时（`SurfaceCard`、`DecisionCard`、`InlineBanner`、`Composer`），靠 Surface 色带分层与左侧语义竖条凝聚视线。
-4. **零抖动选中与可折叠区悬停纪律**：选中行使用整行高亮色带 + 左侧 2px 竖条 + 前景加粗（绝不靠前置 `>` 造成横向抖动）；**任意可折叠区在指针移入时背景微微提亮**（TUI 复用 `nsh` 悬停色带，Web 用 `hover:` 轻提亮），整行支持点击或 `Enter`/`Space` 切换，箭头方向严格统一 `▸`（收起）/ `▾`（展开）。
+4. **零抖动选中与可折叠区悬停纪律**：列表项、Picker 选项、补全项与 Tab 选中态统一使用**整行高亮色带 + 前景加粗**（绝不前置 `>` 造成横向抖动，也**不在列表项左侧叠竖条**；左侧 2px 语义竖条专留给 `FacetSurface` 容器）。**任意可折叠区在指针移入时背景微微提亮**（TUI 复用 `nsh` 悬停色带，Web 用 `hover:` 轻提亮），整行支持点击或 `Enter`/`Space` 切换，箭头方向严格统一 `▸`（收起）/ `▾`（展开）。
 
 ### 用户可见文案纪律（去抽象化）
 内部架构术语（`ContextEpoch` / 纪元、晶脉节点、棱面、PTC）只留存于工程文档；面向用户的界面文案一律使用直觉表述（如「上下文已压缩 / 已交接」「已完成 · 3 步 · 4.2s」「脚本执行」）。
@@ -37,10 +37,27 @@ XYlitol 的界面哲学是**克制、高信噪比、拒绝「方框堆叠」**�
 
 ---
 
-## 3. 排版、间距与动效标尺
+## 3. 排版、间距与动效标尺（Motion Inventory）
 
-- **Web / GUI 字体**：结构标题用 **Atkinson Hyperlegible**，正文与控件用 **Cabin**，代码 / Diff / 尾栏指标用 **Fragment Mono**（开启 `tabular-nums`）；图标统一 16×16 `1.5px` 几何 SVG。
-- **间距与圆角**：间距阶梯 `4 / 8 / 16 / 24 / 32px`；圆角默认 `4px`（`--radius: 0.25rem`）；动效克制（状态切换 `120ms ease-out`，Surface 入场 `200ms`，退场 `140ms`，终端默认遵循减少动态效果）。
+- **Web / GUI 字体与图标**：结构标题用 **Atkinson Hyperlegible**，正文与控件用 **Cabin**，代码 / Diff / 尾栏指标用 **Fragment Mono**（开启 `tabular-nums`）；图标统一经 `src/ui/Icon.tsx` 渲染 16×16 `1.5px` 几何 SVG（GUI/Web 严禁以文本字符充当图标）。
+- **间距与圆角**：间距阶梯 `4 / 8 / 16 / 24 / 32px`；圆角默认 `4px`（`--radius: 0.25rem`）；Web/GUI 对话流 `<List>` 启用 `fadingEdgeLength={12}` 做上下 12pt 无框柔和淡出。
+- **零音效与不透明主画布（V1.0 明确边界）**：静默无音效；主代码/对话画布保持不透明，确保极高对比度与可读性。
+
+### 3.1 Motion Inventory（跨端动效清单）
+
+动效 Token 收口于 `src/ui/motion.ts`（`instant 120ms` / `fast 180ms` / `base 240ms` / `slow 360ms`），全部运行在 NSH 原生 UI 线程（零 JS 逐帧动画）：
+
+| 界面状态变化 | Web / GUI 动效工具与 Token | TUI / `reduceMotion()` 降级 |
+| --- | --- | --- |
+| 控件悬停（按钮、可折叠行） | `transition-colors duration-120 ease-out` 轻提亮 | 瞬时切悬停色带 |
+| 按钮按压 | `transition-transform duration-150 active:scale-[0.97]` | 瞬时反显/深色带（`scale-100`） |
+| S1 空态 → S2 对话流（首条输入） | 首条输入同帧退场（无拖泥带水延迟） | 同帧瞬切 |
+| 思考流 / 工具运行中 | 状态标柔和呼吸 / 旋转指示，空闲即静默 | 静态或低频字形切换，空闲静默 |
+| 折叠区展开/收起（工具/上下文摘要） | 箭头与内容区 `fast` 过渡，无弹跳 | 瞬时展开/收起 |
+| 浮层与弹窗（C7a–C7e、补全浮层） | `popupStartingStyle`/`popupEndingStyle` 轻缩放（0.97→1）+ 淡入 `200ms` / 退场 `140ms` | 瞬时显隐 |
+| Dock 边栏展开/收起（C6a/C6b） | 仅在用户主动切换时触发一次 `LayoutAnimation`（`base`） | 瞬时重排 |
+| 瞬态通知（C8 Toast） | `ToastStack(topRight)` 滑入 `200ms` / 淡出 `140ms` | 右上角非聚焦 `<Overlay>` 瞬时显隐 |
+| 高频流式 Token 与尾栏计数 | **无动效**（每帧高频变化，保持零抖动） | **无动效** |
 
 ---
 
@@ -82,14 +99,15 @@ XYlitol 的界面哲学是**克制、高信噪比、拒绝「方框堆叠」**�
 
 ---
 
-## 5. `nsh 0.11` 实证红线与跨端布局约束
+## 5. 跨端稳定布局原则与有据例外
 
-- **分层纪律**：Feature Views 只消费 `src/store.ts`、`src/selectors.ts` 与 `src/ui/`，禁止用裸 `<View role="button">` 手搓按钮，禁止解构 props，所有交互回调必须经 `safeHandler` 包装。
-- **端形态判断**：统一使用 `platform.idiom === "terminal"` 区分终端与窗口/Web，禁用 `platform.desktop`。
-- **实证组件约束**：
-  - `<DiffView>` 强制 `indicators="classic"`（TUI 下 `bars` 不可见），宽度 `>= 120` 列默认 `split`，`< 120` 列 `unified`。
-  - `<Editor>` 与 `<Tree>` 必须显式给 `flex-1` 或 `height`；TUI `<Editor>` 无 gutter 折叠箭头，须在顶条显示 `Ctrl+Shift+[ / ]` 提示；`<Tree>` 无内置 `filter` prop，由应用侧过滤重建 `items`。
-  - 模态面统一用 `<Dialog>`（`nsh 0.11` 无 `<Modal>`）；`<Image>` 缩略图统一 `32×32pt`（`≤ 20pt` 会被 TUI 省略），灯箱尺寸须 `> 20pt`。
-  - TUI 瞬态通知走右上角非聚焦 `<Overlay>`（自动圆角框占 3 行，顶栏展开时下移 1 行避让），**严禁在 TUI 使用 `ToastStack`**（实测会覆盖底栏输入行）；Web/GUI 使用 `ToastStack(topRight)`。
-  - 3 栏 Dock 仅在可用宽度 `>= 86` 列时同时展开，窄屏自动折叠护住对话流主栏最小宽度。
-  - Composer 在 Running 态锁定：`Enter = Steer`（`submitBehavior="submit"`）、`Shift+Enter`（Kitty/CSI-u）与 `Ctrl+J`（全终端 0x0A）= 换行、`Alt+Enter` / `Ctrl+Enter` = Follow-up 排队（`keymap.bind(..., { when: "always" })`），`mod+shift+enter` = 立即插队；快捷键展示交由 `keymap.label` 自动适配 macOS `⌘`/`⌥` 与 Linux `Ctrl`/`Alt`。
+- **分层纪律**：Feature Views 只消费 Headless Store 与 `src/ui/`，禁止直调 `nsh/base` 交互控件或手搓按钮；`nsh` 具体版本的实证 workaround 与过期清理条件维护在项目 skill [.agents/skills/xylitol-app-nsh/SKILL.md](../.agents/skills/xylitol-app-nsh/SKILL.md)（不固化为永久文档债务）。
+- **跨端交互约定**：
+  - Diff 视图宽度 `>= 120` 列默认 `split`，`< 120` 列 `unified`；
+  - 3 栏 Dock 仅在可用宽度 `>= 86` 列时同时展开，窄屏自动折叠护住对话流主栏最小宽度；
+  - Composer 在 Running 态锁定：`Enter = Steer`、`Shift+Enter`（Kitty/CSI-u）与 `Ctrl+J`（通用 0x0A）= 换行、`Alt+Enter` / `Ctrl+Enter` = Follow-up 排队、`mod+shift+enter` = 立即插队；快捷键展示交由 `keymap.label` 自动适配 macOS 与 Linux；
+  - Web/GUI 对话流 `<List>` 启用 `fadingEdgeLength={12}`；TUI 保持整格对齐。
+- **3 条有据例外（相对 NSH 通用指南默认项）**：
+  1. **TUI 瞬态通知走右上角非聚焦 `<Overlay>`**：实证 `nsh 0.11.0` TUI `ToastStack` 会直接覆盖底栏输入行（Web/GUI 照常使用 `ToastStack(topRight)`）。
+  2. **TUI 默认激进 Tier 1 Nerd Font**：面向现代开发者终端，按 `nerd → unicode → ascii` 降级，严禁单靠颜色表达状态；Web/GUI 遵守指南改用 SVG `<Icon>`。
+  3. **零音效与不透明主画布**：高频编码场景保持静默、高对比度与零背景透射干扰。
