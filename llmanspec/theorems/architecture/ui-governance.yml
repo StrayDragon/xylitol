@@ -18,5 +18,6 @@ tags:
   - ui
   - governance
 verify:
-  command: just app-check && just app-test
+  command: just app-verify
   timeout_sec: 120
+
