@@ -18,7 +18,7 @@ pub enum McpToolExposureMode {
     NativeDeferLoading,
 }
 
-/// 基于专题 03 公开开关判定当前配置的 MCP 工具暴露模式（零反向耦合）。
+/// 依据配置中的公开开关判定 MCP 工具暴露模式（零反向耦合）。
 pub fn resolve_tool_exposure_mode(config: &HarnessConfigSnapshot) -> McpToolExposureMode {
     if native_defer_loading_enabled(config) {
         McpToolExposureMode::NativeDeferLoading

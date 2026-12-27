@@ -16,6 +16,12 @@ use nsh_tui_host::Args;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+#[cfg(xylitol_embed_app)]
+#[allow(dead_code)]
+mod embedded_app {
+    include!(concat!(env!("OUT_DIR"), "/embedded_app.rs"));
+}
+
 /// 找不到产物时给出的自助提示：开发期热重载与构建产物各一条正路。
 const BUILD_HINT: &str = "先构建前端产物或启动热重载服务器：\n  \
      cd app && nsh build                 # 生成 app/.nsh/out/bundle.js\n  \
@@ -41,10 +47,11 @@ pub fn run(opts: TuiOptions) -> ExitCode {
         }
     };
 
+    let data_dir = resolve_data_dir(opts.data_dir.as_deref());
     if let Some(dev_url) = opts.dev_server {
         args.dev_server = Some(dev_url);
     } else {
-        match locate_bundle(opts.bundle.as_deref()) {
+        match resolve_bundle_for_run(opts.bundle.as_deref(), &data_dir) {
             Ok(path) => args.bundle = Some(path),
             Err(message) => {
                 eprintln!("xylitol: {message}\n{BUILD_HINT}");
@@ -64,7 +71,6 @@ pub fn run(opts: TuiOptions) -> ExitCode {
         }
     };
 
-    let data_dir = resolve_data_dir(opts.data_dir.as_deref());
     let project_root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
 
     #[cfg(unix)]
@@ -116,6 +122,25 @@ pub fn run(opts: TuiOptions) -> ExitCode {
             eprintln!("xylitol: {error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// 发布运行期的 bundle 解析顺序：显式参数 → `XYLITOL_APP_BUNDLE` → 内嵌材质化 → 磁盘查找。
+pub fn resolve_bundle_for_run(explicit: Option<&Path>, data_dir: &Path) -> Result<PathBuf, String> {
+    if explicit.is_some() || std::env::var_os("XYLITOL_APP_BUNDLE").is_some() {
+        return locate_bundle(explicit);
+    }
+    #[cfg(xylitol_embed_app)]
+    {
+        return materialize_embedded_bundle(
+            &data_dir.join("assets"),
+            embedded_app::EMBEDDED_TUI_BUNDLE,
+        );
+    }
+    #[cfg(not(xylitol_embed_app))]
+    {
+        let _ = data_dir;
+        locate_bundle(None)
     }
 }
 

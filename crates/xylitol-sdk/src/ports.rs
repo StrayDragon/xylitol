@@ -690,7 +690,7 @@ pub trait Tool: Send + Sync {
     ) -> Result<ToolExecOutput, ToolError>;
 }
 
-/// 纯函数上下文投影端口（由专题 03 提供完整实现，内核仅持接口与默认简单实现）。
+/// 纯函数上下文投影端口：内核仅持接口与默认简单实现。
 #[async_trait]
 pub trait ContextProjector: Send + Sync {
     async fn project(

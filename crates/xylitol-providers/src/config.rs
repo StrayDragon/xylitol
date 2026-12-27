@@ -6,10 +6,10 @@ use std::collections::BTreeMap;
 use thiserror::Error;
 use xylitol_sdk::{BudgetPolicy, ContextEvolutionMode, HarnessConfigSnapshot, HookSpec};
 
-/// `HarnessConfigSnapshot.extensions` 中供 `xylitol-providers` 与专题 04 `xylitol-mcp` 共享的标准命名空间键。
+/// 配置快照 `extensions` 中供 Provider 与 MCP 共享的标准命名空间键。
 pub const PROVIDER_EXTENSIONS_NAMESPACE: &str = "xylitol.providers";
 
-/// 读取配置快照中已解析的 `native_defer_loading` 布尔开关（供专题 04 `xylitol-mcp` 零耦合读取）。
+/// 读取配置快照中已解析的 `native_defer_loading` 布尔开关（供 MCP 零耦合读取）。
 pub fn native_defer_loading_enabled(config: &HarnessConfigSnapshot) -> bool {
     config
         .extensions

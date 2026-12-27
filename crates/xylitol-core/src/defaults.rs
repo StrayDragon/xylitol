@@ -517,7 +517,7 @@ impl HookRunner for DefaultHookRunner {
     }
 }
 
-/// 极简默认纯函数投影器（在专题 03 完整双模投影器挂载前提供最小可用投影与测试底座）。
+/// 极简默认纯函数投影器：提供最小可用投影与测试底座。
 #[derive(Debug, Default, Clone)]
 pub struct MinimalContextProjector;
 

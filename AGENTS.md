@@ -26,6 +26,14 @@ T0 真言是行为契约的唯一真源，先读 `llmanspec/specs/`；本文件�
 
 UI / 展示层属于 T2 变量面，四槽位真源边界由硬定理 `ui-governance`（[ui-governance.yml](llmanspec/theorems/architecture/ui-governance.yml)）强制约束：不写入 `llmanspec/specs/`，稳定原则归 [app/DESIGN.md](app/DESIGN.md)，色值/符号/界面状态机代码化收口于 `app/`，组件视觉选型与实机验收归 `.anyfacts/`。
 
+## 架构不变量
+
+- **10 分钟可删原则**：任何新引入的 T1/T2 策略模块、配置语法或适配层，必须能在新模型原生内化其能力后 10 分钟内整块删除且不伤 `xylitol-sdk` / `xylitol-core` / `xylitol-storage`，否则属于过度耦合。
+- **同 `[[ContextEpoch]]` 前缀严格不可变与只遮蔽不删除**：纪元首个 LLM 请求发出后，`system_blocks`、`tools` 与已发出消息前缀只追加，运行期增量（`context.delta`、Hook 结果、`[meter]`、`$skill` 按需披露）只能尾部追加；临时禁权走 `[[DecisionGate]]` Fail-Closed 遮蔽，绝不增删 `tools[]`；仅 Epoch 轮换时重建前缀并按 `supersedes_key` Treeshake。
+- **Schema-Hash 双轨切模型与禁纯文本伪工具折叠**：同 `tool_manifest_hash` 走 In-Place 新纪元 + 读时纯函数 Protocol Normalizer，异构工具契约走 Explicit Epoch Handoff 或 Fork；历史 `ToolCall` 绝不折叠为纯文本伪工具块（防 Few-Shot 伪调用自锁与格式漂移）。
+- **Rust 原语 vs JS 变量层**：Rust 只沉淀不可绕过宿主原语（`ExecDriver`、`fs.*`、`cas.*`、插件/宿主元工具）与生命周期/边界闸门；常规面向 LLM 的工具外衣、描述变体与通用 `run_code` 由进程内 JS 沙箱承接，易变策略外置配置单或插件。
+- **双总线分离**：`[[Fact]]` 账本（`xylitol-core` + `xylitol-storage`，零 `rutis` 依赖）是唯一持久化与投影真源；`rutis` 事件总线仅在 `xylitol-host` 作为运行时插件协作枢纽，`quickjs-oxide` 工具沙箱直连 `HostPrimitives` 而不绕桥。
+
 ## 7 Crate 版图
 
 ```text

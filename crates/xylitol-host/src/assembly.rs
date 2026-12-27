@@ -136,7 +136,7 @@ pub trait McpHostBridge: Send + Sync {
     }
 }
 
-/// 供专题 03（Providers / Projector / Tools）与专题 04（MCP / 协议适配器）预留的纯 SDK 扩展插槽。
+/// 纯 SDK 扩展插槽：由组合根按需注入 Provider、Projector、工具与执行边界实现。
 #[derive(Default)]
 pub struct HostExtensions {
     pub provider: Option<Arc<dyn ModelProvider>>,
@@ -319,7 +319,7 @@ impl ContextWindowGuard for ProviderWindowGuardAdapter {
     }
 }
 
-/// 占位模型提供方（在专题 03 挂载真实 OpenAI/Anthropic SDK 前安全报错，防止静默误调用）。
+/// 占位模型提供方：未注入真实 Provider 时安全报错，防止静默误调用。
 struct UnconfiguredProvider;
 
 #[async_trait]

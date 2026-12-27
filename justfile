@@ -158,6 +158,14 @@ app-vendor:
 app-mbt:
     cd tools/ui-state-check && bun run build-vendor.ts --check && bun test
 
+# Full nsh app verification gate (used by ui-governance theorem verify command).
+app-verify: app-check app-test app-mbt
+
+# Single-binary release build: bake app bundle + web assets behind XYLITOL_EMBED_APP=1.
+release-build:
+    cd app && nsh build --release && nsh package --target web -o .nsh/out/web
+    XYLITOL_EMBED_APP=1 cargo build --release -p xylitol-cli
+
 # Layer 2 entry: the fast set first, then the compile-heavy set, then the
 # slowest (docs) last, so a broken commit fails cheaply.
 [arg('verbosity', pattern='quiet|normal|verbose')]
