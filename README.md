@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="assets/logo.svg" alt="XYlitol" width="40%"/>
+  <img src="assets/logo.svg" alt="XYlitol" width="55%"/>
 
   # XYlitol
 
@@ -9,8 +9,6 @@
 </div>
 
 ---
-
-XYlitol 是一个面向个人开发者的开箱即用 coding agent。
 
 > [!WARNING]
 > **预发布阶段（0.0.0-pre）**
