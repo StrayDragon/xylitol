@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="assets/logo.svg" alt="XYlitol" width="160" height="160"/>
+  <img src="assets/logo.svg" alt="XYlitol" width="40%"/>
 
   # XYlitol
 
