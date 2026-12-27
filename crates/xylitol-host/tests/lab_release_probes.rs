@@ -1,4 +1,7 @@
 //! 真实 API 发布前探针：手动运行，不进 `just qa`（缺 Key 时显式跳过）。
+//!
+//! 可用 `XYLITOL_LAB_OPENAI_BASE_URL` / `XYLITOL_LAB_OPENAI_MODEL` 与
+//! `XYLITOL_LAB_ANTHROPIC_BASE_URL` / `XYLITOL_LAB_ANTHROPIC_MODEL` 指向本地兼容网关。
 
 use serde::de::DeserializeOwned;
 use std::fs;
@@ -7,10 +10,62 @@ use std::sync::Arc;
 use std::time::Duration;
 use tempfile::TempDir;
 use xylitol_host::*;
-use xylitol_providers::{ModelCatalog, ProvidersConfigFile};
+use xylitol_providers::{
+    DEFAULT_ANTHROPIC_MODEL, DEFAULT_OPENAI_MODEL, ModelCatalog, ModelEntryConfig,
+    ProvidersConfigFile,
+};
 use xylitol_sdk::*;
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(240);
+
+fn env_nonempty(key: &str) -> Option<String> {
+    std::env::var(key)
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
+fn openai_probe_model() -> String {
+    env_nonempty("XYLITOL_LAB_OPENAI_MODEL").unwrap_or_else(|| DEFAULT_OPENAI_MODEL.to_owned())
+}
+
+fn anthropic_probe_model() -> String {
+    env_nonempty("XYLITOL_LAB_ANTHROPIC_MODEL")
+        .unwrap_or_else(|| DEFAULT_ANTHROPIC_MODEL.to_owned())
+}
+
+fn probe_providers() -> ProvidersConfigFile {
+    let env = |key: &str| std::env::var(key).ok();
+    let openai_model = openai_probe_model();
+    let anthropic_model = anthropic_probe_model();
+    let mut providers = ProvidersConfigFile::zero_config_default(env, Some(&openai_model));
+    providers.default_provider = "openai".to_owned();
+    providers.default_model = Some(openai_model.clone());
+    for (provider, model_id) in [
+        ("openai", openai_model.as_str()),
+        ("anthropic", anthropic_model.as_str()),
+    ] {
+        providers.models.insert(
+            model_id.to_owned(),
+            ModelEntryConfig {
+                provider: Some(provider.to_owned()),
+                profile: Some("neutral".to_owned()),
+                ..ModelEntryConfig::default()
+            },
+        );
+    }
+    if let Some(base_url) = env_nonempty("XYLITOL_LAB_OPENAI_BASE_URL")
+        && let Some(endpoint) = providers.providers.get_mut("openai")
+    {
+        endpoint.base_url = Some(base_url);
+    }
+    if let Some(base_url) = env_nonempty("XYLITOL_LAB_ANTHROPIC_BASE_URL")
+        && let Some(endpoint) = providers.providers.get_mut("anthropic")
+    {
+        endpoint.base_url = Some(base_url);
+    }
+    providers
+}
 
 fn has_key(key: &str) -> bool {
     std::env::var(key).is_ok_and(|value| !value.trim().is_empty())
@@ -28,10 +83,9 @@ fn skip_if_missing(keys: &[&str]) -> bool {
 
 async fn boot_probe(data_dir: &Path, project: &Path, default_model: &str) -> Arc<HostRuntime> {
     let env = |key: &str| std::env::var(key).ok();
-    let providers = ProvidersConfigFile::zero_config_default(env, Some(default_model));
     let mut cfg = HostConfig::new(data_dir);
     cfg.configure_providers(
-        providers,
+        probe_providers(),
         Some(default_model),
         Arc::new(ModelCatalog::builtin()),
         env,
@@ -176,13 +230,14 @@ async fn lab_openai_responses_stream_and_tool_roundtrip() {
     if skip_if_missing(&["OPENAI_API_KEY"]) {
         return;
     }
+    let model = openai_probe_model();
     let dir = TempDir::new().expect("tempdir");
     let project = dir.path().join("project");
     fs::create_dir_all(&project).expect("create project");
     fs::write(project.join("seed.txt"), "seed-openai-42\n").expect("write seed");
 
-    let runtime = boot_probe(&dir.path().join("data"), &project, "gpt-5.4").await;
-    let thread_id = create_thread(&runtime, &project, "gpt-5.4").await;
+    let runtime = boot_probe(&dir.path().join("data"), &project, &model).await;
+    let thread_id = create_thread(&runtime, &project, &model).await;
     submit_and_wait(
         &runtime,
         &thread_id,
@@ -201,13 +256,14 @@ async fn lab_anthropic_messages_stream_and_tool_roundtrip() {
     if skip_if_missing(&["ANTHROPIC_API_KEY"]) {
         return;
     }
+    let model = anthropic_probe_model();
     let dir = TempDir::new().expect("tempdir");
     let project = dir.path().join("project");
     fs::create_dir_all(&project).expect("create project");
     fs::write(project.join("seed.txt"), "seed-anthropic-42\n").expect("write seed");
 
-    let runtime = boot_probe(&dir.path().join("data"), &project, "claude-sonnet-4-6").await;
-    let thread_id = create_thread(&runtime, &project, "claude-sonnet-4-6").await;
+    let runtime = boot_probe(&dir.path().join("data"), &project, &model).await;
+    let thread_id = create_thread(&runtime, &project, &model).await;
     submit_and_wait(
         &runtime,
         &thread_id,
@@ -226,14 +282,16 @@ async fn lab_cross_provider_switch_cancel_and_restart_recovery() {
     if skip_if_missing(&["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]) {
         return;
     }
+    let openai_model = openai_probe_model();
+    let anthropic_model = anthropic_probe_model();
     let dir = TempDir::new().expect("tempdir");
     let project = dir.path().join("project");
     fs::create_dir_all(&project).expect("create project");
     fs::write(project.join("seed.txt"), "seed-cross-42\n").expect("write seed");
     let data_dir = dir.path().join("data");
 
-    let runtime = boot_probe(&data_dir, &project, "gpt-5.4").await;
-    let thread_id = create_thread(&runtime, &project, "gpt-5.4").await;
+    let runtime = boot_probe(&data_dir, &project, &openai_model).await;
+    let thread_id = create_thread(&runtime, &project, &openai_model).await;
     submit_and_wait(
         &runtime,
         &thread_id,
@@ -247,7 +305,7 @@ async fn lab_cross_provider_switch_cancel_and_restart_recovery() {
             &runtime,
             HostRequest::SwitchModel {
                 thread_id: thread_id.clone(),
-                model_id: "claude-sonnet-4-6".into(),
+                model_id: anthropic_model.clone(),
                 profile_name: None,
                 reasoning_effort: None,
                 mode: Some(SwitchMode::Auto),
@@ -258,7 +316,7 @@ async fn lab_cross_provider_switch_cancel_and_restart_recovery() {
         "auto switch to anthropic",
     );
     assert_eq!(in_place.resolved_mode, "in_place");
-    assert_eq!(in_place.target_model_id, "claude-sonnet-4-6");
+    assert_eq!(in_place.target_model_id, anthropic_model);
 
     submit_and_wait(
         &runtime,
@@ -281,7 +339,7 @@ async fn lab_cross_provider_switch_cancel_and_restart_recovery() {
             &runtime,
             HostRequest::SwitchModel {
                 thread_id: thread_id.clone(),
-                model_id: "gpt-5.4".into(),
+                model_id: openai_model.clone(),
                 profile_name: None,
                 reasoning_effort: None,
                 mode: Some(SwitchMode::Handoff),
@@ -301,14 +359,14 @@ async fn lab_cross_provider_switch_cancel_and_restart_recovery() {
         .expect("get epoch")
         .expect("active epoch");
     assert_ne!(epoch_after_handoff.epoch_id, epoch_before_handoff.epoch_id);
-    assert_eq!(epoch_after_handoff.model_id, "gpt-5.4");
+    assert_eq!(epoch_after_handoff.model_id, openai_model);
 
     let fork: SwitchModelResponse = decode_ok(
         rpc(
             &runtime,
             HostRequest::SwitchModel {
                 thread_id: thread_id.clone(),
-                model_id: "claude-sonnet-4-6".into(),
+                model_id: anthropic_model.clone(),
                 profile_name: None,
                 reasoning_effort: None,
                 mode: Some(SwitchMode::Fork),
@@ -328,7 +386,7 @@ async fn lab_cross_provider_switch_cancel_and_restart_recovery() {
         .await
         .expect("get parent epoch")
         .expect("parent active epoch");
-    assert_eq!(parent_epoch.model_id, "gpt-5.4");
+    assert_eq!(parent_epoch.model_id, openai_model);
 
     let submitted: serde_json::Value = decode_ok(
         rpc(
@@ -383,7 +441,7 @@ async fn lab_cross_provider_switch_cancel_and_restart_recovery() {
     runtime.shutdown().await.expect("shutdown first runtime");
     drop(runtime);
 
-    let restarted = boot_probe(&data_dir, &project, "gpt-5.4").await;
+    let restarted = boot_probe(&data_dir, &project, &openai_model).await;
     let reattached: AttachThreadResponse = decode_ok(
         rpc(
             &restarted,

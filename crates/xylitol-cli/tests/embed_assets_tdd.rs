@@ -2,25 +2,50 @@
 
 use std::fs;
 use tempfile::TempDir;
-use xylitol_cli::tui::{materialize_embedded_bundle, resolve_bundle_for_run};
+use xylitol_cli::tui::{materialize_embedded_app, resolve_bundle_for_run};
 use xylitol_cli::web::{locate_web_dir, materialize_embedded_web_dir, resolve_web_dir_for_run};
 
 #[test]
 fn embedded_bundle_is_content_addressed_and_idempotent() {
     let dir = TempDir::new().unwrap();
     let cache = dir.path().join("assets");
+    let capabilities = br#"{"host":["thread.attach"]}"#;
+    let app_json = br#"{"id":"com.example.app"}"#;
 
-    let first = materialize_embedded_bundle(&cache, b"console.log('v1');").unwrap();
-    let second = materialize_embedded_bundle(&cache, b"console.log('v1');").unwrap();
+    let first =
+        materialize_embedded_app(&cache, b"console.log('v1');", capabilities, app_json).unwrap();
+    let second =
+        materialize_embedded_app(&cache, b"console.log('v1');", capabilities, app_json).unwrap();
     assert_eq!(first, second);
-    let name = first.file_name().unwrap().to_string_lossy().to_string();
-    assert!(name.starts_with("bundle-") && name.ends_with(".js"));
-    assert_eq!(name.len(), "bundle-".len() + 16 + ".js".len());
+    assert_eq!(first.file_name().unwrap(), "bundle.js");
+    let app_dir = first.parent().unwrap();
+    assert!(
+        app_dir
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("app-")
+    );
     assert_eq!(fs::read(&first).unwrap(), b"console.log('v1');");
+    assert_eq!(
+        fs::read(app_dir.join("capabilities.json")).unwrap(),
+        capabilities
+    );
+    assert_eq!(fs::read(app_dir.join("app.json")).unwrap(), app_json);
 
-    let other = materialize_embedded_bundle(&cache, b"console.log('v2');").unwrap();
+    let other =
+        materialize_embedded_app(&cache, b"console.log('v2');", capabilities, app_json).unwrap();
     assert_ne!(first, other);
     assert!(other.is_file());
+
+    let other_caps = materialize_embedded_app(
+        &cache,
+        b"console.log('v1');",
+        br#"{"host":["thread.submit"]}"#,
+        app_json,
+    )
+    .unwrap();
+    assert_ne!(first, other_caps);
 }
 
 #[test]

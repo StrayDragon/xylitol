@@ -674,6 +674,34 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     }
   };
 
+  // ~keep 乐观 running 会让首个 user_input_accepted 误判为 steer；按提交顺序记录本次提交前是否已在运行。
+  interface PendingSelfInput {
+    steer: boolean;
+  }
+  const pendingSelfInputs: Record<string, PendingSelfInput[]> = {};
+  const beginSelfSubmission = (threadId: string): PendingSelfInput => {
+    const status =
+      threadStatusById[threadId] ??
+      (thread().thread_id === threadId ? thread().status : "idle");
+    const entry: PendingSelfInput = { steer: status === "running" };
+    (pendingSelfInputs[threadId] ??= []).push(entry);
+    return entry;
+  };
+  const cancelSelfSubmission = (threadId: string, entry: PendingSelfInput) => {
+    const list = pendingSelfInputs[threadId];
+    if (!list) return;
+    const index = list.indexOf(entry);
+    if (index >= 0) list.splice(index, 1);
+    if (list.length === 0) delete pendingSelfInputs[threadId];
+  };
+  const takeSelfSubmissionSteer = (threadId: string): boolean | null => {
+    const list = pendingSelfInputs[threadId];
+    if (!list || list.length === 0) return null;
+    const entry = list.shift()!;
+    if (list.length === 0) delete pendingSelfInputs[threadId];
+    return entry.steer;
+  };
+
   const pushItem = (item: Omit<TranscriptItem, "id">) => {
     transcript.update((rows) => [...rows, { ...item, id: `item_${localCounter++}` }]);
   };
@@ -955,6 +983,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     if (queue.length === 0) return false;
     const item = queue[0];
     autoDequeueInFlight.add(threadId);
+    const pendingInput = beginSelfSubmission(threadId);
     setThreadStatus(threadId, "running");
     try {
       await transport.submitInput(threadId, item.content, item.idempotency_key, item.attachments);
@@ -974,6 +1003,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       }
       return true;
     } catch (err) {
+      cancelSelfSubmission(threadId, pendingInput);
       pushItem({
         role: "system",
         text: `Follow-up 发送失败：${errorMessage(err)}`,
@@ -1006,10 +1036,11 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
         const curStatus =
           threadStatusById[env.thread_id] ??
           (thread().thread_id === env.thread_id ? thread().status : "idle");
+        const selfSteer = takeSelfSubmissionSteer(env.thread_id);
         pushItem({
           role: "user",
           createdAtMs: env.created_at_ms,
-          isSteer: curStatus === "running" || p.source === "steer",
+          isSteer: selfSteer ?? (curStatus === "running" || p.source === "steer"),
           text: payloadText(p.content),
           source: p.source,
           attachments: p.attachments,
@@ -1573,9 +1604,18 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     // ~keep 同帧退场：首条输入提交即隐藏空态，空态本身永不落入历史流。
     started.set(true);
     const tid = thread().thread_id || "th_local_1";
+    const pendingInput = beginSelfSubmission(tid);
     setThreadStatus(tid, "running");
     const key = `ui:${Date.now()}:${localCounter++}`;
-    void transport.submitInput(tid, trimmed, key, attachments);
+    void transport.submitInput(tid, trimmed, key, attachments).catch((err) => {
+      cancelSelfSubmission(tid, pendingInput);
+      if (!pendingInput.steer) setThreadStatus(tid, "idle");
+      pushItem({
+        role: "system",
+        text: `提交失败：${errorMessage(err)}`,
+        isError: true,
+      });
+    });
   };
 
   const cancel = () => {
@@ -1642,9 +1682,16 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       const content = `[surface:${surface.surface_id}@rev${revision}] ${prompt}`.trimEnd();
       started.set(true);
       const tid = thread().thread_id || "th_local_1";
+      const pendingInput = beginSelfSubmission(tid);
       setThreadStatus(tid, "running");
       const key = `surface:${surface.surface_id}:${action.id}:${Date.now()}:${localCounter++}`;
-      await transport.submitInput(tid, content, key);
+      try {
+        await transport.submitInput(tid, content, key);
+      } catch (err) {
+        cancelSelfSubmission(tid, pendingInput);
+        if (!pendingInput.steer) setThreadStatus(tid, "idle");
+        throw err;
+      }
     };
     void run();
   };
@@ -1994,6 +2041,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       }
     }
     if (!item || !threadId) return false;
+    const pendingInput = beginSelfSubmission(threadId);
     setThreadStatus(threadId, "running");
     try {
       await transport.submitInput(threadId, item.content, item.idempotency_key, item.attachments);
@@ -2001,6 +2049,8 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       removeFollowUp(item.id);
       return true;
     } catch (err) {
+      cancelSelfSubmission(threadId, pendingInput);
+      if (!pendingInput.steer) setThreadStatus(threadId, "idle");
       pushItem({
         role: "system",
         text: `Follow-up 插队失败：${errorMessage(err)}`,

@@ -4,7 +4,7 @@ use nsh_platform_tui::HostChannel;
 use std::fs;
 use tempfile::TempDir;
 use xylitol_cli::bridge::ALLOWED_HOST_METHODS;
-use xylitol_cli::tui::materialize_embedded_bundle;
+use xylitol_cli::tui::materialize_embedded_app;
 use xylitol_cli::web::locate_web_dir;
 
 #[test]
@@ -52,10 +52,16 @@ async fn host_channel_sets_project_params_and_materializes_bundle_and_locates_we
     assert_eq!(params.get("target").and_then(|v| v.as_str()), Some("tui"));
 
     let cache = dir.path().join("cache");
-    let p1 = materialize_embedded_bundle(&cache, b"console.log(1);").unwrap();
-    let p2 = materialize_embedded_bundle(&cache, b"console.log(1);").unwrap();
+    let capabilities = br#"{"host":["thread.attach"]}"#;
+    let app_json = br#"{"id":"com.example.app"}"#;
+    let p1 = materialize_embedded_app(&cache, b"console.log(1);", capabilities, app_json).unwrap();
+    let p2 = materialize_embedded_app(&cache, b"console.log(1);", capabilities, app_json).unwrap();
     assert_eq!(p1, p2);
     assert_eq!(fs::read(&p1).unwrap(), b"console.log(1);");
+    assert_eq!(
+        fs::read(p1.parent().unwrap().join("capabilities.json")).unwrap(),
+        capabilities
+    );
 
     let web_dir = dir.path().join("web");
     fs::create_dir_all(&web_dir).unwrap();

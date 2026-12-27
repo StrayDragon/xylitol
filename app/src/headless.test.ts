@@ -1157,3 +1157,20 @@ test("流内补全归约：时间戳、Steer、历史思考、轮次收束、活
   expect(store.nav().context.topTabsVisible).toBe(false);
   store.dispose();
 });
+
+test("主动提交的新消息不因乐观 running 误标为插队，运行中提交仍标记插队", async () => {
+  const transport = new MemoryMockTransport();
+  const store = createAppStore(transport);
+  await store.bootstrap();
+  store.submit("首条正常消息");
+  await flush();
+  const first = store.transcript().filter((row) => row.role === "user").at(-1);
+  expect(first?.isSteer).toBe(false);
+
+  transport.emitFact(envelope(9001, { kind: "turn_started" }, "th_local_1"));
+  store.submit("运行中插队");
+  await flush();
+  const steered = store.transcript().filter((row) => row.role === "user").at(-1);
+  expect(steered?.isSteer).toBe(true);
+  store.dispose();
+});

@@ -526,6 +526,32 @@ test("EmptyState 直接响应 /model 命令，且模态弹窗不泄漏底层 Com
   expect(app.value(byId(COMPOSER_IDS.input))).toContain("草稿内容");
 });
 
+test("EmptyState 输入 / 展示命令补全，采纳后仍可一次回车执行完整命令", async () => {
+  const app = await open("../../../App.tsx", { width: 1600, height: 900 });
+  await app.type(byId(EMPTY_STATE_IDS.input), "/");
+  await app.waitFor(byId(EMPTY_STATE_IDS.completion));
+  expect(app.texts(byId(EMPTY_STATE_IDS.completion)).some((text) => text.includes("/model"))).toBe(
+    true,
+  );
+  await app.keyboard.press("escape");
+  expect(app.shows(byId(EMPTY_STATE_IDS.completion))).toBe(false);
+  expect(app.value(byId(EMPTY_STATE_IDS.input))).toBe("/");
+
+  await app.clear(byId(EMPTY_STATE_IDS.input));
+  await app.type(byId(EMPTY_STATE_IDS.input), "/");
+  await app.waitFor(byId(EMPTY_STATE_IDS.completion));
+  await app.press(byId(EMPTY_STATE_IDS.completionItem("model")));
+  expect(app.value(byId(EMPTY_STATE_IDS.input))).toBe("/model ");
+
+  await app.clear(byId(EMPTY_STATE_IDS.input));
+  await app.type(byId(EMPTY_STATE_IDS.input), "/model");
+  await app.submit(byId(EMPTY_STATE_IDS.input));
+  await app.waitFor(byId(OVERLAY_IDS.modelPicker));
+  await app.keyboard.press("escape");
+  expect(app.shows(byId(OVERLAY_IDS.modelPicker))).toBe(false);
+  app.dispose();
+});
+
 test("Esc 五级同步：关闭 imageLightbox 不清草稿，空闲态可关闭 Toast", async () => {
   const store = createAppStore(new MemoryMockTransport());
   await store.bootstrap();

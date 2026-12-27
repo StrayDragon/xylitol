@@ -39,8 +39,24 @@ fn main() {
             bundle.display()
         );
     }
+    let capabilities = app_out.join("capabilities.json");
+    let app_json = app_out.join("app.json");
+    if !capabilities.is_file() {
+        panic!(
+            "missing embedded app capabilities: {}; run 'just release-build' or build app/ first",
+            capabilities.display()
+        );
+    }
+    if !app_json.is_file() {
+        panic!(
+            "missing embedded app manifest: {}; run 'just release-build' or build app/ first",
+            app_json.display()
+        );
+    }
 
     println!("cargo:rerun-if-changed={}", bundle.display());
+    println!("cargo:rerun-if-changed={}", capabilities.display());
+    println!("cargo:rerun-if-changed={}", app_json.display());
     let mut rel_paths = Vec::new();
     collect_files(&web_dir, &web_dir, &mut rel_paths);
     rel_paths.sort();
@@ -58,6 +74,18 @@ fn main() {
         bundle.to_string_lossy()
     )
     .expect("write bundle const");
+    writeln!(
+        generated,
+        "pub const EMBEDDED_TUI_CAPABILITIES: &[u8] = include_bytes!({:?});",
+        capabilities.to_string_lossy()
+    )
+    .expect("write capabilities const");
+    writeln!(
+        generated,
+        "pub const EMBEDDED_TUI_APP_JSON: &[u8] = include_bytes!({:?});",
+        app_json.to_string_lossy()
+    )
+    .expect("write app manifest const");
     generated.push_str("pub const EMBEDDED_WEB_FILES: &[(&str, &[u8])] = &[\n");
     for rel in &rel_paths {
         let abs = web_dir.join(rel);

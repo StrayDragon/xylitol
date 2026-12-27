@@ -2,10 +2,9 @@
 // Composer：左侧恒定提示符、多行输入与历史、三色补全、粘贴折叠与多模态附件、Running 键位、Follow-up 队列气泡与统一 Esc 路由。
 
 import { computed, effect, keymap, signal, Text, View, type PasteEvent } from "nsh";
-import { COMMANDS, commandArguments, findCommand } from "../commands";
+import { commandArguments, findCommand } from "../commands";
 import { ACTION_IDS } from "../keymap";
 import { DOCK_MIN_COLS } from "../navigation";
-import { filterCompletions } from "../selectors";
 import type { AppStore, FollowUpItem } from "../store";
 import {
   Button,
@@ -14,9 +13,15 @@ import {
   Input,
   TONE_CLASSES,
   safeHandler,
-  type IconName,
-  type SemanticTone,
 } from "../ui";
+import {
+  type CompletionRow,
+  applyCompletion,
+  completionIcon,
+  completionKindLabel,
+  completionRowsFor,
+  tokenFromDraft,
+} from "./completion";
 import { runCommand } from "./commandRunner";
 import { shortcutLabel } from "./shortcutLabel";
 
@@ -39,19 +44,6 @@ export const COMPOSER_IDS = {
   input: "composer-input",
 } as const;
 
-interface CompletionRow {
-  key: string;
-  label: string;
-  description: string;
-  tone: SemanticTone;
-  accept: string;
-}
-
-function tokenFromDraft(draft: string): string {
-  const match = /(?:^|\s)([/@$][^\s]*)$/.exec(draft);
-  return match ? match[1] : "";
-}
-
 function formatByteSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KiB`;
@@ -68,18 +60,6 @@ function uint8ToBase64(bytes: Uint8Array): string {
     }
   }
   return btoa(binary);
-}
-
-function completionIcon(tone: SemanticTone): IconName {
-  if (tone === "success") return "file";
-  if (tone === "skill") return "skill";
-  return "prompt";
-}
-
-function completionKindLabel(tone: SemanticTone): string {
-  if (tone === "success") return "文件";
-  if (tone === "skill") return "技能";
-  return "命令";
 }
 
 function textColumns(value: string): number {
@@ -111,39 +91,13 @@ export function Composer(props: { store: AppStore }) {
   const queue = computed(() => props.store.followUpsFor(threadId()));
   const queuePaused = computed(() => Boolean(props.store.followUpPaused()[threadId()]));
 
-  const completionRows = computed<CompletionRow[]>(() => {
-    const token = tokenFromDraft(props.store.composerDraft());
-    if (!token) return [];
-    const trigger = token[0];
-    if (trigger === "/") {
-      return filterCompletions("command", token, COMMANDS).map((command) => ({
-        key: command.id,
-        label: command.name,
-        description: command.description,
-        tone: "primary" as SemanticTone,
-        accept: `${command.name} `,
-      }));
-    }
-    if (trigger === "@") {
-      return filterCompletions("file", token, props.store.completionFiles()).map((file) => ({
-        key: file.path,
-        label: `@${file.path}`,
-        description: "文件",
-        tone: "success" as SemanticTone,
-        accept: `@${file.path} `,
-      }));
-    }
-    if (trigger === "$") {
-      return filterCompletions("skill", token, props.store.completionSkills()).map((skill) => ({
-        key: skill.name,
-        label: `$${skill.name}`,
-        description: (skill.description ?? "").split("\n")[0] ?? "",
-        tone: "skill" as SemanticTone,
-        accept: `$${skill.name} `,
-      }));
-    }
-    return [];
-  });
+  const completionRows = computed<CompletionRow[]>(() =>
+    completionRowsFor(
+      props.store.composerDraft(),
+      props.store.completionFiles(),
+      props.store.completionSkills(),
+    ),
+  );
 
   const hasSelection = () => selectionEnd() > selectionStart();
 
@@ -153,12 +107,7 @@ export function Composer(props: { store: AppStore }) {
     if (rows.length === 0) return;
     const index = Math.min(Math.max(completionIndex(), 0), rows.length - 1);
     const row = rows[index];
-    const draft = props.store.composerDraft();
-    const match = /(?:^|\s)([/@$][^\s]*)$/.exec(draft);
-    if (match) {
-      const start = draft.length - match[1].length;
-      props.store.setComposerDraft(`${draft.slice(0, start)}${row.accept}`);
-    }
+    props.store.setComposerDraft(applyCompletion(props.store.composerDraft(), row.accept));
     props.store.requestComposerFocus();
   };
 

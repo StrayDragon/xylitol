@@ -132,9 +132,11 @@ pub fn resolve_bundle_for_run(explicit: Option<&Path>, data_dir: &Path) -> Resul
     }
     #[cfg(xylitol_embed_app)]
     {
-        return materialize_embedded_bundle(
+        return materialize_embedded_app(
             &data_dir.join("assets"),
             embedded_app::EMBEDDED_TUI_BUNDLE,
+            embedded_app::EMBEDDED_TUI_CAPABILITIES,
+            embedded_app::EMBEDDED_TUI_APP_JSON,
         );
     }
     #[cfg(not(xylitol_embed_app))]
@@ -144,18 +146,51 @@ pub fn resolve_bundle_for_run(explicit: Option<&Path>, data_dir: &Path) -> Resul
     }
 }
 
-/// 将内嵌字节（如发布期 `include_bytes!` 产物）按 BLAKE3 内容哈希原子落盘到缓存目录。
-pub fn materialize_embedded_bundle(cache_dir: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
+/// 将内嵌 TUI 资产（bundle 与 nsh 读取的同级能力/清单文件）按内容哈希原子落盘到缓存目录。
+pub fn materialize_embedded_app(
+    cache_dir: &Path,
+    bundle: &[u8],
+    capabilities: &[u8],
+    app_json: &[u8],
+) -> Result<PathBuf, String> {
     std::fs::create_dir_all(cache_dir).map_err(|e| format!("创建缓存目录失败: {e}"))?;
-    let hash = blake3::hash(bytes).to_hex();
-    let target = cache_dir.join(format!("bundle-{}.js", &hash[..16]));
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(bundle);
+    hasher.update(capabilities);
+    hasher.update(app_json);
+    let hash = hasher.finalize().to_hex();
+    let dir = cache_dir.join(format!("app-{}", &hash[..16]));
+    let target = dir.join("bundle.js");
     if target.is_file() {
         return Ok(target);
     }
-    let tmp = cache_dir.join(format!("bundle-{}.{}.tmp", &hash[..16], std::process::id()));
-    std::fs::write(&tmp, bytes).map_err(|e| format!("写入 bundle 缓存失败: {e}"))?;
-    std::fs::rename(&tmp, &target).map_err(|e| format!("替换 bundle 缓存失败: {e}"))?;
-    Ok(target)
+    let tmp = cache_dir.join(format!(".app-{}.{}.tmp", &hash[..16], std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let written = (|| -> Result<(), String> {
+        std::fs::create_dir_all(&tmp).map_err(|e| format!("创建应用缓存目录失败: {e}"))?;
+        std::fs::write(tmp.join("bundle.js"), bundle)
+            .map_err(|e| format!("写入 bundle 缓存失败: {e}"))?;
+        std::fs::write(tmp.join("capabilities.json"), capabilities)
+            .map_err(|e| format!("写入 capabilities 缓存失败: {e}"))?;
+        std::fs::write(tmp.join("app.json"), app_json)
+            .map_err(|e| format!("写入 app.json 缓存失败: {e}"))?;
+        Ok(())
+    })();
+    if let Err(err) = written {
+        let _ = std::fs::remove_dir_all(&tmp);
+        return Err(err);
+    }
+    match std::fs::rename(&tmp, &dir) {
+        Ok(()) => Ok(target),
+        Err(err) => {
+            let _ = std::fs::remove_dir_all(&tmp);
+            if target.is_file() {
+                Ok(target)
+            } else {
+                Err(format!("替换应用缓存失败: {err}"))
+            }
+        }
+    }
 }
 
 /// `bundle.js` 的查找顺序：显式参数 → `XYLITOL_APP_BUNDLE` → 可执行文件旁
