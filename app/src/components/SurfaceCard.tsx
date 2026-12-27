@@ -295,7 +295,7 @@ function RichSurface(props: {
                 <Button
                   testID={SURFACE_CARD_IDS.richRefresh(props.payload.surface_id)}
                   label="刷新链接"
-                  variant="ghost"
+                  variant="secondary"
                   onPress={requestTicket}
                 />
               )}

@@ -239,43 +239,52 @@ function Conversation(props: { store: AppStore }) {
         }}
       />
       <Transcript store={props.store} />
-      <View class="gap-2 px-3 pb-2">
-        <Each of={props.store.pendingDecisions()} key={(d) => d.decision_token}>
-          {(decision) => (
-            <DecisionCard
-              decision={decision()}
-              readOnly={props.store.isReadOnly()}
-              onApprove={() =>
-                props.store.resolveDecision(decision().decision_token, true)
-              }
-              onDeny={() =>
-                props.store.resolveDecision(decision().decision_token, false)
-              }
-            />
-          )}
-        </Each>
-        <Each of={props.store.surfaces()} key={(s) => s.surface_id}>
-          {(surface) => (
-            <SurfaceCard
-              payload={surface()}
-              readOnly={props.store.isReadOnly()}
-              onPatch={(surfaceId, patch, expectedRevision) => {
-                void props.store.patchSurface(surfaceId, patch, expectedRevision);
-              }}
-              onAction={(current, action) =>
-                props.store.triggerSurfaceAction(current, action)
-              }
-              onOpenRich={(current) => {
-                void props.store.openRichView(current);
-              }}
-              frameTicket={props.store.frameTickets()[surface().surface_id] ?? null}
-              onRequestFrameTicket={(surfaceId) => {
-                void props.store.requestFrameTicket(surfaceId);
-              }}
-            />
-          )}
-        </Each>
-      </View>
+      <If
+        when={
+          props.store.pendingDecisions().length > 0 ||
+          props.store.surfaces().length > 0
+        }
+      >
+        {() => (
+          <View class="gap-4 px-3 pb-4">
+            <Each of={props.store.pendingDecisions()} key={(d) => d.decision_token}>
+              {(decision) => (
+                <DecisionCard
+                  decision={decision()}
+                  readOnly={props.store.isReadOnly()}
+                  onApprove={() =>
+                    props.store.resolveDecision(decision().decision_token, true)
+                  }
+                  onDeny={() =>
+                    props.store.resolveDecision(decision().decision_token, false)
+                  }
+                />
+              )}
+            </Each>
+            <Each of={props.store.surfaces()} key={(s) => s.surface_id}>
+              {(surface) => (
+                <SurfaceCard
+                  payload={surface()}
+                  readOnly={props.store.isReadOnly()}
+                  onPatch={(surfaceId, patch, expectedRevision) => {
+                    void props.store.patchSurface(surfaceId, patch, expectedRevision);
+                  }}
+                  onAction={(current, action) =>
+                    props.store.triggerSurfaceAction(current, action)
+                  }
+                  onOpenRich={(current) => {
+                    void props.store.openRichView(current);
+                  }}
+                  frameTicket={props.store.frameTickets()[surface().surface_id] ?? null}
+                  onRequestFrameTicket={(surfaceId) => {
+                    void props.store.requestFrameTicket(surfaceId);
+                  }}
+                />
+              )}
+            </Each>
+          </View>
+        )}
+      </If>
       <If when={!props.store.isReadOnly()}>
         {() => <Composer store={props.store} />}
       </If>

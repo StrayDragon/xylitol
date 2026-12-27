@@ -1,8 +1,8 @@
 // ~keep
 // Inspect · 轨迹与变更：左侧应用侧过滤重建 <Tree flex-1>，右侧原生 <DiffView indicators="classic"> 按视口宽度分流 split/unified。
 
-import { computed, effect, signal, Text, View } from "nsh";
-import { DiffView } from "nsh/base";
+import { computed, effect, Scroll, signal, Text, View } from "nsh";
+import { DiffView, TextView } from "nsh/base";
 import { buildTraceTree, type TraceNode } from "../../selectors";
 import type { AppStore } from "../../store";
 import { Input, LAYOUT, TreeView } from "../../ui";
@@ -99,6 +99,8 @@ export function TraceAndDiffView(props: { store: AppStore }) {
   const detailOldValue = () => detail()?.oldValue ?? "";
   const detailNewValue = () => detail()?.newValue ?? "";
   const detailSummary = () => detail()?.summary ?? "";
+  const addOnlyMarkdown = () =>
+    `\`\`\`${detailLanguage()}\n${detailNewValue()}\n\`\`\``;
 
   const diffLayout = computed<"split" | "unified">(() =>
     props.store.nav().context.viewportCols >= LAYOUT.wideSplitCols
@@ -165,16 +167,31 @@ export function TraceAndDiffView(props: { store: AppStore }) {
                 </Text>
               </View>
               <View class="flex-1">
-                <DiffView
-                  testID={INSPECT_IDS.traceDiff}
-                  oldValue={detailOldValue()}
-                  newValue={detailNewValue()}
-                  language={detailLanguage()}
-                  layout={diffLayout()}
-                  indicators="classic"
-                  softWrap
-                  class="flex-1"
-                />
+                <If
+                  when={detailOldValue().length > 0}
+                  else={
+                    <Scroll class="flex-1">
+                      <TextView
+                        markdown={addOnlyMarkdown()}
+                        selectable
+                        class="text-xs text-foreground"
+                      />
+                    </Scroll>
+                  }
+                >
+                  {() => (
+                    <DiffView
+                      testID={INSPECT_IDS.traceDiff}
+                      oldValue={detailOldValue()}
+                      newValue={detailNewValue()}
+                      language={detailLanguage()}
+                      layout={diffLayout()}
+                      indicators="classic"
+                      softWrap
+                      class="flex-1"
+                    />
+                  )}
+                </If>
               </View>
             </View>
           )}

@@ -11,6 +11,8 @@ export interface UiInputProps {
   placeholder?: string;
   multiline?: boolean;
   readonly?: boolean;
+  borderless?: boolean;
+  placeholderClass?: string;
   autoFocus?: boolean;
   submitBehavior?: SubmitBehavior;
   pasteBehavior?: PasteBehavior;
@@ -74,7 +76,13 @@ export function Input(props: UiInputProps) {
       pasteMaxSize={props.pasteMaxSize}
       maxLength={props.maxLength}
       selectedRange={props.selectedRange}
-      class={`text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring ${props.class ?? ""}`}
+      class={`text-sm text-foreground ${
+        props.placeholderClass ?? "placeholder:text-muted-foreground"
+      } ${
+        props.borderless
+          ? "border-0 bg-transparent shadow-none focus-visible:outline-none focus-visible:ring-0"
+          : "focus-visible:outline-2 focus-visible:outline-ring"
+      } ${props.class ?? ""}`}
       onChange={handleChange}
       onSubmit={handleSubmit}
       onPaste={props.onPaste ? handlePaste : undefined}

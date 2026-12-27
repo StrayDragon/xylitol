@@ -260,6 +260,22 @@ async function mountScenario(): Promise<void> {
     });
     store.dispatchNav({ type: "OPEN_THREAD" });
     store.requestComposerFocus();
+  } else if (scenario === "conversation-local-tui") {
+    store.applyFact(
+      envelope(1, {
+        kind: "user_input_accepted",
+        content: { storage: "inline", text: "本地 TUI 发言" },
+        source: "tui",
+      }),
+    );
+    store.applyFact(
+      envelope(2, {
+        kind: "user_input_accepted",
+        content: { storage: "inline", text: "外部来源发言" },
+        source: "acp",
+      }),
+    );
+    store.dispatchNav({ type: "OPEN_THREAD" });
   } else if (scenario !== "start") {
     seedConversation(store);
     if (scenario === "conversation-docks") {

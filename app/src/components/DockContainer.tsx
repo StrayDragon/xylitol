@@ -105,31 +105,72 @@ export function DockContainer(props: { store: AppStore; edge: "left" | "right" }
   });
 
   const activeWidget = () => props.store.nav().context.docks[props.edge].widget;
+  const switchWidgets = () => {
+    const edgeWidgets = widgetsForEdge(props.edge);
+    const active = activeWidget();
+    if (edgeWidgets.some((widget) => widget.id === active)) return edgeWidgets;
+    const activeMeta = dockWidgetMeta(active);
+    return activeMeta ? [activeMeta, ...edgeWidgets] : edgeWidgets;
+  };
+  const switchLabel = (id: string, title: string): string => {
+    if (id === "threads") return "会话";
+    if (id === "mcpSkills") return "MCP";
+    if (id === "inspectSummary") return "摘要";
+    if (id === "activeSurface") return "视图";
+    if (id === "btwBranch") return "btw";
+    return title;
+  };
 
   return (
     <If when={visible()}>
       {() => (
         <View
           testID={DOCK_IDS.root(props.edge)}
-          class="flex-col gap-1 border-border bg-card px-2 py-1"
+          class="flex-col border-border"
           style={{
             width: LAYOUT.cellWidthPt * 28,
             borderLeftWidth: props.edge === "right" ? 1 : 0,
             borderRightWidth: props.edge === "left" ? 1 : 0,
           }}
         >
-          <View class="flex-row items-center justify-between gap-1">
-            <Text
-              testID={DOCK_IDS.title(props.edge)}
-              class="select-none text-xs font-semibold text-foreground"
-            >
-              {widgetTitle()}
-            </Text>
-            <View class="flex-row items-center gap-1">
+          {/* ~keep 外框保持无填色以保留 TUI 边栏分割线，内层单独填充 sidebar Surface。 */}
+          <View class="flex-1 flex-col gap-1 bg-sidebar px-2 py-1">
+            <View class="flex-row items-center justify-between gap-1">
+              <View class="flex-1 flex-row items-center gap-0.5 overflow-hidden">
+                <Each of={switchWidgets()} key={(widget) => widget.id}>
+                  {(widget) => (
+                    <If
+                      when={widget().id === activeWidget()}
+                      else={
+                        <Button
+                          testID={DOCK_IDS.widget(props.edge, widget().id)}
+                          variant="ghost"
+                          size="xs"
+                          label={switchLabel(widget().id, widget().title)}
+                          onPress={() =>
+                            props.store.setDockWidget(props.edge, widget().id)
+                          }
+                        />
+                      }
+                    >
+                      {() => (
+                        <Text
+                          testID={DOCK_IDS.title(props.edge)}
+                          class="select-none text-xs font-semibold text-primary"
+                          style={{ numberOfLines: 1 }}
+                        >
+                          {widgetTitle()}
+                        </Text>
+                      )}
+                    </If>
+                  )}
+                </Each>
+              </View>
+              <View class="flex-row items-center gap-0.5">
               <Button
                 testID={DOCK_IDS.swap(props.edge)}
                 variant="ghost"
-                size="sm"
+                size="xs"
                 accessibilityLabel="左右槽换挂"
                 onPress={() => props.store.swapDocks()}
               >
@@ -138,34 +179,14 @@ export function DockContainer(props: { store: AppStore; edge: "left" | "right" }
               <Button
                 testID={DOCK_IDS.close(props.edge)}
                 variant="ghost"
-                size="sm"
+                size="xs"
                 accessibilityLabel="收起边栏"
                 onPress={() => props.store.toggleDock(props.edge)}
               >
-                <Text class="select-none text-xs text-muted-foreground">收起</Text>
+                <Icon name="error" tone="neutral" size="xs" />
               </Button>
+              </View>
             </View>
-          </View>
-
-          <View class="flex-row flex-wrap items-center gap-1">
-            <Each of={widgetsForEdge(props.edge)} key={(widget) => widget.id}>
-              {(widget) => (
-                <Button
-                  testID={DOCK_IDS.widget(props.edge, widget().id)}
-                  variant="ghost"
-                  size="sm"
-                  selected={activeWidget() === widget().id}
-                  class={
-                    activeWidget() === widget().id
-                      ? "bg-accent font-semibold"
-                      : undefined
-                  }
-                  label={widget().title}
-                  onPress={() => props.store.setDockWidget(props.edge, widget().id)}
-                />
-              )}
-            </Each>
-          </View>
 
           <If when={activeWidget() === "threads"}>
             {() => (
@@ -281,6 +302,7 @@ export function DockContainer(props: { store: AppStore; edge: "left" | "right" }
               </View>
             )}
           </If>
+          </View>
         </View>
       )}
     </If>

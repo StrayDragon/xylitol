@@ -28,7 +28,7 @@ export interface UiTreeProps {
 
 // ~keep 1A 选中态：整行高亮色带 + 加粗，列表项左侧不叠竖条（竖条仅留给 FacetSurface）。
 const DEFAULT_ITEM_CLASS =
-  "rounded-(--radius) px-1.5 py-0.5 selected:bg-accent selected:font-semibold hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring";
+  "rounded-(--radius) px-1.5 py-0.5 text-foreground selected:bg-accent selected:text-accent-foreground selected:font-semibold hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring";
 
 export function TreeView(props: UiTreeProps) {
   const handleSelected = safeHandler((event: { selected: string }) => {
@@ -51,7 +51,7 @@ export function TreeView(props: UiTreeProps) {
       items={props.items as TreeItem[]}
       selected={props.selected ?? null}
       expanded={props.expanded ? [...props.expanded] : null}
-      class={`flex-1 ${props.class ?? ""}`}
+      class={`flex-1 text-foreground ${props.class ?? ""}`}
       listClass={props.listClass ?? "gap-0.5"}
       itemClass={props.itemClass ?? DEFAULT_ITEM_CLASS}
       header={props.header}

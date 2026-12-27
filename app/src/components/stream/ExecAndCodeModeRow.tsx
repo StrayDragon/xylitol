@@ -391,7 +391,7 @@ export function ExecAndCodeModeRow(props: { store: AppStore; item: () => Transcr
               {() => (
                 <Text
                   testID={STREAM_IDS.execPreview(props.item().id)}
-                  class="select-text text-xs text-muted-foreground"
+                  class="select-text pl-4 text-xs text-muted-foreground"
                 >
                   {preview()}
                 </Text>

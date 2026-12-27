@@ -48,13 +48,13 @@ export function Tabs(props: UiTabsProps) {
               testID={item().testID ?? TABS_IDS.tab(item().id)}
               selected={isSelected()}
               disabled={item().disabled}
-              class={`rounded-(--radius) px-2 py-0.5 focus-visible:outline-2 focus-visible:outline-ring selected:bg-accent ${MOTION_CLASSES.hoverSurface}`}
+              class={`rounded-(--radius) px-2 py-0.5 focus-visible:outline-2 focus-visible:outline-ring selected:bg-accent selected:font-bold ${MOTION_CLASSES.hoverSurface}`}
               onPress={handleSelect}
             >
               <Text
                 class={
                   isSelected()
-                    ? "select-none text-xs font-semibold text-foreground"
+                    ? "select-none text-xs font-bold text-primary"
                     : "select-none text-xs text-muted-foreground"
                 }
               >

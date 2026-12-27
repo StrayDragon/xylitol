@@ -58,7 +58,7 @@ export function ToastOverlay(props: ToastOverlayProps) {
               testID={TOAST_IDS.overlay}
               style={{
                 position: "fixed",
-                right: 0,
+                right: 8,
               }}
             >
               <View class="flex-col">

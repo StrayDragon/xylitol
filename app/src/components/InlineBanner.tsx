@@ -119,7 +119,7 @@ export function InlineBanner(props: InlineBannerProps) {
   return (
     <If when={banner() !== null}>
       {() => (
-        <View testID={INLINE_BANNER_IDS.root} class="px-3 pb-1">
+        <View testID={INLINE_BANNER_IDS.root} class="px-3 pb-4">
           <FacetSurface
             testID={INLINE_BANNER_IDS.card(kind())}
             tone={tone()}

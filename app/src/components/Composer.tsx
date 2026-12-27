@@ -4,6 +4,7 @@
 import { computed, effect, keymap, signal, Text, View, type PasteEvent } from "nsh";
 import { COMMANDS, commandArguments, findCommand } from "../commands";
 import { ACTION_IDS } from "../keymap";
+import { DOCK_MIN_COLS } from "../navigation";
 import { filterCompletions } from "../selectors";
 import type { AppStore, FollowUpItem } from "../store";
 import {
@@ -79,6 +80,23 @@ function completionKindLabel(tone: SemanticTone): string {
   if (tone === "success") return "文件";
   if (tone === "skill") return "技能";
   return "命令";
+}
+
+function textColumns(value: string): number {
+  let columns = 0;
+  for (const char of value) {
+    const code = char.codePointAt(0) ?? 0;
+    const wide =
+      (code >= 0x1100 && code <= 0x115f) ||
+      (code >= 0x2e80 && code <= 0xa4cf) ||
+      (code >= 0xac00 && code <= 0xd7a3) ||
+      (code >= 0xf900 && code <= 0xfaff) ||
+      (code >= 0xfe30 && code <= 0xfe4f) ||
+      (code >= 0xff00 && code <= 0xff60) ||
+      (code >= 0xffe0 && code <= 0xffe6);
+    columns += wide ? 2 : 1;
+  }
+  return columns;
 }
 
 export function Composer(props: { store: AppStore }) {
@@ -407,10 +425,43 @@ export function Composer(props: { store: AppStore }) {
     );
   });
 
-  const runningHint = () =>
-    `Enter 插队 · ${shortcutLabel("alt+enter")} 排队 · ${shortcutLabel("shift+enter")}/${shortcutLabel("ctrl+j")} 换行 · ${shortcutLabel("alt+e")} 编辑`;
-  const idleHint = () =>
-    `Enter 发送 · ${shortcutLabel("alt+enter")} 加入队列 · ${shortcutLabel("shift+enter")}/${shortcutLabel("ctrl+j")} 换行 · ${shortcutLabel("alt+e")} 编辑`;
+  const hintBudgetCols = () => {
+    const context = props.store.nav().context;
+    let cols = context.viewportCols;
+    if (cols >= DOCK_MIN_COLS) {
+      if (context.docks.left.open) cols -= 28;
+      if (context.docks.right.open) cols -= 28;
+    }
+    // ~keep 扣除 Composer 左右内边距与 FacetSurface 竖条/内边距后，留出安全余量保证单行不折行。
+    return Math.max(16, cols - 12);
+  };
+  const hintPlan = () => {
+    const altEnter = shortcutLabel("alt+enter");
+    const newline = `${shortcutLabel("shift+enter")}/${shortcutLabel("ctrl+j")}`;
+    const altEdit = shortcutLabel("alt+e");
+    const escape = shortcutLabel("escape");
+    const enter = isRunning() ? "Enter 插队" : "Enter 发送";
+    const full = `${enter} · ${altEnter} ${
+      isRunning() ? "排队" : "加入队列"
+    } · ${newline} 换行 · ${altEdit} 编辑`;
+    const compact = `${enter} · ${altEnter} 排队 · ${newline} 换行 · ${altEdit} 编辑`;
+    const minimal = `${enter} · ${altEnter} 排队`;
+    const fullEsc = `${escape} 清草稿/取消`;
+    const compactEsc = `${escape} 取消`;
+    const candidates = [
+      { left: full, right: fullEsc },
+      { left: compact, right: compactEsc },
+      { left: minimal, right: compactEsc },
+      { left: minimal, right: "" },
+    ];
+    const budget = hintBudgetCols();
+    return (
+      candidates.find((candidate) => {
+        const gap = candidate.right.length > 0 ? 2 : 0;
+        return textColumns(candidate.left) + gap + textColumns(candidate.right) <= budget;
+      }) ?? candidates[candidates.length - 1]
+    );
+  };
 
   return (
     <If when={!props.store.isReadOnly()}>
@@ -660,9 +711,11 @@ export function Composer(props: { store: AppStore }) {
                 testID={COMPOSER_IDS.input}
                 class="flex-1"
                 multiline
+                borderless
+                placeholderClass="placeholder:text-foreground"
                 placeholder={
                   isRunning()
-                    ? "运行中：Enter 插队 · Alt/Ctrl+Enter 排队"
+                    ? `运行中：Enter 插队 · ${shortcutLabel("alt+enter")} 排队`
                     : "继续输入…（/ 命令 · @ 文件 · $ 技能）"
                 }
                 value={props.store.composerDraft()}
@@ -682,13 +735,23 @@ export function Composer(props: { store: AppStore }) {
               />
             </View>
 
-            <View class="flex-row flex-wrap items-center justify-between gap-2">
-              <Text class="select-none text-xs text-muted-foreground">
-                {isRunning() ? runningHint() : idleHint()}
+            <View class="flex-row items-center justify-between gap-2">
+              <Text
+                class="select-none text-xs text-muted-foreground"
+                style={{ numberOfLines: 1 }}
+              >
+                {hintPlan().left}
               </Text>
-              <Text class="select-none text-xs text-muted-foreground">
-                {`${shortcutLabel("escape")} 清草稿/取消`}
-              </Text>
+              <If when={hintPlan().right.length > 0}>
+                {() => (
+                  <Text
+                    class="select-none text-xs text-muted-foreground"
+                    style={{ numberOfLines: 1 }}
+                  >
+                    {hintPlan().right}
+                  </Text>
+                )}
+              </If>
             </View>
           </FacetSurface>
         </View>

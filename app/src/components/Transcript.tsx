@@ -164,7 +164,7 @@ export function Transcript(props: { store: AppStore }) {
         class="flex-1"
         each={entries()}
         keyExtractor={(entry) => entryKey(entry)}
-        contentClass="gap-1 py-2"
+        contentClass={isTerminal ? "gap-4 py-2" : "gap-2 py-3"}
         fadingEdgeLength={isTerminal ? undefined : LAYOUT.streamFadingEdgePt}
         initialScrollAtEnd
         maintainVisibleContentPosition={{

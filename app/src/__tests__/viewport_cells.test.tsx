@@ -3,7 +3,7 @@
 
 import { expect, open, test, type App } from "nsh/test";
 import { APP_IDS } from "../App";
-import { byId, icon, type IconName } from "../ui";
+import { byId, icon, LAYOUT, type IconName } from "../ui";
 import { FOOTER_IDS } from "../components/Footer";
 import { COMPOSER_IDS } from "../components/Composer";
 import { DOCK_IDS } from "../components/DockContainer";
@@ -127,6 +127,20 @@ function findText(picture: Picture, needle: string): { x: number; y: number } | 
     if (x >= 0) return { x, y };
   }
   return null;
+}
+
+function stripeAt(picture: Picture, x: number, y: number): boolean {
+  const symbol = picture.rows[y]?.[x]?.symbol ?? "";
+  return symbol === "▎" || symbol === "│";
+}
+
+function assertToastFrameInside(picture: Picture, viewport: ViewportCase): void {
+  const messageY = findCompactRow(picture, "已复制 export 提示");
+  expect(messageY).not.toBeNull();
+  const right = viewport.cols - 1;
+  expect(picture.rows[messageY! - 1][right].symbol).toBe("╮");
+  expect(picture.rows[messageY!][right].symbol).toBe("│");
+  expect(picture.rows[messageY! + 1][right].symbol).toBe("╯");
 }
 
 function assertPictureShape(picture: Picture, viewport: ViewportCase): void {
@@ -265,6 +279,32 @@ test(
         const composer = convo.layout(byId(COMPOSER_IDS.root));
         expect(composer).not.toBeNull();
         expect(composer!.clipped).toBe(false);
+        const composerLeft = Math.floor(composer!.x / LAYOUT.cellWidthPt);
+        const composerRight = Math.ceil(
+          (composer!.x + composer!.width) / LAYOUT.cellWidthPt,
+        );
+        const composerInputY = findCompactRow(convoPic, "继续输入");
+        const composerHintY = findCompactRow(convoPic, "Enter发送");
+        expect(composerInputY).not.toBeNull();
+        expect(composerHintY).not.toBeNull();
+        expect(composerHintY!).toBeGreaterThanOrEqual(composerInputY!);
+        const stripeColumns: number[] = [];
+        for (let x = composerLeft; x < composerRight; x += 1) {
+          if (stripeAt(convoPic, x, composerInputY!)) stripeColumns.push(x);
+        }
+        expect(stripeColumns.length).toBeGreaterThan(0);
+        const composerStripe = stripeColumns[stripeColumns.length - 1];
+        for (let y = composerInputY!; y <= composerHintY!; y += 1) {
+          expect(stripeAt(convoPic, composerStripe, y)).toBe(true);
+        }
+        if (viewport.cols === 120) {
+          const hintRow = compact(rowText(convoPic, composerHintY!));
+          expect(hintRow).toContain("Enter发送");
+          expect(hintRow).toContain("换行");
+          expect(hintRow).toContain("编辑");
+          expect(hintRow).toContain("取消");
+          expect(findCompactRow(convoPic, "取消")).toBe(composerHintY);
+        }
 
         if (viewport.cols === 120) {
           const left = convo.layout(byId(DOCK_IDS.root("left")));
@@ -335,9 +375,40 @@ test(
       const light = pictures.get(`start-${viewport.cols}-light`);
       const dark = pictures.get(`start-${viewport.cols}-dark`);
       expect(Boolean(light && dark)).toBe(true);
-      const lightBg = Array.from(new Set(light!.rows.flat().map((cell) => cell.bg))).sort();
-      const darkBg = Array.from(new Set(dark!.rows.flat().map((cell) => cell.bg))).sort();
-      expect(lightBg).not.toEqual(darkBg);
+      const palette = (picture: Picture) =>
+        Array.from(
+          new Set(picture.rows.flat().flatMap((cell) => [cell.bg, cell.fg])),
+        ).sort();
+      expect(palette(light!)).not.toEqual(palette(dark!));
+      const foregrounds = (picture: Picture) =>
+        Array.from(new Set(picture.rows.flat().map((cell) => cell.fg))).sort();
+      expect(foregrounds(light!)).not.toEqual(foregrounds(dark!));
+    }
+  },
+  180_000,
+);
+
+test(
+  "TUI 本地来源不出现外部注入标签，真正外部来源仍保留轻标",
+  async () => {
+    for (const theme of THEMES) {
+      const app = await openScenario("conversation-local-tui", VIEWPORTS[0], theme);
+      const pic = await captureCells(app, `conversation-local-tui-80-${theme}`);
+      if (!pic) {
+        app.dispose();
+        return;
+      }
+      assertPictureShape(pic, VIEWPORTS[0]);
+      const text = compact(allText(pic));
+      expect(text).toContain("本地TUI发言");
+      expect(text).toContain("外部来源发言");
+      expect(text).toContain("acp·外部注入");
+      const localY = findCompactRow(pic, "本地TUI发言");
+      expect(localY).not.toBeNull();
+      expect(compact(rowText(pic, localY!))).not.toContain("外部注入");
+      expect(text).not.toContain("tui·外部注入");
+      assertNoEmoji(pic);
+      app.dispose();
     }
   },
   180_000,
@@ -374,6 +445,7 @@ test(
         expect(convoToast).not.toBeNull();
         expect(composer).not.toBeNull();
         expect(footer).not.toBeNull();
+        assertToastFrameInside(convoPic, viewport);
         expect(rectsOverlap(convoToast!, composer!)).toBe(false);
         expect(rectsOverlap(convoToast!, footer!)).toBe(false);
         expect(convoToast!.y + convoToast!.height).toBeLessThanOrEqual(composer!.y);
@@ -405,6 +477,7 @@ test(
         const tabs = inspect.layout(byId(TOP_TABS_IDS.root));
         expect(inspectToast).not.toBeNull();
         expect(tabs).not.toBeNull();
+        assertToastFrameInside(inspectPic, viewport);
         expect(inspectToast!.y).toBe(convoToastFrameY + 16);
         expect(inspectToast!.y + inspectToast!.height).toBeGreaterThan(tabs!.height);
         assertFooterBasics(inspect);

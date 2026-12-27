@@ -26,7 +26,9 @@ export function UserAndMediaRow(props: { store: AppStore; item: () => Transcript
   const createdAt = computed(() => formatClockTime(props.item().createdAtMs));
   const source = computed(() => props.item().source ?? "");
   const isExternalSource = computed(
-    () => source().length > 0 && !["", "ui", "mock", "test"].includes(source()),
+    () =>
+      source().length > 0 &&
+      !["", "ui", "tui", "web", "cli", "mock", "test"].includes(source()),
   );
 
   return (

@@ -22,10 +22,11 @@ XYlitol 的界面哲学是**克制、高信噪比、拒绝「方框堆叠」**�
 
 | 语义角色 | 浅色 · 雾冰纸面 (`light`) | 深色 · 暮蓝夜晶 (`dark`) | 终端色相映射 | 典型用途 |
 | --- | --- | --- | --- | --- |
-| `background` / `surface` | `#F4F2ED` | `#131820` | 终端背景 | 主画布底色 |
-| `card` / `surface-variant` | `#FAF8F4` | `#1F2835` | 亮一级 Surface | 聚焦卡片、浮层背景 |
-| `surface-code` / `muted` | `#EAE8E2` | `#171E28` | 暗一级 Surface | 代码块、Diff、输入框微下沉槽 |
+| `background` / `surface` | `#F4F2ED` | `#121821` | 终端背景 | 主画布底色 |
+| `card` / `surface-variant` | `#FAF8F4` | `#202B3A` | 亮一级 Surface | 聚焦卡片、浮层背景 |
+| `surface-code` / `muted` | `#EAE8E2` | `#171F2B` | 暗一级 Surface | 代码块、Diff、输入框微下沉槽 |
 | `foreground` / `muted-foreground` | `#1F2B37` / `#4A5A6B` | `#ECE8E1` / `#9AA9B8` | 前景 / 淡化前景 | 正文与次要元信息 |
+| `sidebar` | `#EFECE5` | `#1A2330` | 边栏 Surface | Dock 边栏与主画布分层 |
 | `border` / `outline` | `#D4DCE2` | `#2E3B4E` | 细分隔线 | 1px 导轨与细分割线 |
 | `primary`（晶蓝） | `#4E6E88` | `#8FB4CC` | `blue` / `cyan` | 主动作、`/` 命令、运行态 |
 | `success`（霜绿） | `#2E6F56` | `#7BB59D` | `green` | 通过、`@file`、Diff 新增 |
