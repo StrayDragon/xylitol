@@ -1,7 +1,7 @@
 // ~keep
 // 测试夹具：挂载 App 并注入通用结构化审批决策与断连态，用于验证 DecisionCard 通用字段与 InlineBanner 接入。
 
-import { mount, View } from "nsh";
+import { effect, mount, View } from "nsh";
 import { App } from "../../App";
 import { createAppStore } from "../../store";
 import { MemoryMockTransport } from "../../transport";
@@ -45,7 +45,12 @@ export const DECISION_FIXTURE_IDS = {
 
 export function DecisionFixture() {
   const store = createAppStore(new DecisionTransport());
-  store.setConnectionState("reconnecting");
+  // ~keep 夹具维持 reconnecting 注入态，避免真实 bootstrap 成功连接后把断连 Banner 覆盖为 connected。
+  effect(() => {
+    if (store.connectionState() !== "reconnecting") {
+      store.setConnectionState("reconnecting");
+    }
+  });
   return (
     <View testID={DECISION_FIXTURE_IDS.root} class="flex-1">
       <App store={store} />

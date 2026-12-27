@@ -95,12 +95,12 @@ export function ToolsAndActivityRow(props: {
     <View testID={STREAM_IDS.toolRow(props.item().id)}>
       <If when={renderer().kind === "surface"}>
         {() => (
-          <View class="flex-row items-center gap-1.5 px-1.5 py-0.5">
+          <View class="flex-row items-start gap-1.5 px-1.5 py-0.5">
             <Icon name="surface" tone="primary" size="xs" />
             <Text class="select-none text-xs font-semibold text-foreground">
               {displayName()}
             </Text>
-            <Text class="select-none text-xs text-muted-foreground">
+            <Text class="select-text flex-1 text-xs text-muted-foreground">
               {summary().target}
             </Text>
           </View>

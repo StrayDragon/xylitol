@@ -153,7 +153,6 @@ export function buildTraceTree(facts: readonly FactEnvelope[]): TraceThread {
   const currentStepIndex = (): number => (currentStep ? currentStep.stepIndex : 0);
   const toolNodes = new Map<string, TraceToolCall>();
   const decisionNodes = new Map<string, TraceDecision>();
-  const llmByStepIndex = new Map<number, TraceLlmCall[]>();
 
   const ensureEpoch = (env: FactEnvelope): TraceEpoch => {
     if (currentEpoch) return currentEpoch;
@@ -178,9 +177,7 @@ export function buildTraceTree(facts: readonly FactEnvelope[]): TraceThread {
     if (
       currentTurn &&
       (currentTurn.status === "pending" ||
-        currentTurn.status === "running" ||
-        currentTurn.status === "cancelled" ||
-        currentTurn.status === "budget_exhausted")
+        currentTurn.status === "running")
     ) {
       return currentTurn;
     }
@@ -249,10 +246,6 @@ export function buildTraceTree(facts: readonly FactEnvelope[]): TraceThread {
     };
     step.llmCalls.push(node);
     addChild(step, node);
-    const key = node.stepIndex ?? step.stepIndex;
-    const list = llmByStepIndex.get(key) ?? [];
-    list.push(node);
-    llmByStepIndex.set(key, list);
     return node;
   };
 
@@ -260,12 +253,21 @@ export function buildTraceTree(facts: readonly FactEnvelope[]): TraceThread {
     const data = payload.data as DebugLlmTraceData;
     const stepIndex = typeof data.step_index === "number" ? data.step_index : currentStep?.stepIndex;
     const epochId = typeof data.epoch_id === "string" ? data.epoch_id : undefined;
-    let candidates = stepIndex === undefined ? [] : llmByStepIndex.get(stepIndex) ?? [];
-    if (epochId) {
-      const filtered = candidates.filter((node) => !node.epochId || node.epochId === epochId);
-      if (filtered.length > 0) candidates = filtered;
-    }
-    let node = candidates.find((candidate) => !candidate.debugTrace);
+    // ~keep 只在当前 Turn 内按 epoch + step 查找调用，绝不跨 Turn 复用同序号或旧 attempt 的节点。
+    const turn = currentTurn;
+    const candidates =
+      turn && stepIndex !== undefined
+        ? turn.steps
+            .filter((step) => step.stepIndex === stepIndex)
+            .flatMap((step) => step.llmCalls)
+            .filter((node) => !epochId || !node.epochId || node.epochId === epochId)
+        : [];
+    let node = candidates.find(
+      (candidate) =>
+        !candidate.debugTrace &&
+        candidate.assistantText !== undefined &&
+        candidate.stepIndex !== undefined,
+    );
     if (!node) {
       const step = ensureStep(env, stepIndex ?? 0, epochId);
       node = createLlmCall(env, step, {
@@ -340,15 +342,31 @@ export function buildTraceTree(facts: readonly FactEnvelope[]): TraceThread {
       case "llm_call_committed": {
         const stepIndex = payload.step_index ?? currentStepIndex();
         const step = ensureStep(env, stepIndex, payload.epoch_id);
-        const node = createLlmCall(env, step, {
+        const fields: Partial<TraceLlmCall> = {
           stepIndex,
           epochId: payload.epoch_id,
           modelId: payload.model_id,
           assistantText: payloadText(payload.assistant_text),
           reasoning: payload.reasoning ? payloadText(payload.reasoning) : undefined,
-          usage: payload.usage,
           finishReason: payload.finish_reason,
-        });
+        };
+        if (payload.usage !== undefined) fields.usage = payload.usage;
+        const pendingTrace = [...step.llmCalls]
+          .reverse()
+          .find(
+            (candidate) =>
+              Boolean(candidate.debugTrace) &&
+              candidate.assistantText === undefined &&
+              candidate.debugTrace?.ok !== false,
+          );
+        let node: TraceLlmCall;
+        if (pendingTrace) {
+          node = Object.assign(pendingTrace, fields);
+          node.label = `LLM ${payload.model_id}`;
+          node.correlationId = env.correlation_id;
+        } else {
+          node = createLlmCall(env, step, fields);
+        }
         touch(node, env.global_seq);
         break;
       }
@@ -967,6 +985,10 @@ export function summarizeToolCall(input: ToolSummaryInput): ToolCallSummary {
       codeSource: code || undefined,
       codeLineCount: lines,
     };
+  }
+  if (wireName === "surface") {
+    // ~keep surface 行展示完整参数 JSON，由视图按可用宽度折行，不在此处硬切到 80 字符。
+    return { wireName, target: input.argumentsText ?? "", meta: "" };
   }
   return {
     wireName,

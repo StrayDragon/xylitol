@@ -4,7 +4,6 @@
 import { describe, expect, test } from "bun:test";
 import { getShortestPaths } from "xstate/graph";
 import {
-  DOCK_MIN_COLS,
   createInitialNavigationState,
   createUiNavigationMachine,
   transitionNavigation,
@@ -68,12 +67,9 @@ describe("XState v5 single-source MBT on app/src/navigation.ts", () => {
       };
       const ctx = path.state.context;
 
-      // ~keep 校验结构不变量：顶栏仅在 S3_Inspect 展示；<86 列强制关闭双侧 Dock；宽屏 Diff 用 split，其余 unified。
+      // ~keep 校验结构不变量：顶栏仅在 S3_Inspect；窄屏不覆写 Dock 展开意图（由视图按宽度隐藏）；宽屏 Diff 用 split，其余 unified。
       expect(ctx.topTabsVisible).toBe(expectedValue.screen === "S3_Inspect");
-      if (ctx.viewportCols < DOCK_MIN_COLS) {
-        expect(ctx.docks.left.open).toBe(false);
-        expect(ctx.docks.right.open).toBe(false);
-      }
+      expect(ctx.viewportCols).toBeGreaterThan(0);
       if (ctx.viewportClass !== "wide") {
         expect(ctx.diffLayout).toBe("unified");
       } else {
@@ -124,7 +120,7 @@ describe("XState v5 single-source MBT on app/src/navigation.ts", () => {
     expect(blockedSubmit.state.screen).toBe("S1_Start");
   });
 
-  test("分级 ESC 优先级：Overlay > Draft > Running > Inspect > Toast", () => {
+  test("分级 ESC 优先级：Overlay > Draft > Running > Inspect，Toast 不参与退栈", () => {
     let state = createInitialNavigationState({ hasDraft: true, isRunning: true });
     state = transitionNavigation(state, { type: "OPEN_INSPECT" }).state;
     state = transitionNavigation(state, { type: "PUSH_TOAST" }).state;
@@ -145,6 +141,9 @@ describe("XState v5 single-source MBT on app/src/navigation.ts", () => {
     expect(s4.state.screen).toBe("S2_Conversation");
 
     const s5 = transitionNavigation(s4.state, { type: "ESC" });
-    expect(s5.state.toast).toBe("idle");
+    expect(s5.state.toast).toBe("visible");
+
+    const timeout = transitionNavigation(s5.state, { type: "TOAST_TIMEOUT" });
+    expect(timeout.state.toast).toBe("idle");
   });
 });

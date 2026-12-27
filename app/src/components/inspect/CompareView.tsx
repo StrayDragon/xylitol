@@ -70,14 +70,13 @@ export function CompareView(props: { store: AppStore }) {
     const diff = compareTraceNodes(left, right);
     const leftMetrics = traceMetrics(left);
     const rightMetrics = traceMetrics(right);
-    const fallbackEffort = props.store.activeReasoningEffort();
     const leftTools = collectToolNames(left);
     const rightTools = collectToolNames(right);
     const summaryParts = [
       `耗时 ${formatDuration(leftMetrics.durationMs ?? 0)} → ${formatDuration(rightMetrics.durationMs ?? 0)}`,
       `费用 ${formatCost(leftMetrics.costMicros)} → ${formatCost(rightMetrics.costMicros)}`,
       `模型 ${leftMetrics.modelId ?? "—"} → ${rightMetrics.modelId ?? "—"}`,
-      `effort ${effortText(leftMetrics, fallbackEffort)} → ${effortText(rightMetrics, fallbackEffort)}`,
+      `effort ${effortText(leftMetrics, null)} → ${effortText(rightMetrics, null)}`,
       `cache ${cacheHitPercent(leftMetrics)}% → ${cacheHitPercent(rightMetrics)}%`,
     ];
     if (diff.differences.some((item) => item.path.includes("prefix_digest"))) {

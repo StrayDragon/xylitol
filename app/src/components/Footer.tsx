@@ -54,7 +54,10 @@ export function Footer(props: {
   const metrics = computed(() =>
     formatFooterMetrics({
       threadStatus: props.store.thread().status,
-      activeModelId: props.store.models()?.default_model_id ?? null,
+      activeModelId:
+        props.store.activeEpoch()?.model_id ??
+        props.store.models()?.default_model_id ??
+        null,
       activeReasoningEffort: props.store.activeReasoningEffort(),
       models: props.store.models(),
       meter: props.store.meter(),
@@ -72,6 +75,10 @@ export function Footer(props: {
     const percent = metrics().cachePercent;
     return percent === null ? "cache --" : `cache ${percent}%`;
   };
+  const cacheClass = () =>
+    metrics().cachePercent === null
+      ? "select-none text-xs text-muted-foreground"
+      : "select-none text-xs font-semibold text-warning";
   const contextText = () => {
     const percent = metrics().contextPercent;
     return percent === null
@@ -157,7 +164,7 @@ export function Footer(props: {
 
       <Text
         testID={FOOTER_IDS.cache}
-        class="select-none text-xs font-semibold text-warning"
+        class={cacheClass()}
         style={{ numberOfLines: 1 }}
       >
         {cacheText()}

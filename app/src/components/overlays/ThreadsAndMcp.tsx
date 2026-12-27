@@ -13,7 +13,7 @@ import {
 import { OVERLAY_IDS } from "./ids";
 
 export function ThreadsAndMcp(props: { store: AppStore }) {
-  const searchVisible = signal(false);
+  const searchVisible = signal(true);
   const query = signal("");
 
   effect(() => {

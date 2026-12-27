@@ -9,6 +9,7 @@ export const OVERLAY_IDS = {
   paletteDockWidgets: "palette-dock-widgets",
   paletteDock: (id: string) => `palette-dock-${id}`,
   paletteShortcuts: "palette-shortcuts",
+  paletteShortcutsToggle: "palette-shortcuts-toggle",
   paletteAction: (id: string) =>
     `palette-action-${id.replace(/[^a-zA-Z0-9]/g, "_")}`,
   paletteCurrentBinding: "palette-current-binding",
@@ -30,6 +31,7 @@ export const OVERLAY_IDS = {
   helpTabShortcuts: "help-tab-shortcuts",
 
   modelPicker: "model-picker",
+  modelSearch: "model-search",
   modelList: "model-list",
   modelRow: (id: string) => `model-row-${id}`,
   modelSelect: (id: string) => `model-select-${id}`,

@@ -46,11 +46,22 @@ fn scan_skills_dir(dir: &Path, by_name: &mut BTreeMap<String, SkillSummary>) {
 
 fn parse_skill_file(path: &Path, dir_name: &str) -> Option<SkillSummary> {
     let raw = fs::read_to_string(path).ok()?;
+    let (name, description) = parse_frontmatter(&raw, dir_name);
+    let resolved = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    Some(SkillSummary {
+        name,
+        description: truncate_description(description),
+        path: resolved.to_string_lossy().into_owned(),
+    })
+}
+
+fn parse_frontmatter(raw: &str, dir_name: &str) -> (String, String) {
     let mut name: Option<String> = None;
     let mut description: Option<String> = None;
     let mut lines = raw.lines();
     if lines.next().map(str::trim) == Some("---") {
-        for line in lines {
+        let mut lines = lines.peekable();
+        while let Some(line) = lines.next() {
             let trimmed = line.trim();
             if trimmed == "---" {
                 break;
@@ -61,21 +72,32 @@ fn parse_skill_file(path: &Path, dir_name: &str) -> Option<SkillSummary> {
                     name = Some(value);
                 }
             } else if let Some(value) = trimmed.strip_prefix("description:") {
-                let value = unquote(value.trim());
-                description = Some(value);
+                let value = value.trim();
+                // ~keep 折叠/字面块标量（>- / | 等）需消费缩进续行，否则技能摘要只剩指示符文本。
+                if value.starts_with('>') || value.starts_with('|') {
+                    let mut parts: Vec<String> = Vec::new();
+                    while let Some(next) = lines.peek() {
+                        let indented = next.chars().next().is_some_and(char::is_whitespace);
+                        if !next.is_empty() && !indented {
+                            break;
+                        }
+                        let content = next.trim();
+                        if !content.is_empty() {
+                            parts.push(content.to_owned());
+                        }
+                        lines.next();
+                    }
+                    description = Some(parts.join(" "));
+                } else {
+                    description = Some(unquote(value));
+                }
             }
         }
     }
     let name = name
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| dir_name.to_owned());
-    let description = truncate_description(description.unwrap_or_default());
-    let resolved = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    Some(SkillSummary {
-        name,
-        description,
-        path: resolved.to_string_lossy().into_owned(),
-    })
+    (name, description.unwrap_or_default())
 }
 
 fn unquote(value: &str) -> String {
@@ -154,5 +176,20 @@ mod tests {
             vec!["alpha".to_owned(), "beta-2".to_owned(), "1bad".to_owned()]
         );
         assert!(parse_skill_triggers("no triggers here").is_empty());
+    }
+
+    #[test]
+    fn frontmatter_block_scalar_description_is_folded() {
+        let raw = "---\nname: demo\ndescription: >-\n  第一行技能说明\n  第二行继续\n---\n正文";
+        let (name, description) = parse_frontmatter(raw, "fallback");
+        assert_eq!(name, "demo");
+        assert_eq!(description, "第一行技能说明 第二行继续");
+    }
+
+    #[test]
+    fn frontmatter_literal_block_scalar_description_is_trimmed() {
+        let raw = "---\nname: demo\ndescription: |\n  第一行\n  第二行\n---\n正文";
+        let (_, description) = parse_frontmatter(raw, "fallback");
+        assert_eq!(description, "第一行 第二行");
     }
 }

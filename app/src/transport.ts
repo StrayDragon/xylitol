@@ -3,6 +3,7 @@
 // 无头 nsh test 注入 MemoryMockTransport 保持确定性。
 
 import { Storage, host } from "nsh";
+import { renderMermaidAscii } from "./mermaid";
 import {
   normalizeSurfacePayload,
   type AttachThreadResponse,
@@ -41,6 +42,7 @@ export interface StreamHandlers {
   onFact: (env: FactEnvelope) => void;
   onDelta: (delta: EphemeralDelta) => void;
   onPresenceSnapshot?: (entries: PresenceEntry[]) => void;
+  onConnectionState?: (state: "connected" | "reconnecting" | "disconnected") => void;
 }
 
 export interface HostTransport {
@@ -483,18 +485,49 @@ class NshHostTransport implements HostTransport {
     threadId: string,
     handlers: StreamHandlers,
   ): Promise<() => void> {
-    const offFact = host.on("host.fact", (env: unknown) => handlers.onFact(env as FactEnvelope));
-    const offDelta = host.on("host.delta", (delta: unknown) =>
-      handlers.onDelta(delta as EphemeralDelta),
-    );
-    await host.call("stream.subscribe", {
-      from_global_seq: fromGlobalSeq,
-      thread_id: threadId,
-      include_ephemeral: true,
+    // ~keep 每次订阅绑定代次；旧订阅卸载只清理自身监听，绝不污染后续线程订阅。
+    let active = true;
+    const offFact = host.on("host.fact", (env: unknown) => {
+      if (!active) return;
+      const envelope = env as FactEnvelope;
+      if (envelope && envelope.thread_id && envelope.thread_id !== threadId) return;
+      handlers.onFact(envelope);
     });
-    return () => {
+    const offDelta = host.on("host.delta", (delta: unknown) => {
+      if (!active) return;
+      const value = delta as EphemeralDelta;
+      const deltaThread = (value as { thread_id?: string }).thread_id;
+      if (deltaThread && deltaThread !== threadId) return;
+      handlers.onDelta(value);
+    });
+    const offConnection = host.on("host.connection", (value: unknown) => {
+      if (!active) return;
+      const payload = value as { state?: string; thread_id?: string } | null;
+      const state = payload?.state;
+      if (payload?.thread_id && payload.thread_id !== threadId) return;
+      if (state === "connected" || state === "reconnecting" || state === "disconnected") {
+        handlers.onConnectionState?.(state);
+      }
+    });
+    try {
+      await host.call("stream.subscribe", {
+        from_global_seq: fromGlobalSeq,
+        thread_id: threadId,
+        include_ephemeral: true,
+      });
+      handlers.onConnectionState?.("connected");
+    } catch (err) {
+      active = false;
       offFact();
       offDelta();
+      offConnection();
+      throw err;
+    }
+    return () => {
+      active = false;
+      offFact();
+      offDelta();
+      offConnection();
     };
   }
 }
@@ -508,8 +541,16 @@ class WebSocketTransport implements HostTransport {
   private inviteToken: string | null = null;
   private bearerToken: string | null = null;
   private pending = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
-  private handlers: StreamHandlers | null = null;
   private readyPromise: Promise<void> | null = null;
+  private subscription: {
+    threadId: string;
+    handlers: StreamHandlers;
+    generation: number;
+  } | null = null;
+  private subscriptionGeneration = 0;
+  private lastSeenSeq = 0;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private reconnectAttempt = 0;
 
   private resetConnection(reason: string): void {
     this.ws = null;
@@ -519,6 +560,45 @@ class WebSocketTransport implements HostTransport {
       waiter.reject(err);
     }
     this.pending.clear();
+    if (this.subscription) {
+      this.subscription.handlers.onConnectionState?.("reconnecting");
+      this.scheduleReconnect();
+    }
+  }
+
+  private scheduleReconnect(): void {
+    if (this.reconnectTimer || !this.subscription) return;
+    const delay = Math.min(5_000, 250 * 2 ** Math.min(this.reconnectAttempt, 4));
+    this.reconnectAttempt += 1;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      void this.reconnect();
+    }, delay);
+  }
+
+  private async resubscribe(): Promise<void> {
+    const subscription = this.subscription;
+    if (!subscription) return;
+    await this.rpc({
+      method: "subscribe_facts",
+      from_global_seq: this.lastSeenSeq,
+      thread_id: subscription.threadId,
+      include_ephemeral: true,
+    });
+    if (this.subscription?.generation !== subscription.generation) return;
+    this.reconnectAttempt = 0;
+    subscription.handlers.onConnectionState?.("connected");
+  }
+
+  private async reconnect(): Promise<void> {
+    if (!this.subscription) return;
+    try {
+      await this.ensureConnected();
+      await this.resubscribe();
+    } catch {
+      this.subscription?.handlers.onConnectionState?.("reconnecting");
+      this.scheduleReconnect();
+    }
   }
 
   private ensureConnected(): Promise<void> {
@@ -606,7 +686,9 @@ class WebSocketTransport implements HostTransport {
               fail("websocket authentication failed");
               return;
             }
-            this.resetConnection("websocket closed");
+            if (this.ws === ws || this.ws === null) {
+              this.resetConnection("websocket closed");
+            }
             if (!settled) {
               settled = true;
               reject(new Error("websocket closed before open"));
@@ -634,9 +716,17 @@ class WebSocketTransport implements HostTransport {
                 waiter.reject(new Error(frame.error ?? "host rpc failed"));
               }
             } else if (frame.frame === "fact") {
-              this.handlers?.onFact(frame.envelope);
+              const subscription = this.subscription;
+              if (!subscription) return;
+              if (frame.envelope.thread_id !== subscription.threadId) return;
+              this.lastSeenSeq = Math.max(this.lastSeenSeq, frame.envelope.global_seq);
+              subscription.handlers.onFact(frame.envelope);
             } else if (frame.frame === "delta") {
-              this.handlers?.onDelta(frame.delta);
+              const subscription = this.subscription;
+              if (!subscription) return;
+              const deltaThread = (frame.delta as { thread_id?: string }).thread_id;
+              if (deltaThread && deltaThread !== subscription.threadId) return;
+              subscription.handlers.onDelta(frame.delta);
             }
           };
         });
@@ -857,8 +947,8 @@ class WebSocketTransport implements HostTransport {
     return (await resp.json()) as FrameTicketResponse;
   }
 
-  async renderMermaid(_source: string, _width: number): Promise<string[] | null> {
-    return null;
+  async renderMermaid(source: string, width: number): Promise<string[] | null> {
+    return renderMermaidAscii(source, width);
   }
 
   async subscribe(
@@ -866,18 +956,36 @@ class WebSocketTransport implements HostTransport {
     threadId: string,
     handlers: StreamHandlers,
   ): Promise<() => void> {
-    this.handlers = handlers;
+    const previous = this.subscription;
+    const generation = ++this.subscriptionGeneration;
+    this.subscription = { threadId, handlers, generation };
+    this.lastSeenSeq = fromGlobalSeq;
+    if (previous && previous.generation !== generation) {
+      // ~keep 切换线程/重订阅时旧处理器立即失效，避免旧线程的回调跨代污染。
+    }
     const result = await this.rpc<{ subscribed: boolean; active_presences?: PresenceEntry[] }>({
       method: "subscribe_facts",
       from_global_seq: fromGlobalSeq,
       thread_id: threadId,
       include_ephemeral: true,
     });
+    if (this.subscription?.generation !== generation) {
+      return () => {};
+    }
+    this.reconnectAttempt = 0;
     if (result?.active_presences) {
       handlers.onPresenceSnapshot?.(result.active_presences);
     }
+    handlers.onConnectionState?.("connected");
     return () => {
-      this.handlers = null;
+      if (this.subscription?.generation === generation) {
+        this.subscription = null;
+        this.subscriptionGeneration += 1;
+        if (this.reconnectTimer) {
+          clearTimeout(this.reconnectTimer);
+          this.reconnectTimer = null;
+        }
+      }
     };
   }
 }
@@ -887,6 +995,7 @@ export class MemoryMockTransport implements HostTransport {
   readonly mode = "mock" as const;
   readonly projectRoot = "~/Projects/xylitol";
   private handlers: StreamHandlers | null = null;
+  private subscriptionToken = 0;
   private seq = 10;
   private principal: Principal;
   private surfaces = new Map<string, SurfacePayload>();
@@ -962,6 +1071,7 @@ export class MemoryMockTransport implements HostTransport {
     factType: string,
     payload: FactEnvelope["payload"],
     correlationId = "corr_mock",
+    idempotencyKey?: string,
   ): void {
     this.emitFact({
       global_seq: ++this.seq,
@@ -971,6 +1081,7 @@ export class MemoryMockTransport implements HostTransport {
       fact_type: factType,
       schema_version: 1,
       correlation_id: correlationId,
+      idempotency_key: idempotencyKey,
       created_at_ms: Date.now(),
       payload,
     });
@@ -985,7 +1096,12 @@ export class MemoryMockTransport implements HostTransport {
     const existing = threadId ? this.threads.get(threadId) : undefined;
     if (existing) {
       this.currentThreadId = existing.thread_id;
-      return { thread: existing, active_epoch: null, pending_decisions: [] };
+      return {
+        thread: existing,
+        active_epoch: null,
+        pending_decisions: [],
+        active_reasoning_effort: this.activeReasoningEffort,
+      };
     }
     if (threadId) {
       const created = this.remember(this.baseThread(threadId, projectRoot));
@@ -1038,7 +1154,7 @@ export class MemoryMockTransport implements HostTransport {
           created_at_ms: 1_700_000_000_000,
         },
       ],
-      active_reasoning_effort: null,
+      active_reasoning_effort: this.activeReasoningEffort,
     };
   }
 
@@ -1085,7 +1201,7 @@ export class MemoryMockTransport implements HostTransport {
   async submitInput(
     threadId: string,
     content: string,
-    _idempotencyKey: string,
+    idempotencyKey: string,
     attachments?: CasRef[],
   ): Promise<void> {
     const thread = this.threads.get(threadId) ?? this.remember(this.baseThread(threadId, this.projectRoot));
@@ -1095,7 +1211,7 @@ export class MemoryMockTransport implements HostTransport {
       content: { storage: "inline", text: content },
       attachments: attachments ?? [],
       source: "mock",
-    });
+    }, "corr_mock", idempotencyKey);
     this.emitFactPayload(threadId, "tool.call_planned", {
       kind: "tool_call_planned",
       step_index: 1,
@@ -1130,6 +1246,10 @@ export class MemoryMockTransport implements HostTransport {
   async cancelTurn(threadId: string): Promise<void> {
     const thread = this.threads.get(threadId);
     if (thread) thread.status = "idle";
+    this.emitFactPayload(threadId, "turn.cancelled", {
+      kind: "turn_cancelled",
+      reason: "user_cancelled",
+    });
   }
 
   async resolveDecision(
@@ -1194,7 +1314,7 @@ export class MemoryMockTransport implements HostTransport {
 
   async listModels(threadId?: string): Promise<ListModelsResponse> {
     return {
-      default_model_id: "neutral",
+      default_model_id: this.activeModelId,
       active_reasoning_effort: this.activeReasoningEffort,
       profiles: ["default"],
       models: this.models.map((model) => ({ ...model, reasoning_levels: [...model.reasoning_levels] })),
@@ -1328,8 +1448,8 @@ export class MemoryMockTransport implements HostTransport {
     };
   }
 
-  async renderMermaid(_source: string, _width: number): Promise<string[] | null> {
-    return null;
+  async renderMermaid(source: string, width: number): Promise<string[] | null> {
+    return renderMermaidAscii(source, width);
   }
 
   async subscribe(
@@ -1337,7 +1457,23 @@ export class MemoryMockTransport implements HostTransport {
     threadId: string,
     handlers: StreamHandlers,
   ): Promise<() => void> {
-    this.handlers = handlers;
+    const token = ++this.subscriptionToken;
+    let active = true;
+    const filtered: StreamHandlers = {
+      ...handlers,
+      onFact: (env) => {
+        if (!active) return;
+        if (env && env.thread_id && env.thread_id !== threadId) return;
+        handlers.onFact(env);
+      },
+      onDelta: (delta) => {
+        if (!active) return;
+        const deltaThread = (delta as { thread_id?: string }).thread_id;
+        if (deltaThread && deltaThread !== threadId) return;
+        handlers.onDelta(delta);
+      },
+    };
+    this.handlers = filtered;
     handlers.onPresenceSnapshot?.([
       {
         client_id: `${this.principal.actor_id}@mock`,
@@ -1347,8 +1483,12 @@ export class MemoryMockTransport implements HostTransport {
         thread_id: threadId,
       },
     ]);
+    handlers.onConnectionState?.("connected");
     return () => {
-      this.handlers = null;
+      if (token === this.subscriptionToken) {
+        active = false;
+        this.handlers = null;
+      }
     };
   }
 

@@ -288,6 +288,8 @@ test("Inspect 三子视图切换、轨迹过滤/Diff 摘要、载荷分页复制
   await app.waitFor(byId(INSPECT_IDS.workspace));
   await app.waitFor(byId(INSPECT_IDS.view("traceAndDiff")));
   expect(app.shows(byId(TOP_TABS_IDS.root))).toBe(true);
+  expect(app.shows(byId(TOP_TABS_IDS.hint))).toBe(true);
+  expect(app.texts(byId(TOP_TABS_IDS.hint)).join("")).toContain("Alt+1/2/3");
   await app.waitFor(byId(INSPECT_IDS.traceDiff));
 
   expect(app.shows(byId(INSPECT_IDS.traceTree))).toBe(true);
@@ -302,6 +304,10 @@ test("Inspect 三子视图切换、轨迹过滤/Diff 摘要、载荷分页复制
   await app.type(byId(INSPECT_IDS.traceFilter), "bash");
   await app.waitUntil(() => !app.texts().some((text) => text.includes("工具 edit")));
   expect(app.texts().some((text) => text.includes("工具 bash"))).toBe(true);
+  await app.waitUntil(() =>
+    app.texts(byId(INSPECT_IDS.traceDetailTitle)).join("").includes("bash"),
+  );
+  expect(app.texts(byId(INSPECT_IDS.traceDetailTitle)).join("")).not.toContain("edit");
   await app.clear(byId(INSPECT_IDS.traceFilter));
 
   await app.press(byId(TOP_TABS_IDS.tab("payloadViewer")));
@@ -358,6 +364,13 @@ test("Inspect 三子视图切换、轨迹过滤/Diff 摘要、载荷分页复制
   await app.type(byId(COMPOSER_IDS.input), "/debug compare");
   await app.submit(byId(COMPOSER_IDS.input));
   await app.waitFor(byId(INSPECT_IDS.view("compare")));
+  await app.keyboard.press("escape");
+  await app.waitFor(byId(COMPOSER_IDS.input));
+
+  await app.keyboard.press("alt+2");
+  await app.waitFor(byId(INSPECT_IDS.view("payloadViewer")));
+  await app.keyboard.press("alt+1");
+  await app.waitFor(byId(INSPECT_IDS.view("traceAndDiff")));
   await app.keyboard.press("escape");
   await app.waitFor(byId(COMPOSER_IDS.input));
 });

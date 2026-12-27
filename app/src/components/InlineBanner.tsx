@@ -46,8 +46,9 @@ const BANNER_ACTION_LABEL: Readonly<Record<InlineBannerKind, string>> = Object.f
 
 export function exportGuideFromStore(store: AppStore): string {
   const catalog = store.models();
+  const activeId = store.activeEpoch()?.model_id ?? catalog?.default_model_id;
   const active =
-    catalog?.models.find((item) => item.model_id === catalog.default_model_id) ??
+    catalog?.models.find((item) => item.model_id === activeId) ??
     catalog?.models[0];
   const provider = active?.provider_name?.trim().toUpperCase();
   const envName =
@@ -62,8 +63,20 @@ export function inlineBannerInputFromStore(store: AppStore): InlineBannerInput {
   let rateLimitMessage: string | null = null;
   for (let index = rows.length - 1; index >= 0; index -= 1) {
     const row = rows[index];
-    if (row.isError && /(?:429|rate.?limit|限流)/i.test(row.text)) {
-      rateLimitMessage = row.text;
+    if (row.role === "user" || row.role === "epoch") continue;
+    if (row.isError) {
+      if (/(?:429|rate.?limit|限流)/i.test(row.text)) {
+        rateLimitMessage = row.text;
+      }
+      break;
+    }
+    if (row.role === "assistant" && row.text.trim().length > 0) break;
+    if (
+      row.role === "system" &&
+      (row.systemKind === "turn_summary" ||
+        row.systemKind === "info" ||
+        row.systemKind === "cancel")
+    ) {
       break;
     }
   }

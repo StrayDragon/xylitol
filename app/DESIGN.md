@@ -107,6 +107,7 @@ XYlitol 的界面哲学是**克制、高信噪比、拒绝「方框堆叠」**�
   - Diff 视图宽度 `>= 120` 列默认 `split`，`< 120` 列 `unified`；
   - 3 栏 Dock 仅在可用宽度 `>= 86` 列时同时展开，窄屏自动折叠护住对话流主栏最小宽度；
   - Composer 在 Running 态锁定：`Enter = Steer`、`Shift+Enter`（Kitty/CSI-u）与 `Ctrl+J`（通用 0x0A）= 换行、`Alt+Enter` / `Ctrl+Enter` = Follow-up 排队、`mod+shift+enter` = 立即插队；快捷键展示交由 `keymap.label` 自动适配 macOS 与 Linux；
+  - Esc 分级退栈顺序为 Overlay/灯箱 → 清草稿 → 取消运行 → S3_Inspect 返回对话；瞬态 Toast（C8）只由超时或显式关闭退场，不参与 Esc 退栈；
   - Web/GUI 对话流 `<List>` 启用 `fadingEdgeLength={12}`；TUI 保持整格对齐。
 - **3 条有据例外（相对 NSH 通用指南默认项）**：
   1. **TUI 瞬态通知走右上角非聚焦 `<Overlay>`**：实证 `nsh 0.11.0` TUI `ToastStack` 会直接覆盖底栏输入行（Web/GUI 照常使用 `ToastStack(topRight)`）。

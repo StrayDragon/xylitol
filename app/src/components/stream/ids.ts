@@ -61,6 +61,7 @@ export const STREAM_IDS = {
   execCasTail: (id: string) => `exec-cas-tail-${id}`,
   execCasMore: (id: string) => `exec-cas-more-${id}`,
   execPreview: (id: string) => `exec-preview-${id}`,
+  execPreviewMore: (id: string) => `exec-preview-more-${id}`,
 
   systemRow: (id: string) => `system-row-${id}`,
   epochCard: "epoch-card",

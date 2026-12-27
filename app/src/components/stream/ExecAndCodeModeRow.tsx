@@ -20,6 +20,7 @@ import {
   shortHash,
   stringField,
   truncateOutput,
+  utf8ByteLength,
 } from "./helpers";
 import { STREAM_IDS } from "./ids";
 
@@ -72,16 +73,30 @@ export function ExecAndCodeModeRow(props: { store: AppStore; item: () => Transcr
   const outputText = computed(
     () => props.item().outputText ?? props.item().text ?? "",
   );
+  const fullOutput = computed(() => {
+    const chunks = outputChunks()
+      .map((chunk) => chunk.text)
+      .join("");
+    const full = outputText();
+    return full.length >= chunks.length ? full : chunks;
+  });
   const shownOutput = computed(() =>
     props.item().casRef || props.item().loadedTail
       ? outputText()
       : truncateOutput(outputText(), 4000),
   );
   const preview = computed(() => {
-    const fromChunks = outputChunks()
-      .map((chunk) => chunk.text)
-      .join("");
-    return firstLine(fromChunks || outputText());
+    return firstLine(fullOutput());
+  });
+  const outputLineTotal = computed(() => {
+    const raw = fullOutput().replace(/\r\n/g, "\n");
+    if (!raw) return 0;
+    const trimmed = raw.endsWith("\n") ? raw.slice(0, -1) : raw;
+    return trimmed.length === 0 ? 0 : trimmed.split("\n").length;
+  });
+  const previewMore = computed(() => {
+    const total = outputLineTotal();
+    return total > 1 ? `还有 ${total - 1} 行 · Ctrl+O 展开` : "";
   });
   const nestedCalls = computed(() => props.item().nestedCalls ?? []);
   const defaultOpen = computed(() => {
@@ -144,7 +159,7 @@ export function ExecAndCodeModeRow(props: { store: AppStore; item: () => Transcr
   const casMeta = computed(() => {
     const ref = casRef();
     if (!ref) return "";
-    const loaded = formatBytes((props.item().outputText ?? "").length);
+    const loaded = formatBytes(utf8ByteLength(props.item().outputText ?? ""));
     return `CAS · 已载 ${loaded} / ${formatBytes(ref.byte_len)} · cas:${shortHash(ref.blake3)}`;
   });
 
@@ -389,12 +404,24 @@ export function ExecAndCodeModeRow(props: { store: AppStore; item: () => Transcr
 
             <If when={!isOpen() && preview().length > 0}>
               {() => (
-                <Text
-                  testID={STREAM_IDS.execPreview(props.item().id)}
-                  class="select-text pl-4 text-xs text-muted-foreground"
-                >
-                  {preview()}
-                </Text>
+                <View class="gap-0 pl-4">
+                  <Text
+                    testID={STREAM_IDS.execPreview(props.item().id)}
+                    class="select-text text-xs text-muted-foreground"
+                  >
+                    {preview()}
+                  </Text>
+                  <If when={previewMore().length > 0}>
+                    {() => (
+                      <Text
+                        testID={STREAM_IDS.execPreviewMore(props.item().id)}
+                        class="select-none text-xs text-muted-foreground"
+                      >
+                        {previewMore()}
+                      </Text>
+                    )}
+                  </If>
+                </View>
               )}
             </If>
           </View>

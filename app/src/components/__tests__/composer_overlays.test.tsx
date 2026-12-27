@@ -138,6 +138,8 @@ test("CommandPalette 全量命令、保留键拒绝与 Dock 换挂及窄屏折�
   }
   expect(paletteTexts.some((text) => text.includes("/clear"))).toBe(false);
 
+  await app.press(byId(OVERLAY_IDS.paletteShortcutsToggle));
+  await app.waitFor(byId(OVERLAY_IDS.paletteShortcutInput));
   await app.type(byId(OVERLAY_IDS.paletteShortcutInput), "Ctrl+M");
   await app.press(byId(OVERLAY_IDS.paletteShortcutSave));
   expect(app.texts().some((text) => text.includes("禁止绑定"))).toBe(true);
@@ -191,6 +193,8 @@ test("HelpSheet 消费动态键位与命令，CommandPalette 自定义后 Esc �
   await app.keyboard.press("mod+k");
   await app.waitFor(byId(OVERLAY_IDS.commandPalette));
 
+  await app.press(byId(OVERLAY_IDS.paletteShortcutsToggle));
+  await app.waitFor(byId(OVERLAY_IDS.paletteShortcutInput));
   await app.press(byId(OVERLAY_IDS.paletteAction(ACTION_IDS.composerEditorModal)));
   await app.type(byId(OVERLAY_IDS.paletteShortcutInput), "ctrl+shift+p");
   await app.press(byId(OVERLAY_IDS.paletteShortcutSave));
@@ -361,8 +365,7 @@ test("ThreadsAndMcp 扁平会话、Fork 源标、搜索与 5 态 MCP 面板闭�
   expect(app.texts(byId(OVERLAY_IDS.mcpRow("s_disabled"))).join("")).toContain("降级");
   expect(app.texts(byId(OVERLAY_IDS.mcpRow("s_failed"))).join("")).toContain("失败");
 
-  await app.press(byId(OVERLAY_IDS.threadsSearchToggle));
-  await app.waitFor(byId(OVERLAY_IDS.threadsSearch));
+  expect(app.shows(byId(OVERLAY_IDS.threadsSearch))).toBe(true);
   await app.type(byId(OVERLAY_IDS.threadsSearch), "分叉");
   expect(app.shows(byId(OVERLAY_IDS.threadRow("th_fork_1")))).toBe(true);
   expect(app.shows(byId(OVERLAY_IDS.threadRow("th_local_1")))).toBe(false);
@@ -552,7 +555,7 @@ test("EmptyState 输入 / 展示命令补全，采纳后仍可一次回车执行
   app.dispose();
 });
 
-test("Esc 五级同步：关闭 imageLightbox 不清草稿，空闲态可关闭 Toast", async () => {
+test("Esc 四级同步：关闭 imageLightbox 不清草稿，Toast 只走显式关闭或超时", async () => {
   const store = createAppStore(new MemoryMockTransport());
   await store.bootstrap();
   store.setComposerDraft("保留草稿");
@@ -566,10 +569,13 @@ test("Esc 五级同步：关闭 imageLightbox 不清草稿，空闲态可关闭 
   store.dispatchNav({ type: "ESC" });
   expect(store.composerDraft()).toBe("");
 
-  store.pushToast("提示", "info", 0);
+  const toastId = store.pushToast("提示", "info", 0);
   expect(store.nav().toast).toBe("visible");
   expect(store.toasts().length).toBe(1);
   store.dispatchNav({ type: "ESC" });
+  expect(store.nav().toast).toBe("visible");
+  expect(store.toasts().length).toBe(1);
+  store.dismissToast(toastId);
   expect(store.nav().toast).toBe("idle");
   expect(store.toasts().length).toBe(0);
   store.dispose();

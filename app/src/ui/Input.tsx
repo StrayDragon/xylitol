@@ -28,6 +28,7 @@ export interface UiInputProps {
   onPaste?: (e: PasteEvent) => void;
   onSelectionChange?: (e: { start: number; end: number }) => void;
   onKeyPress?: (e: { key: string }) => void;
+  onFocus?: () => void;
   onBlur?: () => void;
   onError?: HandlerErrorSink;
 }
@@ -51,6 +52,9 @@ export function Input(props: UiInputProps) {
   }, props.onError);
   const handleBlur = safeHandler(() => {
     props.onBlur?.();
+  }, props.onError);
+  const handleFocus = safeHandler(() => {
+    props.onFocus?.();
   }, props.onError);
 
   // ~keep 浮层关闭后由 store 递增请求序号，输入器以此归还焦点。
@@ -88,6 +92,7 @@ export function Input(props: UiInputProps) {
       onPaste={props.onPaste ? handlePaste : undefined}
       onSelectionChange={props.onSelectionChange ? handleSelection : undefined}
       onKeyPress={props.onKeyPress ? handleKeyPress : undefined}
+      onFocus={props.onFocus ? handleFocus : undefined}
       onBlur={props.onBlur ? handleBlur : undefined}
     />
   );

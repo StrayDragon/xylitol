@@ -2,7 +2,7 @@
 // 输入补全行构建：Composer 与 EmptyState 共用，统一 / @ $ 三类候选的展示、采纳与类型信息。
 
 import { COMMANDS } from "../commands";
-import type { ProjectFileEntry, SkillSummary } from "../protocol";
+import { localMediaContentType, type ProjectFileEntry, type SkillSummary } from "../protocol";
 import { filterCompletions } from "../selectors";
 import type { IconName, SemanticTone } from "../ui";
 
@@ -12,15 +12,17 @@ export interface CompletionRow {
   description: string;
   tone: SemanticTone;
   accept: string;
+  filePath?: string;
 }
 
 export function tokenFromDraft(draft: string): string {
-  const match = /(?:^|\s)([/@$][^\s]*)$/.exec(draft);
+  // ~keep 全角/CJK 标点视为词边界，支持「：@文件」这类紧贴标点的补全触发。
+  const match = /(?:^|[\s\u3000-\u303f\uff00-\uffef])([/@$][^\s]*)$/.exec(draft);
   return match ? match[1] : "";
 }
 
 export function applyCompletion(draft: string, accept: string): string {
-  const match = /(?:^|\s)([/@$][^\s]*)$/.exec(draft);
+  const match = /(?:^|[\s\u3000-\u303f\uff00-\uffef])([/@$][^\s]*)$/.exec(draft);
   if (!match) return draft;
   const start = draft.length - match[1].length;
   return `${draft.slice(0, start)}${accept}`;
@@ -59,9 +61,10 @@ export function completionRowsFor(
     return filterCompletions("file", token, files).map((file) => ({
       key: file.path,
       label: `@${file.path}`,
-      description: "文件",
+      description: localMediaContentType(file.path) ? "媒体文件 · 采纳即附加" : "文件",
       tone: "success" as SemanticTone,
       accept: `@${file.path} `,
+      filePath: file.path,
     }));
   }
   if (trigger === "$") {

@@ -1,12 +1,14 @@
 // ~keep
 // 全屏编辑弹层：Alt+E 经单真源 overlay 打开，Dialog + Editor 显式 flex-1/height 占行，不改 raw mode、不调用 $EDITOR。
 
-import { Text, View } from "nsh";
+import { platform, Text, View, windowSize } from "nsh";
 import type { AppStore } from "../../store";
-import { Button, Dialog, EditorView, FacetSurface } from "../../ui";
+import { Button, Dialog, EditorView, FacetSurface, Input } from "../../ui";
 import { OVERLAY_IDS } from "./ids";
 
 export function EditorModal(props: { store: AppStore }) {
+  // ~keep TUI/终端宿主没有 Web 编辑器的 Tab 焦点转移；改用受控多行输入承接草稿，避免 Tab 被编辑器缩进吞入。
+  const usePlainEditor = platform.os !== "web";
   return (
     <Dialog
       open={props.store.nav().overlay === "editorModal"}
@@ -34,17 +36,38 @@ export function EditorModal(props: { store: AppStore }) {
         </View>
       </FacetSurface>
 
-      <EditorView
-        testID={OVERLAY_IDS.editorModalEditor}
-        value={props.store.composerDraft()}
-        language="markdown"
-        placeholder="输入提示词…"
-        readonly={props.store.isReadOnly()}
-        autoFocus
-        height={240}
-        class="flex-1"
-        onChange={(value) => props.store.setComposerDraft(value)}
-      />
+      <If
+        when={!usePlainEditor}
+        else={
+          <View class="flex-1 min-h-0">
+            <Input
+              testID={OVERLAY_IDS.editorModalEditor}
+              value={props.store.composerDraft()}
+              multiline
+              borderless
+              autoFocus
+              readonly={props.store.isReadOnly()}
+              placeholder="输入提示词…"
+              class="flex-1 bg-surface-code p-2 text-sm text-foreground"
+              onChange={({ value }) => props.store.setComposerDraft(value)}
+            />
+          </View>
+        }
+      >
+        {() => (
+        <EditorView
+          testID={OVERLAY_IDS.editorModalEditor}
+          value={props.store.composerDraft()}
+          language="markdown"
+          placeholder="输入提示词…"
+          readonly={props.store.isReadOnly()}
+          autoFocus
+          height={Math.max(96, Math.min(240, windowSize().height - 160))}
+          class="flex-1"
+          onChange={(value) => props.store.setComposerDraft(value)}
+        />
+        )}
+      </If>
     </Dialog>
   );
 }

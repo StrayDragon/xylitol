@@ -316,17 +316,12 @@ export function createUiNavigationMachine(
               : event.viewportClass === "standard"
                 ? 100
                 : 120);
-          const docksAllowed = cols >= DOCK_MIN_COLS;
           return {
             viewportClass: event.viewportClass,
             viewportCols: cols,
             diffLayout: wide ? "split" : "unified",
-            docks: docksAllowed
-              ? context.docks
-              : {
-                  left: { ...context.docks.left, open: false },
-                  right: { ...context.docks.right, open: false },
-                },
+            // ~keep 仅更新视口事实；窄屏由 DockContainer 按 viewportCols 隐藏，放大后恢复用户原本的展开意图。
+            docks: context.docks,
           };
         }),
       },
@@ -434,15 +429,7 @@ export function createUiNavigationMachine(
           visible: {
             on: {
               TOAST_TIMEOUT: "idle",
-              ESC: {
-                guard: and([
-                  stateIn({ overlay: "none" }),
-                  not("hasDraft"),
-                  not("isRunning"),
-                  not(stateIn({ screen: "S3_Inspect" })),
-                ]),
-                target: "idle",
-              },
+              // ~keep 瞬态 Toast 只由超时或显式关闭退场，Esc 分级退栈不抢占取消与清草稿路径。
             },
           },
         },

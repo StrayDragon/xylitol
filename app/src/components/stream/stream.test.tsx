@@ -278,6 +278,9 @@ test("助手与系统模块：思考折叠、心跳、Mermaid、截断尾标、�
     expect(view.texts()).toContain("图表超出可用宽度或无法解析，已降级为源码");
   } else {
     expect(view.shows(byId(STREAM_IDS.assistantMarkdown("item_3")))).toBe(true);
+    expect(view.shows(byId(STREAM_IDS.mermaid("item_3:mermaid:0")))).toBe(true);
+    expect(view.texts(byId(STREAM_IDS.mermaidAscii("item_3:mermaid:0")))).toContain("[A]──▶[B]");
+    expect(view.shows(byId(STREAM_IDS.mermaidFallback("item_3:mermaid:1")))).toBe(true);
   }
 
   expect(view.shows(byId(STREAM_IDS.truncationTail("item_3")))).toBe(true);
@@ -292,6 +295,8 @@ test("助手与系统模块：思考折叠、心跳、Mermaid、截断尾标、�
   expect(view.texts().some((text) => text.includes("纪元"))).toBe(false);
   expect(view.texts().some((text) => text.includes("晶脉节点"))).toBe(false);
   expect(view.texts()).toContain("待确认：窄屏 64 列如何处理?");
+  await view.press("label:上下文摘要 · seq 34–now");
+  expect(view.texts()).toContain("暂无摘要明细");
 
   expect(view.texts().some((text) => text.includes("已回退项目文件至检查点 cp_4"))).toBe(true);
   expect(view.texts().some((text) => text.includes("已完成 · 3 步"))).toBe(true);

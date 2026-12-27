@@ -2,9 +2,9 @@
 // 通用结构化审批卡片：经 partitionDecisionSummary 消费任意请求字段，展示过期倒计时与未来沙箱 grant 扩展槽。
 
 import { effect, signal, Text, View } from "nsh";
-import type { PendingDecisionProjection } from "../protocol";
+import type { PendingDecisionProjection, RecoveryResolution } from "../protocol";
 import { partitionDecisionSummary } from "../selectors";
-import { Button, FacetSurface } from "../ui";
+import { Button, FacetSurface, Input } from "../ui";
 
 export const DECISION_CARD_IDS = {
   card: (token: string) => `decision-card-${token}`,
@@ -17,7 +17,50 @@ export const DECISION_CARD_IDS = {
   grantSlot: (token: string) => `decision-grant-slot-${token}`,
   approve: (token: string) => `decision-approve-${token}`,
   deny: (token: string) => `decision-deny-${token}`,
+  recovery: (token: string, action: RecoveryResolution["action"]) =>
+    `decision-recovery-${token}-${action}`,
+  recoverySummary: (token: string) => `decision-recovery-summary-${token}`,
 } as const;
+
+type RecoveryAction = RecoveryResolution["action"];
+
+const RECOVERY_OPTIONS: readonly RecoveryAction[] = Object.freeze([
+  "mark_completed",
+  "mark_aborted",
+  "replan_after_verify",
+]);
+
+const RECOVERY_COPY: Record<
+  RecoveryAction,
+  { label: string; description: string }
+> = Object.freeze({
+  mark_completed: {
+    label: "标记已完成",
+    description:
+      "仅在确认工具实际已生效时选择：补记为成功结果，避免把未执行误当成已完成。",
+  },
+  mark_aborted: {
+    label: "标记已中止",
+    description:
+      "工具未完成或无法确认结果时选择：明确记为中止，防止模型沿用不确定输出。",
+  },
+  replan_after_verify: {
+    label: "验证后重规划",
+    description: "先核对现场，再让模型基于验证结果重新规划下一步。",
+  },
+});
+
+function recoveryActionsFor(summary: Record<string, unknown>): RecoveryAction[] {
+  const raw = summary.options;
+  if (!Array.isArray(raw)) return [...RECOVERY_OPTIONS];
+  const chosen = raw.filter(
+    (item): item is RecoveryAction =>
+      typeof item === "string" &&
+      (RECOVERY_OPTIONS as readonly string[]).includes(item),
+  );
+  const unique = chosen.filter((item, index) => chosen.indexOf(item) === index);
+  return unique.length > 0 ? unique : [...RECOVERY_OPTIONS];
+}
 
 function grantText(value: unknown): string {
   if (typeof value === "string") return value;
@@ -50,9 +93,16 @@ export function DecisionCard(props: {
   readOnly?: boolean;
   onApprove: () => void;
   onDeny: () => void;
+  onRecovery?: (resolution: RecoveryResolution) => void;
   grant?: unknown;
 }) {
   const partitioned = () => partitionDecisionSummary(props.decision.request_summary);
+  const isRecovery = () =>
+    props.decision.request_kind === "indeterminate_recovery" ||
+    props.decision.request_kind === "IndeterminateRecovery";
+  const recoveryActions = () =>
+    recoveryActionsFor(props.decision.request_summary ?? {});
+  const summaryDraft = signal("人工确认：崩溃前的工具调用已完成");
   const now = signal(Date.now());
 
   // ~keep 倒计时按秒推进，过期后停在“已过期”；由到期时间驱动，避免空跑无意义定时器。
@@ -81,7 +131,7 @@ export function DecisionCard(props: {
           testID={DECISION_CARD_IDS.title}
           class="select-none text-sm font-semibold text-foreground"
         >
-          {`审批请求 · ${props.decision.request_kind}`}
+          {isRecovery() ? "工具恢复裁决" : `审批请求 · ${props.decision.request_kind}`}
         </Text>
         <Text
           testID={DECISION_CARD_IDS.countdown(props.decision.decision_token)}
@@ -108,7 +158,12 @@ export function DecisionCard(props: {
             </Text>
           )}
         </Each>
-        <Each of={partitioned().remaining} key={(item) => item.key}>
+        <Each
+          of={partitioned().remaining.filter(
+            (item) => !(isRecovery() && item.key === "options"),
+          )}
+          key={(item) => item.key}
+        >
           {(item) => (
             <Text
               testID={DECISION_CARD_IDS.remaining(
@@ -147,19 +202,88 @@ export function DecisionCard(props: {
         }
       >
         {() => (
-          <View class="flex-row gap-2 pt-1">
-            <Button
-              testID={DECISION_CARD_IDS.approve(props.decision.decision_token)}
-              label="批准"
-              variant="primary"
-              onPress={props.onApprove}
-            />
-            <Button
-              testID={DECISION_CARD_IDS.deny(props.decision.decision_token)}
-              label="拒绝"
-              variant="secondary"
-              onPress={props.onDeny}
-            />
+          <View class="pt-1">
+            <If
+              when={isRecovery()}
+              else={
+                <View class="flex-row gap-2">
+                  <Button
+                    testID={DECISION_CARD_IDS.approve(props.decision.decision_token)}
+                    label="批准"
+                    variant="primary"
+                    onPress={props.onApprove}
+                  />
+                  <Button
+                    testID={DECISION_CARD_IDS.deny(props.decision.decision_token)}
+                    label="拒绝"
+                    variant="secondary"
+                    onPress={props.onDeny}
+                  />
+                </View>
+              }
+            >
+              {() => (
+                <View class="gap-1">
+                  <Text class="select-none text-xs text-muted-foreground">
+                    请选择本次不确定工具调用的明确收口方式，不会自动当作已完成：
+                  </Text>
+                  <Each of={recoveryActions()} key={(action) => action}>
+                    {(action) => (
+                      <View class="gap-0.5 rounded-(--radius) bg-surface-code px-2 py-1">
+                        <Text class="select-none text-xs font-semibold text-foreground">
+                          {RECOVERY_COPY[action()].label}
+                        </Text>
+                        <Text class="select-none text-xs text-muted-foreground">
+                          {RECOVERY_COPY[action()].description}
+                        </Text>
+                        <If when={action() === "mark_completed"}>
+                          {() => (
+                            <Input
+                              testID={DECISION_CARD_IDS.recoverySummary(
+                                props.decision.decision_token,
+                              )}
+                              value={summaryDraft()}
+                              placeholder="完成摘要"
+                              onChange={({ value }) => summaryDraft.set(value)}
+                            />
+                          )}
+                        </If>
+                        <View class="flex-row pt-0.5">
+                          <Button
+                            testID={DECISION_CARD_IDS.recovery(
+                              props.decision.decision_token,
+                              action(),
+                            )}
+                            label={RECOVERY_COPY[action()].label}
+                            variant={
+                              action() === "mark_completed" ? "primary" : "secondary"
+                            }
+                            onPress={() => {
+                              const selected = action();
+                              if (selected === "mark_completed") {
+                                const summary = summaryDraft().trim();
+                                props.onRecovery?.({
+                                  action: selected,
+                                  summary:
+                                    summary || "人工确认：工具调用已完成",
+                                });
+                                return;
+                              }
+                              props.onRecovery?.({
+                                action: selected as Exclude<
+                                  RecoveryAction,
+                                  "mark_completed"
+                                >,
+                              });
+                            }}
+                          />
+                        </View>
+                      </View>
+                    )}
+                  </Each>
+                </View>
+              )}
+            </If>
           </View>
         )}
       </If>

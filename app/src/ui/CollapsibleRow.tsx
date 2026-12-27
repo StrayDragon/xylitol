@@ -69,7 +69,10 @@ export function CollapsibleRow(props: UiCollapsibleRowProps) {
         </Text>
         <If when={Boolean(props.detail)}>
           {() => (
-            <Text class="select-none text-xs text-muted-foreground">
+            <Text
+              class="select-none text-xs text-muted-foreground"
+              style={{ numberOfLines: 1 }}
+            >
               {props.detail}
             </Text>
           )}

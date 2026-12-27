@@ -149,16 +149,16 @@ export const ACTION_REGISTRY: readonly ActionDefinition[] = Object.freeze([
   {
     id: ACTION_IDS.inspectTraceAndDiff,
     title: "Inspect 轨迹与 Diff",
-    defaultBinding: null,
+    defaultBinding: "alt+1",
     dispatch: "action",
   },
   {
     id: ACTION_IDS.inspectPayloadViewer,
     title: "Inspect 载荷查看",
-    defaultBinding: null,
+    defaultBinding: "alt+2",
     dispatch: "action",
   },
-  { id: ACTION_IDS.inspectCompare, title: "Inspect 对比", defaultBinding: null, dispatch: "action" },
+  { id: ACTION_IDS.inspectCompare, title: "Inspect 对比", defaultBinding: "alt+3", dispatch: "action" },
   { id: ACTION_IDS.dockToggleLeft, title: "切换左侧 Dock", defaultBinding: null, dispatch: "action" },
   { id: ACTION_IDS.dockToggleRight, title: "切换右侧 Dock", defaultBinding: null, dispatch: "action" },
   {

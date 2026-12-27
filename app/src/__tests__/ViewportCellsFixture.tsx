@@ -1,7 +1,7 @@
 // ~keep
 // 视口 cells 测试夹具：按 Storage 场景注入确定性 Store 事实，统一挂载真实 App 外壳。
 
-import { mount, Storage, Text, View } from "nsh";
+import { effect, mount, Storage, Text, View } from "nsh";
 import type {
   AttachThreadResponse,
   EphemeralDelta,
@@ -231,6 +231,7 @@ async function mountScenario(): Promise<void> {
   const scenario = raw ?? "pty";
   const running = scenario === "pty";
   const store = createAppStore(new ViewportTransport(running));
+  store.thread.update((current) => ({ ...current, thread_id: FIXTURE_THREAD }));
 
   if (scenario === "icons") {
     store.dispatchNav({ type: "OPEN_THREAD" });
@@ -294,11 +295,25 @@ async function mountScenario(): Promise<void> {
     }
   }
 
-  mount(() => (
-    <View testID={VIEWPORT_FIXTURE_IDS.root} class="flex-1 bg-background">
-      {scenario === "icons" ? <IconStrip /> : <App store={store} />}
-    </View>
-  ));
+  mount(() => {
+    const injected =
+      scenario === "conversation-reconnect"
+        ? "reconnecting"
+        : scenario === "conversation-disconnect"
+          ? "disconnected"
+          : null;
+    if (injected) {
+      // ~keep 夹具维持注入的断连态，避免真实 bootstrap 成功连接后把 Banner/图标覆盖为 connected。
+      effect(() => {
+        if (store.connectionState() !== injected) store.setConnectionState(injected);
+      });
+    }
+    return (
+      <View testID={VIEWPORT_FIXTURE_IDS.root} class="flex-1 bg-background">
+        {scenario === "icons" ? <IconStrip /> : <App store={store} />}
+      </View>
+    );
+  });
 }
 
 void mountScenario();

@@ -398,6 +398,7 @@ pub fn configure_host_channel_with_lock(
                 .get("include_ephemeral")
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
+            let connection_thread_id = thread_id.clone();
 
             let client = match UdsClient::connect(&uds).await {
                 Ok(c) => c,
@@ -417,6 +418,13 @@ pub fn configure_host_channel_with_lock(
                 }
             };
             call.resolve(ack_result);
+            let _ = sender.send(
+                "host.connection",
+                serde_json::json!({
+                    "state": "connected",
+                    "thread_id": connection_thread_id.as_ref().map(|id| id.as_str()),
+                }),
+            );
 
             while let Some(frame) = rx.recv().await {
                 if sender.is_closed() {
@@ -445,6 +453,14 @@ pub fn configure_host_channel_with_lock(
                     HostFrame::Response { .. } => {}
                 }
             }
+            // ~keep 流通道结束即通知 UI 断连并触发重连/追赶，避免投影永久冻结在旧水位。
+            let _ = sender.send(
+                "host.connection",
+                serde_json::json!({
+                    "state": "disconnected",
+                    "thread_id": connection_thread_id.as_ref().map(|id| id.as_str()),
+                }),
+            );
         });
     });
 }
@@ -472,7 +488,8 @@ fn render_mermaid_host_value(data: &Value) -> Result<Value, String> {
         let mut options = merman::ascii::AsciiRenderOptions::default();
         options.charset = merman::ascii::AsciiCharset::Unicode;
         options.terminal_width_profile = merman::ascii::TerminalWidthProfile::Cjk;
-        options.layout_profile = merman::ascii::AsciiLayoutProfile::Auto;
+        // ~keep 复杂分支/回边图在 canonical 布局下边线横贯；固定 compact 提升可读性并保留视口降级。
+        options.layout_profile = merman::ascii::AsciiLayoutProfile::Compact;
         options.color_mode = merman::ascii::AsciiColorMode::Plain;
 
         let viewport = merman::ascii::AsciiViewportPolicy::with_max_width(width)

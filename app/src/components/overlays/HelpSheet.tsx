@@ -56,23 +56,32 @@ export function HelpSheet(props: { store: AppStore }) {
               {(command) => (
                 <View
                   testID={OVERLAY_IDS.helpCommand(command().id)}
-                  class="flex-row items-start justify-between gap-2 rounded-(--radius) px-2 py-1 hover:bg-accent"
+                  class="gap-0.5 rounded-(--radius) px-2 py-1 hover:bg-accent"
                 >
-                  <View class="flex-1 gap-0.5">
-                    <Text class="select-none text-xs font-semibold text-primary">
+                  <View class="flex-row items-center justify-between gap-2">
+                    <Text
+                      class="select-none text-xs font-semibold text-primary"
+                      style={{ numberOfLines: 1 }}
+                    >
                       {command().name}
                     </Text>
-                    <Text class="select-none text-xs text-muted-foreground">
-                      {command().description}
-                    </Text>
+                    <If when={Boolean(command().usage)}>
+                      {() => (
+                        <Text
+                          class="select-text text-xs text-muted-foreground"
+                          style={{ numberOfLines: 1 }}
+                        >
+                          {command().usage ?? ""}
+                        </Text>
+                      )}
+                    </If>
                   </View>
-                  <If when={Boolean(command().usage)}>
-                    {() => (
-                      <Text class="select-text text-xs text-muted-foreground">
-                        {command().usage ?? ""}
-                      </Text>
-                    )}
-                  </If>
+                  <Text
+                    class="select-none text-xs text-muted-foreground"
+                    style={{ numberOfLines: 2 }}
+                  >
+                    {command().description}
+                  </Text>
                 </View>
               )}
             </Each>
@@ -89,8 +98,16 @@ export function HelpSheet(props: { store: AppStore }) {
                   testID={OVERLAY_IDS.helpShortcut(action().id)}
                   class="flex-row items-center justify-between gap-2 rounded-(--radius) px-2 py-1 hover:bg-accent"
                 >
-                  <Text class="select-none text-xs text-foreground">{action().title}</Text>
-                  <Text class="select-text text-xs font-semibold text-primary">
+                  <Text
+                    class="select-none text-xs text-foreground"
+                    style={{ numberOfLines: 1 }}
+                  >
+                    {action().title}
+                  </Text>
+                  <Text
+                    class="select-text text-xs font-semibold text-primary"
+                    style={{ numberOfLines: 1 }}
+                  >
                     {bindingsFor(action().id).join(" / ")}
                   </Text>
                 </View>

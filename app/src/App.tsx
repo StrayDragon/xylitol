@@ -2,9 +2,12 @@
 // 应用外壳：ErrorBoundary 保护 + S1/S2/S3 单真源路由 + 按需 TopTabs/Footer/ToastOverlay + onLayout 视口档位同步。
 
 import { effect, ErrorBoundary, keymap, Text, View } from "nsh";
+import { COMMANDS } from "./commands";
 import { viewportClassFromCols } from "./navigation";
+import type { InspectTab } from "./navigation";
 import { ACTION_IDS } from "./keymap";
 import { createAppStore, type AppStore } from "./store";
+import type { SurfaceBlock } from "./protocol";
 import { Composer } from "./components/Composer";
 import { DecisionCard } from "./components/DecisionCard";
 import { DockContainer } from "./components/DockContainer";
@@ -20,6 +23,7 @@ import { TopTabs } from "./components/TopTabs";
 import { Transcript } from "./components/Transcript";
 import { InspectWorkspace } from "./components/inspect/InspectWorkspace";
 import { CommandPalette } from "./components/overlays/CommandPalette";
+import { runCommand } from "./components/commandRunner";
 import { EditorModal } from "./components/overlays/EditorModal";
 import { HelpSheet } from "./components/overlays/HelpSheet";
 import { ModelPicker } from "./components/overlays/ModelPicker";
@@ -80,6 +84,32 @@ export function App(props: { store?: AppStore }) {
     },
   );
 
+  const runCatalogCommand = (id: string) => {
+    const command = COMMANDS.find((item) => item.id === id);
+    if (command) runCommand(store, command, []);
+  };
+
+  const openInspectTab = (tab: InspectTab) => {
+    if (screen() === "S3_Inspect") store.setInspectTab(tab);
+    else store.dispatchNav({ type: "OPEN_INSPECT", tab });
+  };
+
+  const editFirstFollowUp = () => {
+    const threadId = store.thread().thread_id;
+    const first = store.followUpsFor(threadId)[0];
+    if (!first) return;
+    store.setComposerDraft(first.content);
+    for (const ref of first.attachments ?? []) store.addComposerAttachment(ref);
+    store.removeFollowUp(first.thread_id, first.id);
+    store.requestComposerFocus();
+  };
+
+  const removeFirstFollowUp = () => {
+    const threadId = store.thread().thread_id;
+    const first = store.followUpsFor(threadId)[0];
+    if (first) store.removeFollowUp(first.thread_id, first.id);
+  };
+
   const globalHandlers: Record<string, () => void> = {
     [ACTION_IDS.composerCancel]: () => {
       store.dispatchNav({ type: "ESC" });
@@ -94,11 +124,75 @@ export function App(props: { store?: AppStore }) {
     [ACTION_IDS.composerEditorModal]: () => {
       store.dispatchNav({ type: "OPEN_OVERLAY", kind: "editorModal" });
     },
+    [ACTION_IDS.commandNew]: () => runCatalogCommand("new"),
+    [ACTION_IDS.commandThreads]: () => runCatalogCommand("threads"),
+    [ACTION_IDS.commandFork]: () => runCatalogCommand("fork"),
+    [ACTION_IDS.commandModel]: () => runCatalogCommand("model"),
+    [ACTION_IDS.commandCompact]: () => runCatalogCommand("compact"),
+    [ACTION_IDS.commandMcp]: () => runCatalogCommand("mcp"),
+    [ACTION_IDS.commandInspect]: () => runCatalogCommand("inspect"),
+    [ACTION_IDS.commandTheme]: () => runCatalogCommand("theme"),
+    [ACTION_IDS.commandHelp]: () => runCatalogCommand("help"),
+    [ACTION_IDS.followUpEdit]: editFirstFollowUp,
+    [ACTION_IDS.followUpRemove]: removeFirstFollowUp,
+    [ACTION_IDS.toggleToolFold]: () => {
+      store.toggleLatestToolFold();
+    },
+    [ACTION_IDS.focusCards]: () => {
+      if (screen() === "S1_Start" || store.focusZone() === "transcript") {
+        store.requestComposerFocus();
+      } else {
+        store.requestTranscriptFocus();
+      }
+    },
+    [ACTION_IDS.inspectTraceAndDiff]: () => openInspectTab("traceAndDiff"),
+    [ACTION_IDS.inspectPayloadViewer]: () => openInspectTab("payloadViewer"),
+    [ACTION_IDS.inspectCompare]: () => openInspectTab("compare"),
     [ACTION_IDS.dockToggleLeft]: () => {
       store.toggleDock("left");
     },
     [ACTION_IDS.dockToggleRight]: () => {
       store.toggleDock("right");
+    },
+    [ACTION_IDS.surfaceToggleChecklist]: () => {
+      const surface = [...store.surfaces()]
+        .reverse()
+        .find((item) =>
+          (item.blocks ?? []).some(
+            (block) =>
+              block.type === "checklist" &&
+              (block.items ?? []).some((check) => !check.checked),
+          ),
+        );
+      if (!surface) return;
+      const block = (surface.blocks ?? []).find(
+        (item): item is Extract<SurfaceBlock, { type: "checklist" }> =>
+          item.type === "checklist" && (item.items ?? []).some((check) => !check.checked),
+      );
+      const target = block?.items.find((item) => !item.checked);
+      if (!block || !target) return;
+      void store.patchSurface(
+        surface.surface_id,
+        {
+          type: "toggle_checklist",
+          block_id: block.id,
+          item_id: target.id,
+          checked: true,
+        },
+        surface.revision,
+      );
+    },
+    [ACTION_IDS.surfaceSubmitAction]: () => {
+      const surface = [...store.surfaces()]
+        .reverse()
+        .find((item) => (item.actions ?? []).length > 0);
+      const action = surface?.actions?.[0];
+      if (surface && action) store.triggerSurfaceAction(surface, action);
+    },
+    [ACTION_IDS.dismiss]: () => {
+      if (store.nav().overlay !== "none") {
+        store.dispatchNav({ type: "CLOSE_OVERLAY" });
+      }
     },
   };
 
@@ -108,7 +202,7 @@ export function App(props: { store?: AppStore }) {
     const unbinds: Array<() => void> = [];
     for (const row of rows) {
       if (COMPOSER_HANDLED_ACTIONS.has(row.actionId)) continue;
-      if (row.actionId === ACTION_IDS.dismiss) continue;
+      if (row.actionId === ACTION_IDS.dismiss && row.binding === "escape") continue;
       if (
         row.actionId === ACTION_IDS.composerSubmit ||
         row.actionId === ACTION_IDS.composerSteer
@@ -117,8 +211,24 @@ export function App(props: { store?: AppStore }) {
       }
       const handler = globalHandlers[row.actionId];
       if (!handler) continue;
+      const guarded = () => {
+        const overlay = store.nav().overlay;
+        if (overlay !== "none" && overlay !== "completion") {
+          const alwaysAllowed =
+            row.actionId === ACTION_IDS.composerCancel ||
+            row.actionId === ACTION_IDS.dismiss;
+          if (alwaysAllowed) {
+            handler();
+            return;
+          }
+          const closePalette =
+            row.actionId === ACTION_IDS.commandPalette && overlay === "commandPalette";
+          if (!closePalette) return;
+        }
+        handler();
+      };
       try {
-        unbinds.push(keymap.bind(row.binding, safeHandler(handler), { when: "always" }));
+        unbinds.push(keymap.bind(row.binding, safeHandler(guarded), { when: "always" }));
       } catch {
         // ~keep 保留键与非法键位在入库校验阶段已拒绝，此处仅防御原生绑定异常。
       }
@@ -257,6 +367,12 @@ function Conversation(props: { store: AppStore }) {
                   }
                   onDeny={() =>
                     props.store.resolveDecision(decision().decision_token, false)
+                  }
+                  onRecovery={(resolution) =>
+                    props.store.resolveRecoveryDecision(
+                      decision().decision_token,
+                      resolution,
+                    )
                   }
                 />
               )}

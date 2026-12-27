@@ -33,6 +33,25 @@ class ForkTransport extends MemoryMockTransport {
     th_local_1: projection("th_local_1", "主干会话"),
     th_fork_1: projection("th_fork_1", "分叉线程"),
   };
+  private readonly created: ThreadSummary[] = [];
+
+  async createThread(
+    req: Parameters<MemoryMockTransport["createThread"]>[0],
+  ): Promise<AttachThreadResponse> {
+    const created = await super.createThread(req);
+    this.created.push({
+      thread_id: created.thread.thread_id,
+      session_id: created.thread.session_id ?? null,
+      project_root: created.thread.project_root,
+      parent_thread_id: req.parent_thread_id ?? null,
+      status: created.thread.status,
+      head_thread_seq: created.thread.head_thread_seq,
+      active_model_id: "neutral",
+      title: req.title ?? created.thread.title ?? null,
+      updated_at_ms: Date.now(),
+    });
+    return created;
+  }
 
   async attachThread(
     _projectRoot: string,
@@ -71,6 +90,7 @@ class ForkTransport extends MemoryMockTransport {
         title: "分叉线程",
         updated_at_ms: 2,
       },
+      ...this.created,
     ];
   }
 

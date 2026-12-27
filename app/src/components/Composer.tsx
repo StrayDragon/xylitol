@@ -2,7 +2,7 @@
 // Composer：左侧恒定提示符、多行输入与历史、三色补全、粘贴折叠与多模态附件、Running 键位、Follow-up 队列气泡与统一 Esc 路由。
 
 import { computed, effect, keymap, signal, Text, View, type PasteEvent } from "nsh";
-import { commandArguments, findCommand } from "../commands";
+import { findCommand } from "../commands";
 import { ACTION_IDS } from "../keymap";
 import { DOCK_MIN_COLS } from "../navigation";
 import type { AppStore, FollowUpItem } from "../store";
@@ -11,18 +11,14 @@ import {
   FacetSurface,
   Icon,
   Input,
-  TONE_CLASSES,
   safeHandler,
 } from "../ui";
+import { CompletionMenu } from "./CompletionMenu";
 import {
-  type CompletionRow,
-  applyCompletion,
-  completionIcon,
-  completionKindLabel,
-  completionRowsFor,
-  tokenFromDraft,
-} from "./completion";
-import { runCommand } from "./commandRunner";
+  submitComposerDraft,
+  useComposerCompletion,
+  useComposerHistory,
+} from "./composerShared";
 import { shortcutLabel } from "./shortcutLabel";
 
 export const COMPOSER_IDS = {
@@ -80,77 +76,30 @@ function textColumns(value: string): number {
 }
 
 export function Composer(props: { store: AppStore }) {
-  const completionIndex = signal(0);
-  const dismissedToken = signal("");
-  const historyIndex = signal(-1);
   const selectionStart = signal(0);
   const selectionEnd = signal(0);
+  const {
+    completionRows,
+    completionIndex,
+    acceptSelection,
+    moveSelection,
+    setCompletionIndex,
+  } = useComposerCompletion(props.store);
+  const { navigateHistory, insertNewline, resetHistory } = useComposerHistory(props.store);
 
-  const threadId = () => props.store.thread().thread_id || "th_local_1";
+  const threadId = () => props.store.thread().thread_id;
   const isRunning = () => props.store.nav().context.isRunning;
   const queue = computed(() => props.store.followUpsFor(threadId()));
   const queuePaused = computed(() => Boolean(props.store.followUpPaused()[threadId()]));
 
-  const completionRows = computed<CompletionRow[]>(() =>
-    completionRowsFor(
-      props.store.composerDraft(),
-      props.store.completionFiles(),
-      props.store.completionSkills(),
-    ),
-  );
-
   const hasSelection = () => selectionEnd() > selectionStart();
 
-  const acceptSelection = () => {
-    if (props.store.nav().overlay !== "completion") return;
-    const rows = completionRows();
-    if (rows.length === 0) return;
-    const index = Math.min(Math.max(completionIndex(), 0), rows.length - 1);
-    const row = rows[index];
-    props.store.setComposerDraft(applyCompletion(props.store.composerDraft(), row.accept));
-    props.store.requestComposerFocus();
-  };
-
-  const moveCompletion = (delta: number) => {
-    const rows = completionRows();
-    if (rows.length === 0) return;
-    const next = (completionIndex() + delta + rows.length) % rows.length;
-    completionIndex.set(next);
-  };
-
-  const insertNewline = () => {
-    historyIndex.set(-1);
-    props.store.setComposerDraft(`${props.store.composerDraft()}\n`);
-  };
-
-  const navigateHistory = (direction: -1 | 1) => {
+  const navigateHistoryKey = (direction: -1 | 1) => {
     if (props.store.nav().overlay === "completion") {
-      moveCompletion(direction);
+      moveSelection(direction);
       return;
     }
-    const history = props.store.composerHistory();
-    if (history.length === 0) return;
-    let index = historyIndex();
-    if (direction < 0) {
-      if (index < 0) {
-        if (props.store.composerDraft().trim().length > 0) return;
-        index = history.length - 1;
-      } else if (index > 0) {
-        index -= 1;
-      }
-      historyIndex.set(index);
-      props.store.setComposerDraft(history[index]);
-      return;
-    }
-    if (index < 0) return;
-    if (index >= history.length - 1) {
-      historyIndex.set(-1);
-      props.store.setComposerDraft("");
-      return;
-    }
-    index += 1;
-    historyIndex.set(index);
-    props.store.setComposerDraft(history[index]);
+    navigateHistory(direction);
   };
 
   const buildContent = (): string => {
@@ -159,34 +108,19 @@ export function Composer(props: { store: AppStore }) {
     return [...chips, draft].filter((part) => part.length > 0).join("\n").trim();
   };
 
-  const submitDraft = (raw: string) => {
-    if (props.store.isReadOnly()) return;
-    const chips = props.store.composerPasteChips().map((chip) => chip.text.trim());
-    const draft = raw.trim();
-    const content = [...chips, draft].filter((part) => part.length > 0).join("\n").trim();
-    if (!content) return;
-    const command = findCommand(content);
-    if (command) {
-      props.store.pushComposerHistory(content);
-      props.store.clearComposerDraft();
-      historyIndex.set(-1);
-      runCommand(props.store, command, commandArguments(content));
-      return;
-    }
-    const attachments = props.store.composerAttachments();
-    props.store.submit(content, attachments.length > 0 ? attachments : undefined);
-    props.store.pushComposerHistory(content);
-    props.store.clearComposerDraft();
-    historyIndex.set(-1);
-    props.store.dispatchNav({ type: "SUBMIT_PROMPT" });
-  };
-
   const handleSubmit = (raw: string) => {
-    if (props.store.nav().overlay === "completion") {
+    const trimmed = raw.trim();
+    if (
+      props.store.nav().overlay === "completion" &&
+      trimmed.length > 0 &&
+      !findCommand(trimmed) &&
+      completionRows().length > 0
+    ) {
       acceptSelection();
       return;
     }
-    submitDraft(raw);
+    submitComposerDraft(props.store, raw);
+    resetHistory();
   };
 
   const enqueueCurrent = () => {
@@ -201,7 +135,7 @@ export function Composer(props: { store: AppStore }) {
     );
     if (!item) return;
     props.store.clearComposerDraft();
-    historyIndex.set(-1);
+    resetHistory();
     if (!isRunning()) {
       void props.store.resumeFollowUpQueue(threadId());
     }
@@ -214,7 +148,10 @@ export function Composer(props: { store: AppStore }) {
       void props.store.promoteFollowUp(threadId(), list[0].id);
       return;
     }
-    if (buildContent()) submitDraft(props.store.composerDraft());
+    if (buildContent()) {
+      submitComposerDraft(props.store, props.store.composerDraft());
+      resetHistory();
+    }
   };
 
   const editQueuedItem = (item: FollowUpItem) => {
@@ -227,6 +164,8 @@ export function Composer(props: { store: AppStore }) {
   };
 
   const uploadPastedFiles = async (files: File[]) => {
+    const capturedThread = threadId();
+    const capturedGeneration = props.store.composerGeneration();
     for (const file of files) {
       try {
         const buffer = await file.arrayBuffer();
@@ -236,7 +175,9 @@ export function Composer(props: { store: AppStore }) {
           content_type: file.type || "application/octet-stream",
           filename: file.name || null,
         });
-        if (ref) props.store.addComposerAttachment(ref);
+        if (ref) {
+          props.store.addComposerAttachmentFor(ref, capturedThread, capturedGeneration);
+        }
       } catch (err) {
         props.store.pushToast(
           `附件读取失败：${err instanceof Error ? err.message : String(err)}`,
@@ -266,56 +207,6 @@ export function Composer(props: { store: AppStore }) {
     props.store.setComposerDraft(`${props.store.composerDraft()}${text}`);
   };
 
-  // ~keep 补全浮层由单真源 overlay 状态驱动，不占用 5 级 Esc 优先序；Esc 关闭后同一 token 不自动弹回。
-  let previousOverlay = "none";
-  effect(() => {
-    const draft = props.store.composerDraft();
-    const token = tokenFromDraft(draft);
-    const overlay = props.store.nav().overlay;
-    if (previousOverlay === "completion" && overlay === "none" && token) {
-      dismissedToken.set(token);
-    }
-    previousOverlay = overlay;
-    if (!token) {
-      if (dismissedToken() !== "") dismissedToken.set("");
-      if (overlay === "completion") {
-        props.store.dispatchNav({ type: "CLOSE_OVERLAY" });
-      }
-      return;
-    }
-    if (token.startsWith("@")) {
-      void props.store.listProjectFiles(token.slice(1));
-    } else if (token.startsWith("$")) {
-      void props.store.listSkills();
-    }
-    if (overlay === "none" && dismissedToken() !== token) {
-      props.store.dispatchNav({ type: "OPEN_OVERLAY", kind: "completion" });
-    }
-  });
-
-  let lastCompletionToken = "";
-  effect(() => {
-    const token = tokenFromDraft(props.store.composerDraft());
-    if (token !== lastCompletionToken) {
-      lastCompletionToken = token;
-      completionIndex.set(0);
-    }
-  });
-
-  effect(() => {
-    if (props.store.composerDraft() === "") historyIndex.set(-1);
-  });
-
-  effect(() => {
-    const rows = completionRows();
-    const index = completionIndex();
-    if (rows.length === 0) {
-      if (index !== 0) completionIndex.set(0);
-    } else if (index >= rows.length) {
-      completionIndex.set(0);
-    }
-  });
-
   // ~keep 键位按 store.keybindings 动态注册；仅在无模态浮层时生效，避免弹窗内输入被底层 Composer 截获。
   effect(() => {
     const overlay = props.store.nav().overlay;
@@ -325,8 +216,8 @@ export function Composer(props: { store: AppStore }) {
       [ACTION_IDS.composerFollowUp]: enqueueCurrent,
       [ACTION_IDS.composerNewline]: insertNewline,
       [ACTION_IDS.composerNewlineFallback]: insertNewline,
-      [ACTION_IDS.composerHistoryPrev]: () => navigateHistory(-1),
-      [ACTION_IDS.composerHistoryNext]: () => navigateHistory(1),
+      [ACTION_IDS.composerHistoryPrev]: () => navigateHistoryKey(-1),
+      [ACTION_IDS.composerHistoryNext]: () => navigateHistoryKey(1),
       [ACTION_IDS.followUpPromote]: promoteNext,
     };
     const unbinds: Array<() => void> = [];
@@ -355,7 +246,7 @@ export function Composer(props: { store: AppStore }) {
 
   // ~keep Tab 仅在补全浮层打开时拦截采纳，其余时刻保持原生键盘焦点循环不被吞键。
   effect(() => {
-    if (props.store.nav().overlay !== "completion") return;
+    if (props.store.nav().overlay !== "completion" || completionRows().length === 0) return;
     return keymap.bind(
       "tab",
       safeHandler(() => acceptSelection()),
@@ -513,58 +404,14 @@ export function Composer(props: { store: AppStore }) {
 
           <If when={props.store.nav().overlay === "completion" && completionRows().length > 0}>
             {() => (
-              <View
+              <CompletionMenu
                 testID={COMPOSER_IDS.completion}
-                class="gap-0.5 rounded-(--radius) bg-popover p-1"
-              >
-                <View class="flex-row items-center justify-between px-1">
-                  <Text class="select-none text-xs text-muted-foreground">
-                    补全候选 · /命令 · @文件 · $技能
-                  </Text>
-                  <Text class="select-none text-xs text-muted-foreground">
-                    ↑↓ 选择 · Tab/Enter 采纳 · Esc 关闭
-                  </Text>
-                </View>
-                <Each of={completionRows()} key={(row) => row.key}>
-                  {(row, index) => (
-                    <Button
-                      testID={COMPOSER_IDS.completionItem(row().key)}
-                      variant="ghost"
-                      selected={completionIndex() === index()}
-                      class={`w-full flex-row items-center justify-between rounded-(--radius) px-2 py-1 selected:bg-accent selected:font-semibold ${
-                        completionIndex() === index() ? "bg-accent font-semibold" : ""
-                      }`}
-                      accessibilityLabel={`${row().label} ${row().description}`}
-                      onPress={() => {
-                        completionIndex.set(index());
-                        acceptSelection();
-                      }}
-                    >
-                      <View class="flex-row items-center gap-1.5">
-                        <Icon
-                          name={completionIcon(row().tone)}
-                          tone={row().tone}
-                          size="xs"
-                        />
-                        <Text
-                          class={`select-none text-xs font-semibold ${TONE_CLASSES[row().tone].text}`}
-                        >
-                          {row().label}
-                        </Text>
-                        <Text
-                          class="select-none text-xs text-muted-foreground"
-                          style={{ numberOfLines: 1 }}
-                        >
-                          {row().description}
-                        </Text>
-                      </View>
-                      <Text class="select-none text-xs text-muted-foreground">
-                        {completionKindLabel(row().tone)}
-                      </Text>
-                    </Button>
-                  )}
-                </Each>
-              </View>
+                rows={completionRows}
+                selectedIndex={completionIndex}
+                itemTestID={COMPOSER_IDS.completionItem}
+                onSelect={setCompletionIndex}
+                onAccept={() => acceptSelection()}
+              />
             )}
           </If>
 
@@ -674,11 +521,12 @@ export function Composer(props: { store: AppStore }) {
                 pasteBehavior="report"
                 focusRequest={props.store.composerFocusRequest}
                 onChange={({ value }) => {
-                  historyIndex.set(-1);
+                  resetHistory();
                   props.store.setComposerDraft(value);
                 }}
                 onSubmit={({ text }) => handleSubmit(text)}
                 onPaste={handlePaste}
+                onFocus={() => props.store.setFocusZone("composer")}
                 onSelectionChange={({ start, end }) => {
                   selectionStart.set(start);
                   selectionEnd.set(end);

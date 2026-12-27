@@ -542,6 +542,7 @@ async fn telemetry_decorator_strips_internal_ctx_and_redacts_secrets() {
         "provider_options".into(),
         serde_json::json!({
             "api_key": "sk-live-secret-value",
+            "reasoning_effort": "high",
             "x-api-key": "sk-ant-hyphen-secret",
             "authorization": "Bearer super-secret-header",
             "x-auth-token": "hyphen-auth-token",
@@ -572,6 +573,7 @@ async fn telemetry_decorator_strips_internal_ctx_and_redacts_secrets() {
         "inner provider must never receive the internal ctx key"
     );
     assert_eq!(seen[0].provider_options["api_key"], "sk-live-secret-value");
+    assert_eq!(seen[0].provider_options["reasoning_effort"], "high");
     assert_eq!(
         seen[0].provider_options["nested"]["secret_token"],
         "nested-secret-token"
@@ -581,6 +583,7 @@ async fn telemetry_decorator_strips_internal_ctx_and_redacts_secrets() {
     let entries = trace_entries(&facts);
     assert_eq!(entries.len(), 1);
     let entry = &entries[0];
+    assert_eq!(entry["reasoning_effort"], "high");
     let request_hash = entry["request_cas"]["blake3"].as_str().unwrap();
     let wire_hash = entry["wire_request_cas"]["blake3"].as_str().unwrap();
     let request_bytes = runtime

@@ -9,6 +9,7 @@ import { Button, Icon, LAYOUT, Tabs, type UiTabItem } from "../ui";
 export const TOP_TABS_IDS = {
   root: "top-tabs",
   tabs: "inspect-tabs",
+  hint: "inspect-tab-hint",
   back: "top-tabs-back",
   tab: (id: string) => `inspect-tab-${id}`,
 } as const;
@@ -46,6 +47,13 @@ export function TopTabs(props: { store: AppStore }) {
               onSelect={(id) => props.store.setInspectTab(id as InspectTab)}
             />
           </View>
+          <Text
+            testID={TOP_TABS_IDS.hint}
+            class="select-none text-xs text-muted-foreground"
+            style={{ numberOfLines: 1 }}
+          >
+            Alt+1/2/3
+          </Text>
           <Button
             testID={TOP_TABS_IDS.back}
             label="返回对话"

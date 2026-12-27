@@ -604,7 +604,7 @@ test("模态弹层键位隔离、单例 Dialog/Overlay 与补全外 Tab 不被�
   app.dispose();
 });
 
-test("Esc 五级同步：Overlay/灯箱 > Draft > Running > S3_Inspect > Toast", async () => {
+test("Esc 四级同步：Overlay/灯箱 > Draft > Running > S3_Inspect，Toast 不被 Esc 关闭", async () => {
   const store = createAppStore(new HangingTransport());
   await store.bootstrap();
   store.dispatchNav({ type: "OPEN_INSPECT", tab: "traceAndDiff" });
@@ -642,10 +642,11 @@ test("Esc 五级同步：Overlay/灯箱 > Draft > Running > S3_Inspect > Toast",
   expect(store.nav().screen).toBe("S2_Conversation");
   expect(store.nav().context.topTabsVisible).toBe(false);
   expect(store.nav().toast).toBe("visible");
+  expect(store.toasts().length).toBe(1);
 
   store.dispatchNav({ type: "ESC" });
-  expect(store.nav().toast).toBe("idle");
-  expect(store.toasts().length).toBe(0);
+  expect(store.nav().toast).toBe("visible");
+  expect(store.toasts().length).toBe(1);
   store.dispose();
 });
 

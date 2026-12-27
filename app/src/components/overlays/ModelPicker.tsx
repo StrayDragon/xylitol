@@ -4,7 +4,7 @@
 import { batch, Clipboard, computed, effect, signal, Text, View } from "nsh";
 import type { ModelCatalogView } from "../../protocol";
 import type { AppStore } from "../../store";
-import { Button, Dialog, FacetSurface, Icon, type SemanticTone } from "../../ui";
+import { Button, Dialog, FacetSurface, Icon, Input, type SemanticTone } from "../../ui";
 import { OVERLAY_IDS } from "./ids";
 
 function formatTokens(value?: number | null): string {
@@ -33,9 +33,14 @@ function exportHintFor(model: ModelCatalogView): string {
   return `export ${provider || "MODEL"}_API_KEY=...`;
 }
 
-function defaultEffortFor(model: ModelCatalogView, preferred: string | null): string | null {
+function defaultEffortFor(
+  model: ModelCatalogView,
+  ...preferred: Array<string | null | undefined>
+): string | null {
   if (model.reasoning_levels.length === 0) return null;
-  if (preferred && model.reasoning_levels.includes(preferred)) return preferred;
+  for (const value of preferred) {
+    if (value && model.reasoning_levels.includes(value)) return value;
+  }
   if (model.reasoning_levels.includes("medium")) return "medium";
   return model.reasoning_levels[0];
 }
@@ -47,15 +52,39 @@ function effortFor(model: ModelCatalogView, effort: string | null): string {
 
 export function ModelPicker(props: { store: AppStore }) {
   const catalog = () => props.store.models();
-  const models = computed<ModelCatalogView[]>(() => catalog()?.models ?? []);
-  const defaultModelId = (): string => catalog()?.default_model_id ?? models()[0]?.model_id ?? "";
-  const initialModel = models().find((model) => model.model_id === defaultModelId()) ?? models()[0] ?? null;
+  const allModels = computed<ModelCatalogView[]>(() => catalog()?.models ?? []);
+  const searchQuery = signal("");
+  const models = computed<ModelCatalogView[]>(() => {
+    const needle = searchQuery().trim().toLowerCase();
+    const rows = allModels();
+    if (!needle) return rows;
+    return rows.filter((model) => {
+      const text = [
+        model.model_id,
+        model.display_name ?? "",
+        model.provider_name ?? "",
+        model.profile_name,
+      ]
+        .join(" ")
+        .toLowerCase();
+      return text.includes(needle);
+    });
+  });
+  const defaultModelId = (): string => {
+    const active = props.store.activeEpoch()?.model_id;
+    if (active && allModels().some((model) => model.model_id === active)) return active;
+    return catalog()?.default_model_id ?? allModels()[0]?.model_id ?? "";
+  };
+  const initialModel =
+    allModels().find((model) => model.model_id === defaultModelId()) ??
+    allModels()[0] ??
+    null;
   const selectedModelId = signal(initialModel?.model_id ?? "");
   const selectedEffort = signal<string | null>(
     initialModel ? defaultEffortFor(initialModel, props.store.activeReasoningEffort()) : null,
   );
   const selectedModel = computed<ModelCatalogView | null>(
-    () => models().find((model) => model.model_id === selectedModelId()) ?? null,
+    () => allModels().find((model) => model.model_id === selectedModelId()) ?? null,
   );
 
   const preflight = computed(() => {
@@ -80,6 +109,21 @@ export function ModelPicker(props: { store: AppStore }) {
 
   effect(() => {
     const model = selectedModel();
+    if (!model) return;
+    if (model.reasoning_levels.length === 0) {
+      if (selectedEffort() !== null) selectedEffort.set(null);
+      return;
+    }
+    const current = selectedEffort();
+    if (!current || !model.reasoning_levels.includes(current)) {
+      selectedEffort.set(
+        defaultEffortFor(model, props.store.activeReasoningEffort(), current),
+      );
+    }
+  });
+
+  effect(() => {
+    const model = selectedModel();
     if (!model || !model.available) return;
     void props.store.previewModelSwitch(model.model_id, effortFor(model, selectedEffort()));
   });
@@ -88,7 +132,9 @@ export function ModelPicker(props: { store: AppStore }) {
     if (!model.available) return;
     batch(() => {
       selectedModelId.set(model.model_id);
-      selectedEffort.set(defaultEffortFor(model, selectedEffort()));
+      selectedEffort.set(
+        defaultEffortFor(model, selectedEffort(), props.store.activeReasoningEffort()),
+      );
     });
   };
 
@@ -122,22 +168,23 @@ export function ModelPicker(props: { store: AppStore }) {
         parent_thread_id: parent.thread_id,
         fork_at_seq: parent.head_thread_seq,
         title: "分叉对话",
+        model_id: model.model_id,
+        profile_name: model.profile_name,
       })
       .then((created) => {
         if (!created) return;
-        void props.store
-          .switchModel({
+        // ~keep 新线程创建即携带目标模型；不再对已分叉线程发起第二次 fork，避免两层嵌套父子链。
+        if (effort !== null && effort !== "") {
+          void props.store.switchModel({
             thread_id: created.thread.thread_id,
             model_id: model.model_id,
             reasoning_effort: effort,
-            mode: "fork",
-          })
-          .then((response) => {
-            if (!response) return;
-            props.store.dispatchNav({ type: "FORK_THREAD" });
-            props.store.dispatchNav({ type: "CLOSE_OVERLAY" });
-            props.store.pushToast("已 Fork 新对话", "success");
+            mode: "in_place",
           });
+        }
+        props.store.dispatchNav({ type: "FORK_THREAD" });
+        props.store.dispatchNav({ type: "CLOSE_OVERLAY" });
+        props.store.pushToast("已 Fork 新对话", "success");
       });
   };
 
@@ -162,6 +209,13 @@ export function ModelPicker(props: { store: AppStore }) {
       <Text class="select-none text-xs text-muted-foreground">
         点选模型 · 点选思考档位 · 预检后确认
       </Text>
+
+      <Input
+        testID={OVERLAY_IDS.modelSearch}
+        value={searchQuery()}
+        placeholder="搜索模型 / provider…"
+        onChange={({ value }) => searchQuery.set(value)}
+      />
 
       <View testID={OVERLAY_IDS.modelList} class="gap-1">
         <Each of={models()} key={(model) => model.model_id}>
@@ -302,12 +356,11 @@ export function ModelPicker(props: { store: AppStore }) {
                     <Icon name="alert" tone="warning" size="xs" />
                     <Text class="select-none text-xs font-semibold text-warning">同工具契约</Text>
                     <Text class="select-none text-xs text-foreground">
-                      {`— 切换将触发 1 次前缀冷缓存重建（预估 ~${Math.max(
-                        0,
-                        Math.round(
-                          (preflight()?.response.cold_cache_est_tokens ?? 0) / 1000,
-                        ),
-                      )}k tok）`}
+                      {(preflight()?.response.cold_cache_est_tokens ?? 0) > 0
+                        ? `— 切换将触发 1 次前缀冷缓存重建（预估 ~${Math.round(
+                            (preflight()?.response.cold_cache_est_tokens ?? 0) / 1000,
+                          )}k tok）`
+                        : "— 切换将触发 1 次前缀冷缓存重建（当前无历史前缀，无需重建缓存）"}
                     </Text>
                   </View>
                   <View class="flex-row items-center gap-2">

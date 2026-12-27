@@ -284,12 +284,17 @@ export type PayloadOrCas =
   | { storage: "inline"; text: string }
   | { storage: "cas"; blake3: string; byte_len: number; preview: string; content_type: string; truncated: boolean };
 
+export type RecoveryResolution =
+  | { action: "mark_completed"; summary: string }
+  | { action: "mark_aborted" }
+  | { action: "replan_after_verify" };
+
 export type DecisionOutcome =
   | { status: "approved"; grant?: unknown }
   | { status: "denied" }
   | { status: "expired" }
   | { status: "invalidated"; reason: unknown }
-  | { status: "recovery_resolved"; resolution: unknown };
+  | { status: "recovery_resolved"; resolution: RecoveryResolution };
 
 export interface TaskHeartbeat {
   kind: "task_heartbeat";
@@ -359,6 +364,7 @@ export interface DebugLlmTraceData {
   model_id?: string;
   provider_id?: string;
   duration_ms?: number;
+  reasoning_effort?: string | null;
   ok?: boolean;
   error?: string | null;
   finish_reason?: string | null;
@@ -390,6 +396,7 @@ export type FactPayload =
       reasoning?: PayloadOrCas | null;
       tool_calls?: Array<{ tool_call_id: string; wire_name: string; arguments: PayloadOrCas }>;
       usage?: unknown;
+      reasoning_effort?: string | null;
       finish_reason?: FinishReason | string | null;
     }
   | {
@@ -619,6 +626,32 @@ export type HostFrame =
 export function payloadText(payload: PayloadOrCas | undefined): string {
   if (!payload) return "";
   return payload.storage === "inline" ? payload.text : payload.preview;
+}
+
+export function localMediaContentType(path: string): string | null {
+  const lower = path.trim().toLowerCase();
+  const ext = lower.includes(".") ? lower.slice(lower.lastIndexOf(".") + 1) : "";
+  switch (ext) {
+    case "png":
+      return "image/png";
+    case "jpg":
+    case "jpeg":
+      return "image/jpeg";
+    case "gif":
+      return "image/gif";
+    case "webp":
+      return "image/webp";
+    case "bmp":
+      return "image/bmp";
+    case "svg":
+      return "image/svg+xml";
+    case "avif":
+      return "image/avif";
+    case "pdf":
+      return "application/pdf";
+    default:
+      return null;
+  }
 }
 
 export function normalizeSurfacePayload(

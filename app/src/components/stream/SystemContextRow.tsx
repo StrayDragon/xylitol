@@ -48,6 +48,17 @@ export function SystemContextRow(props: {
   };
   const rollup = computed(() => props.item().rollup ?? null);
   const hasRollup = computed(() => Boolean(rollup()));
+  const rollupEmpty = computed(() => {
+    const current = rollup();
+    if (!current) return true;
+    return (
+      (current.goal ?? "").length === 0 &&
+      (current.progress?.length ?? 0) === 0 &&
+      (current.decisions?.length ?? 0) === 0 &&
+      (current.verifications?.length ?? 0) === 0 &&
+      (current.open_questions?.length ?? 0) === 0
+    );
+  });
   const detail = computed(() => props.item().text ?? "");
   const isModelSwitch = computed(() => (props.item().text ?? "").startsWith("已切换模型"));
   const summary = computed(() => summaryText(props.item()));
@@ -76,10 +87,10 @@ export function SystemContextRow(props: {
             onToggle={() => props.store.setItemExpanded(rowKey(), !isOpen())}
           >
             <If
-              when={hasRollup()}
+              when={hasRollup() && !rollupEmpty()}
               else={
                 <Text class="select-none text-xs text-muted-foreground">
-                  暂无摘要
+                  暂无摘要明细
                 </Text>
               }
             >

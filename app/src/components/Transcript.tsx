@@ -28,6 +28,7 @@ export const TRANSCRIPT_IDS = {
 
 interface JumpListRef {
   scrollToEnd(options?: { animated?: boolean }): void;
+  focus(): void;
 }
 
 function entryKey(entry: TranscriptGroupedEntry): string {
@@ -96,7 +97,10 @@ export function Transcript(props: { store: AppStore }) {
         role: "assistant",
         text: streaming,
         reasoningText: reasoning || undefined,
-        modelId: props.store.models()?.default_model_id ?? null,
+        modelId:
+          props.store.activeEpoch()?.model_id ??
+          props.store.models()?.default_model_id ??
+          null,
         reasoningEffort: props.store.activeReasoningEffort(),
       };
       list.push({ kind: "item", item: live });
@@ -122,7 +126,22 @@ export function Transcript(props: { store: AppStore }) {
   const unread = computed(() => props.store.nav().context.unreadStreamCount);
 
   let lastCount: number | null = null;
+  let lastEntryCount = 0;
   let userDetached = false;
+  effect(() => {
+    const count = entries().length;
+    if (count !== lastEntryCount) {
+      lastEntryCount = count;
+      if (count > 0 && props.store.nav().context.isPinnedToBottom) {
+        listRef?.scrollToEnd({ animated: false });
+      }
+    }
+  });
+  effect(() => {
+    if (props.store.transcriptFocusRequest() > 0) {
+      listRef?.focus();
+    }
+  });
   effect(() => {
     const count =
       props.store.transcript().length +
@@ -161,7 +180,9 @@ export function Transcript(props: { store: AppStore }) {
     <View class="flex-1">
       <List
         testID={TRANSCRIPT_IDS.root}
-        class="flex-1"
+        class="flex-1 focus-visible:outline-2 focus-visible:outline-ring"
+        focusable
+        onFocus={() => props.store.setFocusZone("transcript")}
         each={entries()}
         keyExtractor={(entry) => entryKey(entry)}
         contentClass={isTerminal ? "gap-4 py-2" : "gap-2 py-3"}

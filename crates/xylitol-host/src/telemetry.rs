@@ -35,6 +35,8 @@ pub struct LlmCallContext {
     pub step_index: u32,
     pub model_id: String,
     pub profile_name: String,
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
 }
 
 /// 响应摘要：只保留长度与用量，避免把大文本复制进遥测记录。
@@ -226,6 +228,7 @@ impl LocalDebugTelemetrySink {
             "attempt": record.attempt,
             "model_id": &record.ctx.model_id,
             "provider_id": &record.provider_id,
+            "reasoning_effort": &record.ctx.reasoning_effort,
             "duration_ms": record.duration_ms,
             "ok": record.error.is_none() && response.is_some(),
             "error": &record.error,
@@ -334,6 +337,7 @@ impl ContextProjector for TelemetryProjectorDecorator {
             step_index,
             model_id: epoch.model_id.clone(),
             profile_name: config.profile_name.clone(),
+            reasoning_effort: xylitol_providers::configured_reasoning_effort(config),
         };
         let value = serde_json::to_value(&ctx).map_err(|err| {
             CoreError::InvalidOperation(format!("serialize telemetry llm call context: {err}"))

@@ -35,6 +35,9 @@ const SHORTCUT_ACTIONS: readonly string[] = Object.freeze([
   ACTION_IDS.followUpPromote,
   ACTION_IDS.toggleToolFold,
   ACTION_IDS.focusCards,
+  ACTION_IDS.inspectTraceAndDiff,
+  ACTION_IDS.inspectPayloadViewer,
+  ACTION_IDS.inspectCompare,
   ACTION_IDS.dockToggleLeft,
   ACTION_IDS.dockToggleRight,
 ]);
@@ -58,6 +61,7 @@ export function CommandPalette(props: { store: AppStore }) {
   const query = signal("");
   const shortcutDraft = signal("");
   const selectedAction = signal<string>(ACTION_IDS.commandPalette);
+  const shortcutOpen = signal(false);
 
   const matches = computed(() => filterCompletions("command", query(), COMMANDS));
   const actionTitle = () => getAction(selectedAction())?.title ?? selectedAction();
@@ -118,7 +122,9 @@ export function CommandPalette(props: { store: AppStore }) {
       />
 
       <View testID={OVERLAY_IDS.paletteCommands} class="gap-0.5">
-        <Text class="select-none text-xs text-muted-foreground">命令（共 {COMMANDS.length} 个）</Text>
+        <Text class="select-none text-xs text-muted-foreground">
+          {`命令（共 ${matches().length} 个）`}
+        </Text>
         <Each of={matches()} key={(command) => command.id}>
           {(command) => (
             <Button
@@ -169,49 +175,65 @@ export function CommandPalette(props: { store: AppStore }) {
       </View>
 
       <View testID={OVERLAY_IDS.paletteShortcuts} class="gap-0.5">
-        <Text class="select-none text-xs text-muted-foreground">
-          {`快捷键自定义 · 当前动作：${actionTitle()}`}
-        </Text>
-        <View class="flex-row flex-wrap items-center gap-1">
-          <Each of={SHORTCUT_ACTIONS} key={(actionId) => actionId}>
-            {(actionId) => (
-              <Button
-                testID={OVERLAY_IDS.paletteAction(actionId())}
-                variant="ghost"
-                size="sm"
-                selected={selectedAction() === actionId()}
-                class={selectedAction() === actionId() ? "bg-accent font-semibold" : undefined}
-                label={getAction(actionId())?.title ?? actionId()}
-                onPress={() => selectedAction.set(actionId())}
-              />
-            )}
-          </Each>
-        </View>
-        <Text testID={OVERLAY_IDS.paletteCurrentBinding} class="select-text text-xs text-muted-foreground">
-          {selectedBindings().length > 0
-            ? selectedBindings().join(" / ")
-            : "当前未绑定"}
-        </Text>
-        <View class="flex-row items-center gap-1">
-          <Input
-            testID={OVERLAY_IDS.paletteShortcutInput}
-            class="flex-1"
-            value={shortcutDraft()}
-            placeholder="输入新键位，如 mod+shift+p"
-            onChange={({ value }) => shortcutDraft.set(value)}
-            onSubmit={() => saveShortcut()}
-          />
+        <View class="flex-row items-center justify-between gap-2">
+          <Text class="select-none text-xs text-muted-foreground">
+            {`快捷键自定义 · 当前动作：${actionTitle()}`}
+          </Text>
           <Button
-            testID={OVERLAY_IDS.paletteShortcutSave}
-            label="保存快捷键"
-            variant="primary"
+            testID={OVERLAY_IDS.paletteShortcutsToggle}
+            variant="ghost"
             size="sm"
-            onPress={() => saveShortcut()}
+            selected={shortcutOpen()}
+            label={shortcutOpen() ? "收起" : "展开"}
+            onPress={() => shortcutOpen.update((open) => !open)}
           />
         </View>
-        <Text class="select-none text-xs text-muted-foreground">
-          {`共 ${ACTION_REGISTRY.length} 个动作；终端保留键 Ctrl+M 与 Ctrl+G 会被机械拒绝`}
-        </Text>
+        <If when={shortcutOpen()}>
+          {() => (
+            <View class="gap-0.5">
+              <View class="flex-row flex-wrap items-center gap-1">
+                <Each of={SHORTCUT_ACTIONS} key={(actionId) => actionId}>
+                  {(actionId) => (
+                    <Button
+                      testID={OVERLAY_IDS.paletteAction(actionId())}
+                      variant="ghost"
+                      size="sm"
+                      selected={selectedAction() === actionId()}
+                      class={selectedAction() === actionId() ? "bg-accent font-semibold" : undefined}
+                      label={getAction(actionId())?.title ?? actionId()}
+                      onPress={() => selectedAction.set(actionId())}
+                    />
+                  )}
+                </Each>
+              </View>
+              <Text testID={OVERLAY_IDS.paletteCurrentBinding} class="select-text text-xs text-muted-foreground">
+                {selectedBindings().length > 0
+                  ? selectedBindings().join(" / ")
+                  : "当前未绑定"}
+              </Text>
+              <View class="flex-row items-center gap-1">
+                <Input
+                  testID={OVERLAY_IDS.paletteShortcutInput}
+                  class="flex-1"
+                  value={shortcutDraft()}
+                  placeholder="输入新键位，如 mod+shift+p"
+                  onChange={({ value }) => shortcutDraft.set(value)}
+                  onSubmit={() => saveShortcut()}
+                />
+                <Button
+                  testID={OVERLAY_IDS.paletteShortcutSave}
+                  label="保存快捷键"
+                  variant="primary"
+                  size="sm"
+                  onPress={() => saveShortcut()}
+                />
+              </View>
+              <Text class="select-none text-xs text-muted-foreground">
+                {`共 ${ACTION_REGISTRY.length} 个动作；终端保留键 Ctrl+M 与 Ctrl+G 会被机械拒绝`}
+              </Text>
+            </View>
+          )}
+        </If>
       </View>
     </Dialog>
   );

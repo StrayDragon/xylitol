@@ -493,9 +493,27 @@ function seedStream(store: ReturnType<typeof createAppStore>) {
     phase: "tool",
     elapsed_ms: 2500,
   });
+  store.applyFact(
+    envelope(34, {
+      kind: "context_epoch_opened",
+      epoch_id: "ep_empty",
+      epoch_index: 3,
+      model_id: "neutral",
+      start_seq: 34,
+      open_reason: "idle_cache_refresh",
+      rollup: {
+        goal: "",
+        progress: [],
+        decisions: [],
+        verifications: [],
+        open_questions: [],
+      },
+    }),
+  );
 }
 
 const streamStore = createAppStore(new StreamFixtureTransport());
+streamStore.thread.update((current) => ({ ...current, thread_id: FIXTURE_THREAD }));
 seedStream(streamStore);
 streamStore.dispatchNav({ type: "OPEN_THREAD" });
 streamStore.dispatchNav({ type: "SCROLL_DETACH" });

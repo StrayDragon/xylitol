@@ -18,12 +18,28 @@ function mermaidFenceRegex(): RegExp {
   return /```mermaid[^\n]*\n([\s\S]*?)```/g;
 }
 
+function decodeMermaidEntities(source: string): string {
+  return source
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex: string) =>
+      String.fromCodePoint(Number.parseInt(hex, 16)),
+    )
+    .replace(/&#(\d+);/g, (_, dec: string) =>
+      String.fromCodePoint(Number.parseInt(dec, 10)),
+    )
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, "&");
+}
+
 export function extractMermaidBlocks(itemId: string, text: string): MermaidBlock[] {
   const blocks: MermaidBlock[] = [];
   const pattern = mermaidFenceRegex();
   let match = pattern.exec(text);
   while (match) {
-    const source = (match[1] ?? "").trimEnd();
+    const source = decodeMermaidEntities((match[1] ?? "").trimEnd());
     if (source.trim().length > 0) {
       blocks.push({ id: `${itemId}:mermaid:${blocks.length}`, index: blocks.length, source });
     }
@@ -116,12 +132,8 @@ export function AssistantAndMermaidRow(props: {
     const reason = finishReason();
     return reason === "length" || reason === "content_filter";
   });
-  const blocks = computed(() =>
-    isTerminal ? extractMermaidBlocks(props.item().id, text()) : [],
-  );
-  const markdown = computed(() =>
-    isTerminal ? stripMermaidBlocks(text()) : text(),
-  );
+  const blocks = computed(() => extractMermaidBlocks(props.item().id, text()));
+  const markdown = computed(() => stripMermaidBlocks(text()));
   const isError = computed(() => Boolean(props.item().isError));
 
   return (
@@ -150,8 +162,10 @@ export function AssistantAndMermaidRow(props: {
             <View class="flex-row items-center gap-1.5">
               <Icon name="running" tone="primary" size="xs" />
               <Text class="select-none text-xs font-semibold text-primary">思考中</Text>
+              <Text class="select-none text-xs text-muted-foreground">
+                推理内容完成后可展开查看
+              </Text>
             </View>
-            <Text class="select-text text-xs text-muted-foreground">{reasoning()}</Text>
           </View>
         )}
       </If>

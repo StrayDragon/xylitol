@@ -1,19 +1,17 @@
 // ~keep
-// 独立非持久起始空态（S1_Start）：无框 Surface、项目/模型/工具概况与快捷键提示，首条输入同帧退场且不写入历史流。
+// 独立非持久起始空态（S1_Start）：复用 Store 草稿/附件/历史与共享提交补全控制器，首条输入同帧退场且不写入历史流。
 
-import { computed, effect, keymap, signal, Text, View } from "nsh";
-import { commandArguments, findCommand } from "../commands";
+import { effect, keymap, Text, View } from "nsh";
+import { findCommand } from "../commands";
+import { ACTION_IDS } from "../keymap";
 import type { AppStore } from "../store";
-import { Button, FacetSurface, Icon, Input, TONE_CLASSES, safeHandler } from "../ui";
+import { Button, FacetSurface, Icon, Input, safeHandler } from "../ui";
+import { CompletionMenu } from "./CompletionMenu";
 import {
-  type CompletionRow,
-  applyCompletion,
-  completionIcon,
-  completionKindLabel,
-  completionRowsFor,
-  tokenFromDraft,
-} from "./completion";
-import { runCommand } from "./commandRunner";
+  submitComposerDraft,
+  useComposerCompletion,
+  useComposerHistory,
+} from "./composerShared";
 
 export const EMPTY_STATE_IDS = {
   root: "empty-state",
@@ -29,35 +27,22 @@ export const EMPTY_STATE_IDS = {
 } as const;
 
 export function EmptyState(props: { store: AppStore }) {
-  const draft = signal("");
-  const completionIndex = signal(0);
-  const dismissedToken = signal("");
-
-  const completionRows = computed<CompletionRow[]>(() =>
-    completionRowsFor(draft(), props.store.completionFiles(), props.store.completionSkills()),
-  );
-
-  const acceptSelection = () => {
-    if (props.store.nav().overlay !== "completion") return;
-    const rows = completionRows();
-    if (rows.length === 0) return;
-    const index = Math.min(Math.max(completionIndex(), 0), rows.length - 1);
-    const row = rows[index];
-    draft.set(applyCompletion(draft(), row.accept));
-    props.store.requestComposerFocus();
-  };
-
-  const moveCompletion = (delta: number) => {
-    const rows = completionRows();
-    if (rows.length === 0) return;
-    completionIndex.set((completionIndex() + delta + rows.length) % rows.length);
-  };
+  const {
+    completionRows,
+    completionIndex,
+    acceptSelection,
+    moveSelection,
+    setCompletionIndex,
+  } = useComposerCompletion(props.store);
+  const { navigateHistory, insertNewline, resetHistory } = useComposerHistory(props.store);
 
   const modelLabel = () => {
     const catalog = props.store.models();
+    const activeId =
+      props.store.activeEpoch()?.model_id ?? catalog?.default_model_id;
     if (!catalog) return "尚未读取模型目录";
     const active =
-      catalog.models.find((item) => item.model_id === catalog.default_model_id) ??
+      catalog.models.find((item) => item.model_id === activeId) ??
       catalog.models[0];
     if (!active) return "尚未配置模型";
     return active.display_name || active.model_id;
@@ -65,9 +50,7 @@ export function EmptyState(props: { store: AppStore }) {
 
   const toolOverview = () => {
     const statuses = props.store.mcpStatuses();
-    if (statuses.length === 0) {
-      return "本地内置工具就绪";
-    }
+    if (statuses.length === 0) return "本地内置工具就绪";
     const ready = statuses.filter((status) => status.phase === "ready");
     const readyTools = ready.reduce(
       (total, status) => total + (status.tool_count ?? 0),
@@ -76,98 +59,64 @@ export function EmptyState(props: { store: AppStore }) {
     return `MCP ${ready.length}/${statuses.length} 就绪 · ${readyTools} 个外部工具`;
   };
 
-  const submitDraft = (raw: string) => {
-    const trimmed = raw.trim();
-    if (trimmed.length === 0) return;
-    const command = findCommand(trimmed);
-    if (command) {
-      props.store.pushComposerHistory(trimmed);
-      draft.set("");
-      runCommand(props.store, command, commandArguments(trimmed));
-      return;
-    }
-    props.store.submit(trimmed);
-    props.store.dispatchNav({ type: "SUBMIT_PROMPT" });
-    draft.set("");
-  };
-
   const handleSubmit = (raw: string) => {
     const trimmed = raw.trim();
     if (trimmed.length === 0) return;
-    // ~keep 首页仍保留一次性完整命令直执行；仅在未命中完整命令时走补全采纳，避免 /model 需要两次回车。
+    // ~keep 完整命令一次 Enter 直接执行；未命中完整命令才采纳当前补全候选。
     if (
-      !findCommand(trimmed) &&
       props.store.nav().overlay === "completion" &&
+      !findCommand(trimmed) &&
       completionRows().length > 0
     ) {
       acceptSelection();
       return;
     }
-    submitDraft(raw);
+    submitComposerDraft(props.store, raw);
+    resetHistory();
   };
 
-  let previousOverlay = "none";
   effect(() => {
-    const token = tokenFromDraft(draft());
     const overlay = props.store.nav().overlay;
-    if (previousOverlay === "completion" && overlay === "none" && token) {
-      dismissedToken.set(token);
-    }
-    previousOverlay = overlay;
-    if (!token) {
-      if (dismissedToken() !== "") dismissedToken.set("");
-      if (overlay === "completion") {
-        props.store.dispatchNav({ type: "CLOSE_OVERLAY" });
+    if (overlay !== "none" && overlay !== "completion") return;
+    const handlers: Record<string, () => void> = {
+      [ACTION_IDS.composerNewline]: insertNewline,
+      [ACTION_IDS.composerNewlineFallback]: insertNewline,
+      [ACTION_IDS.composerHistoryPrev]: () => {
+        if (overlay === "completion") moveSelection(-1);
+        else navigateHistory(-1);
+      },
+      [ACTION_IDS.composerHistoryNext]: () => {
+        if (overlay === "completion") moveSelection(1);
+        else navigateHistory(1);
+      },
+    };
+    const unbinds: Array<() => void> = [];
+    for (const row of props.store.keybindings()) {
+      const handler = handlers[row.actionId];
+      if (!handler) continue;
+      const passThrough =
+        row.actionId === ACTION_IDS.composerHistoryPrev ||
+        row.actionId === ACTION_IDS.composerHistoryNext;
+      try {
+        unbinds.push(
+          keymap.bind(row.binding, safeHandler(handler), {
+            when: "always",
+            passThrough,
+            repeat: passThrough,
+          }),
+        );
+      } catch {
+        // ~keep 非法键位已在入库校验时拒绝，此处仅防御原生绑定异常。
       }
-      return;
     }
-    if (token.startsWith("@")) {
-      void props.store.listProjectFiles(token.slice(1));
-    } else if (token.startsWith("$")) {
-      void props.store.listSkills();
-    }
-    if (overlay === "none" && dismissedToken() !== token) {
-      props.store.dispatchNav({ type: "OPEN_OVERLAY", kind: "completion" });
-    }
-  });
-
-  let lastCompletionToken = "";
-  effect(() => {
-    const token = tokenFromDraft(draft());
-    if (token !== lastCompletionToken) {
-      lastCompletionToken = token;
-      completionIndex.set(0);
-    }
-  });
-
-  effect(() => {
-    const rows = completionRows();
-    const index = completionIndex();
-    if (rows.length === 0) {
-      if (index !== 0) completionIndex.set(0);
-    } else if (index >= rows.length) {
-      completionIndex.set(0);
-    }
-  });
-
-  effect(() => {
-    if (props.store.nav().overlay !== "completion") return;
-    const unbinds = [
-      keymap.bind("tab", safeHandler(acceptSelection), { when: "always" }),
-      keymap.bind("up", safeHandler(() => moveCompletion(-1)), {
-        when: "always",
-        passThrough: true,
-        repeat: true,
-      }),
-      keymap.bind("down", safeHandler(() => moveCompletion(1)), {
-        when: "always",
-        passThrough: true,
-        repeat: true,
-      }),
-    ];
     return () => {
       for (const unbind of unbinds) unbind();
     };
+  });
+
+  effect(() => {
+    if (props.store.nav().overlay !== "completion" || completionRows().length === 0) return;
+    return keymap.bind("tab", safeHandler(acceptSelection), { when: "always" });
   });
 
   return (
@@ -208,88 +157,49 @@ export function EmptyState(props: { store: AppStore }) {
       <View class="mt-3 w-full max-w-xl">
         <If when={props.store.nav().overlay === "completion" && completionRows().length > 0}>
           {() => (
-            <View
+            <CompletionMenu
               testID={EMPTY_STATE_IDS.completion}
-              class="gap-0.5 rounded-(--radius) bg-popover p-1"
-            >
-              <View class="flex-row items-center justify-between px-1">
-                <Text class="select-none text-xs text-muted-foreground">
-                  补全候选 · /命令 · @文件 · $技能
-                </Text>
-                <Text class="select-none text-xs text-muted-foreground">
-                  ↑↓ 选择 · Tab/Enter 采纳 · Esc 关闭
-                </Text>
-              </View>
-              <Each of={completionRows()} key={(row) => row.key}>
-                {(row, index) => (
-                  <Button
-                    testID={EMPTY_STATE_IDS.completionItem(row().key)}
-                    variant="ghost"
-                    selected={completionIndex() === index()}
-                    class={`w-full flex-row items-center justify-between rounded-(--radius) px-2 py-1 selected:bg-accent selected:font-semibold ${
-                      completionIndex() === index() ? "bg-accent font-semibold" : ""
-                    }`}
-                    accessibilityLabel={`${row().label} ${row().description}`}
-                    onPress={() => {
-                      completionIndex.set(index());
-                      acceptSelection();
-                    }}
-                  >
-                    <View class="flex-row items-center gap-1.5">
-                      <Icon
-                        name={completionIcon(row().tone)}
-                        tone={row().tone}
-                        size="xs"
-                      />
-                      <Text
-                        class={`select-none text-xs font-semibold ${TONE_CLASSES[row().tone].text}`}
-                      >
-                        {row().label}
-                      </Text>
-                      <Text
-                        class="select-none text-xs text-muted-foreground"
-                        style={{ numberOfLines: 1 }}
-                      >
-                        {row().description}
-                      </Text>
-                    </View>
-                    <Text class="select-none text-xs text-muted-foreground">
-                      {completionKindLabel(row().tone)}
-                    </Text>
-                  </Button>
-                )}
-              </Each>
-            </View>
+              rows={completionRows}
+              selectedIndex={completionIndex}
+              itemTestID={EMPTY_STATE_IDS.completionItem}
+              onSelect={setCompletionIndex}
+              onAccept={() => acceptSelection()}
+            />
           )}
         </If>
         <FacetSurface tone="primary" elevation="well">
-          <View class="flex-row items-center gap-2">
+          <View class="flex-row items-start gap-2">
             <Input
               testID={EMPTY_STATE_IDS.input}
               class="flex-1"
+              multiline
               borderless
               placeholderClass="placeholder:text-foreground/70"
               placeholder="说说这次要做什么…"
-              value={draft()}
+              value={props.store.composerDraft()}
               submitBehavior="submit"
               autoFocus
               focusRequest={props.store.composerFocusRequest}
-              onChange={({ value }) => draft.set(value)}
+              onChange={({ value }) => {
+                resetHistory();
+                props.store.setComposerDraft(value);
+              }}
               onSubmit={({ text }) => handleSubmit(text)}
+              onFocus={() => props.store.setFocusZone("composer")}
             />
             <Button
               testID={EMPTY_STATE_IDS.send}
               label="发送"
               variant="primary"
               size="md"
-              onPress={() => submitDraft(draft())}
+              onPress={() => handleSubmit(props.store.composerDraft())}
             />
           </View>
         </FacetSurface>
       </View>
 
       <Text testID={EMPTY_STATE_IDS.shortcuts} class="select-none text-xs text-muted-foreground">
-        Enter 发送 · Shift+Enter / Ctrl+J 换行 · / 命令 · @ 文件 · $ 技能
+        Enter 发送 · Shift+Enter / Ctrl+J 换行 · Esc 清草稿 · / 命令 · @ 文件 · $ 技能
       </Text>
     </View>
   );

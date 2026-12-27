@@ -40,10 +40,10 @@ export function DockContainer(props: { store: AppStore; edge: "left" | "right" }
   const filter = signal("");
   const expanded = signal(["mcp", "skills"]);
 
-  const widgetId = () => props.store.nav().context.docks[props.edge].widget;
+  const widgetId = () => props.store.docks()[props.edge].widget;
   const visible = () =>
-    props.store.nav().context.docks[props.edge].open &&
-    props.store.nav().context.viewportCols >= DOCK_MIN_COLS;
+    props.store.docks()[props.edge].open &&
+    props.store.viewportCols() >= DOCK_MIN_COLS;
   const widgetTitle = () => dockWidgetMeta(widgetId())?.title ?? widgetId();
 
   effect(() => {
@@ -104,7 +104,7 @@ export function DockContainer(props: { store: AppStore; edge: "left" | "right" }
     return items;
   });
 
-  const activeWidget = () => props.store.nav().context.docks[props.edge].widget;
+  const activeWidget = () => props.store.docks()[props.edge].widget;
   const switchWidgets = () => {
     const edgeWidgets = widgetsForEdge(props.edge);
     const active = activeWidget();
@@ -239,7 +239,11 @@ export function DockContainer(props: { store: AppStore; edge: "left" | "right" }
                 <InspectorRow label="状态" value={THREAD_STATUS_LABEL[props.store.thread().status]} />
                 <InspectorRow
                   label="模型"
-                  value={props.store.models()?.default_model_id ?? "—"}
+                  value={
+                    props.store.activeEpoch()?.model_id ??
+                    props.store.models()?.default_model_id ??
+                    "—"
+                  }
                 />
                 <InspectorRow
                   label="待决策"

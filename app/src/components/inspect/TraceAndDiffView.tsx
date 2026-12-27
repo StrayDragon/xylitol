@@ -60,6 +60,35 @@ export function TraceAndDiffView(props: { store: AppStore }) {
 
   const items = computed(() => filterTraceTree(tree(), filter()));
 
+  const visibleIds = computed(() => {
+    const ids = new Set<string>();
+    const walk = (rows: ReturnType<typeof filterTraceTree>) => {
+      for (const row of rows) {
+        ids.add(row.id);
+        if (row.children) walk(row.children);
+      }
+    };
+    walk(items());
+    return ids;
+  });
+
+  effect(() => {
+    const visible = visibleIds();
+    const current = selectedId();
+    if (current && visible.has(current)) return;
+    // ~keep 树或过滤结果变化使旧节点消失时重置选中，避免右侧残留已不可见的旧详情。
+    const root = tree();
+    const candidates = flattenTraceNodes(root).filter(
+      (node) => node.id !== root.id && visible.has(node.id),
+    );
+    const next =
+      candidates.find((node) => node.kind === "tool_call") ??
+      candidates.find((node) => node.kind === "llm_call") ??
+      candidates.find((node) => node.kind === "turn") ??
+      candidates[0];
+    selectedId.set(next?.id ?? null);
+  });
+
   const selectedNode = computed(() => {
     const id = selectedId();
     if (!id) return null;

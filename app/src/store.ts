@@ -1,7 +1,7 @@
 // ~keep
 // 实例级响应式前端状态仓库：严格消费 FactEnvelope + EphemeralDelta，带 Watermark 去重水位。
 
-import { batch, Storage, signal, type Signal } from "nsh";
+import { batch, setColorScheme, Storage, signal, type Signal } from "nsh";
 import {
   normalizeSurfacePayload,
   payloadText,
@@ -17,6 +17,7 @@ import {
   type FactEnvelope,
   type FinishReason,
   type ListModelsResponse,
+  localMediaContentType,
   type McpServerStatus,
   type ModelCatalogView,
   type NestedCallAuditEntry,
@@ -28,6 +29,7 @@ import {
   type ProjectSummary,
   type PutCasBlobRequest,
   type ReadCasBlobResponse,
+  type RecoveryResolution,
   type ResourceMeter,
   type SideEffectClass,
   type SkillSummary,
@@ -60,6 +62,7 @@ import {
 } from "./navigation";
 import {
   defaultKeymapBindings,
+  getAction,
   validateActionId,
   validateKeybinding,
   type KeymapBinding,
@@ -107,6 +110,8 @@ export interface FollowUpItem {
   attachments?: CasRef[];
   created_at_ms: number;
 }
+
+export type FocusZone = "composer" | "transcript";
 
 export interface PasteChip {
   id: string;
@@ -164,6 +169,7 @@ export type TranscriptSystemKind =
 export interface OutputStreamChunk {
   stream: string;
   text: string;
+  offsetBytes?: number;
 }
 
 export interface TurnSummaryMetrics {
@@ -239,6 +245,7 @@ export interface AppStore {
   readonly nav: () => UiNavigationState;
   readonly inspectTab: Signal<InspectTab>;
   readonly docks: Signal<DocksState>;
+  readonly viewportCols: Signal<number>;
   readonly toasts: Signal<ToastItem[]>;
   readonly frameTickets: Signal<Record<string, FrameTicketRecord>>;
   readonly themeMode: Signal<ThemeMode>;
@@ -251,6 +258,9 @@ export interface AppStore {
   readonly composerPasteChips: Signal<PasteChip[]>;
   readonly composerHistory: Signal<string[]>;
   readonly composerFocusRequest: Signal<number>;
+  readonly transcriptFocusRequest: Signal<number>;
+  readonly focusZone: Signal<FocusZone>;
+  readonly composerGeneration: Signal<number>;
   readonly completionFiles: Signal<ProjectFileEntry[]>;
   readonly completionSkills: Signal<SkillSummary[]>;
   readonly modelPreflight: Signal<ModelPreflightResult | null>;
@@ -266,6 +276,7 @@ export interface AppStore {
   submit(text: string, attachments?: CasRef[]): void;
   cancel(): void;
   resolveDecision(token: string, approve: boolean): void;
+  resolveRecoveryDecision(token: string, resolution: RecoveryResolution): void;
   patchSurface(
     surfaceId: string,
     patch: SurfacePatchInput,
@@ -329,11 +340,17 @@ export interface AppStore {
   clearComposerDraft(): void;
   pushComposerHistory(text: string): void;
   addComposerAttachment(ref: CasRef): void;
+  addComposerAttachmentFor(ref: CasRef, threadId: string, generation: number): boolean;
   removeComposerAttachment(blake3: string): void;
   addComposerPasteChip(text: string): void;
   toggleComposerPasteChip(id: string): void;
   removeComposerPasteChip(id: string): void;
   putCasBlob(req: PutCasBlobRequest): Promise<CasRef | null>;
+  attachLocalFile(
+    path: string,
+    threadId: string,
+    generation: number,
+  ): Promise<CasRef | null>;
   listProjectFiles(query?: string): Promise<ProjectFileEntry[]>;
   listSkills(): Promise<SkillSummary[]>;
   previewModelSwitch(
@@ -341,10 +358,13 @@ export interface AppStore {
     reasoningEffort?: string | null,
   ): Promise<ModelPreflightResult | null>;
   requestComposerFocus(): void;
+  requestTranscriptFocus(): void;
+  setFocusZone(zone: FocusZone): void;
   setKeybinding(
     actionId: string,
     binding: string,
   ): { valid: boolean; normalized: string; reason?: string };
+  toggleLatestToolFold(): boolean;
 }
 
 export const THREAD_STATUS_LABEL: Record<ThreadStatus, string> = {
@@ -391,6 +411,41 @@ function utf8ByteLength(value: string): number {
     } else bytes += 3;
   }
   return bytes;
+}
+
+export interface UnwrappedToolOutput {
+  text: string;
+  exitCode?: number | null;
+  truncated?: boolean;
+}
+
+// ~keep 宿主工具结果在 inline 载荷中可能保留 JSON 信封；实时、回放与 Web 统一经此解包。
+export function unwrapToolOutput(raw: string): UnwrappedToolOutput {
+  const trimmed = raw.trim();
+  if (
+    trimmed.startsWith("{") &&
+    trimmed.endsWith("}") &&
+    trimmed.includes('"output"')
+  ) {
+    try {
+      const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+      if (
+        parsed &&
+        typeof parsed.output === "string" &&
+        ("exit_code" in parsed || "truncated" in parsed || "duration_ms" in parsed)
+      ) {
+        return {
+          text: parsed.output,
+          exitCode:
+            typeof parsed.exit_code === "number" ? parsed.exit_code : null,
+          truncated: typeof parsed.truncated === "boolean" ? parsed.truncated : undefined,
+        };
+      }
+    } catch {
+      // ~keep 非 JSON 或截断信封按原始文本展示，避免吞掉模型真实输出。
+    }
+  }
+  return { text: raw };
 }
 
 export function validateReasoningEffort(
@@ -577,6 +632,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     left: { open: false, widget: "threads" },
     right: { open: false, widget: "inspectSummary" },
   });
+  const viewportCols = signal<number>(nav().context.viewportCols);
   const toasts = signal<ToastItem[]>([]);
   const frameTickets = signal<Record<string, FrameTicketRecord>>({});
   const themeMode = signal<ThemeMode>("system");
@@ -589,6 +645,9 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   const composerPasteChips = signal<PasteChip[]>([]);
   const composerHistory = signal<string[]>([]);
   const composerFocusRequest = signal(0);
+  const transcriptFocusRequest = signal(0);
+  const focusZone = signal<FocusZone>("composer");
+  const composerGeneration = signal(0);
   const completionFiles = signal<ProjectFileEntry[]>([]);
   const completionSkills = signal<SkillSummary[]>([]);
   const modelPreflight = signal<ModelPreflightResult | null>(null);
@@ -612,11 +671,67 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   const richOpen = new Set<string>();
   const autoDequeueInFlight = new Set<string>();
   const toastTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const localAttachmentCache = new Map<string, CasRef>();
+  const localAttachmentInflight = new Map<string, Promise<CasRef | null>>();
   const threadStatusById: Record<string, ThreadStatus> = {};
   let reasoningStartedAtMs: number | null = null;
   let turnStartedAtMs: number | null = null;
   let turnStartTokens = 0;
   let lastFailedLlmError: string | null = null;
+  let disposed = false;
+  let activeThreadHint: string | null = null;
+  let connectionRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  let connectionRetryAttempt = 0;
+  let connectionErrorShown = false;
+  let turnUsageTokens = 0;
+  const debugTraceByStep: Record<string, { effort: string | null; durationMs?: number }> = {};
+  const casToolReadSeqByTool: Record<string, number> = {};
+
+  const notifyConnectionError = (message: string) => {
+    if (connectionErrorShown) return;
+    connectionErrorShown = true;
+    pushItem({
+      role: "system",
+      systemKind: "error",
+      isError: true,
+      errorRetryable: true,
+      text: `连接失败：${message}`,
+    });
+  };
+
+  const clearConnectionRetry = () => {
+    if (connectionRetryTimer) {
+      clearTimeout(connectionRetryTimer);
+      connectionRetryTimer = null;
+    }
+    connectionRetryAttempt = 0;
+  };
+
+  const scheduleConnectionRetry = () => {
+    if (disposed || connectionRetryTimer) return;
+    if (transport.mode === "mock") return;
+    const delay = Math.min(5_000, 300 * 2 ** Math.min(connectionRetryAttempt, 4));
+    connectionRetryAttempt += 1;
+    connectionRetryTimer = setTimeout(() => {
+      connectionRetryTimer = null;
+      if (disposed) return;
+      void bootstrap().catch(() => {
+        scheduleConnectionRetry();
+      });
+    }, delay);
+  };
+
+  const handleConnectionState = (state: ConnectionState) => {
+    if (disposed) return;
+    connectionState.set(state);
+    if (state === "connected") {
+      clearConnectionRetry();
+      connectionErrorShown = false;
+      return;
+    }
+    // ~keep NshHostTransport 由 store 触发重附着；WebSocketTransport 自身负责断线重订阅，避免双重订阅。
+    if (transport.mode === "nsh-host") scheduleConnectionRetry();
+  };
 
   const dispatchNav = (event: UiNavigationEvent): TransitionResult => {
     const prevOverlay = nav().overlay;
@@ -630,6 +745,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       batch(() => {
         inspectTab.set(res.state.context.inspectTab);
         docks.set(res.state.context.docks);
+        viewportCols.set(res.state.context.viewportCols);
       });
     }
     if (prevOverlay === "imageLightbox" && res.state.overlay === "none" && lightbox() !== null) {
@@ -677,13 +793,19 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   // ~keep 乐观 running 会让首个 user_input_accepted 误判为 steer；按提交顺序记录本次提交前是否已在运行。
   interface PendingSelfInput {
     steer: boolean;
+    idempotencyKey: string;
+    previousStatus: ThreadStatus;
   }
   const pendingSelfInputs: Record<string, PendingSelfInput[]> = {};
-  const beginSelfSubmission = (threadId: string): PendingSelfInput => {
+  const beginSelfSubmission = (threadId: string, idempotencyKey: string): PendingSelfInput => {
     const status =
       threadStatusById[threadId] ??
       (thread().thread_id === threadId ? thread().status : "idle");
-    const entry: PendingSelfInput = { steer: status === "running" };
+    const entry: PendingSelfInput = {
+      steer: status === "running",
+      idempotencyKey,
+      previousStatus: status,
+    };
     (pendingSelfInputs[threadId] ??= []).push(entry);
     return entry;
   };
@@ -694,12 +816,25 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     if (index >= 0) list.splice(index, 1);
     if (list.length === 0) delete pendingSelfInputs[threadId];
   };
-  const takeSelfSubmissionSteer = (threadId: string): boolean | null => {
+  const takeSelfSubmission = (
+    threadId: string,
+    idempotencyKey?: string | null,
+  ): PendingSelfInput | null => {
     const list = pendingSelfInputs[threadId];
     if (!list || list.length === 0) return null;
+    if (idempotencyKey) {
+      const index = list.findIndex((entry) => entry.idempotencyKey === idempotencyKey);
+      if (index < 0) return null;
+      const [entry] = list.splice(index, 1);
+      if (list.length === 0) delete pendingSelfInputs[threadId];
+      return entry;
+    }
     const entry = list.shift()!;
     if (list.length === 0) delete pendingSelfInputs[threadId];
-    return entry.steer;
+    return entry;
+  };
+  const clearPendingSelfInputs = (threadId: string) => {
+    delete pendingSelfInputs[threadId];
   };
 
   const pushItem = (item: Omit<TranscriptItem, "id">) => {
@@ -727,6 +862,8 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       composerDraft.set("");
       composerAttachments.set([]);
       composerPasteChips.set([]);
+      composerGeneration.update((n) => n + 1);
+      localAttachmentCache.clear();
     });
     syncComposerFlags();
   };
@@ -747,6 +884,21 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       return [...rows, ref];
     });
     syncComposerFlags();
+  };
+  const addComposerAttachmentFor = (
+    ref: CasRef,
+    threadId: string,
+    generation: number,
+  ): boolean => {
+    if (
+      !threadId ||
+      thread().thread_id !== threadId ||
+      composerGeneration() !== generation
+    ) {
+      return false;
+    }
+    addComposerAttachment(ref);
+    return true;
   };
 
   const removeComposerAttachment = (blake3: string) => {
@@ -801,6 +953,55 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       pushToast(`附件上传失败：${errorMessage(err)}`, "error");
       return null;
     }
+  };
+
+  const uploadLocalMedia = async (path: string): Promise<CasRef | null> => {
+    const contentType = localMediaContentType(path);
+    if (!contentType) return null;
+    if (isReadOnly()) {
+      pushToast("只读模式无法上传附件", "error");
+      return null;
+    }
+    if (transport.mode === "web-ws") {
+      pushToast("Web 端不支持本地文件路径，请直接粘贴图片", "info");
+      return null;
+    }
+    const cached = localAttachmentCache.get(path);
+    if (cached) return cached;
+    const pending = localAttachmentInflight.get(path);
+    if (pending) return pending;
+    const task = (async (): Promise<CasRef | null> => {
+      try {
+        const response = await transport.putCasBlob({
+          local_path: path,
+          content_type: contentType,
+          filename: basename(path),
+        });
+        localAttachmentCache.set(path, response.cas_ref);
+        return response.cas_ref;
+      } catch (err) {
+        pushToast(`本地附件读取失败：${errorMessage(err)}`, "error");
+        return null;
+      } finally {
+        localAttachmentInflight.delete(path);
+      }
+    })();
+    localAttachmentInflight.set(path, task);
+    return task;
+  };
+
+  const attachLocalFile = async (
+    path: string,
+    threadId: string,
+    generation: number,
+  ): Promise<CasRef | null> => {
+    const ref = await uploadLocalMedia(path);
+    if (!ref) return null;
+    if (!addComposerAttachmentFor(ref, threadId, generation)) {
+      pushToast("附件上传完成时草稿已变更，请重新选择", "warning");
+      return null;
+    }
+    return ref;
   };
 
   const listProjectFiles = async (query?: string): Promise<ProjectFileEntry[]> => {
@@ -866,7 +1067,17 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   };
 
   const requestComposerFocus = () => {
+    focusZone.set("composer");
     composerFocusRequest.update((n) => n + 1);
+  };
+
+  const requestTranscriptFocus = () => {
+    focusZone.set("transcript");
+    transcriptFocusRequest.update((n) => n + 1);
+  };
+
+  const setFocusZone = (zone: FocusZone) => {
+    focusZone.set(zone);
   };
 
   const setKeybinding = (
@@ -885,17 +1096,20 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       };
     }
     keybindings.update((rows) => {
-      const index = rows.findIndex((row) => row.actionId === actionId);
-      if (index < 0) {
-        return [...rows, { actionId, binding: validation.normalized }];
-      }
-      const next = rows.slice();
-      next[index] = {
-        actionId,
-        binding: validation.normalized,
-        when: rows[index].when,
-      };
-      return next;
+      const existing = rows.find((row) => row.actionId === actionId);
+      const action = getAction(actionId);
+      // ~keep 单动作只保留新主键位；同步移除旧的副绑定，避免旧键继续触发同一动作。
+      const filtered = rows.filter((row) => row.actionId !== actionId);
+      return [
+        ...filtered,
+        {
+          actionId,
+          binding: validation.normalized,
+          when:
+            existing?.when ??
+            (action?.dispatch === "composer_always" ? "always" : undefined),
+        },
+      ];
     });
     return { valid: true, normalized: validation.normalized };
   };
@@ -983,7 +1197,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     if (queue.length === 0) return false;
     const item = queue[0];
     autoDequeueInFlight.add(threadId);
-    const pendingInput = beginSelfSubmission(threadId);
+    const pendingInput = beginSelfSubmission(threadId, item.idempotency_key);
     setThreadStatus(threadId, "running");
     try {
       await transport.submitInput(threadId, item.content, item.idempotency_key, item.attachments);
@@ -1004,6 +1218,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       return true;
     } catch (err) {
       cancelSelfSubmission(threadId, pendingInput);
+      setThreadStatus(threadId, pendingInput.previousStatus);
       pushItem({
         role: "system",
         text: `Follow-up 发送失败：${errorMessage(err)}`,
@@ -1020,6 +1235,8 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   };
 
   const applyFactInner = (env: FactEnvelope) => {
+    // ~keep 线程切换后旧订阅残留或串线程事实一律丢弃，避免跨线程污染对话与仪表。
+    if (!thread().thread_id || env.thread_id !== thread().thread_id) return;
     if (seenGlobalSeqs.has(env.global_seq)) {
       return;
     }
@@ -1036,11 +1253,12 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
         const curStatus =
           threadStatusById[env.thread_id] ??
           (thread().thread_id === env.thread_id ? thread().status : "idle");
-        const selfSteer = takeSelfSubmissionSteer(env.thread_id);
+        const selfInput = takeSelfSubmission(env.thread_id, env.idempotency_key);
         pushItem({
           role: "user",
           createdAtMs: env.created_at_ms,
-          isSteer: selfSteer ?? (curStatus === "running" || p.source === "steer"),
+          isSteer:
+            selfInput?.steer ?? (curStatus === "running" || p.source === "steer"),
           text: payloadText(p.content),
           source: p.source,
           attachments: p.attachments,
@@ -1050,6 +1268,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       case "turn_started":
         turnStartedAtMs = env.created_at_ms || Date.now();
         turnStartTokens = meter().total_input_tokens + meter().total_output_tokens;
+        turnUsageTokens = 0;
         lastFailedLlmError = null;
         setThreadStatus(env.thread_id, "running");
         break;
@@ -1067,10 +1286,37 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
               ? p.finish_reason.reason
               : null;
         const committedReasoning = p.reasoning ? payloadText(p.reasoning) : reasoningText();
+        const traceKey = `${env.thread_id}:${p.epoch_id ?? activeEpoch()?.epoch_id ?? ""}:${p.step_index ?? ""}`;
+        const trace = debugTraceByStep[traceKey];
         const reasoningDurationMs =
-          reasoningStartedAtMs !== null
+          trace?.durationMs ??
+          (reasoningStartedAtMs !== null
             ? Math.max(0, (env.created_at_ms || Date.now()) - reasoningStartedAtMs)
-            : undefined;
+            : undefined);
+        const reasoningEffort =
+          typeof p.reasoning_effort === "string"
+            ? p.reasoning_effort
+            : (trace?.effort ?? null);
+        const usage = p.usage as Record<string, unknown> | null | undefined;
+        const usageNumber = (key: string): number => {
+          const value = usage?.[key];
+          return typeof value === "number" && Number.isFinite(value) ? value : 0;
+        };
+        const turnTokens =
+          usageNumber("input_tokens") +
+          usageNumber("output_tokens") +
+          usageNumber("cache_read_tokens") +
+          usageNumber("cache_write_tokens");
+        if (turnTokens > 0) {
+          turnUsageTokens += turnTokens;
+          meter.update((m) => ({
+            ...m,
+            active_context_tokens_est: Math.max(
+              m.active_context_tokens_est,
+              usageNumber("input_tokens") + usageNumber("output_tokens"),
+            ),
+          }));
+        }
         if (
           text.length > 0 ||
           committedReasoning.length > 0 ||
@@ -1081,16 +1327,15 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
             role: "assistant",
             createdAtMs: env.created_at_ms,
             modelId: p.model_id,
-            reasoningEffort: activeReasoningEffort(),
+            reasoningEffort,
             reasoningText: committedReasoning || undefined,
             reasoningDurationMs,
             text,
             finishReason: p.finish_reason ?? null,
           });
         }
-        if (p.reasoning) {
-          reasoningText.set(payloadText(p.reasoning));
-        }
+        // ~keep 推理一旦提交即归入已提交助手行，清空实时态，避免悬挂在工具/恢复行之后重复展示。
+        reasoningText.set("");
         reasoningStartedAtMs = null;
         break;
       }
@@ -1111,7 +1356,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
         break;
       case "tool_call_completed":
         upsertToolItem(p.tool_call_id, (item) => {
-          const output = payloadText(p.output);
+          const output = unwrapToolOutput(payloadText(p.output));
           const casRef: CasRef | null =
             p.output.storage === "cas"
               ? {
@@ -1122,15 +1367,15 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
                   truncated: p.output.truncated,
                 }
               : null;
-          const previewBytes = casRef ? utf8ByteLength(output) : 0;
+          const previewBytes = casRef ? utf8ByteLength(output.text) : 0;
           return {
             ...item,
             wireName: p.wire_name,
             title: `${p.wire_name} ${p.is_error ? "失败" : "完成"}`,
-            outputText: output,
-            text: output,
+            outputText: output.text,
+            text: output.text,
             isError: p.is_error,
-            exitCode: p.exit_code ?? null,
+            exitCode: p.exit_code ?? output.exitCode ?? null,
             durationMs: p.duration_ms,
             status: "completed",
             expanded: p.is_error ? true : item.expanded,
@@ -1162,7 +1407,10 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
           role: "system",
           systemKind: "indeterminate",
           toolCallId: p.tool_call_id,
-          text: `工具调用 ${p.tool_call_id} 状态待恢复：${p.inspect_summary}`,
+          // ~keep 行标题已展示 tool_call_id，正文只保留单次摘要，避免「状态待恢复」前缀重复堆叠。
+          text: p.inspect_summary
+            .replace(/^状态待恢复：/, "")
+            .replace(/^工具调用\s+\S+\s+状态待恢复：/, ""),
           isError: true,
         });
         break;
@@ -1192,20 +1440,42 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
         syncNavFlags({ hasPendingDecision: pendingDecisions().length > 0 });
         break;
       case "decision_resolved": {
+        const hadThreadDecision = pendingDecisions().some(
+          (decision) => decision.thread_id === env.thread_id,
+        );
         pendingDecisions.update((list) =>
           list.filter((decision) => decision.decision_token !== p.decision_token),
         );
         syncNavFlags({ hasPendingDecision: pendingDecisions().length > 0 });
-        if (pendingDecisions().length === 0) {
+        const threadRemaining = pendingDecisions().some(
+          (decision) => decision.thread_id === env.thread_id,
+        );
+        if (hadThreadDecision && !threadRemaining) {
           setThreadStatus(env.thread_id, "running");
         }
         const actor = p.actor ? `(${p.actor})` : "";
+        const recoverySummary =
+          p.outcome.status === "recovery_resolved" &&
+          p.outcome.resolution.action === "mark_completed" &&
+          p.outcome.resolution.summary
+            ? `：${p.outcome.resolution.summary}`
+            : "";
+        const outcomeText =
+          p.outcome.status === "recovery_resolved"
+            ? `恢复裁决 ${p.outcome.resolution.action}（${
+                p.outcome.resolution.action === "mark_completed"
+                  ? `标记已完成${recoverySummary}`
+                  : p.outcome.resolution.action === "mark_aborted"
+                    ? "标记已中止"
+                    : "验证后重规划"
+              }）`
+            : p.outcome.status;
         pushItem({
           role: "system",
           systemKind: "decision",
-          text: `决策 ${p.decision_token} 已收口：${p.outcome.status}${actor}`,
+          text: `决策 ${p.decision_token} 已收口：${outcomeText}${actor}`,
         });
-        if (pendingDecisions().length === 0) {
+        if (!threadRemaining) {
           void maybeDequeueFollowUp(env.thread_id);
         }
         break;
@@ -1220,7 +1490,8 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
             ? Math.max(0, (env.created_at_ms || Date.now()) - turnStartedAtMs)
             : 0;
         const curTokens = meter().total_input_tokens + meter().total_output_tokens;
-        const deltaTokens = Math.max(0, curTokens - turnStartTokens);
+        const meterDelta = Math.max(0, curTokens - turnStartTokens);
+        const deltaTokens = Math.max(turnUsageTokens, meterDelta);
         const tokPart = deltaTokens > 0 ? ` · ${(deltaTokens / 1000).toFixed(1)}k tok` : "";
         const durPart = durationMs > 0 ? ` · ${(durationMs / 1000).toFixed(1)}s` : "";
         pushItem({
@@ -1235,6 +1506,8 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
           },
         });
         turnStartedAtMs = null;
+        turnUsageTokens = 0;
+        clearPendingSelfInputs(env.thread_id);
         setThreadStatus(env.thread_id, "idle");
         void maybeDequeueFollowUp(env.thread_id);
         break;
@@ -1244,7 +1517,9 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
         reasoningText.set("");
         reasoningStartedAtMs = null;
         turnStartedAtMs = null;
+        turnUsageTokens = 0;
         taskHeartbeat.set(null);
+        clearPendingSelfInputs(env.thread_id);
         followUpPaused.update((paused) => ({ ...paused, [env.thread_id]: true }));
         setThreadStatus(env.thread_id, "idle");
         const isProviderFatal = p.reason.startsWith("provider_fatal:");
@@ -1279,7 +1554,9 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
         reasoningText.set("");
         reasoningStartedAtMs = null;
         turnStartedAtMs = null;
+        turnUsageTokens = 0;
         taskHeartbeat.set(null);
+        clearPendingSelfInputs(env.thread_id);
         setThreadStatus(env.thread_id, "budget_exhausted");
         meter.set(p.meter);
         const reasonObj = p.reason as Record<string, unknown> | undefined;
@@ -1390,6 +1667,21 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
             });
           }
         } else if (p.namespace === "debug.llm_trace" && p.ext_type === "call") {
+          const stepIndex = p.data?.step_index;
+          const epochId =
+            typeof p.data?.epoch_id === "string" ? p.data.epoch_id : "";
+          if (stepIndex !== undefined) {
+            const effort =
+              typeof p.data?.reasoning_effort === "string"
+                ? p.data.reasoning_effort
+                : null;
+            const durationMs =
+              typeof p.data?.duration_ms === "number" ? p.data.duration_ms : undefined;
+            debugTraceByStep[`${env.thread_id}:${epochId}:${stepIndex}`] = {
+              effort,
+              durationMs,
+            };
+          }
           if (p.data?.ok === false && typeof p.data?.error === "string" && p.data.error.trim()) {
             lastFailedLlmError = p.data.error.trim();
           }
@@ -1417,6 +1709,8 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   };
 
   const applyDelta = (delta: EphemeralDelta) => {
+    const deltaThread = (delta as { thread_id?: string }).thread_id;
+    if (!thread().thread_id || deltaThread !== thread().thread_id) return;
     if (delta.kind === "assistant_text_delta" && typeof delta.delta === "string") {
       streamingText.update((text) => text + delta.delta);
       return;
@@ -1428,13 +1722,37 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     }
     if (delta.kind === "tool_output_chunk" && typeof delta.tool_call_id === "string") {
       upsertToolItem(delta.tool_call_id, (item) => {
-        const nextOutput = `${item.outputText ?? ""}${delta.chunk}`;
         const prevChunks = item.outputChunks ?? [];
+        if (
+          typeof delta.offset_bytes === "number" &&
+          prevChunks.some((chunk) => chunk.offsetBytes === delta.offset_bytes)
+        ) {
+          return item;
+        }
+        const nextOutput = `${item.outputText ?? ""}${delta.chunk}`;
         const last = prevChunks[prevChunks.length - 1];
+        const firstOffset =
+          typeof delta.offset_bytes === "number"
+            ? delta.offset_bytes
+            : last?.offsetBytes;
         const nextChunks =
           last && last.stream === delta.stream
-            ? [...prevChunks.slice(0, -1), { stream: last.stream, text: last.text + delta.chunk }]
-            : [...prevChunks, { stream: delta.stream, text: delta.chunk }];
+            ? [
+                ...prevChunks.slice(0, -1),
+                {
+                  stream: last.stream,
+                  text: last.text + delta.chunk,
+                  offsetBytes: last.offsetBytes ?? firstOffset,
+                },
+              ]
+            : [
+                ...prevChunks,
+                {
+                  stream: delta.stream,
+                  text: delta.chunk,
+                  offsetBytes: firstOffset,
+                },
+              ];
         return {
           ...item,
           outputText: nextOutput,
@@ -1481,6 +1799,8 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   };
 
   const applyAttached = (attached: AttachThreadResponse, resetConversation: boolean) => {
+    const previousThreadId = thread().thread_id;
+    activeThreadHint = attached.thread.thread_id;
     preflightSeq += 1;
     preflightQueryKey = "";
     fileQuerySeq += 1;
@@ -1495,20 +1815,56 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       activeEpoch.set(attached.active_epoch ?? null);
       pendingDecisions.set(attached.pending_decisions ?? []);
       activeReasoningEffort.set(attached.active_reasoning_effort ?? null);
-      meter.update((m) => ({
-        ...m,
-        total_input_tokens: attached.thread.total_input_tokens,
-        total_output_tokens: attached.thread.total_output_tokens,
-        total_cached_tokens: attached.thread.total_cached_tokens,
-        total_cost_micros: attached.thread.total_cost_micros,
-      }));
       if (resetConversation) {
+        meter.set({
+          total_input_tokens: attached.thread.total_input_tokens,
+          total_output_tokens: attached.thread.total_output_tokens,
+          total_cached_tokens: attached.thread.total_cached_tokens,
+          total_cost_micros: attached.thread.total_cost_micros,
+          active_context_tokens_est: 0,
+          context_window_limit: null,
+          elapsed_ms: 0,
+        });
+      } else {
+        meter.update((m) => ({
+          ...m,
+          total_input_tokens: attached.thread.total_input_tokens,
+          total_output_tokens: attached.thread.total_output_tokens,
+          total_cached_tokens: attached.thread.total_cached_tokens,
+          total_cost_micros: attached.thread.total_cost_micros,
+        }));
+      }
+      if (resetConversation) {
+        const api = richOverlayApi();
+        if (api) {
+          for (const surfaceId of Array.from(richOpen)) api.close(surfaceId);
+        }
+        richOpen.clear();
+        if (previousThreadId && previousThreadId !== attached.thread.thread_id) {
+          clearPendingSelfInputs(previousThreadId);
+        }
+        surfaces.set([]);
         transcript.set([]);
         rawFacts.set([]);
         streamingText.set("");
         reasoningText.set("");
         taskHeartbeat.set(null);
         started.set(false);
+        presences.set([]);
+        expandedItemIds.set({});
+        mermaidBlocks.set({});
+        composerDraft.set("");
+        composerAttachments.set([]);
+        composerPasteChips.set([]);
+        composerGeneration.update((n) => n + 1);
+        localAttachmentCache.clear();
+        reasoningStartedAtMs = null;
+        turnStartedAtMs = null;
+        turnStartTokens = 0;
+        turnUsageTokens = 0;
+        lastFailedLlmError = null;
+        for (const key of Object.keys(debugTraceByStep)) delete debugTraceByStep[key];
+        for (const key of Object.keys(casToolReadSeqByTool)) delete casToolReadSeqByTool[key];
         lastGlobalSeq.set(0);
         seenGlobalSeqs.clear();
         completionFiles.set([]);
@@ -1526,11 +1882,13 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       isRunning: attached.thread.status === "running",
       hasPendingDecision: (attached.pending_decisions ?? []).length > 0,
     });
+    if (resetConversation) syncComposerFlags();
   };
 
   const streamHandlers = (threadId: string): StreamHandlers => ({
     onFact: applyFact,
     onDelta: applyDelta,
+    onConnectionState: handleConnectionState,
     onPresenceSnapshot: (entries) => {
       presences.set(
         entries.map((entry) => ({
@@ -1541,14 +1899,48 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     },
   });
 
+  const replaceSubscription = async (threadId: string): Promise<void> => {
+    unsubscribe?.();
+    unsubscribe = null;
+    try {
+      unsubscribe = await transport.subscribe(
+        lastGlobalSeq(),
+        threadId,
+        streamHandlers(threadId),
+      );
+      handleConnectionState("connected");
+    } catch (err) {
+      handleConnectionState("reconnecting");
+      notifyConnectionError(errorMessage(err));
+      scheduleConnectionRetry();
+    }
+  };
+
+  const syncContextWindowLimit = () => {
+    const catalog = models();
+    const activeId = activeEpoch()?.model_id ?? catalog?.default_model_id;
+    const limit =
+      catalog?.models.find((model) => model.model_id === activeId)?.context_window ??
+      null;
+    if (limit && limit > 0 && meter().context_window_limit !== limit) {
+      meter.update((current) => ({ ...current, context_window_limit: limit }));
+    }
+  };
+
   const refreshModels = async (): Promise<ListModelsResponse | null> => {
     try {
       const response = await transport.listModels(thread().thread_id || undefined);
+      const activeModelId = activeEpoch()?.model_id;
+      const effective =
+        activeModelId && response.models.some((model) => model.model_id === activeModelId)
+          ? { ...response, default_model_id: activeModelId }
+          : response;
       batch(() => {
-        models.set(response);
+        models.set(effective);
         activeReasoningEffort.set(response.active_reasoning_effort ?? null);
       });
-      return response;
+      syncContextWindowLimit();
+      return effective;
     } catch {
       return null;
     }
@@ -1565,74 +1957,202 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   };
 
   const bootstrap = async () => {
-    let sessionPrincipal = await transport.getPrincipal();
-    // ~keep 无头离线预览可用 Storage 注入只读主体；真实连接模式永远以服务端鉴权结果为准。
-    if (transport.mode === "mock") {
-      const preview = await readPreviewPrincipal();
-      if (preview) sessionPrincipal = preview;
-    }
-    principal.set(sessionPrincipal);
-    syncNavFlags({ isReadOnly: sessionPrincipal.role === "viewer" });
-    if (transport.mode === "mock") {
-      const previewSurfaces = await readPreviewSurfaces();
-      if (previewSurfaces) surfaces.set(previewSurfaces);
-    }
-    const attached = await transport.attachThread(transport.projectRoot);
-    applyAttached(attached, false);
-
     try {
-      const mcp = await transport.getMcpStatus();
-      mcpStatuses.set(mcp);
-    } catch {
-      mcpStatuses.set([]);
-    }
-    await refreshModels();
-    await refreshThreads();
+      if (disposed) return;
+      let sessionPrincipal = await transport.getPrincipal();
+      // ~keep 无头离线预览可用 Storage 注入只读主体；真实连接模式永远以服务端鉴权结果为准。
+      if (transport.mode === "mock") {
+        const preview = await readPreviewPrincipal();
+        if (preview) sessionPrincipal = preview;
+      }
+      principal.set(sessionPrincipal);
+      syncNavFlags({ isReadOnly: sessionPrincipal.role === "viewer" });
+      if (transport.mode === "mock") {
+        const previewSurfaces = await readPreviewSurfaces();
+        if (previewSurfaces) surfaces.set(previewSurfaces);
+      }
+      const attached = await transport.attachThread(
+        transport.projectRoot,
+        undefined,
+        activeThreadHint ?? undefined,
+      );
+      applyAttached(attached, false);
 
-    unsubscribe?.();
-    unsubscribe = await transport.subscribe(
-      lastGlobalSeq(),
-      attached.thread.thread_id,
-      streamHandlers(attached.thread.thread_id),
-    );
+      try {
+        const mcp = await transport.getMcpStatus();
+        mcpStatuses.set(mcp);
+      } catch {
+        mcpStatuses.set([]);
+      }
+      await refreshModels();
+      await refreshThreads();
+
+      unsubscribe?.();
+      unsubscribe = null;
+      try {
+        unsubscribe = await transport.subscribe(
+          lastGlobalSeq(),
+          attached.thread.thread_id,
+          streamHandlers(attached.thread.thread_id),
+        );
+      } catch (err) {
+        handleConnectionState("reconnecting");
+        notifyConnectionError(errorMessage(err));
+        scheduleConnectionRetry();
+        return;
+      }
+      handleConnectionState("connected");
+    } catch (err) {
+      handleConnectionState("reconnecting");
+      notifyConnectionError(errorMessage(err));
+      scheduleConnectionRetry();
+    }
   };
 
   const submit = (text: string, attachments?: CasRef[]) => {
     const trimmed = text.trim();
     if (trimmed === "") return;
     if (isReadOnly()) return;
-    // ~keep 同帧退场：首条输入提交即隐藏空态，空态本身永不落入历史流。
-    started.set(true);
-    const tid = thread().thread_id || "th_local_1";
-    const pendingInput = beginSelfSubmission(tid);
-    setThreadStatus(tid, "running");
-    const key = `ui:${Date.now()}:${localCounter++}`;
-    void transport.submitInput(tid, trimmed, key, attachments).catch((err) => {
-      cancelSelfSubmission(tid, pendingInput);
-      if (!pendingInput.steer) setThreadStatus(tid, "idle");
+    const tid = thread().thread_id;
+    if (!tid) {
       pushItem({
         role: "system",
-        text: `提交失败：${errorMessage(err)}`,
+        text: "提交失败：当前尚未附着到任何线程",
         isError: true,
       });
-    });
+      return;
+    }
+    const currentStatus =
+      threadStatusById[tid] ?? (thread().thread_id === tid ? thread().status : "idle");
+    if (
+      currentStatus === "waiting_decision" ||
+      currentStatus === "budget_exhausted" ||
+      currentStatus === "needs_recovery" ||
+      currentStatus === "archived"
+    ) {
+      pushItem({
+        role: "system",
+        text:
+          currentStatus === "waiting_decision"
+            ? "当前线程等待审批决策，请先处理待决策项"
+            : currentStatus === "budget_exhausted"
+              ? "当前线程已触发预算/重试熔断，无法继续提交"
+              : currentStatus === "needs_recovery"
+                ? "当前线程有待恢复的异常任务，请先处理恢复项"
+                : "当前线程已归档，无法提交输入",
+        isError: true,
+      });
+      return;
+    }
+    // ~keep 同帧退场：首条输入提交即隐藏空态，空态本身永不落入历史流。
+    started.set(true);
+    const key = `ui:${Date.now()}:${localCounter++}`;
+    const pendingInput = beginSelfSubmission(tid, key);
+    setThreadStatus(tid, "running");
+    void (async () => {
+      const finalAttachments = attachments ? [...attachments] : [];
+      if (transport.mode !== "web-ws") {
+        // ~keep TUI 无文件粘贴事件：显式 @ 本地媒体路径在提交前补传 CAS，避免模型只收到文本引用。
+        const mentioned = Array.from(
+          new Set(
+            trimmed
+              .split(/\s+/)
+              .filter((token) => token.startsWith("@") && token.length > 1)
+              .map((token) =>
+                token.slice(1).replace(/[，。；：、,.!?;:）)\]】]+$/g, ""),
+              )
+              .filter((path) => localMediaContentType(path) !== null),
+          ),
+        );
+        for (const path of mentioned) {
+          const ref = await uploadLocalMedia(path);
+          if (!ref) {
+            cancelSelfSubmission(tid, pendingInput);
+            setThreadStatus(tid, pendingInput.previousStatus);
+            pushItem({
+              role: "system",
+              text: `附件上传失败，已取消提交：@${path}`,
+              isError: true,
+            });
+            return;
+          }
+          if (!finalAttachments.some((item) => item.blake3 === ref.blake3)) {
+            finalAttachments.push(ref);
+          }
+        }
+      }
+      try {
+        await transport.submitInput(
+          tid,
+          trimmed,
+          key,
+          finalAttachments.length > 0 ? finalAttachments : undefined,
+        );
+      } catch (err) {
+        cancelSelfSubmission(tid, pendingInput);
+        setThreadStatus(tid, pendingInput.previousStatus);
+        pushItem({
+          role: "system",
+          text: `提交失败：${errorMessage(err)}`,
+          isError: true,
+        });
+      }
+    })();
   };
 
   const cancel = () => {
     if (isReadOnly()) return;
     const tid = thread().thread_id;
     if (!tid) return;
+    const statusBefore =
+      threadStatusById[tid] ?? (thread().thread_id === tid ? thread().status : "idle");
     followUpPaused.update((paused) => ({ ...paused, [tid]: true }));
     syncNavFlags({ isRunning: false });
-    void transport.cancelTurn(tid);
+    void transport.cancelTurn(tid).catch((err) => {
+      followUpPaused.update((paused) => ({ ...paused, [tid]: false }));
+      if (statusBefore === "running") syncNavFlags({ isRunning: true });
+      pushItem({
+        role: "system",
+        text: `取消失败：${errorMessage(err)}`,
+        isError: true,
+      });
+    });
   };
 
   const resolveDecision = (token: string, approve: boolean) => {
     if (isReadOnly()) return;
     const outcome: DecisionOutcome = approve ? { status: "approved" } : { status: "denied" };
     const actor = transport.mode === "web-ws" ? "web" : "tui";
-    const key = `resolve:${token}:${actor}`;
-    void transport.resolveDecision(token, outcome, actor, key);
+    const key = `resolve:${token}:${actor}:${outcome.status}`;
+    void transport.resolveDecision(token, outcome, actor, key).catch((err) => {
+      pushItem({
+        role: "system",
+        text: `决策提交失败：${errorMessage(err)}`,
+        isError: true,
+      });
+    });
+  };
+
+  const resolveRecoveryDecision = (
+    token: string,
+    resolution: RecoveryResolution,
+  ) => {
+    if (isReadOnly()) return;
+    const actor = transport.mode === "web-ws" ? "web" : "tui";
+    const key = `resolve:${token}:${actor}:recovery:${resolution.action}:${
+      resolution.action === "mark_completed" ? resolution.summary : ""
+    }`;
+    const outcome: DecisionOutcome = {
+      status: "recovery_resolved",
+      resolution,
+    };
+    void transport.resolveDecision(token, outcome, actor, key).catch((err) => {
+      pushItem({
+        role: "system",
+        text: `决策提交失败：${errorMessage(err)}`,
+        isError: true,
+      });
+    });
   };
 
   const patchSurface = async (
@@ -1673,27 +2193,57 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       let revision = surface.revision ?? 0;
       if (pendingPatch) {
         const updated = await patchSurface(surface.surface_id, pendingPatch, revision);
-        if (updated) revision = updated.revision ?? revision + 1;
+        if (!updated) return;
+        revision = updated.revision ?? revision + 1;
       } else {
         const current = surfaces().find((item) => item.surface_id === surface.surface_id);
         if (current) revision = current.revision ?? revision;
       }
       const prompt = (action.prompt ?? action.label ?? "").trim();
       const content = `[surface:${surface.surface_id}@rev${revision}] ${prompt}`.trimEnd();
+      const tid = thread().thread_id;
+      if (!tid) {
+        pushItem({
+          role: "system",
+          text: "Surface 动作提交失败：当前尚未附着线程",
+          isError: true,
+        });
+        return;
+      }
+      const currentStatus =
+        threadStatusById[tid] ?? (thread().thread_id === tid ? thread().status : "idle");
+      if (
+        currentStatus === "waiting_decision" ||
+        currentStatus === "budget_exhausted" ||
+        currentStatus === "needs_recovery" ||
+        currentStatus === "archived"
+      ) {
+        pushItem({
+          role: "system",
+          text: "当前线程状态不允许提交 Surface 动作",
+          isError: true,
+        });
+        return;
+      }
       started.set(true);
-      const tid = thread().thread_id || "th_local_1";
-      const pendingInput = beginSelfSubmission(tid);
-      setThreadStatus(tid, "running");
       const key = `surface:${surface.surface_id}:${action.id}:${Date.now()}:${localCounter++}`;
+      const pendingInput = beginSelfSubmission(tid, key);
+      setThreadStatus(tid, "running");
       try {
         await transport.submitInput(tid, content, key);
       } catch (err) {
         cancelSelfSubmission(tid, pendingInput);
-        if (!pendingInput.steer) setThreadStatus(tid, "idle");
+        setThreadStatus(tid, pendingInput.previousStatus);
         throw err;
       }
     };
-    void run();
+    void run().catch((err) => {
+      pushItem({
+        role: "system",
+        text: `Surface 动作提交失败：${errorMessage(err)}`,
+        isError: true,
+      });
+    });
   };
 
   const openRichView = async (surface: SurfacePayload) => {
@@ -1847,6 +2397,22 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       const response = await transport.switchModel(request);
       if (!response.dry_run) {
         activeReasoningEffort.set(response.active_reasoning_effort ?? null);
+        models.update((catalog) =>
+          catalog
+            ? { ...catalog, default_model_id: response.target_model_id }
+            : catalog,
+        );
+        if (
+          response.thread_id === thread().thread_id &&
+          (response.effective_at === "immediate" || response.applied_immediately)
+        ) {
+          activeEpoch.update((epoch) =>
+            epoch
+              ? { ...epoch, model_id: response.target_model_id }
+              : epoch,
+          );
+        }
+        syncContextWindowLimit();
       }
       if (!response.dry_run && response.resolved_mode === "in_place") {
         const effortSuffix = response.active_reasoning_effort
@@ -1901,12 +2467,8 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
         ...req,
       });
       applyAttached(created, true);
-      unsubscribe?.();
-      unsubscribe = await transport.subscribe(
-        lastGlobalSeq(),
-        created.thread.thread_id,
-        streamHandlers(created.thread.thread_id),
-      );
+      await replaceSubscription(created.thread.thread_id);
+      await refreshModels();
       await refreshThreads();
       return created;
     } catch (err) {
@@ -1925,12 +2487,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     try {
       const attached = await transport.attachThread(transport.projectRoot, undefined, trimmed);
       applyAttached(attached, true);
-      unsubscribe?.();
-      unsubscribe = await transport.subscribe(
-        lastGlobalSeq(),
-        attached.thread.thread_id,
-        streamHandlers(attached.thread.thread_id),
-      );
+      await replaceSubscription(attached.thread.thread_id);
       await refreshModels();
       await refreshThreads();
       return attached;
@@ -1944,8 +2501,11 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     }
   };
 
-  const followUpsFor = (threadId?: string): FollowUpItem[] =>
-    followUpQueues()[threadId ?? (thread().thread_id || "th_local_1")] ?? [];
+  const followUpsFor = (threadId?: string): FollowUpItem[] => {
+    const tid = threadId ?? thread().thread_id;
+    if (!tid) return [];
+    return followUpQueues()[tid] ?? [];
+  };
 
   const enqueueFollowUp = (
     threadIdOrContent: string,
@@ -1955,7 +2515,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     let threadId = threadIdOrContent;
     let content = maybeContent;
     if (content === undefined) {
-      threadId = thread().thread_id || "th_local_1";
+      threadId = thread().thread_id;
       content = threadIdOrContent;
     }
     const trimmed = content.trim();
@@ -2041,7 +2601,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       }
     }
     if (!item || !threadId) return false;
-    const pendingInput = beginSelfSubmission(threadId);
+    const pendingInput = beginSelfSubmission(threadId, item.idempotency_key);
     setThreadStatus(threadId, "running");
     try {
       await transport.submitInput(threadId, item.content, item.idempotency_key, item.attachments);
@@ -2050,7 +2610,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       return true;
     } catch (err) {
       cancelSelfSubmission(threadId, pendingInput);
-      if (!pendingInput.steer) setThreadStatus(threadId, "idle");
+      setThreadStatus(threadId, pendingInput.previousStatus);
       pushItem({
         role: "system",
         text: `Follow-up 插队失败：${errorMessage(err)}`,
@@ -2098,12 +2658,23 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     toolCallId: string,
     maxBytes?: number,
   ): Promise<ReadCasBlobResponse | null> => {
+    const threadId = thread().thread_id;
+    if (!threadId) return null;
+    const seq = (casToolReadSeqByTool[toolCallId] ?? 0) + 1;
+    casToolReadSeqByTool[toolCallId] = seq;
     const item = transcript().find((row) => row.toolCallId === toolCallId);
     const blake3 = item?.casRef?.blake3;
     if (!blake3) return null;
     const cap = maxBytes ?? 16_384;
     try {
       const response = await transport.readCasBlob(blake3, undefined, cap, cap);
+      if (
+        casToolReadSeqByTool[toolCallId] !== seq ||
+        thread().thread_id !== threadId ||
+        !transcript().some((row) => row.toolCallId === toolCallId)
+      ) {
+        return null;
+      }
       transcript.update((rows) =>
         rows.map((row) => {
           if (row.toolCallId !== toolCallId) return row;
@@ -2113,6 +2684,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
             ...row,
             outputText: nextOutput,
             text: nextOutput,
+            outputChunks: [],
             loadedTail: true,
             offset: response.offset + utf8ByteLength(response.content),
             casRef: row.casRef ? { ...row.casRef, byte_len: response.byte_len } : row.casRef,
@@ -2134,12 +2706,23 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     toolCallId: string,
     maxBytes?: number,
   ): Promise<ReadCasBlobResponse | null> => {
+    const threadId = thread().thread_id;
+    if (!threadId) return null;
+    const seq = (casToolReadSeqByTool[toolCallId] ?? 0) + 1;
+    casToolReadSeqByTool[toolCallId] = seq;
     const item = transcript().find((row) => row.toolCallId === toolCallId);
     const blake3 = item?.casRef?.blake3;
     if (!blake3) return null;
     const offset = typeof item?.offset === "number" ? item.offset : 0;
     try {
       const response = await transport.readCasBlob(blake3, offset, maxBytes);
+      if (
+        casToolReadSeqByTool[toolCallId] !== seq ||
+        thread().thread_id !== threadId ||
+        !transcript().some((row) => row.toolCallId === toolCallId)
+      ) {
+        return null;
+      }
       transcript.update((rows) =>
         rows.map((row) => {
           if (row.toolCallId !== toolCallId) return row;
@@ -2148,6 +2731,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
             ...row,
             outputText: nextOutput,
             text: nextOutput,
+            outputChunks: [],
             loadedTail: true,
             offset: response.offset + utf8ByteLength(response.content),
             casRef: row.casRef ? { ...row.casRef, byte_len: response.byte_len } : row.casRef,
@@ -2268,7 +2852,28 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   const setThemeMode = (mode: ThemeMode) => {
     if (mode === "system" || mode === "light" || mode === "dark") {
       themeMode.set(mode);
+      setColorScheme(mode);
     }
+  };
+
+  const toggleLatestToolFold = (): boolean => {
+    const rows = transcript();
+    const nonFoldable = new Set(["read", "glob", "grep", "surface"]);
+    for (let index = rows.length - 1; index >= 0; index -= 1) {
+      const item = rows[index];
+      if (
+        item.role === "tool" &&
+        item.toolCallId &&
+        !nonFoldable.has(item.wireName ?? "")
+      ) {
+        return toggleToolExpanded(item.toolCallId);
+      }
+      if (item.role === "assistant" && (item.reasoningText ?? "").length > 0) {
+        toggleItemExpanded(`reasoning:${item.id}`);
+        return true;
+      }
+    }
+    return false;
   };
 
   const setInspectTab = (tab: InspectTab) => {
@@ -2291,6 +2896,8 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   };
 
   const dispose = () => {
+    disposed = true;
+    clearConnectionRetry();
     unsubscribe?.();
     unsubscribe = null;
     const api = richOverlayApi();
@@ -2332,6 +2939,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     nav,
     inspectTab,
     docks,
+    viewportCols,
     toasts,
     frameTickets,
     themeMode,
@@ -2344,6 +2952,9 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     composerPasteChips,
     composerHistory,
     composerFocusRequest,
+    transcriptFocusRequest,
+    focusZone,
+    composerGeneration,
     completionFiles,
     completionSkills,
     modelPreflight,
@@ -2359,6 +2970,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     submit,
     cancel,
     resolveDecision,
+    resolveRecoveryDecision,
     patchSurface,
     triggerSurfaceAction,
     openRichView,
@@ -2400,15 +3012,20 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     clearComposerDraft,
     pushComposerHistory,
     addComposerAttachment,
+    addComposerAttachmentFor,
     removeComposerAttachment,
     addComposerPasteChip,
     toggleComposerPasteChip,
     removeComposerPasteChip,
     putCasBlob,
+    attachLocalFile,
     listProjectFiles,
     listSkills,
     previewModelSwitch,
     requestComposerFocus,
+    requestTranscriptFocus,
+    setFocusZone,
     setKeybinding,
+    toggleLatestToolFold,
   };
 }
