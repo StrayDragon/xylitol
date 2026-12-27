@@ -101,7 +101,7 @@ export function EmptyState(props: { store: AppStore }) {
               testID={EMPTY_STATE_IDS.input}
               class="flex-1"
               borderless
-              placeholderClass="placeholder:text-foreground"
+              placeholderClass="placeholder:text-foreground/70"
               placeholder="说说这次要做什么…"
               value={draft()}
               submitBehavior="submit"

@@ -300,8 +300,8 @@ test(
         if (viewport.cols === 120) {
           const hintRow = compact(rowText(convoPic, composerHintY!));
           expect(hintRow).toContain("Enter发送");
+          expect(hintRow).toContain("排队");
           expect(hintRow).toContain("换行");
-          expect(hintRow).toContain("编辑");
           expect(hintRow).toContain("取消");
           expect(findCompactRow(convoPic, "取消")).toBe(composerHintY);
         }

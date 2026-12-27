@@ -48,10 +48,12 @@ description: >-
 
 | 编号 | 组件 / 能力 | `nsh 0.11.0` 实证行为 | XYlitol 现行策略 | 过期复验条件 |
 | --- | --- | --- | --- | --- |
-| **W1** | TUI `ToastStack` | 固定占底行并直接覆盖输入框 | **有据例外**：TUI 改用右上角非聚焦 `<Overlay>`（自动圆角框占 3 行，顶栏展开时下移 1 行避让）；Web/GUI 照常使用 `ToastStack(topRight)` | 升级后实测 TUI `ToastStack` 支持右上角且不遮挡输入行时移除 |
+| **W1** | TUI `ToastStack` & `<Overlay>` | `ToastStack` 固定占底行并覆盖输入框；`<Overlay>` 忽略 `top` 样式且自动套 1-Cell 圆角框导致 `right: 0` 裁切右边框 | **有据例外**：TUI 改用右上角非聚焦 `<Overlay style={{ position: "fixed", right: 8 }}>`（顶栏展开时靠内部 1 行占位 View 下移避让）；Web/GUI 照常使用 `ToastStack(topRight)` | 升级后实测 TUI `ToastStack` 支持右上角且 `<Overlay>` 尊重 `top`/不裁切右框时移除 |
 | **W2** | `<DiffView>` `indicators` | `indicators="bars"` 仅 3px，TUI 8px Cell 下完全不可见 | 强制 `indicators="classic"`（输出 `+`/`−`）；宽度 `>= 120` 列默认 `split`，`< 120` 列 `unified` | 上游为 TUI 实现 `bars` 字符回退后可复评 |
 | **W3** | `<Input>` 聚焦键位拦截 | TUI 输入框聚焦时 `onKeyDown`/`captureKeys` 收不到事件，`keymap.onAction` 无法拦 Enter 系；传统非 Kitty 终端不区分 `Shift+Enter`/`Ctrl+Enter` 与 `Enter` | `Enter` 走 `submitBehavior="submit"`；自定义编辑键走 `keymap.bind(key, fn, { when: "always" })`；换行同时支持 `Shift+Enter`（Kitty）与 `Ctrl+J`（0x0A 通用） | 上游开放输入聚焦 `onKeyDown` 传递后复评 |
 | **W4** | `<Editor>` & `<Tree>` | 无显式 `height`/`flex-1` 时不占行；TUI `<Editor>` 无 gutter 折叠箭头；`<Tree>` 无内置 `filter` prop | 强制给 `flex-1` 或 `height`；`<Editor>` 顶条提示 `Ctrl+Shift+[ / ]`；`<Tree>` 由应用侧过滤重建 `items` | 上游新增默认自适应高度 / gutter 折叠 / `filter` prop 后复评 |
 | **W5** | `<Image>` & 模态面 | `<= 20pt` 的 `<Image>` 在 TUI 被整体省略；`nsh 0.11.0` 导出 `<Dialog>` 而非 `<Modal>` | 缩略图固定 `32×32pt`，灯箱尺寸须 `> 20pt`；模态面统一用 `<Dialog>` | 上游调整图标省略阈值或导出名后复评 |
 | **W6** | 终端形态 & PUA 测宽 | 终端中 `platform.desktop === true`；10 个核心 Nerd Font PUA 码位在 `nsh 0.11.0` 均测为 1 Cell | 一律用 `platform.idiom === "terminal"` 判定终端（禁用 `platform.desktop`）；Tier 1 PUA 符号后不补尾随空格 | 换版本或改字体测宽表时重跑 10 码位单测 |
 | **W7** | QuickJS 沙盒与纯 JS 库准入 | `nsh check`/`build` 不解析 `node_modules` 裸导入；hardened 模式禁 `eval`/`new Function` | **优先使用 `nsh` 与 `nsh/base` 原生能力**；若高质量纯 JS 逻辑库（零 DOM、零 `eval`/`Function`、SPDX 宽松许可）经 `nsh test --target tui` 加固实测通过，允许由 `just app-vendor` 确定性同步至 `app/src/vendor/<pkg>/{index.js,index.d.ts,LICENSE.txt}`（带 `@generated` 禁改头并受 `--check` 防漂移门禁守护；现行登记：`xstate@5.33.5` 纯转换子集） | NSH 支持原生 npm 解析时移除 `app/src/vendor/` 改为直接导入 |
+| **W8** | TUI 边框/填色互斥与垂直间距 | `terminal_layout.rs` 单节点同时含 `bg-*` 与 `border-*` 时剥离边框；列向 `gap`/`margin < 16pt` 取整为 0 行 | `FacetSurface` 与 `DockContainer` 在 TUI 拆为「无填色外框承担竖条/分割线 + 内层独立填色 Surface」；TUI 区块间距用 `gap-4`/`pb-4`（16pt）保证 1 行呼吸感 | 上游允许 TUI 同节点共存边框与背景或调整间距取整后复评 |
+| **W9** | TUI 饱和按钮 `stands_out()` | `nsh-platform-tui` 对高饱和 `bg-primary`/`bg-destructive` 按钮把前景文字染为同色相强调色（蓝底蓝字） | `src/ui/Button.tsx` 在 `platform.idiom === "terminal"` 下改用低饱和色带（`bg-primary/20`、`bg-destructive/20`）+ 高对比前景/语义文字 | 上游修复 `stands_out()` 对比度策略后移除终端分支 |

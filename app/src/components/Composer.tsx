@@ -445,12 +445,14 @@ export function Composer(props: { store: AppStore }) {
       isRunning() ? "排队" : "加入队列"
     } · ${newline} 换行 · ${altEdit} 编辑`;
     const compact = `${enter} · ${altEnter} 排队 · ${newline} 换行 · ${altEdit} 编辑`;
+    const narrow = `${enter} · ${altEnter} 排队 · ${shortcutLabel("ctrl+j")} 换行`;
     const minimal = `${enter} · ${altEnter} 排队`;
     const fullEsc = `${escape} 清草稿/取消`;
     const compactEsc = `${escape} 取消`;
     const candidates = [
       { left: full, right: fullEsc },
       { left: compact, right: compactEsc },
+      { left: narrow, right: compactEsc },
       { left: minimal, right: compactEsc },
       { left: minimal, right: "" },
     ];
@@ -712,7 +714,7 @@ export function Composer(props: { store: AppStore }) {
                 class="flex-1"
                 multiline
                 borderless
-                placeholderClass="placeholder:text-foreground"
+                placeholderClass="placeholder:text-foreground/70"
                 placeholder={
                   isRunning()
                     ? `运行中：Enter 插队 · ${shortcutLabel("alt+enter")} 排队`
