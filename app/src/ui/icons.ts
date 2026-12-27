@@ -29,7 +29,12 @@ export type IconName =
   | "promote"
   | "paused"
   | "edit"
-  | "externalLink";
+  | "externalLink"
+  | "dockLeft"
+  | "dockRight"
+  | "close"
+  | "moveRight"
+  | "moveLeft";
 
 const NERD_ICONS: Readonly<Record<IconName, string>> = Object.freeze({
   brand: "\u{F02D9}",
@@ -58,6 +63,11 @@ const NERD_ICONS: Readonly<Record<IconName, string>> = Object.freeze({
   paused: "‖",
   edit: "✎",
   externalLink: "↗",
+  dockLeft: "\u{F01AB}",
+  dockRight: "\u{F01AC}",
+  close: "\u{EA76}",
+  moveRight: "\u{F0054}",
+  moveLeft: "\u{F004D}",
 });
 
 const UNICODE_ICONS: Readonly<Record<IconName, string>> = Object.freeze({
@@ -87,6 +97,11 @@ const UNICODE_ICONS: Readonly<Record<IconName, string>> = Object.freeze({
   paused: "‖",
   edit: "✎",
   externalLink: "↗",
+  dockLeft: "◧",
+  dockRight: "◨",
+  close: "×",
+  moveRight: "→",
+  moveLeft: "←",
 });
 
 const ASCII_ICONS: Readonly<Record<IconName, string>> = Object.freeze({
@@ -116,6 +131,11 @@ const ASCII_ICONS: Readonly<Record<IconName, string>> = Object.freeze({
   paused: "||",
   edit: "edit",
   externalLink: "->",
+  dockLeft: "[| ]",
+  dockRight: "[ |]",
+  close: "x",
+  moveRight: "->",
+  moveLeft: "<-",
 });
 
 export const ICON_TABLES: Readonly<Record<IconTier, Readonly<Record<IconName, string>>>> =

@@ -1,9 +1,9 @@
 // ~keep
-// 应用外壳：ErrorBoundary 保护 + S1/S2/S3 单真源路由 + 按需 TopTabs/Footer/ToastOverlay + onLayout 视口档位同步。
+// 应用外壳：ErrorBoundary 保护 + S1/S2/S3 单真源路由 + 按 headerMode 渲染顶栏/Footer/ToastOverlay + onLayout 视口档位同步。
 
 import { effect, ErrorBoundary, keymap, Text, View } from "nsh";
 import { COMMANDS } from "./commands";
-import { viewportClassFromCols } from "./navigation";
+import { headerModeFor, viewportClassFromCols } from "./navigation";
 import type { InspectTab } from "./navigation";
 import { ACTION_IDS } from "./keymap";
 import { createAppStore, type AppStore } from "./store";
@@ -268,9 +268,7 @@ export function App(props: { store?: AppStore }) {
       )}
     >
       <View testID={APP_IDS.shell} class="flex-1 bg-background" onLayout={onLayout}>
-        <If when={screen() === "S3_Inspect"}>
-          {() => <TopTabs store={store} />}
-        </If>
+        <TopTabs store={store} />
         <View class="flex-1 flex-row">
           <DockContainer store={store} edge="left" />
           <View class="flex-1">
@@ -319,7 +317,9 @@ export function App(props: { store?: AppStore }) {
         </If>
         <ToastOverlay
           toasts={store.toasts}
-          topTabsVisible={() => store.nav().context.topTabsVisible}
+          headerVisible={() =>
+            headerModeFor(store.nav().context.surface, store.nav().screen) !== "hidden"
+          }
         />
       </View>
     </ErrorBoundary>

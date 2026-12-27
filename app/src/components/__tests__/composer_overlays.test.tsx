@@ -114,7 +114,7 @@ test("Composer 三色补全可采纳、Esc 分级清草稿、历史上下与长�
   expect(app.texts().some((text) => text.includes("pasted-11"))).toBe(true);
 });
 
-test("CommandPalette 全量命令、保留键拒绝与 Dock 换挂及窄屏折叠闭环", async () => {
+test("CommandPalette 全量命令、保留键拒绝与 Dock 跨栏移动及窄屏回落闭环", async () => {
   const app = await open("../../../App.tsx", { width: 1600, height: 900 });
   await app.type(byId(EMPTY_STATE_IDS.input), "开始");
   await app.submit(byId(EMPTY_STATE_IDS.input));
@@ -169,18 +169,19 @@ test("CommandPalette 全量命令、保留键拒绝与 Dock 换挂及窄屏折�
   await app.waitFor(byId(DOCK_IDS.root("right")));
   expect(app.texts(byId(DOCK_IDS.root("right"))).some((text) => text.includes("Inspect 摘要"))).toBe(true);
 
-  await app.press(byId(DOCK_IDS.swap("left")));
+  await app.press(byId(DOCK_IDS.move("left")));
   expect(app.texts(byId(DOCK_IDS.title("left"))).join("")).toContain("Inspect 摘要");
   expect(app.texts(byId(DOCK_IDS.title("right"))).join("")).toContain("Threads");
 });
 
-test("Dock 在 86 列以下视口自动折叠且无法展开", async () => {
+test("Dock 空间不足时自动折叠并回落 C7c，不显示实体侧栏", async () => {
   const app = await open("../../../App.tsx", { width: 600, height: 640 });
   await app.type(byId(EMPTY_STATE_IDS.input), "开始");
   await app.submit(byId(EMPTY_STATE_IDS.input));
   await app.keyboard.press("mod+k");
   await app.waitFor(byId(OVERLAY_IDS.commandPalette));
   await app.press(byId(OVERLAY_IDS.paletteDock("threads")));
+  await app.waitFor(byId(OVERLAY_IDS.threadsAndMcp));
   expect(app.shows(byId(DOCK_IDS.root("left")))).toBe(false);
   expect(app.shows(byId(DOCK_IDS.root("right")))).toBe(false);
 });

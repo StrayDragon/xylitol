@@ -500,6 +500,16 @@ test("keymap 拒绝 Ctrl+M 与 Ctrl+G 并校验动作 ID 前缀", () => {
     expect(action.id.startsWith("xylitol::")).toBe(true);
   }
   expect(validateKeymapBindings(defaultKeymapBindings()).valid).toBe(true);
+  expect(
+    defaultKeymapBindings()
+      .filter((binding) => binding.actionId === ACTION_IDS.dockToggleLeft)
+      .map((binding) => binding.binding),
+  ).toEqual(["ctrl+b"]);
+  expect(
+    defaultKeymapBindings()
+      .filter((binding) => binding.actionId === ACTION_IDS.dockToggleRight)
+      .map((binding) => binding.binding),
+  ).toEqual(["ctrl+\\", "ctrl+4"]);
   const invalid = validateKeymapBindings([
     { actionId: ACTION_IDS.commandPalette, binding: "mod+k" },
     { actionId: ACTION_IDS.commandNew, binding: "Ctrl+M" },
@@ -796,8 +806,12 @@ test("reasoning_delta 与 task_heartbeat 被消费且未知 ExtensionFact 静默
   expect(store.docks().left.open).toBe(true);
   store.setDockWidget("left", "skills");
   expect(store.docks().left.widget).toBe("skills");
-  store.swapDocks();
+  store.moveDockPage("left");
   expect(store.docks().right.widget).toBe("skills");
+  expect(store.docks().left.open).toBe(false);
+  expect(store.docks().right.open).toBe(true);
+  store.closeDock("right");
+  expect(store.docks().right.open).toBe(false);
   store.dispose();
 });
 

@@ -338,64 +338,67 @@ export function Composer(props: { store: AppStore }) {
               <View testID={COMPOSER_IDS.followupQueue} class="gap-1">
                 <Each of={queue()} key={(item) => item.id}>
                   {(item, index) => (
-                    <View
+                    <FacetSurface
                       testID={COMPOSER_IDS.followupItem(item().id)}
-                      class="flex-row items-center justify-between gap-2 rounded-(--radius) bg-card px-2 py-1"
+                      tone="primary"
+                      elevation="focus"
                     >
-                      <View class="flex-1 flex-row items-center gap-1.5">
-                        <Text class="select-none text-xs font-semibold text-primary">
-                          {`#${index() + 1} 排队`}
-                        </Text>
-                        <Text
-                          class="select-text text-xs text-foreground"
-                          style={{ numberOfLines: 1 }}
-                        >
-                          {item().content}
-                        </Text>
+                      <View class="flex-row items-center justify-between gap-2">
+                        <View class="flex-1 flex-row items-center gap-1.5">
+                          <Text class="select-none text-xs font-semibold text-primary">
+                            {`#${index() + 1} 排队`}
+                          </Text>
+                          <Text
+                            class="select-text text-xs text-foreground"
+                            style={{ numberOfLines: 1 }}
+                          >
+                            {item().content}
+                          </Text>
+                        </View>
+                        <View class="flex-row items-center gap-1">
+                          <Button
+                            testID={COMPOSER_IDS.followupPromote(item().id)}
+                            variant="ghost"
+                            size="sm"
+                            accessibilityLabel="立即插队"
+                            onPress={() => {
+                              void props.store.promoteFollowUp(threadId(), item().id);
+                            }}
+                          >
+                            <View class="flex-row items-center gap-1">
+                              <Icon name="promote" tone="primary" size="xs" />
+                              <Text class="select-none text-xs text-primary">插队</Text>
+                            </View>
+                          </Button>
+                          <Button
+                            testID={COMPOSER_IDS.followupEdit(item().id)}
+                            variant="ghost"
+                            size="sm"
+                            accessibilityLabel="编辑"
+                            onPress={() => editQueuedItem(item())}
+                          >
+                            <View class="flex-row items-center gap-1">
+                              <Icon name="edit" tone="neutral" size="xs" />
+                              <Text class="select-none text-xs text-foreground">编辑</Text>
+                            </View>
+                          </Button>
+                          <Button
+                            testID={COMPOSER_IDS.followupRemove(item().id)}
+                            variant="ghost"
+                            size="sm"
+                            accessibilityLabel="删除"
+                            onPress={() => {
+                              props.store.removeFollowUp(threadId(), item().id);
+                            }}
+                          >
+                            <View class="flex-row items-center gap-1">
+                              <Icon name="error" tone="danger" size="xs" />
+                              <Text class="select-none text-xs text-destructive">删除</Text>
+                            </View>
+                          </Button>
+                        </View>
                       </View>
-                      <View class="flex-row items-center gap-1">
-                        <Button
-                          testID={COMPOSER_IDS.followupPromote(item().id)}
-                          variant="ghost"
-                          size="sm"
-                          accessibilityLabel="立即插队"
-                          onPress={() => {
-                            void props.store.promoteFollowUp(threadId(), item().id);
-                          }}
-                        >
-                          <View class="flex-row items-center gap-1">
-                            <Icon name="promote" tone="primary" size="xs" />
-                            <Text class="select-none text-xs text-primary">插队</Text>
-                          </View>
-                        </Button>
-                        <Button
-                          testID={COMPOSER_IDS.followupEdit(item().id)}
-                          variant="ghost"
-                          size="sm"
-                          accessibilityLabel="编辑"
-                          onPress={() => editQueuedItem(item())}
-                        >
-                          <View class="flex-row items-center gap-1">
-                            <Icon name="edit" tone="neutral" size="xs" />
-                            <Text class="select-none text-xs text-foreground">编辑</Text>
-                          </View>
-                        </Button>
-                        <Button
-                          testID={COMPOSER_IDS.followupRemove(item().id)}
-                          variant="ghost"
-                          size="sm"
-                          accessibilityLabel="删除"
-                          onPress={() => {
-                            props.store.removeFollowUp(threadId(), item().id);
-                          }}
-                        >
-                          <View class="flex-row items-center gap-1">
-                            <Icon name="error" tone="danger" size="xs" />
-                            <Text class="select-none text-xs text-destructive">删除</Text>
-                          </View>
-                        </Button>
-                      </View>
-                    </View>
+                    </FacetSurface>
                   )}
                 </Each>
               </View>

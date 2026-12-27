@@ -159,8 +159,20 @@ export const ACTION_REGISTRY: readonly ActionDefinition[] = Object.freeze([
     dispatch: "action",
   },
   { id: ACTION_IDS.inspectCompare, title: "Inspect 对比", defaultBinding: "alt+3", dispatch: "action" },
-  { id: ACTION_IDS.dockToggleLeft, title: "切换左侧 Dock", defaultBinding: null, dispatch: "action" },
-  { id: ACTION_IDS.dockToggleRight, title: "切换右侧 Dock", defaultBinding: null, dispatch: "action" },
+  {
+    id: ACTION_IDS.dockToggleLeft,
+    title: "切换左侧 Dock",
+    defaultBinding: "ctrl+b",
+    dispatch: "action",
+  },
+  {
+    id: ACTION_IDS.dockToggleRight,
+    title: "切换右侧 Dock",
+    defaultBinding: "ctrl+\\",
+    // ~keep crossterm 0.29 将原始 0x1C 规范化为 Ctrl+4；实体 TTY 的 Ctrl+\ 需要该别名，Kitty / 测试按键仍走 ctrl+\。
+    secondaryBindings: ["ctrl+4"],
+    dispatch: "action",
+  },
   {
     id: ACTION_IDS.surfaceToggleChecklist,
     title: "切换清单项",

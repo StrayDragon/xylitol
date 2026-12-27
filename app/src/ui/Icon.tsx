@@ -40,6 +40,11 @@ const SVG_PATHS: Readonly<Record<IconName, string>> = Object.freeze({
   paused: "M5.5 3V13M10.5 3V13",
   edit: "M3 13H6L13 6L10 3L3 10Z",
   externalLink: "M9 3H13V7M13 3L7 9M11 9.5V13H3V5H6.5",
+  dockLeft: "M3.5 2.5H12.5A1.5 1.5 0 0 1 14 4V12A1.5 1.5 0 0 1 12.5 13.5H3.5A1.5 1.5 0 0 1 2 12V4A1.5 1.5 0 0 1 3.5 2.5Z M7 2.5V13.5",
+  dockRight: "M3.5 2.5H12.5A1.5 1.5 0 0 1 14 4V12A1.5 1.5 0 0 1 12.5 13.5H3.5A1.5 1.5 0 0 1 2 12V4A1.5 1.5 0 0 1 3.5 2.5Z M10 2.5V13.5",
+  close: "M4 4L12 12M12 4L4 12",
+  moveRight: "M3 8H13M9 4L13 8L9 12",
+  moveLeft: "M13 8H3M7 4L3 8L7 12",
 });
 
 function svgDataUri(name: IconName): string {

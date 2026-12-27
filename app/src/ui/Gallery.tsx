@@ -231,7 +231,7 @@ export function UiGallery() {
           onChange={({ value }) => draft.set(value)}
         />
       </View>
-      <ToastOverlay toasts={toasts} topTabsVisible={() => false} />
+      <ToastOverlay toasts={toasts} headerVisible={() => false} />
     </View>
   );
 }

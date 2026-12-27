@@ -1,8 +1,8 @@
 // ~keep
-// 可换挂左右 Dock 容器：默认左 Threads / MCP & Skills，右 Inspect 摘要 / Active Surface，预留 btw 槽位；<86 列自动折叠保主栏最小宽度。
+// 左右 Dock 容器：默认左 Threads / MCP / btw，右 Inspect 摘要 / 活跃卡片；页头显式跨栏移动当前页，空间不足时仅隐藏并保留打开意图。
 
 import { computed, effect, signal, Text, View } from "nsh";
-import { DOCK_MIN_COLS } from "../navigation";
+import { canShowDocks } from "../navigation";
 import { THREAD_STATUS_LABEL, type AppStore } from "../store";
 import {
   Button,
@@ -17,7 +17,7 @@ import { classifyMcpState, MCP_PANEL_LABEL, MCP_PANEL_TONE } from "./mcpState";
 export const DOCK_IDS = {
   root: (edge: string) => `dock-${edge}`,
   title: (edge: string) => `dock-title-${edge}`,
-  swap: (edge: string) => `dock-swap-${edge}`,
+  move: (edge: string) => `dock-move-${edge}`,
   close: (edge: string) => `dock-close-${edge}`,
   widget: (edge: string, widgetId: string) => `dock-widget-${edge}-${widgetId}`,
   threads: (edge: string) => `dock-threads-${edge}`,
@@ -43,8 +43,10 @@ export function DockContainer(props: { store: AppStore; edge: "left" | "right" }
   const widgetId = () => props.store.docks()[props.edge].widget;
   const visible = () =>
     props.store.docks()[props.edge].open &&
-    props.store.viewportCols() >= DOCK_MIN_COLS;
+    canShowDocks(props.store.nav().context);
   const widgetTitle = () => dockWidgetMeta(widgetId())?.title ?? widgetId();
+  const moveLabel = () => (props.edge === "left" ? "移至右栏" : "移至左栏");
+  const moveIcon = () => (props.edge === "left" ? "moveRight" : "moveLeft");
 
   effect(() => {
     if (!visible()) return;
@@ -112,14 +114,6 @@ export function DockContainer(props: { store: AppStore; edge: "left" | "right" }
     const activeMeta = dockWidgetMeta(active);
     return activeMeta ? [activeMeta, ...edgeWidgets] : edgeWidgets;
   };
-  const switchLabel = (id: string, title: string): string => {
-    if (id === "threads") return "会话";
-    if (id === "mcpSkills") return "MCP";
-    if (id === "inspectSummary") return "摘要";
-    if (id === "activeSurface") return "视图";
-    if (id === "btwBranch") return "btw";
-    return title;
-  };
 
   return (
     <If when={visible()}>
@@ -136,56 +130,54 @@ export function DockContainer(props: { store: AppStore; edge: "left" | "right" }
           {/* ~keep 外框保持无填色以保留 TUI 边栏分割线，内层单独填充 sidebar Surface。 */}
           <View class="flex-1 flex-col gap-1 bg-sidebar px-2 py-1">
             <View class="flex-row items-center justify-between gap-1">
-              <View class="flex-1 flex-row items-center gap-0.5 overflow-hidden">
-                <Each of={switchWidgets()} key={(widget) => widget.id}>
-                  {(widget) => (
-                    <If
-                      when={widget().id === activeWidget()}
-                      else={
-                        <Button
-                          testID={DOCK_IDS.widget(props.edge, widget().id)}
-                          variant="ghost"
-                          size="xs"
-                          label={switchLabel(widget().id, widget().title)}
-                          onPress={() =>
-                            props.store.setDockWidget(props.edge, widget().id)
-                          }
-                        />
-                      }
-                    >
-                      {() => (
-                        <Text
-                          testID={DOCK_IDS.title(props.edge)}
-                          class="select-none text-xs font-semibold text-primary"
-                          style={{ numberOfLines: 1 }}
-                        >
-                          {widgetTitle()}
-                        </Text>
-                      )}
-                    </If>
-                  )}
-                </Each>
-              </View>
-              <View class="flex-row items-center gap-0.5">
-              <Button
-                testID={DOCK_IDS.swap(props.edge)}
-                variant="ghost"
-                size="xs"
-                accessibilityLabel="左右槽换挂"
-                onPress={() => props.store.swapDocks()}
+              <Text
+                testID={DOCK_IDS.title(props.edge)}
+                class="min-w-0 flex-1 select-none text-xs font-semibold text-primary"
+                style={{ numberOfLines: 1 }}
               >
-                <Icon name="swap" tone="primary" size="xs" />
-              </Button>
-              <Button
-                testID={DOCK_IDS.close(props.edge)}
-                variant="ghost"
-                size="xs"
-                accessibilityLabel="收起边栏"
-                onPress={() => props.store.toggleDock(props.edge)}
-              >
-                <Icon name="error" tone="neutral" size="xs" />
-              </Button>
+                {widgetTitle()}
+              </Text>
+              <View class="flex-row shrink-0 items-center gap-0.5">
+                <Button
+                  testID={DOCK_IDS.move(props.edge)}
+                  variant="ghost"
+                  size="xs"
+                  accessibilityLabel={moveLabel()}
+                  onPress={() => props.store.moveDockPage(props.edge)}
+                >
+                  <View class="flex-row items-center gap-0.5">
+                    <Icon name={moveIcon()} tone="neutral" size="xs" />
+                    <Text class="select-none text-xs text-muted-foreground">
+                      {moveLabel()}
+                    </Text>
+                  </View>
+                </Button>
+                <Button
+                  testID={DOCK_IDS.close(props.edge)}
+                  variant="ghost"
+                  size="xs"
+                  accessibilityLabel={props.edge === "left" ? "关闭左栏" : "关闭右栏"}
+                  onPress={() => props.store.closeDock(props.edge)}
+                >
+                  <Icon name="close" tone="neutral" size="xs" />
+                </Button>
               </View>
+            </View>
+
+            <View class="flex-row flex-wrap items-center gap-0.5">
+              <Each of={switchWidgets()} key={(widget) => widget.id}>
+                {(widget) => (
+                  <Button
+                    testID={DOCK_IDS.widget(props.edge, widget().id)}
+                    variant="ghost"
+                    size="xs"
+                    selected={widget().id === activeWidget()}
+                    class={widget().id === activeWidget() ? "bg-accent font-semibold" : undefined}
+                    label={widget().tabLabel}
+                    onPress={() => props.store.setDockWidget(props.edge, widget().id)}
+                  />
+                )}
+              </Each>
             </View>
 
           <If when={activeWidget() === "threads"}>

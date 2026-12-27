@@ -1,9 +1,11 @@
 // ~keep
 // 无框单行常驻 Footer（16pt / 1 Cell）：消费 formatFooterMetrics，展示状态、模型、effort、ctx 进度、cache% 与费用；不含 MCP 数。
 
-import { computed, Text, View, type JSX } from "nsh";
+import { computed, platform, Text, View, type JSX } from "nsh";
+import { ACTION_IDS } from "../keymap";
 import { formatFooterMetrics } from "../selectors";
 import type { AppStore } from "../store";
+import { shortcutLabel } from "./shortcutLabel";
 import {
   Icon,
   LAYOUT,
@@ -24,6 +26,7 @@ export const FOOTER_IDS = {
   cost: "footer-cost",
   pluginSlot: "footer-plugin-slot",
   online: "footer-online",
+  dockHints: "footer-dock-hints",
 } as const;
 
 function statusIcon(status: string, connectionState: string): IconName {
@@ -68,6 +71,15 @@ export function Footer(props: {
   const narrow = computed(
     () => props.store.nav().context.viewportClass === "narrow",
   );
+  const showDockHints = computed(
+    () => platform.idiom === "terminal" && !narrow(),
+  );
+  const dockHint = (actionId: string, edgeLabel: string): string => {
+    const primary = props.store
+      .keybindings()
+      .find((row) => row.actionId === actionId)?.binding;
+    return primary ? `${shortcutLabel(primary)} ${edgeLabel}` : "";
+  };
   const toneClass = () => TONE_CLASSES[metrics().statusTone as SemanticTone];
   const alertTone = () =>
     metrics().statusTone === "danger" ? "text-destructive" : "text-warning";
@@ -149,6 +161,22 @@ export function Footer(props: {
       </If>
 
       <View class="flex-1" />
+
+      <If when={showDockHints()}>
+        {() => (
+          <View testID={FOOTER_IDS.dockHints} class="flex-row items-center gap-1">
+            <Icon name="dockLeft" tone="primary" size="xs" />
+            <Text class="select-none text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
+              {dockHint(ACTION_IDS.dockToggleLeft, "左栏")}
+            </Text>
+            <Text class="select-none text-xs text-muted-foreground">·</Text>
+            <Icon name="dockRight" tone="primary" size="xs" />
+            <Text class="select-none text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
+              {dockHint(ACTION_IDS.dockToggleRight, "右栏")}
+            </Text>
+          </View>
+        )}
+      </If>
 
       <If when={!narrow()}>
         {() => (

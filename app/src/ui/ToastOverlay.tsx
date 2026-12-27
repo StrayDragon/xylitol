@@ -31,7 +31,7 @@ const TOAST_ICON: Readonly<Record<ToastVariant, IconName>> = Object.freeze({
 
 export interface ToastOverlayProps {
   toasts: () => ToastItem[];
-  topTabsVisible?: () => boolean;
+  headerVisible?: () => boolean;
   iconTier?: IconTier;
 }
 
@@ -42,8 +42,8 @@ export function ToastOverlay(props: ToastOverlayProps) {
     return list.length > 0 ? list[list.length - 1] : null;
   };
   const topOffset = () => {
-    const tabsOpen = props.topTabsVisible ? props.topTabsVisible() : false;
-    return tabsOpen ? LAYOUT.topTabsHeightPt : 0;
+    const visible = props.headerVisible ? props.headerVisible() : false;
+    return visible ? LAYOUT.topTabsHeightPt : 0;
   };
 
   if (isTerminal) {

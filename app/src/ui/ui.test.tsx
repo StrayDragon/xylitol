@@ -46,6 +46,16 @@ test("三档符号表完备、对齐 G1 码位、无多余尾随空格且机械�
   expect(icon("alert", "nerd")).toBe("\u{F0483}");
   expect(icon("paused", "unicode")).toBe("‖");
   expect(icon("paused", "nerd")).toBe("‖");
+  expect(icon("dockLeft", "nerd")).toBe("\u{F01AB}");
+  expect(icon("dockLeft", "unicode")).toBe("◧");
+  expect(icon("dockRight", "nerd")).toBe("\u{F01AC}");
+  expect(icon("dockRight", "unicode")).toBe("◨");
+  expect(icon("close", "nerd")).toBe("\u{EA76}");
+  expect(icon("close", "unicode")).toBe("×");
+  expect(icon("moveRight", "nerd")).toBe("\u{F0054}");
+  expect(icon("moveRight", "unicode")).toBe("→");
+  expect(icon("moveLeft", "nerd")).toBe("\u{F004D}");
+  expect(icon("moveLeft", "unicode")).toBe("←");
 });
 
 test("UI 榜样画廊：Tabs / CollapsibleRow / 6 色相带与符号表、异常回调不崩进程、ToastOverlay 不抢焦点", async () => {

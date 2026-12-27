@@ -1,7 +1,7 @@
 // ~keep
 // 实例级响应式前端状态仓库：严格消费 FactEnvelope + EphemeralDelta，带 Watermark 去重水位。
 
-import { batch, setColorScheme, Storage, signal, type Signal } from "nsh";
+import { batch, platform, setColorScheme, Storage, signal, type Signal } from "nsh";
 import {
   normalizeSurfacePayload,
   payloadText,
@@ -331,8 +331,9 @@ export interface AppStore {
   zoomLightbox(delta: number): void;
   setInspectTab(tab: InspectTab): void;
   toggleDock(side: "left" | "right"): void;
+  closeDock(side: "left" | "right"): void;
   setDockWidget(side: "left" | "right", widget: string): void;
-  swapDocks(): void;
+  moveDockPage(fromEdge: "left" | "right"): void;
   pushToast(message: string, variant?: ToastVariant, durationMs?: number): string;
   dismissToast(id: string): void;
   setThemeMode(mode: ThemeMode): void;
@@ -622,10 +623,16 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   const activeReasoningEffort = signal<string | null>(null);
   const followUpQueues = signal<Record<string, FollowUpItem[]>>({});
   const followUpPaused = signal<Record<string, boolean>>({});
-  const navMachine = mountPureMachine(createUiNavigationMachine(), {
-    project: projectNavigationSnapshot,
-    isSameState: isSameNavigationState,
-  });
+  // ~keep 顶栏形态与 Toast 避让由 surface + scene 推导；surface 来自实际运行目标，状态机保持纯函数。
+  const navMachine = mountPureMachine(
+    createUiNavigationMachine({
+      surface: platform.idiom === "terminal" ? "tui" : "webApp",
+    }),
+    {
+      project: projectNavigationSnapshot,
+      isSameState: isSameNavigationState,
+    },
+  );
   const nav = navMachine.state;
   const inspectTab = signal<InspectTab>("traceAndDiff");
   const docks = signal<DocksState>({
@@ -2886,13 +2893,17 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     dispatchNav({ type: "TOGGLE_DOCK", edge: side });
   };
 
+  const closeDock = (side: "left" | "right") => {
+    dispatchNav({ type: "CLOSE_DOCK", edge: side });
+  };
+
   const setDockWidget = (side: "left" | "right", widget: string) => {
     if (!widget) return;
     dispatchNav({ type: "SET_DOCK_WIDGET", edge: side, widget });
   };
 
-  const swapDocks = () => {
-    dispatchNav({ type: "SWAP_DOCKS" });
+  const moveDockPage = (fromEdge: "left" | "right") => {
+    dispatchNav({ type: "MOVE_DOCK_PAGE", fromEdge });
   };
 
   const dispose = () => {
@@ -3003,8 +3014,9 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     zoomLightbox,
     setInspectTab,
     toggleDock,
+    closeDock,
     setDockWidget,
-    swapDocks,
+    moveDockPage,
     pushToast,
     dismissToast,
     setThemeMode,

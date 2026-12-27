@@ -6,16 +6,47 @@ import type { DockWidget } from "../navigation";
 export interface DockWidgetMeta {
   readonly id: DockWidget;
   readonly title: string;
+  readonly tabLabel: string;
   readonly slot: "left" | "right" | "both";
   readonly description: string;
 }
 
 export const DOCK_WIDGETS: readonly DockWidgetMeta[] = Object.freeze([
-  { id: "threads", title: "Threads", slot: "left", description: "扁平会话列表" },
-  { id: "mcpSkills", title: "MCP & Skills", slot: "left", description: "MCP 服务与技能" },
-  { id: "inspectSummary", title: "Inspect 摘要", slot: "right", description: "线程状态摘要" },
-  { id: "activeSurface", title: "Active Surface", slot: "right", description: "当前活动 Surface" },
-  { id: "btwBranch", title: "btw", slot: "both", description: "旁路分支槽位（预留）" },
+  {
+    id: "threads",
+    title: "Threads",
+    tabLabel: "Threads",
+    slot: "left",
+    description: "扁平会话列表",
+  },
+  {
+    id: "mcpSkills",
+    title: "MCP & Skills",
+    tabLabel: "MCP",
+    slot: "left",
+    description: "MCP 服务与技能",
+  },
+  {
+    id: "inspectSummary",
+    title: "Inspect 摘要",
+    tabLabel: "Inspect 摘要",
+    slot: "right",
+    description: "线程状态摘要",
+  },
+  {
+    id: "activeSurface",
+    title: "活跃卡片",
+    tabLabel: "活跃卡片",
+    slot: "right",
+    description: "当前活动 Surface",
+  },
+  {
+    id: "btwBranch",
+    title: "btw",
+    tabLabel: "btw",
+    slot: "left",
+    description: "旁路分支槽位（预留）",
+  },
 ]);
 
 export function dockWidgetMeta(id: string): DockWidgetMeta | null {

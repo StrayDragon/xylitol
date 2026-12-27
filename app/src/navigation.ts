@@ -15,6 +15,8 @@ import {
 } from "./vendor/xstate";
 
 export type ScreenState = "S1_Start" | "S2_Conversation" | "S3_Inspect";
+export type HeaderMode = "hidden" | "minimal" | "inspectTabs";
+export type DockEdge = "left" | "right";
 
 export type OverlayState =
   | "none"
@@ -91,9 +93,10 @@ export type UiNavigationEvent =
   | { type: "OPEN_OVERLAY"; kind: Exclude<OverlayState, "none"> }
   | { type: "CLOSE_OVERLAY" }
   | { type: "ESC" }
-  | { type: "TOGGLE_DOCK"; edge: "left" | "right" }
-  | { type: "SET_DOCK_WIDGET"; edge: "left" | "right"; widget: string }
-  | { type: "SWAP_DOCKS" }
+  | { type: "TOGGLE_DOCK"; edge: DockEdge }
+  | { type: "CLOSE_DOCK"; edge: DockEdge }
+  | { type: "MOVE_DOCK_PAGE"; fromEdge: DockEdge }
+  | { type: "SET_DOCK_WIDGET"; edge: DockEdge; widget: string }
   | { type: "SCROLL_DETACH" }
   | { type: "STREAM_APPEND" }
   | { type: "JUMP_TO_BOTTOM" }
@@ -123,7 +126,7 @@ export function viewportClassFromCols(cols: number): ViewportClass {
 
 export const DOCK_MIN_COLS = 86;
 
-export function supportsDocks(
+export function canShowDocks(
   ctx: Pick<UiNavigationContext, "viewportClass"> & { viewportCols?: number },
 ): boolean {
   const cols =
@@ -132,12 +135,13 @@ export function supportsDocks(
   return cols >= DOCK_MIN_COLS;
 }
 
-export function canMutate(ctx: Pick<UiNavigationContext, "isReadOnly">): boolean {
-  return !ctx.isReadOnly;
+export function headerModeFor(surface: SurfaceKind, screen: ScreenState): HeaderMode {
+  if (screen === "S3_Inspect") return "inspectTabs";
+  return surface === "tui" ? "hidden" : "minimal";
 }
 
-export function isTopTabsVisible(state: Pick<UiNavigationState, "screen">): boolean {
-  return state.screen === "S3_Inspect";
+export function canMutate(ctx: Pick<UiNavigationContext, "isReadOnly">): boolean {
+  return !ctx.isReadOnly;
 }
 
 function buildInitialContext(
@@ -202,10 +206,15 @@ export function createUiNavigationMachine(
         CLOSE_OVERLAY?: string;
         OPEN_INSPECT?: string;
         NEW_THREAD?: { guard: "canMutate"; target: string };
+        TOGGLE_DOCK?: { guard: "dockFallbackLeft"; target: string };
       };
     }
   > = {
-    none: {},
+    none: {
+      on: {
+        TOGGLE_DOCK: { guard: "dockFallbackLeft", target: "threadsAndMcp" },
+      },
+    },
   };
   for (const kind of OVERLAY_KINDS) {
     overlayStates[kind] = {
@@ -227,11 +236,17 @@ export function createUiNavigationMachine(
       canMutate: ({ context }) => !context.isReadOnly,
       hasDraft: ({ context }) => context.hasDraft,
       isRunning: ({ context }) => context.isRunning,
-      canToggleDock: ({ context, event }) => {
-        if (event.type !== "TOGGLE_DOCK") return false;
-        const slot = context.docks[event.edge];
-        return slot.open || supportsDocks(context);
-      },
+      canShowDocks: ({ context }) => canShowDocks(context),
+      dockFallbackLeft: ({ context, event }) =>
+        event.type === "TOGGLE_DOCK" &&
+        event.edge === "left" &&
+        !canShowDocks(context),
+      dockFallbackRight: ({ context, event }) =>
+        event.type === "TOGGLE_DOCK" &&
+        event.edge === "right" &&
+        !canShowDocks(context),
+      canMoveDockPage: ({ context, event }) =>
+        event.type === "MOVE_DOCK_PAGE" && context.docks[event.fromEdge].open,
     },
     actions: {
       clear_draft: () => {},
@@ -259,7 +274,7 @@ export function createUiNavigationMachine(
         }),
       },
       TOGGLE_DOCK: {
-        guard: "canToggleDock",
+        guard: and([stateIn({ overlay: "none" }), "canShowDocks"]),
         actions: assign({
           docks: ({ context, event }) => {
             if (event.type !== "TOGGLE_DOCK") return context.docks;
@@ -267,6 +282,39 @@ export function createUiNavigationMachine(
             return {
               ...context.docks,
               [event.edge]: { ...slot, open: !slot.open },
+            };
+          },
+        }),
+      },
+      CLOSE_DOCK: {
+        actions: assign({
+          docks: ({ context, event }) => {
+            if (event.type !== "CLOSE_DOCK") return context.docks;
+            const slot = context.docks[event.edge];
+            if (!slot.open) return context.docks;
+            return { ...context.docks, [event.edge]: { ...slot, open: false } };
+          },
+        }),
+      },
+      MOVE_DOCK_PAGE: {
+        guard: "canMoveDockPage",
+        actions: assign({
+          docks: ({ context, event }) => {
+            if (event.type !== "MOVE_DOCK_PAGE") return context.docks;
+            const from = context.docks[event.fromEdge];
+            const toEdge: DockEdge = event.fromEdge === "left" ? "right" : "left";
+            const to = context.docks[toEdge];
+            if (!to.open) {
+              return {
+                ...context.docks,
+                [event.fromEdge]: { ...from, open: false },
+                [toEdge]: { ...to, open: true, widget: from.widget },
+              };
+            }
+            return {
+              ...context.docks,
+              [event.fromEdge]: { ...from, widget: to.widget },
+              [toEdge]: { ...to, widget: from.widget },
             };
           },
         }),
@@ -281,14 +329,6 @@ export function createUiNavigationMachine(
               [event.edge]: { ...context.docks[event.edge], widget: event.widget },
             };
           },
-        }),
-      },
-      SWAP_DOCKS: {
-        actions: assign({
-          docks: ({ context }) => ({
-            left: { ...context.docks.right },
-            right: { ...context.docks.left },
-          }),
         }),
       },
       SCROLL_DETACH: {
@@ -320,7 +360,7 @@ export function createUiNavigationMachine(
             viewportClass: event.viewportClass,
             viewportCols: cols,
             diffLayout: wide ? "split" : "unified",
-            // ~keep 仅更新视口事实；窄屏由 DockContainer 按 viewportCols 隐藏，放大后恢复用户原本的展开意图。
+            // ~keep 仅更新视口事实；Dock 可见性由 canShowDocks 派生，空间不足时仅隐藏并保留打开意图，空间恢复后按意图显示。
             docks: context.docks,
           };
         }),
@@ -364,6 +404,10 @@ export function createUiNavigationMachine(
                     event.type === "OPEN_INSPECT" && event.tab ? event.tab : context.inspectTab,
                 }),
               },
+              TOGGLE_DOCK: {
+                guard: and([stateIn({ overlay: "none" }), "dockFallbackRight"]),
+                target: "S3_Inspect",
+              },
             },
           },
           S2_Conversation: {
@@ -383,6 +427,10 @@ export function createUiNavigationMachine(
                   inspectTab: ({ context, event }) =>
                     event.type === "OPEN_INSPECT" && event.tab ? event.tab : context.inspectTab,
                 }),
+              },
+              TOGGLE_DOCK: {
+                guard: and([stateIn({ overlay: "none" }), "dockFallbackRight"]),
+                target: "S3_Inspect",
               },
             },
           },
