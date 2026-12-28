@@ -1,7 +1,7 @@
 // ~keep
 // C2a 用户消息原子行：时间戳、插队轻标、>10 行粘贴折叠、4 模态附件芯片与 32x32 缩略图 Dialog 灯箱。
 
-import { computed, Image, Text, View } from "nsh";
+import { computed, Image, platform, Text, View } from "nsh";
 import type { AppStore, TranscriptItem } from "../../store";
 import { Badge, Button, CollapsibleRow, Dialog, Icon, LAYOUT } from "../../ui";
 import { StreamBand } from "./StreamBand";
@@ -31,149 +31,161 @@ export function UserAndMediaRow(props: { store: AppStore; item: () => Transcript
       source().length > 0 &&
       !["", "ui", "tui", "web", "cli", "mock", "test"].includes(source()),
   );
+  // ~keep 与 StreamBand 分端内边距一致：TUI 单格网格不叠加竖直留白，GUI 与普通步骤色带左右对齐。
+  const rowPadding = platform.idiom === "terminal" ? "px-1" : "px-3 py-2";
 
   return (
-    // ~keep 用户消息整块落在低对比 Surface 色带上；外部注入来源叠加 skill 竖条区分。
+    // ~keep 用户消息统一落在 surface-variant（card）色带；外部注入来源叠加 skill 竖条；图标、内容与时间同一行。
     <StreamBand
       testID={STREAM_IDS.userRow(props.item().id)}
+      surface="variant"
+      padded={false}
       striped={isExternalSource()}
       tone="skill"
     >
-      <View class="flex-row items-center gap-1.5">
-        <Icon name="prompt" tone="primary" size="xs" />
-        <Text class="select-none text-xs font-semibold text-foreground">你</Text>
-        <If when={isSteer()}>
-          {() => (
-            <Badge
-              testID={STREAM_IDS.steerBadge(props.item().id)}
-              label="插队"
-              tone="primary"
-              subtle
-            />
-          )}
-        </If>
-        <If when={isExternalSource()}>
-          {() => (
-            <Text class="select-none text-xs text-skill">{`${source()} · 外部注入`}</Text>
-          )}
-        </If>
-        <If when={createdAt().length > 0}>
-          {() => (
-            <Text
-              testID={STREAM_IDS.userTimestamp(props.item().id)}
-              class="select-none text-xs text-muted-foreground"
-            >
-              {createdAt()}
-            </Text>
-          )}
-        </If>
-      </View>
-
-      <View class="pl-3">
-        <If when={isLongPaste()}>
-          {() => (
-            <CollapsibleRow
-              testID={STREAM_IDS.pasteCollapse(props.item().id)}
-              triggerTestID={STREAM_IDS.pasteTrigger(props.item().id)}
-              open={pasteOpen()}
-              title="已折叠粘贴文本"
-              meta={`· ${lines()} 行`}
-              accessibilityLabel="长粘贴内容"
-              onToggle={() => props.store.toggleItemExpanded(pasteKey())}
-            >
-              <Text
-                testID={STREAM_IDS.pasteBody(props.item().id)}
-                class="select-text text-xs text-foreground"
-              >
-                {text()}
-              </Text>
-            </CollapsibleRow>
-          )}
-        </If>
-        <If when={!isLongPaste()}>
-          {() => (
-            <Text
-              testID={STREAM_IDS.userText(props.item().id)}
-              class="select-text text-sm text-foreground"
-            >
-              {text()}
-            </Text>
-          )}
-        </If>
-      </View>
-
-      <If when={attachments().length > 0}>
-        {() => (
-          <View
-            testID={STREAM_IDS.userAttachments(props.item().id)}
-            class="flex-row flex-wrap items-center gap-2 pl-3"
-          >
-            <Each of={attachments()} key={(attachment) => attachment.blake3}>
-              {(attachment, index) => {
-                const modality = () => modalityOf(attachment().content_type);
-                const label = () => `${MODALITY_LABEL[modality()]} · ${formatBytes(attachment().byte_len)}`;
-                const chipLabel = () =>
-                  `${MODALITY_LABEL[modality()]} ${shortHash(attachment().blake3)}`;
-                const open = () =>
-                  props.store.openLightbox(
-                    `${props.item().id}#${index()}`,
-                    attachmentSrc(attachment()),
-                    `${MODALITY_LABEL[modality()]} ${shortHash(attachment().blake3)}`,
-                  );
-                return (
-                  <View>
-                    <If when={modality() === "image"}>
-                      {() => (
-                        <Button
-                          testID={STREAM_IDS.attachmentThumb(props.item().id, index())}
-                          label={`查看大图 ${chipLabel()}`}
-                          variant="ghost"
-                          class="flex-row items-center gap-2 px-2 py-1"
-                          onPress={open}
-                        >
-                          <View class="flex-row items-center gap-2">
-                            <Image
-                              testID={STREAM_IDS.attachmentImage(props.item().id, index())}
-                              src={attachmentSrc(attachment())}
-                              accessibilityLabel={chipLabel()}
-                              style={{
-                                width: LAYOUT.imageThumbPt,
-                                height: LAYOUT.imageThumbPt,
-                              }}
-                            />
-                            <View class="gap-0">
-                              <Text class="select-none text-xs font-semibold text-primary">
-                                {`@ ${shortHash(attachment().blake3)}`}
-                              </Text>
-                              <Text class="select-none text-xs text-muted-foreground">
-                                {`${label()} · 查看大图`}
-                              </Text>
-                            </View>
-                          </View>
-                        </Button>
-                      )}
-                    </If>
-                    <If when={modality() !== "image"}>
-                      {() => (
-                        <View
-                          testID={STREAM_IDS.attachmentChip(props.item().id, index())}
-                          class="flex-row items-center gap-1 rounded-(--radius) bg-surface-code px-2 py-1"
-                        >
-                          <Icon name="file" tone="primary" size="xs" />
-                          <Text class="select-none text-xs font-semibold text-foreground">
-                            {MODALITY_LABEL[modality()]}
-                          </Text>
-                          <Text class="select-none text-xs text-muted-foreground">{label()}</Text>
-                        </View>
-                      )}
-                    </If>
+      <View class={`flex-row items-start gap-1.5 ${rowPadding}`}>
+        <Icon
+          name={isExternalSource() ? "skill" : "prompt"}
+          tone={isExternalSource() ? "skill" : "primary"}
+          size="xs"
+        />
+        <View class="min-w-0 flex-1 gap-1.5">
+          <View class="flex-row items-start justify-between gap-2">
+            <View class="min-w-0 flex-1 flex-row flex-wrap items-start gap-1.5">
+              <If when={isSteer()}>
+                {() => (
+                  <Badge
+                    testID={STREAM_IDS.steerBadge(props.item().id)}
+                    label="插队"
+                    tone="primary"
+                    subtle
+                  />
+                )}
+              </If>
+              <If when={isExternalSource()}>
+                {() => (
+                  <Text class="select-none text-xs text-skill">{`${source()} · 外部注入`}</Text>
+                )}
+              </If>
+              <If when={isLongPaste()}>
+                {() => (
+                  <View class="min-w-0 flex-1">
+                    <CollapsibleRow
+                      testID={STREAM_IDS.pasteCollapse(props.item().id)}
+                      triggerTestID={STREAM_IDS.pasteTrigger(props.item().id)}
+                      open={pasteOpen()}
+                      title="已折叠粘贴文本"
+                      meta={`· ${lines()} 行`}
+                      accessibilityLabel="长粘贴内容"
+                      onToggle={() => props.store.toggleItemExpanded(pasteKey())}
+                    >
+                      <Text
+                        testID={STREAM_IDS.pasteBody(props.item().id)}
+                        class="select-text text-xs text-foreground"
+                      >
+                        {text()}
+                      </Text>
+                    </CollapsibleRow>
                   </View>
-                );
-              }}
-            </Each>
+                )}
+              </If>
+              <If when={!isLongPaste()}>
+                {() => (
+                  <Text
+                    testID={STREAM_IDS.userText(props.item().id)}
+                    class="min-w-0 flex-1 select-text text-sm text-foreground"
+                  >
+                    {text()}
+                  </Text>
+                )}
+              </If>
+            </View>
+            <If when={createdAt().length > 0}>
+              {() => (
+                <Text
+                  testID={STREAM_IDS.userTimestamp(props.item().id)}
+                  class="shrink-0 select-none text-xs text-muted-foreground"
+                >
+                  {createdAt()}
+                </Text>
+              )}
+            </If>
           </View>
-        )}
-      </If>
+
+          <If when={attachments().length > 0}>
+            {() => (
+              <View
+                testID={STREAM_IDS.userAttachments(props.item().id)}
+                class="flex-row flex-wrap items-center gap-2"
+              >
+                <Each of={attachments()} key={(attachment) => attachment.blake3}>
+                  {(attachment, index) => {
+                    const modality = () => modalityOf(attachment().content_type);
+                    const label = () => `${MODALITY_LABEL[modality()]} · ${formatBytes(attachment().byte_len)}`;
+                    const chipLabel = () =>
+                      `${MODALITY_LABEL[modality()]} ${shortHash(attachment().blake3)}`;
+                    const open = () =>
+                      props.store.openLightbox(
+                        `${props.item().id}#${index()}`,
+                        attachmentSrc(attachment()),
+                        `${MODALITY_LABEL[modality()]} ${shortHash(attachment().blake3)}`,
+                      );
+                    return (
+                      <View>
+                        <If when={modality() === "image"}>
+                          {() => (
+                            <Button
+                              testID={STREAM_IDS.attachmentThumb(props.item().id, index())}
+                              label={`查看大图 ${chipLabel()}`}
+                              variant="ghost"
+                              class="flex-row items-center gap-2 px-2 py-1"
+                              onPress={open}
+                            >
+                              <View class="flex-row items-center gap-2">
+                                <Image
+                                  testID={STREAM_IDS.attachmentImage(props.item().id, index())}
+                                  src={attachmentSrc(attachment())}
+                                  accessibilityLabel={chipLabel()}
+                                  style={{
+                                    width: LAYOUT.imageThumbPt,
+                                    height: LAYOUT.imageThumbPt,
+                                  }}
+                                />
+                                <View class="gap-0">
+                                  <Text class="select-none text-xs font-semibold text-primary">
+                                    {`@ ${shortHash(attachment().blake3)}`}
+                                  </Text>
+                                  <Text class="select-none text-xs text-muted-foreground">
+                                    {`${label()} · 查看大图`}
+                                  </Text>
+                                </View>
+                              </View>
+                            </Button>
+                          )}
+                        </If>
+                        <If when={modality() !== "image"}>
+                          {() => (
+                            <View
+                              testID={STREAM_IDS.attachmentChip(props.item().id, index())}
+                              class="flex-row items-center gap-1 rounded-(--radius) bg-surface-code px-2 py-1"
+                            >
+                              <Icon name="file" tone="primary" size="xs" />
+                              <Text class="select-none text-xs font-semibold text-foreground">
+                                {MODALITY_LABEL[modality()]}
+                              </Text>
+                              <Text class="select-none text-xs text-muted-foreground">{label()}</Text>
+                            </View>
+                          )}
+                        </If>
+                      </View>
+                    );
+                  }}
+                </Each>
+              </View>
+            )}
+          </If>
+        </View>
+      </View>
     </StreamBand>
   );
 }

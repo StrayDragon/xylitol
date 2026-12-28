@@ -40,19 +40,30 @@ const SVG_PATHS: Readonly<Record<IconName, string>> = Object.freeze({
   paused: "M5.5 3V13M10.5 3V13",
   edit: "M3 13H6L13 6L10 3L3 10Z",
   externalLink: "M9 3H13V7M13 3L7 9M11 9.5V13H3V5H6.5",
-  dockLeft: "M3.5 2.5H12.5A1.5 1.5 0 0 1 14 4V12A1.5 1.5 0 0 1 12.5 13.5H3.5A1.5 1.5 0 0 1 2 12V4A1.5 1.5 0 0 1 3.5 2.5Z M7 2.5V13.5",
-  dockRight: "M3.5 2.5H12.5A1.5 1.5 0 0 1 14 4V12A1.5 1.5 0 0 1 12.5 13.5H3.5A1.5 1.5 0 0 1 2 12V4A1.5 1.5 0 0 1 3.5 2.5Z M10 2.5V13.5",
-  dockLeftOpen: "M3.5 2.5H12.5A1.5 1.5 0 0 1 14 4V12A1.5 1.5 0 0 1 12.5 13.5H3.5A1.5 1.5 0 0 1 2 12V4A1.5 1.5 0 0 1 3.5 2.5Z M7 2.5V13.5 M5.8 8L3.8 8M3.8 8L5 6.8M3.8 8L5 9.2",
-  dockRightOpen: "M3.5 2.5H12.5A1.5 1.5 0 0 1 14 4V12A1.5 1.5 0 0 1 12.5 13.5H3.5A1.5 1.5 0 0 1 2 12V4A1.5 1.5 0 0 1 3.5 2.5Z M10 2.5V13.5 M10.2 8L12.2 8M12.2 8L11 6.8M12.2 8L11 9.2",
+  dockLeft: "M3.5 2.5H12.5A1.5 1.5 0 0 1 14 4V12A1.5 1.5 0 0 1 12.5 13.5H3.5A1.5 1.5 0 0 1 2 12V4A1.5 1.5 0 0 1 3.5 2.5Z M6.5 2.5V13.5",
+  dockRight: "M3.5 2.5H12.5A1.5 1.5 0 0 1 14 4V12A1.5 1.5 0 0 1 12.5 13.5H3.5A1.5 1.5 0 0 1 2 12V4A1.5 1.5 0 0 1 3.5 2.5Z M9.5 2.5V13.5",
+  dockLeftOpen: "M3.5 2.5H12.5A1.5 1.5 0 0 1 14 4V12A1.5 1.5 0 0 1 12.5 13.5H3.5A1.5 1.5 0 0 1 2 12V4A1.5 1.5 0 0 1 3.5 2.5Z M6.5 2.5V13.5",
+  dockRightOpen: "M3.5 2.5H12.5A1.5 1.5 0 0 1 14 4V12A1.5 1.5 0 0 1 12.5 13.5H3.5A1.5 1.5 0 0 1 2 12V4A1.5 1.5 0 0 1 3.5 2.5Z M9.5 2.5V13.5",
   close: "M4 4L12 12M12 4L4 12",
   moveRight: "M3 8H13M9 4L13 8L9 12",
   moveLeft: "M13 8H3M7 4L3 8L7 12",
 });
 
-function svgDataUri(name: IconName): string {
+const DOCK_OPEN_FILLS: Readonly<Partial<Record<IconName, string>>> = Object.freeze({
+  dockLeftOpen:
+    '<rect x="2" y="2.5" width="4.5" height="11" fill="currentColor" fill-opacity="0.3" stroke="none"/>',
+  dockRightOpen:
+    '<rect x="9.5" y="2.5" width="4.5" height="11" fill="currentColor" fill-opacity="0.3" stroke="none"/>',
+});
+
+export function iconSvgMarkup(name: IconName): string {
   const fill = name === "ready" ? "currentColor" : "none";
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="${fill}" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="${SVG_PATHS[name]}"/></svg>`;
-  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+  const body = `${DOCK_OPEN_FILLS[name] ?? ""}<path d="${SVG_PATHS[name]}"/>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="${fill}" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+}
+
+function svgDataUri(name: IconName): string {
+  return `data:image/svg+xml;utf8,${encodeURIComponent(iconSvgMarkup(name))}`;
 }
 
 export interface UiIconProps {
@@ -70,7 +81,11 @@ export function Icon(props: UiIconProps) {
 
   if (isTerminal) {
     return (
-      <Text testID={props.testID} class={`select-none text-xs ${tone().text}`}>
+      <Text
+        testID={props.testID}
+        accessibilityLabel={props.accessibilityLabel}
+        class={`select-none text-xs ${tone().text}`}
+      >
         {icon(props.name, props.iconTier)}
       </Text>
     );

@@ -86,10 +86,13 @@ class StreamFixtureTransport extends MemoryMockTransport {
 
   async renderMermaid(
     source: string,
-    _width: number,
+    width: number,
   ): Promise<{ lines: string[] | null; svg?: string | null } | null> {
     if (source.includes("FAIL")) return null;
-    return { lines: ["[A]──▶[B]"], svg: null };
+    return {
+      lines: ["[A]──▶[B]"],
+      svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="240"></svg>`,
+    };
   }
 }
 
@@ -135,7 +138,7 @@ function seedStream(store: ReturnType<typeof createAppStore>) {
         assistant_text: {
           storage: "inline",
           text:
-            "渲染结论如下\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\n```mermaid\nFAIL\n```\n\n其余正文",
+            "渲染结论如下\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\n中间正文\n\n```mermaid\nFAIL\n```\n\n其余正文",
         },
         reasoning: { storage: "inline", text: "检查宽度与回退策略" },
         finish_reason: { reason: "length" },
@@ -513,7 +516,7 @@ function seedStream(store: ReturnType<typeof createAppStore>) {
       },
     }),
   );
-  // ~keep 未闭合 mermaid 围栏：验证「整条消息全闭合才渲染」门控下的等待封口态。
+  // ~keep 同一消息含已闭合与未闭合 Mermaid：前者原位渲染，后者保持单行生成中且不阻塞前图。
   store.applyFact(
     envelope(35, {
       kind: "llm_call_committed",
@@ -522,8 +525,61 @@ function seedStream(store: ReturnType<typeof createAppStore>) {
       model_id: "claude-sonnet-4",
       assistant_text: {
         storage: "inline",
-        text: ["待补架构图", "", "```mermaid", "flowchart TD", "  P --> Q"].join("\n"),
+        text: [
+          "待补架构图",
+          "",
+          "```mermaid",
+          "flowchart LR",
+          "  R --> S",
+          "```",
+          "",
+          "```mermaid",
+          "flowchart TD",
+          "  P --> Q",
+        ].join("\n"),
       },
+    }),
+  );
+  store.applyFact(
+    envelope(36, {
+      kind: "user_input_accepted",
+      content: { storage: "inline", text: "插件注入的外部消息" },
+      source: "plugin:observer",
+    }),
+  );
+  store.applyFact(
+    envelope(
+      37,
+      {
+        kind: "user_input_accepted",
+        content: { storage: "inline", text: "无时间戳的用户消息" },
+        source: "ui",
+      },
+      0,
+    ),
+  );
+  store.applyFact(
+    envelope(38, {
+      kind: "user_input_accepted",
+      content: {
+        storage: "inline",
+        text: Array.from(
+          { length: 4 },
+          () =>
+            "这是一条很长很长的用户消息，用来验证时间戳始终贴在首行最右侧而文本会在弹性内容列内自动换行，不会把时间戳挤到下一行。",
+        ).join(""),
+      },
+      source: "ui",
+    }),
+  );
+  store.applyFact(
+    envelope(39, {
+      kind: "user_input_accepted",
+      content: { storage: "inline", text: "带附件的普通用户消息" },
+      source: "ui",
+      attachments: [
+        attachment("f".repeat(64), "image/png", 64 * 1024, IMAGE_SRC),
+      ],
     }),
   );
   // ~keep 末位推理增量：构造「思考中」live 态。
@@ -539,6 +595,19 @@ function seedStream(store: ReturnType<typeof createAppStore>) {
 const streamStore = createAppStore(new StreamFixtureTransport());
 streamStore.thread.update((current) => ({ ...current, thread_id: FIXTURE_THREAD }));
 seedStream(streamStore);
+function fixtureItemId(snippet: string): string {
+  const found = streamStore.transcript().find((item) => (item.text ?? "").includes(snippet));
+  if (!found) throw new Error(`fixture item missing: ${snippet}`);
+  return found.id;
+}
+export const STREAM_FIXTURE_ITEM_IDS = {
+  continueUser: fixtureItemId("继续"),
+  externalUser: fixtureItemId("插件注入的外部消息"),
+  missingTimeUser: fixtureItemId("无时间戳的用户消息"),
+  longTextUser: fixtureItemId("这是一条很长很长的用户消息"),
+  attachmentUser: fixtureItemId("带附件的普通用户消息"),
+  unclosedAssistant: fixtureItemId("待补架构图"),
+} as const;
 streamStore.dispatchNav({ type: "OPEN_THREAD" });
 streamStore.dispatchNav({ type: "SCROLL_DETACH" });
 streamStore.dispatchNav({ type: "STREAM_APPEND" });

@@ -19,7 +19,7 @@ import { TOP_TABS_IDS } from "../TopTabs";
 import { DECISION_CARD_IDS } from "../DecisionCard";
 import { OVERLAY_IDS } from "../overlays/ids";
 import { STREAM_IDS } from "../stream/ids";
-import { extractMermaidBlocks } from "../stream/AssistantAndMermaidRow";
+import { segmentAssistantMarkdown } from "../../mermaidDocument";
 import { APP_TOOL_FIXTURE_IDS } from "./AppToolFixture";
 
 const flush = async (): Promise<void> => {
@@ -376,11 +376,15 @@ test("辅助边界：全角标点补全触发、补全窗口裁剪、Web Mermaid
   expect(unwrapped.exitCode).toBe(0);
   expect(unwrapped.truncated).toBe(false);
   expect(unwrapToolOutput("plain output").text).toBe("plain output");
-  const blocks = extractMermaidBlocks(
+  const segments = segmentAssistantMarkdown(
     "m",
     "```mermaid\nflowchart LR\n  A&#40;开始&#41; --&gt; B&#60;结束&#62;\n```",
   );
-  expect(blocks[0]?.source).toContain("A(开始) --> B<结束>");
+  const mermaidSegment = segments[0];
+  if (!mermaidSegment || mermaidSegment.kind !== "mermaid") {
+    throw new Error("expected mermaid segment");
+  }
+  expect(mermaidSegment.source).toContain("A(开始) --> B<结束>");
 
   const store = createAppStore(new MemoryMockTransport());
   await store.bootstrap();

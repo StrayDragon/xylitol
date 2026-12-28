@@ -11,6 +11,8 @@ export interface FacetSurfaceProps {
   tone?: SemanticTone;
   elevation?: FacetElevation;
   iconTier?: IconTier;
+  padded?: boolean;
+  gap?: "compact" | "roomy";
   testID?: string;
   class?: string;
   style?: StyleProp<ViewStyle>;
@@ -20,6 +22,7 @@ export interface FacetSurfaceProps {
 export function FacetSurface(props: FacetSurfaceProps) {
   const tone = () => TONE_CLASSES[props.tone ?? "primary"];
   const surfaceBg = () => (props.elevation === "well" ? "bg-surface-code" : "bg-card");
+  const gapClass = () => (props.gap === "roomy" ? "gap-1.5" : "gap-1");
   const isTerminal = platform.idiom === "terminal";
 
   if (isTerminal) {
@@ -30,7 +33,9 @@ export function FacetSurface(props: FacetSurfaceProps) {
         style={props.style}
       >
         {/* ~keep TUI 同一节点禁止混写填色与边框；无填色外框承担全高左竖条，内层单独填充 Surface。 */}
-        <View class={`flex-1 gap-1 ${surfaceBg()} px-1`}>{props.children}</View>
+        <View class={`flex-1 ${gapClass()} ${surfaceBg()} ${props.padded === false ? "" : "px-1"}`}>
+          {props.children}
+        </View>
       </View>
     );
   }
@@ -38,7 +43,7 @@ export function FacetSurface(props: FacetSurfaceProps) {
   return (
     <View
       testID={props.testID}
-      class={`gap-1 rounded-(--radius) px-3 py-2 ${surfaceBg()} ${tone().stripeBorder} ${props.class ?? ""}`}
+      class={`${gapClass()} rounded-(--radius) ${props.padded === false ? "" : "px-3 py-2"} ${surfaceBg()} ${tone().stripeBorder} ${props.class ?? ""}`}
       style={props.style}
     >
       {props.children}

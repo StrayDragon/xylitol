@@ -14,6 +14,7 @@ import {
 } from "../../compaction";
 import { formatClockTime, formatDuration } from "./helpers";
 import { STREAM_IDS } from "./ids";
+import { StreamBand } from "./StreamBand";
 
 function summaryText(item: TranscriptItem): string {
   const metrics = item.turnSummary;
@@ -183,10 +184,9 @@ export function SystemContextRow(props: {
                   {() => {
                     const current = () => rollup();
                     return (
-                      <FacetSurface
+                      <StreamBand
                         testID={STREAM_IDS.epochRollup(props.item().id)}
-                        tone={props.item().epochKind === "handoff" ? "skill" : "primary"}
-                        elevation="well"
+                        surface="code"
                       >
                         <View class="gap-1">
                           <View class="flex-row items-center justify-between gap-2">
@@ -325,7 +325,7 @@ export function SystemContextRow(props: {
                             </If>
                           </View>
                         </View>
-                      </FacetSurface>
+                      </StreamBand>
                     );
                   }}
                 </If>
@@ -355,7 +355,7 @@ export function SystemContextRow(props: {
 
       <If when={!isEpoch() && systemKind() === "rewind"}>
         {() => (
-          <FacetSurface tone="warning" elevation="well">
+          <FacetSurface tone="warning" elevation="well" gap="roomy">
             <View class="flex-row items-center gap-1.5">
               <Icon name="rewind" tone="warning" size="xs" />
               <Text class="select-text text-xs text-warning">{props.item().text}</Text>
@@ -375,7 +375,7 @@ export function SystemContextRow(props: {
 
       <If when={!isEpoch() && systemKind() === "error"}>
         {() => (
-          <FacetSurface tone="danger" elevation="well">
+          <FacetSurface tone="danger" elevation="well" gap="roomy">
             <View class="flex-row items-center justify-between gap-2">
               <View class="flex-row items-center gap-1.5">
                 <Icon name="error" tone="danger" size="xs" />

@@ -26,7 +26,7 @@ export const STREAM_IDS = {
   mermaidSvg: (key: string) => `mermaid-svg-${key}`,
   mermaidSource: (key: string) => `mermaid-source-${key}`,
   mermaidToggle: (key: string) => `mermaid-toggle-${key}`,
-  mermaidPending: (key: string) => `mermaid-pending-${key}`,
+  mermaidTrigger: (key: string) => `mermaid-trigger-${key}`,
   mermaidFallback: (key: string) => `mermaid-fallback-${key}`,
   assistantRow: (id: string) => `assistant-row-${id}`,
   reasoningLive: (id: string) => `reasoning-live-${id}`,
@@ -35,7 +35,8 @@ export const STREAM_IDS = {
   reasoning: (id: string) => `reasoning-${id}`,
   reasoningTrigger: (id: string) => `reasoning-trigger-${id}`,
   taskHeartbeat: "task-heartbeat",
-  assistantMarkdown: (id: string) => `assistant-markdown-${id}`,
+  assistantMarkdown: (id: string, ordinal = 0) =>
+    ordinal === 0 ? `assistant-markdown-${id}` : `assistant-markdown-${id}-${ordinal}`,
   truncationTail: (id: string) => `truncation-tail-${id}`,
   continueGeneration: (id: string) => `continue-generation-${id}`,
   assistantError: (id: string) => `assistant-error-${id}`,

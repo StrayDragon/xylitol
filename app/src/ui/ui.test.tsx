@@ -3,6 +3,7 @@
 
 import { expect, open, test } from "nsh/test";
 import { ICON_TABLES, byId, icon, safeAsyncHandler, safeHandler } from "./index";
+import { iconSvgMarkup } from "./Icon";
 import { GALLERY_IDS } from "./Gallery";
 import { TABS_IDS } from "./Tabs";
 
@@ -46,18 +47,48 @@ test("三档符号表完备、对齐 G1 码位、无多余尾随空格且机械�
   expect(icon("alert", "nerd")).toBe("\u{F0483}");
   expect(icon("paused", "unicode")).toBe("‖");
   expect(icon("paused", "nerd")).toBe("‖");
-  expect(icon("dockLeft", "nerd")).toBe("\u{F01AB}");
+  expect(icon("dockLeft", "nerd")).toBe("\u{F10AA}");
+  expect(icon("dockRight", "nerd")).toBe("\u{F10AB}");
+  expect(icon("dockLeftOpen", "nerd")).toBe(icon("dockLeft", "nerd"));
+  expect(icon("dockRightOpen", "nerd")).toBe(icon("dockRight", "nerd"));
   expect(icon("dockLeft", "unicode")).toBe("◧");
   expect(icon("dockLeftOpen", "unicode")).toBe("◩");
-  expect(icon("dockRight", "nerd")).toBe("\u{F01AC}");
   expect(icon("dockRight", "unicode")).toBe("◨");
   expect(icon("dockRightOpen", "unicode")).toBe("◪");
+  expect(icon("dockLeft", "ascii")).toBe("[| ]");
+  expect(icon("dockLeftOpen", "ascii")).toBe("[<|]");
+  expect(icon("dockRight", "ascii")).toBe("[ |]");
+  expect(icon("dockRightOpen", "ascii")).toBe("[|>]");
   expect(icon("close", "nerd")).toBe("\u{EA76}");
   expect(icon("close", "unicode")).toBe("×");
   expect(icon("moveRight", "nerd")).toBe("\u{F0054}");
   expect(icon("moveRight", "unicode")).toBe("→");
   expect(icon("moveLeft", "nerd")).toBe("\u{F004D}");
   expect(icon("moveLeft", "unicode")).toBe("←");
+});
+
+test("Dock SVG 几何：闭合外框分隔线、打开态侧栏半透明填色且无箭头", () => {
+  const left = iconSvgMarkup("dockLeft");
+  const right = iconSvgMarkup("dockRight");
+  expect(left).toContain("M6.5 2.5V13.5");
+  expect(right).toContain("M9.5 2.5V13.5");
+  expect(left).not.toContain("5.8 8");
+  expect(right).not.toContain("10.2 8");
+  expect(left).not.toContain("fill-opacity");
+  expect(right).not.toContain("fill-opacity");
+
+  const leftOpen = iconSvgMarkup("dockLeftOpen");
+  const rightOpen = iconSvgMarkup("dockRightOpen");
+  expect(leftOpen).toContain(
+    '<rect x="2" y="2.5" width="4.5" height="11" fill="currentColor" fill-opacity="0.3" stroke="none"/>',
+  );
+  expect(rightOpen).toContain(
+    '<rect x="9.5" y="2.5" width="4.5" height="11" fill="currentColor" fill-opacity="0.3" stroke="none"/>',
+  );
+  expect(leftOpen).toContain("M6.5 2.5V13.5");
+  expect(rightOpen).toContain("M9.5 2.5V13.5");
+  expect(leftOpen).not.toContain("5.8 8");
+  expect(rightOpen).not.toContain("10.2 8");
 });
 
 test("UI 榜样画廊：Tabs / CollapsibleRow / 6 色相带与符号表、异常回调不崩进程、ToastOverlay 不抢焦点", async () => {

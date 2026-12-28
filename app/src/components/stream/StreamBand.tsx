@@ -7,7 +7,8 @@ import { FacetSurface, type SemanticTone } from "../../ui";
 export interface StreamBandProps {
   striped?: boolean;
   tone?: SemanticTone;
-  surface?: "muted" | "code";
+  surface?: "muted" | "code" | "variant";
+  padded?: boolean;
   bare?: boolean;
   testID?: string;
   class?: string;
@@ -20,7 +21,9 @@ export function StreamBand(props: StreamBandProps) {
       <FacetSurface
         testID={props.testID}
         tone={props.tone ?? "neutral"}
-        elevation="well"
+        elevation={props.surface === "variant" ? "focus" : "well"}
+        padded={props.padded}
+        gap="roomy"
         class={props.class}
       >
         {props.children}
@@ -30,18 +33,23 @@ export function StreamBand(props: StreamBandProps) {
 
   if (props.bare) {
     return (
-      <View testID={props.testID} class={`gap-1 ${props.class ?? ""}`}>
+      <View testID={props.testID} class={`gap-1.5 ${props.class ?? ""}`}>
         {props.children}
       </View>
     );
   }
 
-  const base = props.surface === "code" ? "bg-surface-code" : "bg-muted";
+  const base =
+    props.surface === "code"
+      ? "bg-surface-code"
+      : props.surface === "variant"
+        ? "bg-card"
+        : "bg-muted";
   // ~keep TUI 单格网格下竖直内边距取整为 0，仅保留水平内边距；圆角仅 Web/GUI 生效。
   const box =
     platform.idiom === "terminal"
-      ? `gap-1 ${base} px-1`
-      : `gap-1 rounded-(--radius) ${base} px-3 py-2`;
+      ? `gap-1.5 ${base} ${props.padded === false ? "" : "px-1"}`
+      : `gap-1.5 rounded-(--radius) ${base} ${props.padded === false ? "" : "px-3 py-2"}`;
   return (
     <View testID={props.testID} class={`${box} ${props.class ?? ""}`}>
       {props.children}

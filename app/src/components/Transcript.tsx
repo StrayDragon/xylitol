@@ -185,8 +185,15 @@ export function Transcript(props: { store: AppStore }) {
       >
         {(item) => {
           const kind = computed(() => item().kind);
+          // ~keep 轮次前留白落在用户行顶部，与 List 条目间距叠加，保持轮次间隙大于块内与 Agent 组内间距。
+          const rowGap = computed(() => {
+            const entry = item();
+            return entry.kind === "item" && entry.item.role === "user"
+              ? "px-3 pt-4 pb-1"
+              : "px-3 py-1";
+          });
           return (
-            <View class="px-3 py-1">
+            <View class={rowGap()}>
               <If when={kind() === "activity_group"}>
                 {() => (
                   <ToolsActivityGroupRow
