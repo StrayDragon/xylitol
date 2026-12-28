@@ -10,6 +10,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# ~keep 全流水线只读：各 job 只 checkout 并跑门禁，不回写仓库。
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -23,47 +27,11 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
-
-      - name: Install just
-        uses: taiki-e/install-action@v2
+      - name: Setup Rust CI tools
+        uses: ./.github/actions/setup-rust-ci
         with:
-          tool: just
-
-      - name: Install uv and prek
-        uses: astral-sh/setup-uv@v10.3.3
-
-      - name: Install prek via uv tool
-        run: |
-          uv tool install prek
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-      - name: Install uncomment (prebuilt release)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          dest="$RUNNER_TEMP/uncomment"
-          mkdir -p "$dest"
-          for attempt in 1 2 3 4 5; do
-            if gh release download v3.10.4 -R Goldziher/uncomment \
-              -p 'uncomment-x86_64-unknown-linux-gnu.tar.gz' \
-              -p 'uncomment_3.10.4_checksums.txt' -D "$dest" --clobber; then
-              break
-            fi
-            sleep $((attempt * 5))
-          done
-          ( cd "$dest" && grep 'uncomment-x86_64-unknown-linux-gnu.tar.gz' \
-              uncomment_3.10.4_checksums.txt | sha256sum -c - )
-          sudo tar -xzf "$dest/uncomment-x86_64-unknown-linux-gnu.tar.gz" \
-            -C /usr/local/bin uncomment
-          uncomment --version
-
-      - name: Install llman-sdd CLI
-        run: |
-          curl -fsSL https://bun.sh/install | bash
-          echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
-          "$HOME/.bun/bin/bun" add -g @llman-sdd/cli
-          "$HOME/.bun/bin/llman-sdd" --version
+          gates: "true"
+          llman-sdd: "true"
 
       - name: just qa-quick
         run: just qa-quick
@@ -77,18 +45,11 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
-
-      - name: Install just + cargo-nextest
-        uses: taiki-e/install-action@v2
+      - name: Setup Rust CI tools
+        uses: ./.github/actions/setup-rust-ci
         with:
-          tool: just,cargo-nextest
-
-      - name: Install uv (repo python tooling)
-        uses: astral-sh/setup-uv@v10.3.3
-
-      - name: Install mold (Linux linker)
-        run: sudo apt-get update && sudo apt-get install -y mold
+          cargo-nextest: "true"
+          mold: "true"
 
       - name: just test-changed
         run: just test-changed
@@ -109,9 +70,9 @@ jobs:
         run: cd app && nsh test
 
       - name: Install bun
-        run: |
-          curl -fsSL https://bun.sh/install | bash
-          echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
 
       - name: app MBT and vendor drift check
         run: |
@@ -130,50 +91,13 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
-
-      - name: Install just + cargo-nextest
-        uses: taiki-e/install-action@v2
+      - name: Setup Rust CI tools
+        uses: ./.github/actions/setup-rust-ci
         with:
-          tool: just,cargo-nextest
-
-      - name: Install uv (repo python tooling)
-        uses: astral-sh/setup-uv@v10.3.3
-
-      - name: Install prek via uv tool
-        run: |
-          uv tool install prek
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-      - name: Install mold (Linux linker)
-        run: sudo apt-get update && sudo apt-get install -y mold
-
-      - name: Install uncomment (prebuilt release)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          dest="$RUNNER_TEMP/uncomment"
-          mkdir -p "$dest"
-          for attempt in 1 2 3 4 5; do
-            if gh release download v3.10.4 -R Goldziher/uncomment \
-              -p 'uncomment-x86_64-unknown-linux-gnu.tar.gz' \
-              -p 'uncomment_3.10.4_checksums.txt' -D "$dest" --clobber; then
-              break
-            fi
-            sleep $((attempt * 5))
-          done
-          ( cd "$dest" && grep 'uncomment-x86_64-unknown-linux-gnu.tar.gz' \
-              uncomment_3.10.4_checksums.txt | sha256sum -c - )
-          sudo tar -xzf "$dest/uncomment-x86_64-unknown-linux-gnu.tar.gz" \
-            -C /usr/local/bin uncomment
-          uncomment --version
-
-      - name: Install llman-sdd CLI
-        run: |
-          curl -fsSL https://bun.sh/install | bash
-          echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
-          "$HOME/.bun/bin/bun" add -g @llman-sdd/cli
-          "$HOME/.bun/bin/llman-sdd" --version
+          cargo-nextest: "true"
+          gates: "true"
+          llman-sdd: "true"
+          mold: "true"
 
       - name: just qa
         run: just qa

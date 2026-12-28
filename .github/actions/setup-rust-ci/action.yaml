@@ -1,0 +1,83 @@
+name: Setup Rust CI
+description: Rust 工具链与门禁工具的统一安装入口，三个 Rust job 共用以免重复装机块漂移。
+
+inputs:
+  cargo-nextest:
+    description: 是否安装 cargo-nextest
+    default: "false"
+    required: false
+  gates:
+    description: 是否安装 prek 与 uncomment（Layer 1/2 门禁工具）
+    default: "false"
+    required: false
+  llman-sdd:
+    description: 是否安装 llman-sdd CLI（依赖 setup-bun 提供的 bun）
+    default: "false"
+    required: false
+  mold:
+    description: 是否安装 mold 链接器
+    default: "false"
+    required: false
+
+runs:
+  using: composite
+  steps:
+    # ~keep 编译器版本由 rust-toolchain.toml 决定；rust 缓存由该 action 默认开启（Swatinem/rust-cache），不在此重复叠缓存层。
+    - uses: actions-rust-lang/setup-rust-toolchain@v2
+
+    # ~keep install-action 钉完整版本：其工具版本与 action 版本关联，钉住 action 即同时钉住 just/cargo-nextest 版本，由 Dependabot 统一升级。
+    - name: Install just (+ cargo-nextest)
+      uses: taiki-e/install-action@v2.91.11
+      with:
+        tool: ${{ inputs.cargo-nextest == 'true' && 'just,cargo-nextest' || 'just' }}
+
+    - name: Install uv (repo python tooling)
+      uses: astral-sh/setup-uv@v10.4.2
+
+    - name: Install prek via uv tool
+      if: inputs.gates == 'true'
+      shell: bash
+      run: |
+        uv tool install prek==0.6.0
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+    - name: Install mold (Linux linker)
+      if: inputs.mold == 'true'
+      shell: bash
+      run: sudo apt-get update && sudo apt-get install -y mold
+
+    - name: Install uncomment (prebuilt release)
+      if: inputs.gates == 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        dest="$RUNNER_TEMP/uncomment"
+        mkdir -p "$dest"
+        for attempt in 1 2 3 4 5; do
+          if gh release download v3.10.4 -R Goldziher/uncomment \
+            -p 'uncomment-x86_64-unknown-linux-gnu.tar.gz' \
+            -p 'uncomment_3.10.4_checksums.txt' -D "$dest" --clobber; then
+            break
+          fi
+          sleep $((attempt * 5))
+        done
+        ( cd "$dest" && grep 'uncomment-x86_64-unknown-linux-gnu.tar.gz' \
+            uncomment_3.10.4_checksums.txt | sha256sum -c - )
+        sudo tar -xzf "$dest/uncomment-x86_64-unknown-linux-gnu.tar.gz" \
+          -C /usr/local/bin uncomment
+        uncomment --version
+
+    - name: Install bun
+      if: inputs.llman-sdd == 'true'
+      uses: oven-sh/setup-bun@v2
+      with:
+        bun-version-file: .bun-version
+
+    # ~keep setup-bun 只通过 GITHUB_PATH 把 bun 传给后续 step；自检必须独立成 step，同 step 内改 PATH 不生效（此前 exit 127 的根源）。
+    - name: Install llman-sdd CLI
+      if: inputs.llman-sdd == 'true'
+      shell: bash
+      run: |
+        bun add -g @llman-sdd/cli@0.14.0
+        llman-sdd --version

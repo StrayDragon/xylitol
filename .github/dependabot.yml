@@ -1,0 +1,14 @@
+# ~keep 只管 GitHub Actions 版本：工具链（just/prek/bun/llman-sdd）版本钉在 workflow 与 .bun-version 里，靠 composite action 的显式版本随 Dependabot 一并升级
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: "ci"
+    groups:
+      actions:
+        patterns:
+          - "*"
