@@ -478,11 +478,16 @@ test("命令目录包含 V1.0 命令且 /clear 不是别名", () => {
     "/mcp",
     "/inspect",
     "/theme",
+    "/dock",
+    "/split",
+    "/merge",
     "/help",
   ]);
   expect(findCommand("/debug")?.name).toBe("/inspect");
   expect(findCommand("/clear")).toBeNull();
   expect(findCommand("/inspect compare")?.id).toBe("inspect");
+  expect(findCommand("/split")?.id).toBe("split");
+  expect(findCommand("/merge")?.id).toBe("merge");
 });
 
 test("keymap 仅拒绝终端保留键 Ctrl+M 并校验动作 ID 前缀", () => {
@@ -805,22 +810,26 @@ test("reasoning_delta 与 task_heartbeat 被消费且未知 ExtensionFact 静默
   expect(store.inspectTab()).toBe("compare");
   store.toggleDock("left");
   expect(store.docks().left.open).toBe(true);
-  store.setDockWidget("left", "mcpSkills");
-  expect(store.docks().left.activeWidget).toBe("mcpSkills");
-  store.moveDockPage("left");
-  expect(store.docks().right.pages[0]).toBe("mcpSkills");
-  expect(store.docks().right.activeWidget).toBe("mcpSkills");
+  expect(store.docks().left.openIntent).toBe(true);
+  store.switchDockView("left", "mcp");
+  expect(store.docks().left.group.primary?.id).toBe("mcp");
+  store.moveDockView("left");
+  expect(store.docks().right.group.views[0]?.id).toBe("mcp");
+  expect(store.docks().right.group.primary?.id).toBe("mcp");
   expect(store.docks().right.open).toBe(true);
   expect(store.docks().left.open).toBe(true);
-  expect(store.docks().left.activeWidget).toBe("btwBranch");
-  store.moveDockPage("left");
-  expect(store.docks().left.activeWidget).toBe("threads");
-  store.moveDockPage("left");
-  expect(store.docks().left.open).toBe(false);
-  expect(store.docks().left.activeWidget).toBeNull();
-  expect(store.docks().left.pages).toEqual([]);
+  expect(store.docks().left.group.primary?.id).toBe("btw");
+  store.splitDockPane("left", "files");
+  expect(store.docks().left.group.split?.id).toBe("files");
+  // ~keep 分屏中移走上方视图：下方视图自动合并升为单栏主视图。
+  store.moveDockView("left");
+  expect(store.docks().left.group.primary?.id).toBe("files");
+  expect(store.docks().left.group.split).toBeNull();
+  expect(store.docks().right.group.primary?.id).toBe("btw");
   store.closeDock("right");
   expect(store.docks().right.open).toBe(false);
+  expect(store.docks().right.openIntent).toBe(false);
+  expect(store.docks().right.group.views.length).toBeGreaterThan(0);
   store.dispose();
 });
 

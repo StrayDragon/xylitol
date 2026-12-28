@@ -56,7 +56,7 @@ XYlitol 的界面哲学是**克制、高信噪比、拒绝「方框堆叠」**�
 | 思考流 / 工具运行中 | 状态标柔和呼吸 / 旋转指示，空闲即静默 | 静态或低频字形切换，空闲静默 |
 | 折叠区展开/收起（工具/压缩交接事件） | 箭头与内容区 `fast` 过渡，无弹跳 | 瞬时展开/收起 |
 | 浮层与弹窗（C7a–C7e、补全浮层） | `popupStartingStyle`/`popupEndingStyle` 轻缩放（0.97→1）+ 淡入 `200ms` / 退场 `140ms` | 瞬时显隐 |
-| Dock 边栏展开/收起（C6a/C6b） | 仅在用户主动切换时触发一次 `LayoutAnimation`（`base`） | 瞬时重排 |
+| Dock 单行头部/网格选单、上下分屏与跨栏重排 | 瞬时显隐与重排（不叠加逐帧或重排动画）；拖拽落点虚线以 `primary/40` 即时出现、松手即清除 | 瞬时；上下分隔条以 `─` 呈现并支持方向键/`Home`/`End`；无指针拖拽 |
 | 瞬态通知（C8 Toast） | `ToastStack(topRight)` 滑入 `200ms` / 淡出 `140ms` | 右上角非聚焦 `<Overlay>` 瞬时显隐 |
 | 高频流式 Token 与尾栏计数 | **无动效**（每帧高频变化，保持零抖动） | **无动效** |
 
@@ -107,9 +107,11 @@ XYlitol 的界面哲学是**克制、高信噪比、拒绝「方框堆叠」**�
 - **分层纪律**：Feature Views 只消费 Headless Store 与 `src/ui/`，禁止直调 `nsh/base` 交互控件或手搓按钮；`nsh` 具体版本的实证 workaround 与过期清理条件维护在项目 skill [.agents/skills/xylitol-app-nsh/SKILL.md](../.agents/skills/xylitol-app-nsh/SKILL.md)（不固化为永久文档债务）。
 - **跨端交互约定**：
   - Diff 视图宽度 `>= 120` 列默认 `split`，`< 120` 列 `unified`；
-  - Dock 槽位状态为 `{ open, pages, activeWidget }`，左右栏完全独立并只由界面流转状态机持有：`open` 是打开意图，`pages` 是页签归属顺序，`activeWidget` 是当前页；实际可见性为 `canShowDocks && open`，空间不足仅隐藏显示并完整保留意图与归属，空间恢复后按意图恢复显示。默认归属左栏 `[threads, mcpSkills, btwBranch]`、右栏 `[inspectSummary, activeSurface]`；页签经跨栏移动改变归属：当前页从源栏移除、插入目标栏首位并设为目标栏当前页且打开目标栏，源栏非空保持打开并选中相邻页，源栏排空则关闭并清除打开意图；空栏重新打开补默认页签，已被他栏拥有的页保持单一归属；
-  - Dock 页签栏按运行时测得的可用宽度容纳紧凑页签，放不下的页收入「更多(N)」溢出选择器（支持滚动、点击与键盘选择，选中即设为当前页），全部放得下时不出选择器；
-  - Dock 内侧边框是可聚焦分隔条：hover/active/focus 有可见反馈，支持指针拖拽与 `←`/`→` 键盘步进、`Home`/`End` 到达上下界，宽度按运行时视口可用列数钳制并护住对话流主栏最小宽度；
+  - Dock 采用 `Slot → PaneGroup → View` 三层布局，唯一真源为 Headless 状态层的纯 reducer `dockLayout`；导航状态机、Store、命令面板、快捷键与拖拽落点只产出统一的 `DockLayoutCommand`。Slot 持有 `openIntent`（用户意图）、`open`（仅由 `openIntent && canShowDocks` 派生的可见性）与 `widthRatio`；PaneGroup 持有 `views`（该栏独占的 View 列表，单一归属）、互异且属于 `views` 的 `primary`/`split` 与 `splitRatio`；View 仅引用注册表 id。默认归属左栏 `[threads, mcp, btw, files, outline, tasks, logs, diffs]`、右栏 `[inspect, surface]`。跨栏移动当前 View 时源栏保持打开并选相邻新主视图（分屏自动合并），源栏排空则关闭并清意图；目标栏插首位并激活；空栏重开按默认视图补齐，已被他栏拥有的 View 不重复接管，全部被占时保持空组并呈现空态；
+  - Dock 头部为单行紧凑布局：当前 View 以胶囊呈现名称与 `序号/总数`（无视图时显示无视图与 `0/0`），胶囊打开紧凑网格选单（2 列 × 2 行、每页四个 View，可翻页并显示页码，首尾页按钮禁用）；网格项直接切换当前面板视图，主面板项附带「+分屏」动作，已处于 `primary` 或 `split` 的 View 不能再次分屏；分屏/移动/关闭为带可访问名称的独立图标按钮。`Alt+V` 打开当前激活 Dock 的选单、`Alt+N` 循环切换主视图、`Alt+S` 分屏、`Alt+W` 合并、`Alt+M` 将当前视图移至对侧栏；命令 `/dock <view|split|merge|move|menu> [view]`、`/split [view]`、`/merge` 与命令面板走同一指令入口，不绑定 `Ctrl+M`；
+  - 栏内上下分屏由 PaneGroup 的 `primary`/`split` 与 `splitRatio` 描述，分屏候选必须是本栏已有且非当前主视图的 View；上下分隔条可聚焦，支持指针拖拽或 `↑`/`↓` 步进、`Home`/`End` 到上下界（GUI 为 1pt 高细分隔线，hover/focus/拖拽时高亮为主色；TUI 以 `─` 字符呈现）；下方分屏有独立标题胶囊（仅提供切换动作）与「收起」按钮，合并只清空 `split` 并保留主视图；`splitRatio` 钳制在 `[0.2, 0.8]`，上下两面板按比例分配剩余高度；
+  - Dock 宽度同样只存 `widthRatio`，由视口列数纯函数解析为列数并按运行时可用空间钳制、护住主栏最小宽度；左右栏同时打开且超出可用空间时从较大者回退。Dock 内侧边框分隔条支持指针拖拽与 `←`/`→`、`Home`/`End`，hover/active/focus 有可见反馈；空间不足仅隐藏显示并完整保留 `openIntent` 与布局，宽屏恢复后自动恢复可见（窄屏命令面板打开 Dock 仍回落既有覆盖层/Inspect 入口，不渲染实体侧栏）；
+  - 桌面指针拖拽与 TUI 指令共用同一套落点契约：胶囊携带 `DockDragPayload`；落入 Dock 时按头部/上半区/下半区分派 `tabStrip`/`upper`/`lower` 落点并显示虚线 Ghost 提示与插入区域，落入主舞台左右外缘 20% 带时显示舞台 Ghost 落点并自动开栏停靠；`resolveDockDropCommand` 将落点还原为同一 `MOVE_VIEW` 指令，同槽同位置不产生指令；TUI 无指针拖拽，布局动作由键盘与命令承担；
   - C5 Footer 的左右栏提示是可点击开关：闭合/展开两态图标 + 动态绑定的快捷键 + 打开态高亮，激活态仅反映实际可见性，空间不足隐藏时不点亮；
   - Composer 在 Running 态锁定：`Enter = Steer`、`Shift+Enter`（Kitty/CSI-u）与 `Ctrl+J`（通用 0x0A）= 换行、`Alt+Enter` / `Ctrl+Enter` = Follow-up 排队、`mod+shift+enter` = 立即插队；`Ctrl+G` 打开内置编辑器；快捷键展示交由 `keymap.label` 自动适配 macOS 与 Linux；
   - 选择型浮层（命令面板、模型选择、线程与 MCP、帮助速查）采用非遮蔽形态：TUI 把面板锚定在窗口底部（输入区之上）且不使用背景填色遮罩，Web/GUI 使用半透明 scrim 加浮动面板，底层对话保持可辨识；全屏编辑弹窗（`Ctrl+G`）保留全屏形态；

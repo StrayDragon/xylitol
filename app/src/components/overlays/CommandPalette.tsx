@@ -40,6 +40,11 @@ const SHORTCUT_ACTIONS: readonly string[] = Object.freeze([
   ACTION_IDS.inspectCompare,
   ACTION_IDS.dockToggleLeft,
   ACTION_IDS.dockToggleRight,
+  ACTION_IDS.dockViewMenu,
+  ACTION_IDS.dockNextView,
+  ACTION_IDS.dockSplit,
+  ACTION_IDS.dockMerge,
+  ACTION_IDS.dockMove,
 ]);
 
 // ~keep 这些命令自身会切换 screen/overlay，面板不预先关闭以免触发中间态抢焦。
@@ -94,26 +99,9 @@ export function CommandPalette(props: { store: AppStore }) {
   const chooseDockWidget = (widgetId: string): void => {
     const meta = dockWidgetMeta(widgetId);
     if (!meta) return;
-    const edge = primaryEdgeForWidget(widgetId);
     props.store.dispatchNav({ type: "CLOSE_OVERLAY" });
-    const docks = props.store.nav().context.docks;
-    const owner: "left" | "right" | null = docks.left.pages.includes(meta.id)
-      ? "left"
-      : docks.right.pages.includes(meta.id)
-        ? "right"
-        : null;
-    // ~keep 命令显式唤起页签：未归属则补齐到主栏首位，归属他栏则按跨栏移动接管，本栏则仅切当前页；打开容器由开关命令完成。
-    if (owner === null) {
-      props.store.dispatchNav({ type: "ADD_DOCK_PAGE", edge, widget: meta.id });
-    } else if (owner !== edge) {
-      props.store.setDockWidget(owner, widgetId);
-      props.store.dispatchNav({ type: "MOVE_DOCK_PAGE", fromEdge: owner });
-    } else {
-      props.store.setDockWidget(edge, widgetId);
-    }
-    if (!props.store.nav().context.docks[edge].open) {
-      props.store.toggleDock(edge);
-    }
+    // ~keep 命令面板与拖拽/按钮共用 OPEN_VIEW 指令：归属他栏则移动，本栏则切换，空归属则补入并打开目标栏。
+    props.store.openDockView(meta.id, primaryEdgeForWidget(meta.id));
   };
 
   return (

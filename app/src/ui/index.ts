@@ -8,6 +8,11 @@ export { CollapsibleRow, type UiCollapsibleRowProps } from "./CollapsibleRow";
 export { Dialog, type UiDialogProps } from "./Dialog";
 export { EditorView, type EditorSearch, type UiEditorProps } from "./EditorView";
 export { FacetSurface, type FacetElevation, type FacetSurfaceProps } from "./FacetSurface";
+export {
+  GridViewMenu,
+  type UiGridViewMenuProps,
+  type UiGridViewMenuItem,
+} from "./GridViewMenu";
 export { Icon, type IconSize, type UiIconProps } from "./Icon";
 export {
   DEFAULT_ICON_TIER,

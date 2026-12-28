@@ -133,6 +133,9 @@ test("CommandPalette 全量命令、保留键拒绝与 Dock 跨栏移动及窄�
     "/mcp",
     "/inspect",
     "/theme",
+    "/dock",
+    "/split",
+    "/merge",
     "/help",
   ]) {
     expect(paletteTexts.some((text) => text.includes(name))).toBe(true);
@@ -159,21 +162,21 @@ test("CommandPalette 全量命令、保留键拒绝与 Dock 跨栏移动及窄�
   await app.waitFor(byId(DOCK_IDS.root("left")));
   expect(app.texts(byId(DOCK_IDS.root("left"))).some((text) => text.includes("nsh 跨端主干"))).toBe(true);
 
-  await app.type(byId(DOCK_IDS.filter("left")), "zzz");
+  await app.type(byId(DOCK_IDS.filter("left", "primary")), "zzz");
   expect(app.texts(byId(DOCK_IDS.threads("left"))).some((text) => text.includes("暂无会话"))).toBe(true);
-  await app.clear(byId(DOCK_IDS.filter("left")));
+  await app.clear(byId(DOCK_IDS.filter("left", "primary")));
   expect(app.texts(byId(DOCK_IDS.root("left"))).some((text) => text.includes("nsh 跨端主干"))).toBe(true);
 
   await app.keyboard.press("mod+k");
   await app.waitFor(byId(OVERLAY_IDS.commandPalette));
-  await app.press(byId(OVERLAY_IDS.paletteDock("inspectSummary")));
+  await app.press(byId(OVERLAY_IDS.paletteDock("inspect")));
   await app.waitFor(byId(DOCK_IDS.root("right")));
   expect(app.texts(byId(DOCK_IDS.root("right"))).some((text) => text.includes("Inspect 摘要"))).toBe(true);
 
   await app.press(byId(DOCK_IDS.move("left")));
   // ~keep 当前页插入目标栏首位并打开目标栏；源栏非空保留打开并选相邻页。
-  expect(app.texts(byId(DOCK_IDS.title("right"))).join("")).toContain("Threads");
-  expect(app.texts(byId(DOCK_IDS.title("left"))).join("")).toContain("MCP & Skills");
+  expect(app.texts(byId(DOCK_IDS.capsule("right", "primary"))).join("")).toContain("Threads");
+  expect(app.texts(byId(DOCK_IDS.capsule("left", "primary"))).join("")).toContain("MCP & Skills");
   expect(app.shows(byId(DOCK_IDS.root("left")))).toBe(true);
 });
 

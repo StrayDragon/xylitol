@@ -252,10 +252,10 @@ test("UI-024/032：窄屏隐藏 Dock 保留展开意图，放大恢复且跨栏�
 
   await app.keyboard.press("mod+k");
   await app.waitFor(byId(OVERLAY_IDS.commandPalette));
-  await app.press(byId(OVERLAY_IDS.paletteDock("inspectSummary")));
+  await app.press(byId(OVERLAY_IDS.paletteDock("inspect")));
   await app.waitFor(byId(DOCK_IDS.root("right")));
   await app.press(byId(DOCK_IDS.move("left")));
-  expect(app.texts(byId(DOCK_IDS.title("right"))).join("")).toContain("Threads");
+  expect(app.texts(byId(DOCK_IDS.capsule("right", "primary"))).join("")).toContain("Threads");
   expect(app.texts(byId(DOCK_IDS.root("right"))).join("")).toContain("nsh 跨端主干");
   app.dispose();
 
@@ -264,10 +264,12 @@ test("UI-024/032：窄屏隐藏 Dock 保留展开意图，放大恢复且跨栏�
   stateStore.toggleDock("left");
   expect(stateStore.docks().left.open).toBe(true);
   stateStore.dispatchNav({ type: "RESIZE", viewportClass: "narrow", cols: 79 });
-  expect(stateStore.docks().left.open).toBe(true);
+  expect(stateStore.docks().left.open).toBe(false);
+  expect(stateStore.docks().left.openIntent).toBe(true);
   expect(stateStore.viewportCols()).toBe(79);
   stateStore.dispatchNav({ type: "RESIZE", viewportClass: "wide", cols: 120 });
   expect(stateStore.docks().left.open).toBe(true);
+  expect(stateStore.docks().left.openIntent).toBe(true);
   stateStore.dispose();
 });
 

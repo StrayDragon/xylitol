@@ -4,6 +4,7 @@
 import type { CommandDefinition } from "../commands";
 import type { InspectTab } from "../navigation";
 import type { AppStore, ThemeMode } from "../store";
+import { dockWidgetMeta, primaryEdgeForWidget } from "./dockWidgets";
 
 const INSPECT_TABS: readonly InspectTab[] = Object.freeze([
   "traceAndDiff",
@@ -14,6 +15,13 @@ const INSPECT_TABS: readonly InspectTab[] = Object.freeze([
 function parseThemeMode(value: string | undefined): ThemeMode | null {
   if (value === "light" || value === "dark" || value === "system") return value;
   return null;
+}
+
+function visibleDockEdge(store: AppStore): "left" | "right" | null {
+  const active = store.activeDock();
+  if (store.docks()[active].open) return active;
+  const other = active === "left" ? "right" : "left";
+  return store.docks()[other].open ? other : null;
 }
 
 export function runCommand(
@@ -80,6 +88,68 @@ export function runCommand(
         requested ?? (current === "system" ? "dark" : current === "dark" ? "light" : "system");
       store.setThemeMode(next);
       store.pushToast(`主题：${next}`, "info");
+      return;
+    }
+    case "dock": {
+      const action = (args[0] ?? "").toLowerCase();
+      const view = args[1];
+      if (action === "view") {
+        if (!view || !dockWidgetMeta(view)) {
+          store.pushToast("用法：/dock view <view>，如 /dock view files", "warning");
+          return;
+        }
+        store.openDockView(view, primaryEdgeForWidget(view));
+        return;
+      }
+      const edge = visibleDockEdge(store);
+      if (!edge) {
+        store.pushToast("当前没有可见的 Dock", "warning");
+        return;
+      }
+      if (action === "split") {
+        if (view && !dockWidgetMeta(view)) {
+          store.pushToast("未知 Dock 视图：" + view, "warning");
+          return;
+        }
+        store.splitDockPane(edge, view);
+        return;
+      }
+      if (action === "merge") {
+        store.mergeDockPane(edge);
+        return;
+      }
+      if (action === "move") {
+        store.moveDockView(edge);
+        return;
+      }
+      if (action === "menu") {
+        store.openDockViewMenu(edge);
+        return;
+      }
+      store.pushToast("用法：/dock <view|split|merge|move|menu> [view]", "warning");
+      return;
+    }
+    case "split": {
+      const edge = visibleDockEdge(store);
+      if (!edge) {
+        store.pushToast("当前没有可见的 Dock", "warning");
+        return;
+      }
+      const view = args[0];
+      if (view && !dockWidgetMeta(view)) {
+        store.pushToast("未知 Dock 视图：" + view, "warning");
+        return;
+      }
+      store.splitDockPane(edge, view);
+      return;
+    }
+    case "merge": {
+      const edge = visibleDockEdge(store);
+      if (!edge) {
+        store.pushToast("当前没有可见的 Dock", "warning");
+        return;
+      }
+      store.mergeDockPane(edge);
       return;
     }
     case "help":

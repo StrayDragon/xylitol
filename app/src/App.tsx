@@ -10,7 +10,7 @@ import { createAppStore, type AppStore } from "./store";
 import type { SurfaceBlock } from "./protocol";
 import { Composer } from "./components/Composer";
 import { DecisionCard } from "./components/DecisionCard";
-import { DockContainer } from "./components/DockContainer";
+import { DockContainer, DockStageDropZone } from "./components/DockContainer";
 import { EmptyState } from "./components/EmptyState";
 import { Footer } from "./components/Footer";
 import {
@@ -110,6 +110,26 @@ export function App(props: { store?: AppStore }) {
     if (first) store.removeFollowUp(first.thread_id, first.id);
   };
 
+  // ~keep 快捷键作用于最近交互且当前可见的 Dock；都不可见时退回记录边，由命令自身做 no-op。
+  const shortcutDockEdge = (): "left" | "right" => {
+    const active = store.activeDock();
+    if (store.docks()[active].open) return active;
+    const other = active === "left" ? "right" : "left";
+    return store.docks()[other].open ? other : active;
+  };
+
+  const cycleDockView = () => {
+    const edge = shortcutDockEdge();
+    const slot = store.docks()[edge];
+    if (!slot.open) return;
+    const views = slot.group.views;
+    if (views.length === 0) return;
+    const current = slot.group.primary?.id ?? null;
+    const index = views.findIndex((view) => view.id === current);
+    const next = views[(index + 1) % views.length];
+    if (next) store.switchDockView(edge, next.id);
+  };
+
   const globalHandlers: Record<string, () => void> = {
     [ACTION_IDS.composerCancel]: () => {
       store.dispatchNav({ type: "ESC" });
@@ -153,6 +173,31 @@ export function App(props: { store?: AppStore }) {
     },
     [ACTION_IDS.dockToggleRight]: () => {
       store.toggleDock("right");
+    },
+    [ACTION_IDS.dockViewMenu]: () => {
+      const edge = shortcutDockEdge();
+      if (!store.docks()[edge].open) return;
+      const menu = store.dockViewMenu();
+      if (menu && menu.edge === edge) {
+        store.closeDockViewMenu();
+      } else {
+        store.openDockViewMenu(edge);
+      }
+    },
+    [ACTION_IDS.dockNextView]: () => {
+      cycleDockView();
+    },
+    [ACTION_IDS.dockSplit]: () => {
+      const edge = shortcutDockEdge();
+      if (store.docks()[edge].open) store.splitDockPane(edge);
+    },
+    [ACTION_IDS.dockMerge]: () => {
+      const edge = shortcutDockEdge();
+      if (store.docks()[edge].open) store.mergeDockPane(edge);
+    },
+    [ACTION_IDS.dockMove]: () => {
+      const edge = shortcutDockEdge();
+      if (store.docks()[edge].open) store.moveDockView(edge);
     },
     [ACTION_IDS.surfaceToggleChecklist]: () => {
       const surface = [...store.surfaces()]
@@ -291,6 +336,7 @@ export function App(props: { store?: AppStore }) {
         <TopTabs store={store} />
         <View class="flex-1 flex-row">
           <DockContainer store={store} edge="left" />
+          <DockStageDropZone store={store}>
           <View class="flex-1">
             <If when={screen() === "S1_Start" && !store.isReadOnly()}>
               {() => <EmptyState store={store} />}
@@ -317,6 +363,7 @@ export function App(props: { store?: AppStore }) {
               {() => <InspectWorkspace store={store} />}
             </If>
           </View>
+          </DockStageDropZone>
           <DockContainer store={store} edge="right" />
         </View>
         <Footer store={store} />

@@ -58,11 +58,10 @@ import {
   createUiNavigationMachine,
   isSameNavigationState,
   projectNavigationSnapshot,
-  clampDockWidthCols,
   canShowDocks,
-  DOCK_DEFAULT_WIDTH_COLS,
-  DOCK_MIN_MAIN_COLS,
-  DOCK_MIN_WIDTH_COLS,
+  type DockEdge,
+  type DockLayoutCommand,
+  type DockPaneKey,
   type DocksState,
   type InspectTab,
   type TransitionResult,
@@ -70,6 +69,14 @@ import {
   type UiNavigationEvent,
   type UiNavigationState,
 } from "./navigation";
+import {
+  dockWidthRatioForCols,
+  isDockViewId,
+  nextSplitCandidate,
+  otherDockEdge,
+  resolveDockWidths,
+  type ResolvedDockWidths,
+} from "./dockLayout";
 import {
   defaultKeymapBindings,
   getAction,
@@ -107,32 +114,10 @@ export interface LightboxState {
   zoom: number;
 }
 
-// ~keep Dock 两栏运行时宽度（列数）：拖拽与键盘步进写入，按当前视口可用列数钳制；打开意图与页归属只归导航状态机。
-export interface DockWidths {
-  left: number;
-  right: number;
-}
-
-function fitDockWidths(
-  widths: DockWidths,
-  context: UiNavigationState["context"],
-): DockWidths {
-  if (!canShowDocks(context)) return widths;
-  let left = clampDockWidthCols(widths.left, context.viewportCols);
-  let right = clampDockWidthCols(widths.right, context.viewportCols);
-  if (!context.docks.left.open || !context.docks.right.open) return { left, right };
-  const available = Math.max(0, context.viewportCols - DOCK_MIN_MAIN_COLS);
-  let overflow = left + right - available;
-  while (
-    overflow > 0 &&
-    (left > DOCK_MIN_WIDTH_COLS || right > DOCK_MIN_WIDTH_COLS)
-  ) {
-    if (left >= right && left > DOCK_MIN_WIDTH_COLS) left -= 1;
-    else if (right > DOCK_MIN_WIDTH_COLS) right -= 1;
-    else break;
-    overflow -= 1;
-  }
-  return { left, right };
+// ~keep 视图选单浮层归属 UI 瞬态；布局本身仍只存在导航状态机（Slot/PaneGroup/View）。
+export interface DockViewMenuState {
+  readonly edge: DockEdge;
+  readonly pane: DockPaneKey;
 }
 
 export interface FollowUpItem {
@@ -281,7 +266,8 @@ export interface AppStore {
   readonly nav: () => UiNavigationState;
   readonly inspectTab: Signal<InspectTab>;
   readonly docks: Signal<DocksState>;
-  readonly dockWidths: Signal<DockWidths>;
+  readonly dockViewMenu: Signal<DockViewMenuState | null>;
+  readonly activeDock: Signal<DockEdge>;
   readonly viewportCols: Signal<number>;
   readonly toasts: Signal<ToastItem[]>;
   readonly frameTickets: Signal<Record<string, FrameTicketRecord>>;
@@ -369,11 +355,19 @@ export interface AppStore {
   setLightboxZoom(zoom: number): void;
   zoomLightbox(delta: number): void;
   setInspectTab(tab: InspectTab): void;
-  toggleDock(side: "left" | "right"): void;
-  closeDock(side: "left" | "right"): void;
-  setDockWidget(side: "left" | "right", widget: string): void;
-  moveDockPage(fromEdge: "left" | "right"): void;
-  setDockWidth(side: "left" | "right", cols: number): void;
+  dockWidths(): ResolvedDockWidths;
+  toggleDock(side: DockEdge): void;
+  closeDock(side: DockEdge): void;
+  openDockView(widgetId: string, edge: DockEdge): void;
+  switchDockView(edge: DockEdge, widget: string, pane?: DockPaneKey): void;
+  moveDockView(fromEdge: DockEdge, view?: string): void;
+  splitDockPane(edge: DockEdge, view?: string): void;
+  mergeDockPane(edge: DockEdge): void;
+  setSplitRatio(edge: DockEdge, ratio: number): void;
+  setDockWidth(side: DockEdge, cols: number): void;
+  dispatchDockCommand(command: DockLayoutCommand): void;
+  openDockViewMenu(edge: DockEdge, pane?: DockPaneKey): void;
+  closeDockViewMenu(): void;
   pushToast(message: string, variant?: ToastVariant, durationMs?: number): string;
   dismissToast(id: string): void;
   setThemeMode(mode: ThemeMode): void;
@@ -680,10 +674,8 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   const inspectTab = signal<InspectTab>("traceAndDiff");
   // ~keep docks 只镜像导航状态机 context，Dock 归属与打开意图仅保存在状态机上下文。
   const docks = signal<DocksState>(nav().context.docks);
-  const dockWidths = signal<DockWidths>({
-    left: DOCK_DEFAULT_WIDTH_COLS,
-    right: DOCK_DEFAULT_WIDTH_COLS,
-  });
+  const dockViewMenu = signal<DockViewMenuState | null>(null);
+  const activeDock = signal<DockEdge>("left");
   const viewportCols = signal<number>(nav().context.viewportCols);
   const toasts = signal<ToastItem[]>([]);
   const frameTickets = signal<Record<string, FrameTicketRecord>>({});
@@ -797,10 +789,6 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
         inspectTab.set(res.state.context.inspectTab);
         docks.set(res.state.context.docks);
         viewportCols.set(res.state.context.viewportCols);
-        const fitted = fitDockWidths(dockWidths(), res.state.context);
-        if (fitted.left !== dockWidths().left || fitted.right !== dockWidths().right) {
-          dockWidths.set(fitted);
-        }
       });
     }
     if (prevOverlay === "imageLightbox" && res.state.overlay === "none" && lightbox() !== null) {
@@ -2999,33 +2987,114 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     }
   };
 
-  const toggleDock = (side: "left" | "right") => {
+  // ~keep 宽度不是独立信号：由导航状态机 Slot.widthRatio + 视口列数纯函数派生。
+  const dockWidths = (): ResolvedDockWidths => {
+    const context = nav().context;
+    return resolveDockWidths(context.docks, context.viewportCols);
+  };
+
+  const closeDockViewMenu = () => {
+    const current = dockViewMenu();
+    if (current) dockViewMenu.set(null);
+  };
+
+  const closeDockViewMenuFor = (edge: DockEdge) => {
+    const current = dockViewMenu();
+    if (current && current.edge === edge) dockViewMenu.set(null);
+  };
+
+  const dispatchDockCommand = (command: DockLayoutCommand) => {
+    switch (command.type) {
+      case "MOVE_VIEW":
+        activeDock.set(command.to);
+        break;
+      case "TOGGLE_SLOT":
+      case "OPEN_SLOT":
+      case "CLOSE_SLOT":
+      case "SET_WIDTH_RATIO":
+      case "SET_SPLIT_RATIO":
+      case "SET_ACTIVE_VIEW":
+      case "OPEN_VIEW":
+      case "SPLIT_PANE":
+      case "MERGE_PANE":
+        activeDock.set(command.edge);
+        break;
+      default:
+        break;
+    }
+    dispatchNav({ type: "DOCK_LAYOUT", command });
+  };
+
+  const toggleDock = (side: DockEdge) => {
+    closeDockViewMenuFor(side);
+    activeDock.set(side);
     dispatchNav({ type: "TOGGLE_DOCK", edge: side });
   };
 
-  const closeDock = (side: "left" | "right") => {
+  const closeDock = (side: DockEdge) => {
+    closeDockViewMenuFor(side);
     dispatchNav({ type: "CLOSE_DOCK", edge: side });
   };
 
-  const setDockWidget = (side: "left" | "right", widget: string) => {
-    if (!widget) return;
-    dispatchNav({ type: "SET_DOCK_WIDGET", edge: side, widget });
+  const openDockView = (widgetId: string, edge: DockEdge) => {
+    if (!isDockViewId(widgetId)) return;
+    const wasOpen = nav().context.docks[edge].open;
+    dispatchDockCommand({ type: "OPEN_VIEW", edge, view: widgetId });
+    // ~keep 空间不足时不显示实体侧栏：沿用旧回落入口（左栏覆盖层 / 右栏 S3 Inspect），openIntent 已由 OPEN_VIEW 保留。
+    if (!wasOpen && !canShowDocks(nav().context)) {
+      dispatchNav({ type: "TOGGLE_DOCK", edge });
+    }
   };
 
-  const moveDockPage = (fromEdge: "left" | "right") => {
-    dispatchNav({ type: "MOVE_DOCK_PAGE", fromEdge });
+  const switchDockView = (edge: DockEdge, widget: string, pane: DockPaneKey = "primary") => {
+    if (!isDockViewId(widget)) return;
+    dispatchDockCommand({ type: "SET_ACTIVE_VIEW", edge, view: widget, pane });
   };
 
-  const setDockWidth = (side: "left" | "right", cols: number) => {
-    const next = fitDockWidths(
-      {
-        ...dockWidths(),
-        [side]: clampDockWidthCols(cols, nav().context.viewportCols),
-      },
-      nav().context,
-    );
-    if (next.left === dockWidths().left && next.right === dockWidths().right) return;
-    dockWidths.set(next);
+  const moveDockView = (fromEdge: DockEdge, view?: string) => {
+    const group = nav().context.docks[fromEdge].group;
+    const id = view ?? group.primary?.id ?? null;
+    if (!id || !isDockViewId(id)) return;
+    dispatchDockCommand({
+      type: "MOVE_VIEW",
+      view: id,
+      from: fromEdge,
+      to: otherDockEdge(fromEdge),
+      placement: "tabStrip",
+    });
+  };
+
+  const splitDockPane = (edge: DockEdge, view?: string) => {
+    const group = nav().context.docks[edge].group;
+    // ~keep 自动分屏只在单栏时生效；已有下方分屏时仅显式指定 View 才替换，头部按钮与 Alt+S 保持一致。
+    if (!view && group.split) return;
+    const target = view && isDockViewId(view) ? view : nextSplitCandidate(group);
+    if (!target) return;
+    dispatchDockCommand({ type: "SPLIT_PANE", edge, view: target });
+  };
+
+  const mergeDockPane = (edge: DockEdge) => {
+    dispatchDockCommand({ type: "MERGE_PANE", edge });
+  };
+
+  const setSplitRatio = (edge: DockEdge, ratio: number) => {
+    dispatchDockCommand({ type: "SET_SPLIT_RATIO", edge, ratio });
+  };
+
+  const setDockWidth = (side: DockEdge, cols: number) => {
+    const ratio = dockWidthRatioForCols(cols, nav().context.viewportCols);
+    dispatchDockCommand({ type: "SET_WIDTH_RATIO", edge: side, ratio });
+  };
+
+  const openDockViewMenu = (edge: DockEdge, pane: DockPaneKey = "primary") => {
+    const context = nav().context;
+    const slot = context.docks[edge];
+    if (!slot.open || !canShowDocks(context)) return;
+    const group = slot.group;
+    const view = pane === "split" ? group.split : group.primary;
+    if (!view) return;
+    activeDock.set(edge);
+    dockViewMenu.set({ edge, pane });
   };
 
   const dispose = () => {
@@ -3141,10 +3210,19 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     setInspectTab,
     toggleDock,
     closeDock,
-    setDockWidget,
-    moveDockPage,
+    openDockView,
+    switchDockView,
+    moveDockView,
+    splitDockPane,
+    mergeDockPane,
+    setSplitRatio,
     dockWidths,
     setDockWidth,
+    dispatchDockCommand,
+    openDockViewMenu,
+    closeDockViewMenu,
+    dockViewMenu,
+    activeDock,
     pushToast,
     dismissToast,
     setThemeMode,

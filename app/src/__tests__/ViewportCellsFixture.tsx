@@ -280,8 +280,6 @@ async function mountScenario(): Promise<void> {
   } else if (scenario !== "start") {
     seedConversation(store);
     if (scenario === "conversation-docks") {
-      store.setDockWidget("left", "threads");
-      store.setDockWidget("right", "inspectSummary");
       store.toggleDock("left");
       store.toggleDock("right");
     }

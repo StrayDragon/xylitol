@@ -13,10 +13,56 @@ import {
   type PureMachineSnapshot,
   type PureStateMachine,
 } from "./vendor/xstate";
+import {
+  docksEqual,
+  normalizeDocks,
+  reduceDockLayout,
+  syncDockLayout,
+  type DockEdge,
+  type DockLayoutCommand,
+  type DockSlot,
+  type DockView,
+  type DocksState,
+  type PaneGroup,
+} from "./dockLayout";
+
+export type {
+  DockDragPayload,
+  DockDropTarget,
+  DockDropZone,
+  DockEdge,
+  DockLayoutCommand,
+  DockPaneKey,
+  DockSlot,
+  DockView,
+  DockViewId,
+  DocksState,
+  PaneGroup,
+} from "./dockLayout";
+export {
+  DEFAULT_DOCK_VIEW_IDS,
+  DOCK_DEFAULT_SPLIT_RATIO,
+  DOCK_DEFAULT_WIDTH_COLS,
+  DOCK_DEFAULT_WIDTH_RATIO,
+  DOCK_MAX_WIDTH_COLS,
+  DOCK_MIN_MAIN_COLS,
+  DOCK_MIN_WIDTH_COLS,
+  DOCK_SPLIT_RATIO_MAX,
+  DOCK_SPLIT_RATIO_MIN,
+  DOCK_WIDTH_RATIO_MAX,
+  DOCK_WIDTH_RATIO_MIN,
+  clampDockSplitRatio,
+  clampDockWidthCols,
+  clampDockWidthRatio,
+  createInitialDocks,
+  dockWidthRatioForCols,
+  isDockViewId,
+  resolveDockWidths,
+  validateDockLayout,
+} from "./dockLayout";
 
 export type ScreenState = "S1_Start" | "S2_Conversation" | "S3_Inspect";
 export type HeaderMode = "hidden" | "minimal" | "inspectTabs";
-export type DockEdge = "left" | "right";
 
 export type OverlayState =
   | "none"
@@ -32,49 +78,11 @@ export type ToastState = "idle" | "visible";
 
 export type InspectTab = "traceAndDiff" | "payloadViewer" | "compare";
 
-export type DockWidget =
-  | "threads"
-  | "mcpSkills"
-  | "inspectSummary"
-  | "activeSurface"
-  | "btwBranch";
-
 export type SurfaceKind = "tui" | "webApp";
 
 export type ViewportClass = "narrow" | "standard" | "wide";
 
 export type DiffLayoutMode = "unified" | "split";
-
-export interface DockSlotState {
-  open: boolean;
-  pages: DockWidget[];
-  activeWidget: DockWidget | null;
-}
-
-export interface DocksState {
-  left: DockSlotState;
-  right: DockSlotState;
-}
-
-// ~keep 左右栏默认页签归属；页移动后实际归属随 pages 列表更新，状态机是唯一真源。
-export const DEFAULT_DOCK_PAGES: Readonly<Record<DockEdge, readonly DockWidget[]>> =
-  Object.freeze({
-    left: Object.freeze(["threads", "mcpSkills", "btwBranch"] as const),
-    right: Object.freeze(["inspectSummary", "activeSurface"] as const),
-  });
-
-function normalizeDockSlot(
-  edge: DockEdge,
-  slot?: Partial<DockSlotState>,
-): DockSlotState {
-  // ~keep pages 显式给出时按原样保留（含排空后的空列表），缺省才补默认归属。
-  const pages = slot?.pages ? [...slot.pages] : [...DEFAULT_DOCK_PAGES[edge]];
-  const active =
-    slot?.activeWidget && pages.includes(slot.activeWidget)
-      ? slot.activeWidget
-      : (pages[0] ?? null);
-  return { open: slot?.open ?? false, pages, activeWidget: active };
-}
 
 export interface UiNavigationContext {
   surface: SurfaceKind;
@@ -113,9 +121,7 @@ export type UiNavigationEvent =
   | { type: "ESC" }
   | { type: "TOGGLE_DOCK"; edge: DockEdge }
   | { type: "CLOSE_DOCK"; edge: DockEdge }
-  | { type: "MOVE_DOCK_PAGE"; fromEdge: DockEdge }
-  | { type: "SET_DOCK_WIDGET"; edge: DockEdge; widget: string }
-  | { type: "ADD_DOCK_PAGE"; edge: DockEdge; widget: DockWidget }
+  | { type: "DOCK_LAYOUT"; command: DockLayoutCommand }
   | { type: "SCROLL_DETACH" }
   | { type: "STREAM_APPEND" }
   | { type: "JUMP_TO_BOTTOM" }
@@ -143,20 +149,6 @@ export function viewportClassFromCols(cols: number): ViewportClass {
 }
 
 export const DOCK_MIN_COLS = 86;
-
-// ~keep Dock 宽度上下限按运行时可用视口列数换算：仅护住主对话区最小列数，不写死像素断点。
-export const DOCK_MIN_WIDTH_COLS = 20;
-export const DOCK_MAX_WIDTH_COLS = 60;
-export const DOCK_DEFAULT_WIDTH_COLS = 28;
-export const DOCK_MIN_MAIN_COLS = 40;
-
-export function clampDockWidthCols(cols: number, viewportCols: number): number {
-  const maxCols = Math.max(
-    DOCK_MIN_WIDTH_COLS,
-    Math.min(DOCK_MAX_WIDTH_COLS, viewportCols - DOCK_MIN_MAIN_COLS),
-  );
-  return Math.min(maxCols, Math.max(DOCK_MIN_WIDTH_COLS, Math.round(cols)));
-}
 
 export function canShowDocks(
   ctx: Pick<UiNavigationContext, "viewportClass"> & { viewportCols?: number },
@@ -187,10 +179,11 @@ function buildInitialContext(
     surface: overrides?.surface ?? "tui",
     viewportClass,
     viewportCols,
-    docks: {
-      left: normalizeDockSlot("left", overrides?.docks?.left),
-      right: normalizeDockSlot("right", overrides?.docks?.right),
-    },
+    // ~keep 初始可见性同样只由 openIntent && canShowDocks 派生；旧结构缺口由 normalizeDocks 补默认。
+    docks: syncDockLayout(
+      normalizeDocks(overrides?.docks),
+      canShowDocks({ viewportClass, viewportCols }),
+    ),
     inspectTab: overrides?.inspectTab ?? "traceAndDiff",
     isReadOnly: overrides?.isReadOnly ?? false,
     isRunning: overrides?.isRunning ?? false,
@@ -270,16 +263,6 @@ export function createUiNavigationMachine(
         event.type === "TOGGLE_DOCK" &&
         event.edge === "right" &&
         !canShowDocks(context),
-      canMoveDockPage: ({ context, event }) =>
-        event.type === "MOVE_DOCK_PAGE" &&
-        context.docks[event.fromEdge].activeWidget !== null,
-      ownsDockWidget: ({ context, event }) =>
-        event.type === "SET_DOCK_WIDGET" &&
-        context.docks[event.edge].pages.includes(event.widget as DockWidget),
-      lacksDockPage: ({ context, event }) =>
-        event.type === "ADD_DOCK_PAGE" &&
-        !context.docks.left.pages.includes(event.widget) &&
-        !context.docks.right.pages.includes(event.widget),
     },
     actions: {
       cancel_turn_and_pause_queue: () => {},
@@ -306,26 +289,11 @@ export function createUiNavigationMachine(
         actions: assign({
           docks: ({ context, event }) => {
             if (event.type !== "TOGGLE_DOCK") return context.docks;
-            const slot = context.docks[event.edge];
-            if (slot.open) {
-              return { ...context.docks, [event.edge]: { ...slot, open: false } };
-            }
-            // ~keep 打开时 pages 为空则补该栏默认页签并选中首页；已被他栏拥有的默认页不重复接管，维持单一归属。
-            const other = context.docks[event.edge === "left" ? "right" : "left"];
-            const pages =
-              slot.pages.length > 0
-                ? [...slot.pages]
-                : DEFAULT_DOCK_PAGES[event.edge].filter(
-                    (widget) => !other.pages.includes(widget),
-                  );
-            const activeWidget =
-              slot.activeWidget && pages.includes(slot.activeWidget)
-                ? slot.activeWidget
-                : (pages[0] ?? null);
-            return {
-              ...context.docks,
-              [event.edge]: { open: true, pages, activeWidget },
-            };
+            return reduceDockLayout(
+              context.docks,
+              { type: "TOGGLE_SLOT", edge: event.edge },
+              canShowDocks(context),
+            ).docks;
           },
         }),
       },
@@ -333,72 +301,24 @@ export function createUiNavigationMachine(
         actions: assign({
           docks: ({ context, event }) => {
             if (event.type !== "CLOSE_DOCK") return context.docks;
-            const slot = context.docks[event.edge];
-            if (!slot.open) return context.docks;
-            return { ...context.docks, [event.edge]: { ...slot, open: false } };
+            return reduceDockLayout(
+              context.docks,
+              { type: "CLOSE_SLOT", edge: event.edge },
+              canShowDocks(context),
+            ).docks;
           },
         }),
       },
-      // ~keep 跨栏移动只作用于源栏当前页：插入目标栏首位并设为当前页且打开目标栏；源栏非空保留打开并选中相邻页，源栏空则关闭并清除打开意图。
-      MOVE_DOCK_PAGE: {
-        guard: "canMoveDockPage",
+      // ~keep 唯一布局入口：导航状态机、Store、命令面板、快捷键与拖拽落点都只消费同一份纯 reducer。
+      DOCK_LAYOUT: {
         actions: assign({
           docks: ({ context, event }) => {
-            if (event.type !== "MOVE_DOCK_PAGE") return context.docks;
-            const from = context.docks[event.fromEdge];
-            const toEdge: DockEdge = event.fromEdge === "left" ? "right" : "left";
-            const to = context.docks[toEdge];
-            const page = from.activeWidget;
-            if (page === null) return context.docks;
-            const index = from.pages.indexOf(page);
-            const fromPages = from.pages.filter((widget) => widget !== page);
-            const toPages = [page, ...to.pages.filter((widget) => widget !== page)];
-            const neighbor =
-              fromPages.length > 0
-                ? fromPages[Math.min(index, fromPages.length - 1)] ?? null
-                : null;
-            return {
-              ...context.docks,
-              [event.fromEdge]:
-                fromPages.length > 0
-                  ? { open: from.open, pages: fromPages, activeWidget: neighbor }
-                  : { open: false, pages: fromPages, activeWidget: null },
-              [toEdge]: { open: true, pages: toPages, activeWidget: page },
-            };
-          },
-        }),
-      },
-      // ~keep SET_DOCK_WIDGET 仅在页归属当前栏时切换当前页；打开容器由 Dock 开关或命令显式完成。
-      SET_DOCK_WIDGET: {
-        guard: "ownsDockWidget",
-        actions: assign({
-          docks: ({ context, event }) => {
-            if (event.type !== "SET_DOCK_WIDGET") return context.docks;
-            const slot = context.docks[event.edge];
-            const widget = event.widget as DockWidget;
-            if (slot.activeWidget === widget) return context.docks;
-            return {
-              ...context.docks,
-              [event.edge]: { ...slot, activeWidget: widget },
-            };
-          },
-        }),
-      },
-      // ~keep 补齐未归属任何栏的页签：插入目标栏首位并设为当前页，打开意图保持不变。
-      ADD_DOCK_PAGE: {
-        guard: "lacksDockPage",
-        actions: assign({
-          docks: ({ context, event }) => {
-            if (event.type !== "ADD_DOCK_PAGE") return context.docks;
-            const slot = context.docks[event.edge];
-            return {
-              ...context.docks,
-              [event.edge]: {
-                ...slot,
-                pages: [event.widget, ...slot.pages],
-                activeWidget: event.widget,
-              },
-            };
+            if (event.type !== "DOCK_LAYOUT") return context.docks;
+            return reduceDockLayout(
+              context.docks,
+              event.command,
+              canShowDocks(context),
+            ).docks;
           },
         }),
       },
@@ -427,12 +347,13 @@ export function createUiNavigationMachine(
               : event.viewportClass === "standard"
                 ? 100
                 : 120);
+          const nextViewport = { viewportClass: event.viewportClass, viewportCols: cols };
           return {
             viewportClass: event.viewportClass,
             viewportCols: cols,
             diffLayout: wide ? "split" : "unified",
-            // ~keep 仅更新视口事实；Dock 可见性由 canShowDocks 派生，空间不足时仅隐藏并保留打开意图，空间恢复后按意图显示。
-            docks: context.docks,
+            // ~keep 视口能力变化只同步 open；openIntent 与布局原样保留，空间恢复后按意图重新可见。
+            docks: syncDockLayout(context.docks, canShowDocks(nextViewport)),
           };
         }),
       },
@@ -557,6 +478,28 @@ export function createUiNavigationMachine(
 
 export const uiNavigationMachine = createUiNavigationMachine();
 
+function cloneDockView(view: DockView | null): DockView | null {
+  return view ? { id: view.id } : null;
+}
+
+function clonePaneGroup(group: PaneGroup): PaneGroup {
+  return {
+    views: group.views.map((view) => ({ id: view.id })),
+    primary: cloneDockView(group.primary),
+    split: cloneDockView(group.split),
+    splitRatio: group.splitRatio,
+  };
+}
+
+function cloneDockSlot(slot: DockSlot): DockSlot {
+  return {
+    open: slot.open,
+    openIntent: slot.openIntent,
+    widthRatio: slot.widthRatio,
+    group: clonePaneGroup(slot.group),
+  };
+}
+
 export function projectNavigationSnapshot(
   snapshot: PureMachineSnapshot<UiNavigationContext, UiNavigationEvent>,
 ): UiNavigationState {
@@ -573,14 +516,8 @@ export function projectNavigationSnapshot(
     context: {
       ...snapshot.context,
       docks: {
-        left: {
-          ...snapshot.context.docks.left,
-          pages: [...snapshot.context.docks.left.pages],
-        },
-        right: {
-          ...snapshot.context.docks.right,
-          pages: [...snapshot.context.docks.right.pages],
-        },
+        left: cloneDockSlot(snapshot.context.docks.left),
+        right: cloneDockSlot(snapshot.context.docks.right),
       },
       topTabsVisible: screen === "S3_Inspect",
     },
@@ -603,12 +540,7 @@ export function isSameNavigationState(a: UiNavigationState, b: UiNavigationState
     ca.unreadStreamCount === cb.unreadStreamCount &&
     ca.diffLayout === cb.diffLayout &&
     ca.topTabsVisible === cb.topTabsVisible &&
-    ca.docks.left.open === cb.docks.left.open &&
-    ca.docks.left.activeWidget === cb.docks.left.activeWidget &&
-    ca.docks.left.pages.join(",") === cb.docks.left.pages.join(",") &&
-    ca.docks.right.open === cb.docks.right.open &&
-    ca.docks.right.activeWidget === cb.docks.right.activeWidget &&
-    ca.docks.right.pages.join(",") === cb.docks.right.pages.join(",")
+    docksEqual(ca.docks, cb.docks)
   );
 }
 

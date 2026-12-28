@@ -1,46 +1,530 @@
 // ~keep
-// 左右 Dock 容器：页签归属由状态机 pages 决定；可见页签按运行时测得宽度溢出为「更多(N)」菜单，内侧分隔条可拖拽/键盘调宽，空间不足时仅隐藏并保留打开意图。
+// 左右 Dock 容器：单行快切头部（胶囊 + 分屏/跨栏/关闭）+ 栏内上下分屏（可拖拽分隔条、下栏标题）。
+// 全部布局状态归 dockLayout 纯 reducer，容器只消费 Store 信号并映射为统一布局指令；GUI 拖拽落点与服务端命令同源。
 
-import { computed, effect, signal, Text, View } from "nsh";
+import {
+  computed,
+  effect,
+  platform,
+  Scroll,
+  signal,
+  Text,
+  View,
+  type JSX,
+  type Signal,
+} from "nsh";
 import {
   canShowDocks,
-  clampDockWidthCols,
   DOCK_MAX_WIDTH_COLS,
   DOCK_MIN_WIDTH_COLS,
-  type DockWidget,
+  DOCK_SPLIT_RATIO_MAX,
+  DOCK_SPLIT_RATIO_MIN,
+  clampDockWidthCols,
+  type DockDragPayload,
+  type DockDropZone,
+  type DockEdge,
+  type DockPaneKey,
+  type DockViewId,
 } from "../navigation";
+import {
+  nextSplitCandidate,
+  parseDockDragPayload,
+  resolveDockDropCommand,
+  resolveDockDropZone,
+  resolveStageDropZone,
+} from "../dockLayout";
 import { THREAD_STATUS_LABEL, type AppStore } from "../store";
 import {
   Button,
+  GridViewMenu,
   Icon,
   Input,
   LAYOUT,
-  Menu,
   ResizeHandle,
   TreeView,
+  safeHandler,
+  type UiGridViewMenuItem,
 } from "../ui";
-import { dockWidgetMeta, fitDockTabs } from "./dockWidgets";
-import { classifyMcpState, MCP_PANEL_LABEL, MCP_PANEL_TONE } from "./mcpState";
+import {
+  DOCK_VIEW_GRID_COLUMNS,
+  DOCK_VIEW_GRID_PAGE_SIZE,
+  dockViewPageOf,
+  dockWidgetTitle,
+  paginateDockViews,
+} from "./dockWidgets";
+import { classifyMcpState, MCP_PANEL_LABEL } from "./mcpState";
+import { buildTraceTree } from "../selectors";
+import { flattenTraceNodes, traceDiffModel } from "./inspect/trace";
 
 export const DOCK_IDS = {
   root: (edge: string) => `dock-${edge}`,
-  title: (edge: string) => `dock-title-${edge}`,
+  header: (edge: string) => `dock-header-${edge}`,
+  capsule: (edge: string, pane: string) => `dock-capsule-${edge}-${pane}`,
+  viewMenu: (edge: string, pane: string) => `dock-view-menu-${edge}-${pane}`,
+  gridView: (edge: string, pane: string, viewId: string) =>
+    `dock-grid-view-${edge}-${pane}-${viewId}`,
+  gridSplit: (edge: string, pane: string, viewId: string) =>
+    `dock-grid-split-${edge}-${pane}-${viewId}`,
+  gridPrev: (edge: string, pane: string) => `dock-grid-prev-${edge}-${pane}`,
+  gridNext: (edge: string, pane: string) => `dock-grid-next-${edge}-${pane}`,
+  gridPage: (edge: string, pane: string) => `dock-grid-page-${edge}-${pane}`,
+  split: (edge: string) => `dock-split-${edge}`,
+  collapse: (edge: string) => `dock-collapse-${edge}`,
   move: (edge: string) => `dock-move-${edge}`,
   close: (edge: string) => `dock-close-${edge}`,
-  tabs: (edge: string) => `dock-tabs-${edge}`,
-  widget: (edge: string, widgetId: string) => `dock-widget-${edge}-${widgetId}`,
-  more: (edge: string) => `dock-more-${edge}`,
-  moreItem: (widgetId: string) => `dock-more-item-${widgetId}`,
   resize: (edge: string) => `dock-resize-${edge}`,
+  paneGroup: (edge: string) => `dock-pane-group-${edge}`,
+  pane: (edge: string, pane: string) => `dock-pane-${edge}-${pane}`,
+  splitHeader: (edge: string) => `dock-split-header-${edge}`,
+  resizeSplit: (edge: string) => `dock-resize-split-${edge}`,
+  dropHint: (edge: string) => `dock-drop-hint-${edge}`,
+  empty: (edge: string) => `dock-empty-${edge}`,
+  filter: (edge: string, pane: string) => `dock-filter-${edge}-${pane}`,
   threads: (edge: string) => `dock-threads-${edge}`,
-  filter: (edge: string) => `dock-filter-${edge}`,
   threadsTree: (edge: string) => `dock-threads-tree-${edge}`,
   mcp: (edge: string) => `dock-mcp-${edge}`,
   mcpTree: (edge: string) => `dock-mcp-tree-${edge}`,
   inspect: (edge: string) => `dock-inspect-${edge}`,
   surface: (edge: string) => `dock-surface-${edge}`,
   btw: (edge: string) => `dock-btw-${edge}`,
+  files: (edge: string) => `dock-files-${edge}`,
+  outline: (edge: string) => `dock-outline-${edge}`,
+  tasks: (edge: string) => `dock-tasks-${edge}`,
+  logs: (edge: string) => `dock-logs-${edge}`,
+  diffs: (edge: string) => `dock-diffs-${edge}`,
 } as const;
+
+export const DOCK_STAGE_IDS = {
+  root: "dock-stage-drop-zone",
+  hint: (zone: string) => `dock-stage-hint-${zone}`,
+} as const;
+
+const isTerminalIdiom = platform.idiom === "terminal";
+
+// ~keep GUI 头部行含上下内边距的总落点高度；TUI 无鼠标拖拽，不需要落点提示。
+function dockHeaderBandPt(): number {
+  return isTerminalIdiom ? LAYOUT.topTabsHeightPt : 24;
+}
+
+function splitHandleHeightPt(): number {
+  return isTerminalIdiom ? LAYOUT.cellHeightPt : 1;
+}
+
+export function DockContainer(props: { store: AppStore; edge: DockEdge }) {
+  const slot = () => props.store.docks()[props.edge];
+  const group = () => slot().group;
+  const visible = () => slot().open && canShowDocks(props.store.nav().context);
+  const primaryView = (): DockViewId | null => group().primary?.id ?? null;
+  const hasSplit = (): boolean => group().split !== null;
+  const splitRatio = (): number => group().splitRatio;
+
+  const groupHeightPt = signal(0);
+  const dropZone = signal<DockDropZone | null>(null);
+  const dropHeightPt = signal(0);
+  const viewMenuPage = signal(0);
+
+  const widthBounds = () => {
+    const viewportCols = props.store.nav().context.viewportCols;
+    const minPt = clampDockWidthCols(DOCK_MIN_WIDTH_COLS, viewportCols) * LAYOUT.cellWidthPt;
+    const maxPt = Math.max(
+      minPt,
+      clampDockWidthCols(DOCK_MAX_WIDTH_COLS, viewportCols) * LAYOUT.cellWidthPt,
+    );
+    return { minPt, maxPt };
+  };
+  const widthPt = () => {
+    const { minPt, maxPt } = widthBounds();
+    const cols = props.store.dockWidths()[props.edge];
+    return Math.min(maxPt, Math.max(minPt, cols * LAYOUT.cellWidthPt));
+  };
+  const applyWidthPt = (nextPt: number) => {
+    props.store.setDockWidth(props.edge, Math.round(nextPt / LAYOUT.cellWidthPt));
+  };
+
+  const splitDisabled = (): boolean => hasSplit() || nextSplitCandidate(group()) === null;
+  const moveLabel = () => (props.edge === "left" ? "移至右栏" : "移至左栏");
+  const moveIcon = () => (props.edge === "left" ? "moveRight" : "moveLeft");
+  const closeLabel = () => (props.edge === "left" ? "关闭左栏" : "关闭右栏");
+
+  const splitAreaPt = () => Math.max(1, groupHeightPt() - splitHandleHeightPt());
+
+  // ~keep 菜单打开时若对应槽隐藏或下方分屏消失，立即关闭浮层，避免恢复可见后意外重开。
+  effect(() => {
+    const menu = props.store.dockViewMenu();
+    if (!menu || menu.edge !== props.edge) return;
+    if (!visible()) {
+      props.store.closeDockViewMenu();
+      return;
+    }
+    if (menu.pane === "split" && !group().split) {
+      props.store.closeDockViewMenu();
+    }
+  });
+
+  const handleDragOver = safeHandler(
+    (event: { value: unknown; x: number; y: number; width: number; height: number }) => {
+      if (!parseDockDragPayload(event.value)) return;
+      const zone = resolveDockDropZone(event.y, event.height, dockHeaderBandPt());
+      dropZone.set(zone);
+      dropHeightPt.set(event.height);
+    },
+  );
+  const handleDragLeave = safeHandler(() => {
+    dropZone.set(null);
+  });
+  const handleDrop = safeHandler(
+    (event: { value: unknown; x: number; y: number; width: number; height: number }) => {
+      const payload = parseDockDragPayload(event.value);
+      dropZone.set(null);
+      if (!payload) return;
+      const zone = resolveDockDropZone(event.y, event.height, dockHeaderBandPt());
+      if (!zone) return;
+      const command = resolveDockDropCommand(props.store.docks(), payload, {
+        zone,
+        edge: props.edge,
+      });
+      if (command) props.store.dispatchDockCommand(command);
+    },
+  );
+  const dropTopPt = (): number => {
+    const zone = dropZone();
+    const height = dropHeightPt();
+    const header = dockHeaderBandPt();
+    const content = Math.max(0, height - header);
+    if (zone === "tabStrip") return 0;
+    if (zone === "upper") return header;
+    if (zone === "lower") return header + content / 2;
+    return 0;
+  };
+  const dropHeight = (): number => {
+    const zone = dropZone();
+    if (!zone) return 0;
+    const height = dropHeightPt();
+    const header = dockHeaderBandPt();
+    if (zone === "tabStrip") return header;
+    return Math.max(0, (height - header) / 2);
+  };
+
+  return (
+    <If when={visible()}>
+      {() => (
+        <View
+          testID={DOCK_IDS.root(props.edge)}
+          class="relative flex-row border-border"
+          style={{ width: widthPt() }}
+          canDrop={(value) => parseDockDragPayload(value) !== null}
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={handleDrop}
+        >
+          <If when={props.edge === "right"}>
+            {() => (
+              <ResizeHandle
+                testID={DOCK_IDS.resize(props.edge)}
+                accessibilityLabel="调整右栏宽度"
+                valuePt={widthPt()}
+                minPt={widthBounds().minPt}
+                maxPt={widthBounds().maxPt}
+                direction={-1}
+                onChange={applyWidthPt}
+              />
+            )}
+          </If>
+          {/* ~keep 外框保持无填色以保留 TUI 边栏分割线，内层单独填充 sidebar Surface。 */}
+          <View
+            class={`flex-1 flex-col bg-sidebar px-2 ${
+              isTerminalIdiom ? "gap-4" : "gap-1 py-1"
+            }`}
+          >
+            <View
+              testID={DOCK_IDS.header(props.edge)}
+              class="flex-row shrink-0 items-center gap-1"
+              style={{ height: LAYOUT.topTabsHeightPt }}
+            >
+              <DockViewCapsule
+                store={props.store}
+                edge={props.edge}
+                pane="primary"
+                pageSignal={viewMenuPage}
+              />
+              <View class="flex-row shrink-0 items-center gap-0.5">
+                <Button
+                  testID={DOCK_IDS.split(props.edge)}
+                  variant="ghost"
+                  size="xs"
+                  class="px-1"
+                  disabled={splitDisabled()}
+                  accessibilityLabel="在下方分屏"
+                  onPress={() => props.store.splitDockPane(props.edge)}
+                >
+                  <Icon name="rule" tone="neutral" size="xs" />
+                </Button>
+                <Button
+                  testID={DOCK_IDS.move(props.edge)}
+                  variant="ghost"
+                  size="xs"
+                  class="px-1"
+                  disabled={primaryView() === null}
+                  accessibilityLabel={moveLabel()}
+                  onPress={() => props.store.moveDockView(props.edge)}
+                >
+                  <Icon name={moveIcon()} tone="neutral" size="xs" />
+                </Button>
+                <Button
+                  testID={DOCK_IDS.close(props.edge)}
+                  variant="ghost"
+                  size="xs"
+                  class="px-1"
+                  accessibilityLabel={closeLabel()}
+                  onPress={() => props.store.closeDock(props.edge)}
+                >
+                  <Icon name="close" tone="neutral" size="xs" />
+                </Button>
+              </View>
+            </View>
+
+            <View
+              testID={DOCK_IDS.paneGroup(props.edge)}
+              class="flex-1 flex-col"
+              onLayout={(event: { bounds: { size: { height: number } } }) => {
+                groupHeightPt.set(event.bounds.size.height);
+              }}
+            >
+              <View
+                testID={DOCK_IDS.pane(props.edge, "primary")}
+                class="flex-col"
+                style={{
+                  flexGrow: hasSplit() ? splitRatio() : 1,
+                  flexShrink: 1,
+                  flexBasis: 0,
+                }}
+              >
+                <DockPaneBody store={props.store} edge={props.edge} pane="primary" />
+              </View>
+              <If when={hasSplit()}>
+                {() => (
+                  <ResizeHandle
+                    testID={DOCK_IDS.resizeSplit(props.edge)}
+                    accessibilityLabel="调整上下分屏比例"
+                    orientation="horizontal"
+                    valuePt={splitRatio() * splitAreaPt()}
+                    minPt={DOCK_SPLIT_RATIO_MIN * splitAreaPt()}
+                    maxPt={DOCK_SPLIT_RATIO_MAX * splitAreaPt()}
+                    stepPt={LAYOUT.cellHeightPt}
+                    onChange={(valuePt) => {
+                      props.store.setSplitRatio(props.edge, valuePt / splitAreaPt());
+                    }}
+                  />
+                )}
+              </If>
+              <If when={hasSplit()}>
+                {() => (
+                  <View
+                    testID={DOCK_IDS.pane(props.edge, "split")}
+                    class="flex-col"
+                    style={{
+                      flexGrow: 1 - splitRatio(),
+                      flexShrink: 1,
+                      flexBasis: 0,
+                    }}
+                  >
+                    <View
+                      testID={DOCK_IDS.splitHeader(props.edge)}
+                      class="flex-row shrink-0 items-center gap-1"
+                      style={{ height: LAYOUT.topTabsHeightPt }}
+                    >
+                      <DockViewCapsule
+                        store={props.store}
+                        edge={props.edge}
+                        pane="split"
+                        pageSignal={viewMenuPage}
+                      />
+                      <Button
+                        testID={DOCK_IDS.collapse(props.edge)}
+                        variant="ghost"
+                        size="xs"
+                        class="shrink-0 px-1"
+                        accessibilityLabel="收起下方分屏"
+                        onPress={() => props.store.mergeDockPane(props.edge)}
+                      >
+                        <Text class="select-none text-xs text-muted-foreground">收起</Text>
+                      </Button>
+                    </View>
+                    <DockPaneBody store={props.store} edge={props.edge} pane="split" />
+                  </View>
+                )}
+              </If>
+            </View>
+          </View>
+          <If when={props.edge === "left"}>
+            {() => (
+              <ResizeHandle
+                testID={DOCK_IDS.resize(props.edge)}
+                accessibilityLabel="调整左栏宽度"
+                valuePt={widthPt()}
+                minPt={widthBounds().minPt}
+                maxPt={widthBounds().maxPt}
+                direction={1}
+                onChange={applyWidthPt}
+              />
+            )}
+          </If>
+          <If when={dropZone() !== null}>
+            {() => (
+              <View
+                testID={DOCK_IDS.dropHint(props.edge)}
+                accessibilityElementsHidden
+                class="absolute rounded-(--radius) border border-dashed border-primary/40 bg-primary/5"
+                style={{
+                  left: 0,
+                  right: 0,
+                  top: dropTopPt(),
+                  height: dropHeight(),
+                }}
+              />
+            )}
+          </If>
+        </View>
+      )}
+    </If>
+  );
+}
+
+function DockViewCapsule(props: {
+  store: AppStore;
+  edge: DockEdge;
+  pane: DockPaneKey;
+  pageSignal: Signal<number>;
+}) {
+  const slot = () => props.store.docks()[props.edge];
+  const group = () => slot().group;
+  const view = (): DockViewId | null => {
+    const g = group();
+    return (props.pane === "split" ? g.split : g.primary)?.id ?? null;
+  };
+  const title = () => (view() ? dockWidgetTitle(view() as string) : "无视图");
+  const viewIds = computed(() => group().views.map((item) => item.id));
+  const indexLabel = () => {
+    const id = view();
+    const ids = viewIds();
+    const index = id ? ids.indexOf(id) : -1;
+    return index >= 0 ? `${index + 1}/${ids.length}` : `0/${ids.length}`;
+  };
+  const menuOpen = () => {
+    const menu = props.store.dockViewMenu();
+    return menu !== null && menu.edge === props.edge && menu.pane === props.pane;
+  };
+  const page = computed(() => paginateDockViews(viewIds(), props.pageSignal()));
+  const initialPage = computed(() =>
+    dockViewPageOf(viewIds(), view(), DOCK_VIEW_GRID_PAGE_SIZE),
+  );
+  const menuItems = (): UiGridViewMenuItem[] => {
+    const current = view();
+    const primaryId = group().primary?.id ?? null;
+    const splitId = group().split?.id ?? null;
+    const canOfferSplit = props.pane === "primary";
+    return page().items.map((meta) => ({
+      id: meta.id,
+      label: meta.title,
+      accessibilityLabel: `切换到 ${meta.title}`,
+      selected: meta.id === current,
+      testID: DOCK_IDS.gridView(props.edge, props.pane, meta.id),
+      splitActionLabel: canOfferSplit ? "+分屏" : undefined,
+      splitAccessibilityLabel: canOfferSplit ? `在下方分屏：${meta.title}` : undefined,
+      splitDisabled:
+        !canOfferSplit || meta.id === primaryId || meta.id === splitId,
+      splitTestID: DOCK_IDS.gridSplit(props.edge, props.pane, meta.id),
+    }));
+  };
+  const menuHint = () => {
+    if (props.pane === "split") return "选择下方分屏显示的视图";
+    if (group().views.length <= 1) return "暂无可分屏的其他视图";
+    if (group().split) return "点击切换上方视图 · +分屏 可替换下方视图";
+    return "点击切换视图 · +分屏 在下方拆出第二个视图";
+  };
+  const handlePageChange = safeHandler((next: number) => {
+    props.pageSignal.set(Math.min(page().pageCount - 1, Math.max(0, next)));
+  });
+  const handleOpenChange = safeHandler((open: boolean) => {
+    if (open) {
+      props.store.openDockViewMenu(props.edge, props.pane);
+      return;
+    }
+    const current = props.store.dockViewMenu();
+    if (current && current.edge === props.edge && current.pane === props.pane) {
+      props.store.closeDockViewMenu();
+    }
+  });
+  const handleSelect = safeHandler((id: string) => {
+    props.store.switchDockView(props.edge, id, props.pane);
+  });
+  const handleSplit = safeHandler((id: string) => {
+    props.store.splitDockPane(props.edge, id);
+  });
+  const dragPayload = (): DockDragPayload | null => {
+    const id = view();
+    if (!id) return null;
+    return { kind: "dock-view", view: id, from: props.edge, pane: props.pane };
+  };
+  const capsuleButton = () => (
+    <Button
+      testID={DOCK_IDS.capsule(props.edge, props.pane)}
+      variant="ghost"
+      size="xs"
+      selected={menuOpen()}
+      disabled={view() === null}
+      class={`min-w-0 flex-1 flex-row items-center justify-start gap-1 px-1 ${
+        menuOpen() ? "bg-accent font-semibold" : ""
+      }`}
+      accessibilityLabel={view() === null ? "无视图，打开视图选单" : `${title()}，打开视图选单`}
+    >
+      <View class="min-w-0 flex-1 flex-row items-center gap-1">
+        <Text
+          class="min-w-0 flex-1 select-none text-xs font-semibold text-foreground"
+          style={{ numberOfLines: 1 }}
+        >
+          {title()}
+        </Text>
+        <Text class="shrink-0 select-none text-xs text-muted-foreground">
+          {indexLabel()}
+        </Text>
+        <Icon name="expanded" tone="neutral" size="xs" />
+      </View>
+    </Button>
+  );
+
+  return (
+    <View
+      class="min-w-0 flex-1 flex-col justify-center"
+      dragValue={dragPayload()}
+      dragPreview={
+        <View class="rounded-(--radius) bg-popover px-2 py-1">
+          <Text class="select-none text-xs text-foreground">{title()}</Text>
+        </View>
+      }
+    >
+      <GridViewMenu
+        open={menuOpen()}
+        trigger={capsuleButton()}
+        accessibilityLabel={`${title()} 视图选单`}
+        items={menuItems()}
+        page={page().page}
+        pageCount={page().pageCount}
+        initialPage={initialPage()}
+        columns={DOCK_VIEW_GRID_COLUMNS}
+        onPageChange={handlePageChange}
+        onOpenChange={handleOpenChange}
+        onSelect={handleSelect}
+        onSplit={handleSplit}
+        hint={menuHint()}
+        testID={DOCK_IDS.viewMenu(props.edge, props.pane)}
+        prevTestID={DOCK_IDS.gridPrev(props.edge, props.pane)}
+        nextTestID={DOCK_IDS.gridNext(props.edge, props.pane)}
+        pageTestID={DOCK_IDS.gridPage(props.edge, props.pane)}
+      />
+    </View>
+  );
+}
 
 interface DockTreeItem {
   id: string;
@@ -48,28 +532,63 @@ interface DockTreeItem {
   children?: DockTreeItem[];
 }
 
-export function DockContainer(props: { store: AppStore; edge: "left" | "right" }) {
+interface AuxRow {
+  id: string;
+  title: string;
+  detail: string;
+}
+
+function AuxRows(props: { rows: readonly AuxRow[]; empty: string; testID?: string }) {
+  return (
+    <Scroll testID={props.testID} class="flex-1">
+      <View class="gap-0.5">
+        <If when={props.rows.length === 0}>
+          {() => (
+            <Text class="select-none text-xs text-muted-foreground">{props.empty}</Text>
+          )}
+        </If>
+        <Each of={props.rows} key={(row) => row.id}>
+          {(row) => (
+            <View class="flex-row items-center justify-between gap-2">
+              <Text
+                class="shrink-0 select-none text-xs font-semibold text-foreground"
+                style={{ numberOfLines: 1 }}
+              >
+                {row().title}
+              </Text>
+              <Text
+                class="min-w-0 flex-1 select-text text-xs text-muted-foreground"
+                style={{ numberOfLines: 1 }}
+              >
+                {row().detail}
+              </Text>
+            </View>
+          )}
+        </Each>
+      </View>
+    </Scroll>
+  );
+}
+
+function DockPaneBody(props: {
+  store: AppStore;
+  edge: DockEdge;
+  pane: DockPaneKey;
+}) {
+  const view = (): DockViewId | null => {
+    const group = props.store.docks()[props.edge].group;
+    return (props.pane === "split" ? group.split : group.primary)?.id ?? null;
+  };
   const filter = signal("");
   const expanded = signal(["mcp", "skills"]);
-  const tabsAvailPt = signal(0);
-  const overflowOpen = signal(false);
-
-  const slot = () => props.store.docks()[props.edge];
-  const pages = () => slot().pages;
-  const activeWidget = (): DockWidget | null =>
-    slot().activeWidget ?? pages()[0] ?? null;
-  const activeId = () => activeWidget() ?? "";
-  const visible = () =>
-    slot().open && canShowDocks(props.store.nav().context);
-  const widgetTitle = () => dockWidgetMeta(activeId())?.title ?? activeId();
-  const moveLabel = () => (props.edge === "left" ? "移至右栏" : "移至左栏");
-  const moveIcon = () => (props.edge === "left" ? "moveRight" : "moveLeft");
 
   effect(() => {
-    if (!visible()) return;
-    const id = activeId();
+    const id = view();
+    if (!id) return;
+    if (!props.store.docks()[props.edge].open) return;
     if (id === "threads") void props.store.refreshThreads();
-    if (id === "mcpSkills") void props.store.listSkills();
+    if (id === "mcp") void props.store.listSkills();
+    if (id === "files") void props.store.listProjectFiles();
   });
 
   const threadsItems = computed<DockTreeItem[]>(() => {
@@ -123,267 +642,261 @@ export function DockContainer(props: { store: AppStore; edge: "left" | "right" }
     return items;
   });
 
-  // ~keep 可见页签数由运行时测得的页签行宽度决定；当前页落入溢出时由「更多」菜单承担选择。
-  const tabFit = computed(() => fitDockTabs(pages(), tabsAvailPt()));
+  const outlineRows = computed<AuxRow[]>(() =>
+    props.store
+      .transcript()
+      .filter(
+        (item) =>
+          (item.role === "user" || item.role === "assistant") &&
+          item.text.trim().length > 0,
+      )
+      .map((item) => ({
+        id: item.id,
+        title: item.role === "user" ? "用户" : "回复",
+        detail: item.text.trim().split("\n")[0] ?? "",
+      })),
+  );
 
-  const widthBounds = () => {
-    const viewportCols = props.store.nav().context.viewportCols;
-    const minPt =
-      clampDockWidthCols(DOCK_MIN_WIDTH_COLS, viewportCols) * LAYOUT.cellWidthPt;
-    const maxPt = Math.max(
-      minPt,
-      clampDockWidthCols(DOCK_MAX_WIDTH_COLS, viewportCols) * LAYOUT.cellWidthPt,
-    );
-    return { minPt, maxPt };
-  };
-  const widthPt = () => {
-    const { minPt, maxPt } = widthBounds();
-    return Math.min(maxPt, Math.max(minPt, props.store.dockWidths()[props.edge] * LAYOUT.cellWidthPt));
-  };
-  const applyWidthPt = (nextPt: number) => {
-    props.store.setDockWidth(props.edge, Math.round(nextPt / LAYOUT.cellWidthPt));
-  };
+  const taskRows = computed<AuxRow[]>(() => {
+    const threadId = props.store.thread().thread_id;
+    return props.store.followUpsFor(threadId).map((item) => ({
+      id: item.id,
+      title: "排队",
+      detail: (item.text || item.content || "").trim().split("\n")[0] ?? "",
+    }));
+  });
+
+  const logRows = computed<AuxRow[]>(() =>
+    props.store
+      .transcript()
+      .filter(
+        (item) =>
+          item.role === "tool" || item.role === "system" || item.role === "epoch",
+      )
+      .map((item) => {
+        const title =
+          item.role === "tool"
+            ? item.wireName || item.title || "tool"
+            : item.role === "system"
+              ? "system"
+              : (item.epochKind ?? "epoch");
+        const detail =
+          item.role === "tool"
+            ? `${item.status ?? "planned"}${
+                item.durationMs !== undefined ? ` · ${Math.round(item.durationMs)}ms` : ""
+              }`
+            : item.text.trim().split("\n")[0] ?? "";
+        return { id: item.id, title, detail };
+      }),
+  );
+
+  const diffRows = computed<AuxRow[]>(() =>
+    flattenTraceNodes(buildTraceTree(props.store.rawFacts()))
+      .filter((node) => node.kind === "tool_call" || node.kind === "llm_call")
+      .map((node) => {
+        const model = traceDiffModel(node);
+        return {
+          id: node.id,
+          title: model.title,
+          detail: `${model.language} · -${model.oldValue.split("\n").length} +${model.newValue.split("\n").length}`,
+        };
+      })
+      .filter((row) => row.detail.length > 0),
+  );
 
   return (
-    <If when={visible()}>
-      {() => (
-        <View
-          testID={DOCK_IDS.root(props.edge)}
-          class="flex-row border-border"
-          style={{ width: widthPt() }}
-        >
-          <If when={props.edge === "right"}>
-            {() => (
-              <ResizeHandle
-                testID={DOCK_IDS.resize(props.edge)}
-                accessibilityLabel="调整右栏宽度"
-                valuePt={widthPt()}
-                minPt={widthBounds().minPt}
-                maxPt={widthBounds().maxPt}
-                direction={-1}
-                onChange={applyWidthPt}
-              />
-            )}
-          </If>
-          {/* ~keep 外框保持无填色以保留 TUI 边栏分割线，内层单独填充 sidebar Surface。 */}
-          <View class="flex-1 flex-col gap-1 bg-sidebar px-2 py-1">
-            <View class="flex-row items-center justify-between gap-1">
-              <Text
-                testID={DOCK_IDS.title(props.edge)}
-                class="min-w-0 flex-1 select-none text-xs font-semibold text-primary"
-                style={{ numberOfLines: 1 }}
-              >
-                {widgetTitle()}
-              </Text>
-              <View class="flex-row shrink-0 items-center gap-0.5">
-                <Button
-                  testID={DOCK_IDS.move(props.edge)}
-                  variant="ghost"
-                  size="xs"
-                  accessibilityLabel={moveLabel()}
-                  onPress={() => props.store.moveDockPage(props.edge)}
-                >
-                  <View class="flex-row items-center gap-0.5">
-                    <Icon name={moveIcon()} tone="neutral" size="xs" />
-                    <Text class="select-none text-xs text-muted-foreground">
-                      {moveLabel()}
-                    </Text>
-                  </View>
-                </Button>
-                <Button
-                  testID={DOCK_IDS.close(props.edge)}
-                  variant="ghost"
-                  size="xs"
-                  accessibilityLabel={props.edge === "left" ? "关闭左栏" : "关闭右栏"}
-                  onPress={() => props.store.closeDock(props.edge)}
-                >
-                  <Icon name="close" tone="neutral" size="xs" />
-                </Button>
-              </View>
-            </View>
-
-            <View
-              testID={DOCK_IDS.tabs(props.edge)}
-              class="flex-row items-center gap-0.5"
-              style={{ overflow: "hidden" }}
-              onLayout={(event) => tabsAvailPt.set(event.bounds.size.width)}
-            >
-              <Each of={tabFit().visiblePages} key={(widget) => widget}>
-                {(widget) => (
-                  <Button
-                    testID={DOCK_IDS.widget(props.edge, widget())}
-                    variant="ghost"
-                    size="xs"
-                    selected={widget() === activeId()}
-                    class={widget() === activeId() ? "bg-accent font-semibold" : undefined}
-                    label={dockWidgetMeta(widget())?.tabLabel ?? widget()}
-                    onPress={() => props.store.setDockWidget(props.edge, widget())}
-                  />
-                )}
-              </Each>
-              <If when={tabFit().overflowPages.length > 0}>
-                {() => (
-                  <Menu
-                    accessibilityLabel="更多页签"
-                    open={overflowOpen()}
-                    onOpenChange={(open) => overflowOpen.set(open)}
-                    onSelect={(id) => props.store.setDockWidget(props.edge, id)}
-                    items={tabFit().overflowPages.map((widget) => ({
-                      id: widget,
-                      label: dockWidgetMeta(widget)?.tabLabel ?? widget,
-                      selected: widget === activeId(),
-                      testID: DOCK_IDS.moreItem(widget),
-                    }))}
-                    trigger={
-                      <Button
-                        testID={DOCK_IDS.more(props.edge)}
-                        variant="ghost"
-                        size="xs"
-                        selected={overflowOpen()}
-                        label={`更多(${tabFit().overflowPages.length})`}
-                        accessibilityLabel={`更多页签 ${tabFit().overflowPages.length} 个`}
-                      />
-                    }
-                  />
-                )}
-              </If>
-            </View>
-
-          <If when={activeWidget() === "threads"}>
-            {() => (
-              <View testID={DOCK_IDS.threads(props.edge)} class="flex-1 gap-1">
-                <Input
-                  testID={DOCK_IDS.filter(props.edge)}
-                  value={filter()}
-                  placeholder="筛选会话…"
-                  onChange={({ value }) => filter.set(value)}
-                />
-                <TreeView
-                  testID={DOCK_IDS.threadsTree(props.edge)}
-                  items={threadsItems()}
-                  selected={`thread:${props.store.thread().thread_id}`}
-                  accessibilityLabel="会话列表"
-                  onItemPress={(id) => {
-                    const threadId = id.startsWith("thread:") ? id.slice(7) : id;
-                    void props.store.switchThread(threadId);
-                  }}
-                  empty={<Text class="text-xs text-muted-foreground">暂无会话</Text>}
-                />
-              </View>
-            )}
-          </If>
-
-          <If when={activeWidget() === "mcpSkills"}>
-            {() => (
-              <View testID={DOCK_IDS.mcp(props.edge)} class="flex-1 gap-1">
-                <Input
-                  testID={DOCK_IDS.filter(props.edge)}
-                  value={filter()}
-                  placeholder="筛选 MCP 与技能…"
-                  onChange={({ value }) => filter.set(value)}
-                />
-                <TreeView
-                  testID={DOCK_IDS.mcpTree(props.edge)}
-                  items={mcpItems()}
-                  expanded={expanded()}
-                  accessibilityLabel="MCP 与技能"
-                  onExpandedChange={(ids) => expanded.set(ids)}
-                  empty={<Text class="text-xs text-muted-foreground">暂无 MCP 或技能</Text>}
-                />
-              </View>
-            )}
-          </If>
-
-          <If when={activeWidget() === "inspectSummary"}>
-            {() => (
-              <View testID={DOCK_IDS.inspect(props.edge)} class="flex-1 gap-1">
-                <InspectorRow label="状态" value={THREAD_STATUS_LABEL[props.store.thread().status]} />
-                <InspectorRow
-                  label="模型"
-                  value={
-                    props.store.activeEpoch()?.model_id ??
-                    props.store.models()?.default_model_id ??
-                    "—"
-                  }
-                />
-                <InspectorRow
-                  label="待决策"
-                  value={String(props.store.pendingDecisions().length)}
-                />
-                <InspectorRow
-                  label="活动 Surface"
-                  value={String(props.store.surfaces().length)}
-                />
-                <InspectorRow
-                  label="对话条目"
-                  value={String(props.store.transcript().length)}
-                />
-              </View>
-            )}
-          </If>
-
-          <If when={activeWidget() === "activeSurface"}>
-            {() => (
-              <View testID={DOCK_IDS.surface(props.edge)} class="flex-1 gap-1">
-                <If when={props.store.surfaces().length === 0}>
-                  {() => (
-                    <Text class="select-none text-xs text-muted-foreground">
-                      暂无活动 Surface
-                    </Text>
-                  )}
-                </If>
-                <Each of={props.store.surfaces()} key={(surface) => surface.surface_id}>
-                  {(surface) => (
-                    <View class="gap-0.5 rounded-(--radius) bg-surface-code px-1.5 py-1">
-                      <Text
-                        class="select-none text-xs font-semibold text-foreground"
-                        style={{ numberOfLines: 1 }}
-                      >
-                        {surface().title || surface().kind}
-                      </Text>
-                      <Text
-                        class="select-text text-xs text-muted-foreground"
-                        style={{ numberOfLines: 2 }}
-                      >
-                        {surface().state_text || surface().fallback_text}
-                      </Text>
-                    </View>
-                  )}
-                </Each>
-              </View>
-            )}
-          </If>
-
-          <If when={activeWidget() === "btwBranch"}>
-            {() => (
-              <View testID={DOCK_IDS.btw(props.edge)} class="flex-1 gap-1">
-                <View class="flex-row items-center gap-1.5">
-                  <Icon name="branch" tone="skill" size="xs" />
-                  <Text class="select-none text-xs font-semibold text-skill">btw 旁路槽位</Text>
-                </View>
-                <Text class="select-none text-xs text-muted-foreground">
-                  预留旁路分支视图，后续接入
-                </Text>
-              </View>
-            )}
-          </If>
+    <View class="flex-1 flex-col">
+      <If when={view() === "threads"}>
+        {() => (
+          <View testID={DOCK_IDS.threads(props.edge)} class="flex-1 flex-col gap-1">
+            <Input
+              testID={DOCK_IDS.filter(props.edge, props.pane)}
+              value={filter()}
+              placeholder="筛选会话…"
+              onChange={({ value }) => filter.set(value)}
+            />
+            <TreeView
+              testID={DOCK_IDS.threadsTree(props.edge)}
+              items={threadsItems()}
+              selected={`thread:${props.store.thread().thread_id}`}
+              accessibilityLabel="会话列表"
+              onItemPress={(id) => {
+                const threadId = id.startsWith("thread:") ? id.slice(7) : id;
+                void props.store.switchThread(threadId);
+              }}
+              empty={<Text class="text-xs text-muted-foreground">暂无会话</Text>}
+            />
           </View>
-          <If when={props.edge === "left"}>
-            {() => (
-              <ResizeHandle
-                testID={DOCK_IDS.resize(props.edge)}
-                accessibilityLabel="调整左栏宽度"
-                valuePt={widthPt()}
-                minPt={widthBounds().minPt}
-                maxPt={widthBounds().maxPt}
-                direction={1}
-                onChange={applyWidthPt}
-              />
-            )}
-          </If>
-        </View>
-      )}
-    </If>
+        )}
+      </If>
+
+      <If when={view() === "mcp"}>
+        {() => (
+          <View testID={DOCK_IDS.mcp(props.edge)} class="flex-1 flex-col gap-1">
+            <Input
+              testID={DOCK_IDS.filter(props.edge, props.pane)}
+              value={filter()}
+              placeholder="筛选 MCP 与技能…"
+              onChange={({ value }) => filter.set(value)}
+            />
+            <TreeView
+              testID={DOCK_IDS.mcpTree(props.edge)}
+              items={mcpItems()}
+              expanded={expanded()}
+              accessibilityLabel="MCP 与技能"
+              onExpandedChange={(ids) => expanded.set(ids)}
+              empty={<Text class="text-xs text-muted-foreground">暂无 MCP 或技能</Text>}
+            />
+          </View>
+        )}
+      </If>
+
+      <If when={view() === "inspect"}>
+        {() => (
+          <View testID={DOCK_IDS.inspect(props.edge)} class="flex-1 flex-col gap-1">
+            <InspectorRow label="状态" value={THREAD_STATUS_LABEL[props.store.thread().status]} />
+            <InspectorRow
+              label="模型"
+              value={
+                props.store.activeEpoch()?.model_id ??
+                props.store.models()?.default_model_id ??
+                "—"
+              }
+            />
+            <InspectorRow
+              label="待决策"
+              value={String(props.store.pendingDecisions().length)}
+            />
+            <InspectorRow
+              label="活动 Surface"
+              value={String(props.store.surfaces().length)}
+            />
+            <InspectorRow
+              label="对话条目"
+              value={String(props.store.transcript().length)}
+            />
+          </View>
+        )}
+      </If>
+
+      <If when={view() === "surface"}>
+        {() => (
+          <View testID={DOCK_IDS.surface(props.edge)} class="flex-1 flex-col gap-1">
+            <If when={props.store.surfaces().length === 0}>
+              {() => (
+                <Text class="select-none text-xs text-muted-foreground">
+                  暂无活动 Surface
+                </Text>
+              )}
+            </If>
+            <Each of={props.store.surfaces()} key={(surface) => surface.surface_id}>
+              {(surface) => (
+                <View class="gap-0.5 rounded-(--radius) bg-surface-code px-1.5 py-1">
+                  <Text
+                    class="select-none text-xs font-semibold text-foreground"
+                    style={{ numberOfLines: 1 }}
+                  >
+                    {surface().title || surface().kind}
+                  </Text>
+                  <Text
+                    class="select-text text-xs text-muted-foreground"
+                    style={{ numberOfLines: 2 }}
+                  >
+                    {surface().state_text || surface().fallback_text}
+                  </Text>
+                </View>
+              )}
+            </Each>
+          </View>
+        )}
+      </If>
+
+      <If when={view() === "btw"}>
+        {() => (
+          <View testID={DOCK_IDS.btw(props.edge)} class="flex-1 flex-col gap-1">
+            <View class="flex-row items-center gap-1.5">
+              <Icon name="branch" tone="skill" size="xs" />
+              <Text class="select-none text-xs font-semibold text-skill">btw 旁路槽位</Text>
+            </View>
+            <Text class="select-none text-xs text-muted-foreground">
+              预留旁路分支视图，后续接入
+            </Text>
+          </View>
+        )}
+      </If>
+
+      <If when={view() === "files"}>
+        {() => (
+          <AuxRows
+            testID={DOCK_IDS.files(props.edge)}
+            rows={props.store.completionFiles().map((file) => ({
+              id: file.path,
+              title: "文件",
+              detail: file.path,
+            }))}
+            empty="暂无项目文件"
+          />
+        )}
+      </If>
+
+      <If when={view() === "outline"}>
+        {() => (
+          <AuxRows
+            testID={DOCK_IDS.outline(props.edge)}
+            rows={outlineRows()}
+            empty="暂无会话大纲"
+          />
+        )}
+      </If>
+
+      <If when={view() === "tasks"}>
+        {() => (
+          <View testID={DOCK_IDS.tasks(props.edge)} class="flex-1 flex-col gap-1">
+            <If when={props.store.taskHeartbeat() !== null}>
+              {() => (
+                <Text class="select-none text-xs text-muted-foreground">
+                  {`运行阶段：${props.store.taskHeartbeat()?.phase ?? ""}`}
+                </Text>
+              )}
+            </If>
+            <AuxRows rows={taskRows()} empty="暂无排队任务" />
+          </View>
+        )}
+      </If>
+
+      <If when={view() === "logs"}>
+        {() => (
+          <AuxRows
+            testID={DOCK_IDS.logs(props.edge)}
+            rows={logRows()}
+            empty="暂无日志"
+          />
+        )}
+      </If>
+
+      <If when={view() === "diffs"}>
+        {() => (
+          <AuxRows
+            testID={DOCK_IDS.diffs(props.edge)}
+            rows={diffRows()}
+            empty="暂无差异摘要"
+          />
+        )}
+      </If>
+
+      <If when={view() === null}>
+        {() => (
+          <View
+            testID={DOCK_IDS.empty(props.edge)}
+            class="flex-1 items-center justify-center px-2"
+          >
+            <Text class="select-none text-xs text-muted-foreground">
+              此栏暂无视图，可从命令面板添加
+            </Text>
+          </View>
+        )}
+      </If>
+    </View>
   );
 }
 
@@ -397,6 +910,67 @@ function InspectorRow(props: { label: string; value: string }) {
       >
         {props.value}
       </Text>
+    </View>
+  );
+}
+
+// ~keep 主舞台外侧边缘落点：拖拽悬停显示低对比虚线带，落入即通过同一 MOVE_VIEW 指令自动打开对应 Slot 并停靠。
+export function DockStageDropZone(props: {
+  store: AppStore;
+  children?: JSX.Element;
+}) {
+  const stageZone = signal<"stageLeft" | "stageRight" | null>(null);
+  const stageWidthPt = signal(0);
+  const handleStageOver = safeHandler(
+    (event: { value: unknown; x: number; y: number; width: number; height: number }) => {
+      if (!parseDockDragPayload(event.value)) {
+        stageZone.set(null);
+        return;
+      }
+      stageWidthPt.set(event.width);
+      stageZone.set(resolveStageDropZone(event.x, event.width));
+    },
+  );
+  const handleStageLeave = safeHandler(() => {
+    stageZone.set(null);
+  });
+  const handleStageDrop = safeHandler(
+    (event: { value: unknown; x: number; y: number; width: number; height: number }) => {
+      const payload = parseDockDragPayload(event.value);
+      stageZone.set(null);
+      if (!payload) return;
+      const zone = resolveStageDropZone(event.x, event.width);
+      if (!zone) return;
+      const command = resolveDockDropCommand(props.store.docks(), payload, { zone });
+      if (command) props.store.dispatchDockCommand(command);
+    },
+  );
+  const bandWidth = () => Math.floor(stageWidthPt() * 0.2);
+  return (
+    <View
+      testID={DOCK_STAGE_IDS.root}
+      class="relative flex-1"
+      canDrop={(value) => parseDockDragPayload(value) !== null}
+      onDragOver={handleStageOver}
+      onDragLeave={handleStageLeave}
+      onDrop={handleStageDrop}
+    >
+      {props.children}
+      <If when={stageZone() !== null}>
+        {() => (
+          <View
+            testID={DOCK_STAGE_IDS.hint(stageZone() ?? "")}
+            accessibilityElementsHidden
+            class="absolute rounded-(--radius) border border-dashed border-primary/40 bg-primary/5"
+            style={{
+              top: 0,
+              bottom: 0,
+              width: bandWidth(),
+              left: stageZone() === "stageLeft" ? 0 : Math.max(0, stageWidthPt() - bandWidth()),
+            }}
+          />
+        )}
+      </If>
     </View>
   );
 }
