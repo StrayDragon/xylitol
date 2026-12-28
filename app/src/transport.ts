@@ -4,6 +4,7 @@
 
 import { Storage, host } from "nsh";
 import { renderMermaidAscii } from "./mermaid";
+import type { CompactionAudit } from "./compaction";
 import {
   normalizeSurfacePayload,
   type AttachThreadResponse,
@@ -90,7 +91,7 @@ export interface HostTransport {
   ): Promise<ReadCasBlobResponse>;
   putCasBlob(req: PutCasBlobRequest): Promise<PutCasBlobResponse>;
   requestFrameTicket(threadId: string, surfaceId: string): Promise<FrameTicketResponse>;
-  renderMermaid(source: string, width: number): Promise<string[] | null>;
+  renderMermaid(source: string, width: number): Promise<MermaidRenderResult | null>;
   subscribe(fromGlobalSeq: number, threadId: string, handlers: StreamHandlers): Promise<() => void>;
 }
 
@@ -472,12 +473,15 @@ class NshHostTransport implements HostTransport {
     })) as unknown as FrameTicketResponse;
   }
 
-  async renderMermaid(source: string, width: number): Promise<string[] | null> {
+  async renderMermaid(
+    source: string,
+    width: number,
+  ): Promise<MermaidRenderResult | null> {
     const result = (await host.call("markdown.mermaid", {
       source,
       width,
     })) as unknown as MermaidRenderResult;
-    return Array.isArray(result?.lines) ? result.lines : null;
+    return result ?? null;
   }
 
   async subscribe(
@@ -947,8 +951,15 @@ class WebSocketTransport implements HostTransport {
     return (await resp.json()) as FrameTicketResponse;
   }
 
-  async renderMermaid(source: string, width: number): Promise<string[] | null> {
-    return renderMermaidAscii(source, width);
+  async renderMermaid(
+    source: string,
+    width: number,
+  ): Promise<MermaidRenderResult | null> {
+    return this.rpc<MermaidRenderResult>({
+      method: "markdown_mermaid",
+      source,
+      width,
+    });
   }
 
   async subscribe(
@@ -1362,11 +1373,144 @@ export class MemoryMockTransport implements HostTransport {
   }
 
   async compactEpoch(_threadId: string, _instructions?: string): Promise<CompactEpochResponse> {
+    const summary =
+      "已完成上下文整理，保留关键决策、约束、验证结果与下一步。";
+    const usage = {
+      input_tokens: 12_480,
+      output_tokens: 420,
+      cache_read_tokens: 8_200,
+      cache_write_tokens: 0,
+      cost_micros: 0,
+    };
+    const audit: CompactionAudit = {
+      plugin_id: "xylitol.compaction.summary",
+      plugin_version: "1",
+      model_id: this.activeModelId,
+      provider_id: "mock",
+      source_thread_id: _threadId,
+      source_epoch_id: "ep_1",
+      source_seq_start: 1,
+      source_seq_end: this.seq,
+      retained_user_turns: 3,
+      instructions: _instructions ?? null,
+      request: {
+        fingerprint: { model_id: this.activeModelId },
+        system_blocks: [
+          "You compress one coding-agent context epoch into a handoff summary for a fresh epoch on the SAME model.",
+        ],
+        messages: [
+          {
+            role: "user",
+            content:
+              "You are performing a CONTEXT CHECKPOINT COMPACTION. Create a handoff summary for another LLM that will resume the task.",
+          },
+        ],
+        tools: [],
+        max_output_tokens: 4_096,
+        temperature: 0,
+      },
+      response: {
+        model_id: this.activeModelId,
+        provider_id: "mock",
+        assistant_text: summary,
+        reasoning: null,
+        tool_calls: 0,
+        usage,
+        finish_reason: { reason: "stop" },
+      },
+      tokens_before_estimate: 12_000,
+      tokens_after_estimate: 3_400,
+      approximate_ratio: 0.283,
+      approximate: true,
+      shrink_proof: true,
+      shrink_proof_applicable: true,
+      guarantees: [
+        "摘要请求不携带工具定义，摘要助手无法调用工具。",
+        "旧纪元事实只做遮蔽，原始事实与交接正文写入账本与 CAS。",
+        "ContextEpochCompacted 与 ContextEpochOpened 在同一事务提交。",
+        "摘要调用失败时当前纪元保持不变，可安全重试。",
+      ],
+    };
+    const auditJson = JSON.stringify(audit);
+    const auditHash = fakeBlake3(`application/json:${auditJson}`);
+    this.blobs.set(auditHash, auditJson);
+    const handoffText = `# Epoch Compaction Handoff\n\n<compacted-summary>\n${summary}\n</compacted-summary>\n`;
+    const handoffHash = fakeBlake3(`text/markdown:${handoffText}`);
+    this.blobs.set(handoffHash, handoffText);
+    const handoffRef = {
+      blake3: handoffHash,
+      byte_len: utf8ByteLength(handoffText),
+      preview: handoffText.slice(0, 64),
+      content_type: "text/markdown",
+      truncated: handoffText.length > 64,
+    };
+    const rollup = {
+      goal: "继续当前任务",
+      progress: [],
+      decisions: [],
+      verifications: [],
+      open_questions: [],
+      extensions: {
+        "xylitol.compaction": {
+          plugin_id: "xylitol.compaction.summary",
+          plugin_version: "1",
+          model_id: this.activeModelId,
+          tokens_before: 12_000,
+          tokens_after: 3_400,
+          tokens_approximate: true,
+          ratio: 0.283,
+          retained_user_turns: 3,
+          summary_preview: summary,
+          summary_truncated: false,
+          usage,
+          usage_exact: true,
+          audit_cas_ref: auditHash,
+          retryable: true,
+        },
+      },
+    };
+    this.emitFactPayload(
+      _threadId,
+      "context_epoch_compacted",
+      {
+        kind: "context_epoch_compacted",
+        closed_epoch_id: "ep_1",
+        end_seq: this.seq,
+        strategy: "summary_and_rehydrate",
+        handoff_cas_ref: handoffRef,
+        tokens_before: 12_000,
+        tokens_after: 3_400,
+      },
+    );
+    this.emitFactPayload(
+      _threadId,
+      "context_epoch_opened",
+      {
+        kind: "context_epoch_opened",
+        epoch_id: "ep_2",
+        epoch_index: 2,
+        model_id: this.activeModelId,
+        start_seq: this.seq + 1,
+        rollup,
+        handoff_cas_ref: handoffRef,
+        open_reason: "compacted",
+      },
+    );
     return {
       closed_epoch_id: "ep_1",
       new_epoch_id: "ep_2",
       tokens_before: 12_000,
       tokens_after: 3_400,
+      tokens_approximate: true,
+      ratio: 0.283,
+      retained_user_turns: 3,
+      summary_preview: summary,
+      summary_truncated: false,
+      usage,
+      plugin_id: "xylitol.compaction.summary",
+      plugin_version: "1",
+      handoff_cas_ref: handoffHash,
+      audit_cas_ref: auditHash,
     };
   }
 
@@ -1448,8 +1592,11 @@ export class MemoryMockTransport implements HostTransport {
     };
   }
 
-  async renderMermaid(source: string, width: number): Promise<string[] | null> {
-    return renderMermaidAscii(source, width);
+  async renderMermaid(
+    source: string,
+    width: number,
+  ): Promise<MermaidRenderResult | null> {
+    return { lines: renderMermaidAscii(source, width), svg: null };
   }
 
   async subscribe(

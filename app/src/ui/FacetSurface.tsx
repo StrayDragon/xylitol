@@ -1,7 +1,7 @@
 // ~keep
 // 榜样组件：无框 Surface 色带 + 左侧语义竖条（TUI 用无填色外框 border-l-2 贯通多行，Web/GUI 同节点 border-l-2），彻底取代四面闭合方框。
 
-import { platform, View, type JSX } from "nsh";
+import { platform, View, type JSX, type StyleProp, type ViewStyle } from "nsh";
 import type { IconTier } from "./icons";
 import { TONE_CLASSES, type SemanticTone } from "./tokens";
 
@@ -13,6 +13,7 @@ export interface FacetSurfaceProps {
   iconTier?: IconTier;
   testID?: string;
   class?: string;
+  style?: StyleProp<ViewStyle>;
   children?: JSX.Element;
 }
 
@@ -26,6 +27,7 @@ export function FacetSurface(props: FacetSurfaceProps) {
       <View
         testID={props.testID}
         class={`flex-col ${tone().stripeBorder} ${props.class ?? ""}`}
+        style={props.style}
       >
         {/* ~keep TUI 同一节点禁止混写填色与边框；无填色外框承担全高左竖条，内层单独填充 Surface。 */}
         <View class={`flex-1 gap-1 ${surfaceBg()} px-1`}>{props.children}</View>
@@ -37,6 +39,7 @@ export function FacetSurface(props: FacetSurfaceProps) {
     <View
       testID={props.testID}
       class={`gap-1 rounded-(--radius) px-3 py-2 ${surfaceBg()} ${tone().stripeBorder} ${props.class ?? ""}`}
+      style={props.style}
     >
       {props.children}
     </View>

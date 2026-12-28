@@ -34,6 +34,7 @@ export function HelpSheet(props: { store: AppStore }) {
       open={props.store.nav().overlay === "helpSheet"}
       title="帮助与快捷键"
       tone="primary"
+      variant="floating"
       closeOnEscape={false}
       closeOnBackdropPress={false}
       testID={OVERLAY_IDS.helpSheet}

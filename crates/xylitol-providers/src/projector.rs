@@ -1,6 +1,12 @@
 //! `[[ContextEpoch]]` 纯函数投影器（原生工具消息投影 + OT2 窗口压力守卫，10 分钟可删）。
 
 use crate::catalog::ModelCatalog;
+use crate::compaction::{
+    CompactionAudit, CompactionError, CompactionInput, DEFAULT_RETAINED_USER_TURNS,
+    DEFAULT_SUMMARY_MAX_OUTPUT_TOKENS, SharedCompactionPlugin, SummaryCompactionPlugin,
+    estimate_facts_tokens, extract_recent_user_turns, previous_summary_from_rollup,
+    render_fact_transcript,
+};
 use crate::config::{
     configured_context_window, configured_max_output_tokens, configured_provider_options,
     configured_system_preamble, configured_window_policy,
@@ -11,7 +17,6 @@ use std::collections::HashMap;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use xylitol_sdk::*;
 
@@ -556,6 +561,8 @@ pub struct WindowCompactionPlan {
     pub next_rollup: EpochRollup,
     pub tokens_before: u64,
     pub tokens_after: u64,
+    /// 压缩审计正文；组合根写入 CAS 后把引用放入 `next_rollup.extensions`。
+    pub compaction_audit: Option<CompactionAudit>,
 }
 
 /// 检查当前请求是否配置了 Provider 原生服务端 compaction（若开启则跳过本地摘要）。
@@ -762,16 +769,17 @@ fn render_context_delta_snapshot(snapshot: &serde_json::Value) -> String {
 }
 /// OT2 可插拔窗口压力守卫（`Frontier` 仅守 90–95% 防爆底线，`Guided`/`Neutral` 在阈值触发极简摘要回水）。
 pub struct DefaultWindowGuard {
-    summarizer: Arc<dyn ModelProvider>,
     catalog: Arc<ModelCatalog>,
+    compaction_plugin: SharedCompactionPlugin,
 }
 
 impl DefaultWindowGuard {
     /// 构造默认窗口压力守卫。
     pub fn new(summarizer: Arc<dyn ModelProvider>, catalog: Arc<ModelCatalog>) -> Self {
+        let compaction_plugin = Arc::new(SummaryCompactionPlugin::new(summarizer));
         Self {
-            summarizer,
             catalog,
+            compaction_plugin,
         }
     }
 
@@ -796,7 +804,13 @@ impl DefaultWindowGuard {
             ContextEvolutionMode::Frontier => policy.emergency_compact_ratio,
             ContextEvolutionMode::Guided | ContextEvolutionMode::Neutral => policy.compact_ratio,
         };
-        let threshold = ((effective_window as f64) * ratio) as u64;
+        let ratio_threshold = ((effective_window as f64) * ratio) as u64;
+        // ~keep 触发阈值同时为当前模型输出预留空间，避免压缩后仍无法完成下一步回复。
+        let configured_output = configured_max_output_tokens(config)
+            .unwrap_or(DEFAULT_SUMMARY_MAX_OUTPUT_TOKENS) as u64;
+        let reserved_output = configured_output.min(effective_window / 2);
+        let output_headroom_threshold = effective_window.saturating_sub(reserved_output);
+        let threshold = ratio_threshold.min(output_headroom_threshold);
         let tokens_before = estimate_request_tokens(req);
         if tokens_before < threshold {
             return Ok(None);
@@ -835,28 +849,50 @@ impl DefaultWindowGuard {
             }
         }
 
-        let transcript = render_compact_transcript(req);
-        let summary_req = LlmRequest {
-            fingerprint: req.fingerprint.clone(),
-            system_blocks: vec![
-                "Summarize the conversation concisely in Markdown for seamless continuation. Preserve exact file paths, decisions, and pending work.".into(),
-            ],
-            messages: vec![ProviderMessage::User {
-                content: transcript,
-                attachments: vec![],
-            }],
-            tools: vec![],
-            max_output_tokens: Some(1024),
-            temperature: Some(0.0),
-            provider_options: Default::default(),
+        let transcript = render_fact_transcript(facts, epoch);
+        let recent_turns = extract_recent_user_turns(facts, epoch, DEFAULT_RETAINED_USER_TURNS);
+        let mut anchors = render_compaction_anchors(epoch, req);
+        if !anchors.is_empty() {
+            anchors.push('\n');
+        }
+        if transcript.trim().is_empty() && recent_turns.is_empty() && anchors.trim().is_empty() {
+            return Ok(None);
+        }
+        let summary_max_output = configured_max_output_tokens(config)
+            .unwrap_or(DEFAULT_SUMMARY_MAX_OUTPUT_TOKENS)
+            .min(DEFAULT_SUMMARY_MAX_OUTPUT_TOKENS);
+        let compaction_input = CompactionInput {
+            model_id: req.fingerprint.model_id.clone(),
+            manifest: req.fingerprint.manifest.clone(),
+            source_thread_id: epoch.thread_id.to_string(),
+            source_epoch_id: epoch.epoch_id.to_string(),
+            source_seq_start: epoch.start_seq,
+            source_seq_end: epoch.end_seq.unwrap_or_else(|| {
+                facts
+                    .iter()
+                    .filter(|fact| {
+                        fact.thread_seq >= epoch.start_seq
+                            && epoch.end_seq.is_none_or(|end| fact.thread_seq <= end)
+                    })
+                    .map(|fact| fact.thread_seq)
+                    .max()
+                    .unwrap_or(epoch.start_seq)
+            }),
+            instructions: None,
+            anchors_markdown: anchors,
+            transcript,
+            recent_turns,
+            previous_summary: previous_summary_from_rollup(&epoch.rollup),
+            tokens_before_estimate: estimate_facts_tokens(facts),
+            max_output_tokens: summary_max_output,
+            context_window_tokens: effective_window,
         };
-
-        let (tx, _rx) = mpsc::channel(16);
-        let handoff_text = match self.summarizer.complete(summary_req, tx, cancel).await {
-            Ok(resp) if !resp.assistant_text.trim().is_empty() => resp.assistant_text,
-            Err(ProviderError::Cancelled) => return Err(ProviderError::Cancelled.into()),
-            _ => preview_compact(&render_compact_transcript(req), 2048),
-        };
+        let compaction = self
+            .compaction_plugin
+            .compact(compaction_input, cancel)
+            .await
+            .map_err(CompactionError::to_core_error)?;
+        let handoff_text = compaction.handoff_text.clone();
 
         let snapshot = build_context_delta_snapshot(facts, epoch);
         let mut extensions = epoch.rollup.extensions.clone();
@@ -890,6 +926,10 @@ impl DefaultWindowGuard {
                 "last_user_seq": latest_user_seq.max(previous_last_user_seq),
             }),
         );
+        extensions.insert(
+            crate::compaction::COMPACTION_METADATA_KEY.into(),
+            crate::compaction::compaction_metadata(&compaction, None, &req.fingerprint.model_id),
+        );
 
         // ~keep 稀疏继承 Rollup：只保留 goal、仍为 Valid 的验证证据与扩展段，绝不造重型工作记忆提取器。
         let next_rollup = EpochRollup {
@@ -909,10 +949,44 @@ impl DefaultWindowGuard {
             strategy: CompactionStrategy::SummaryAndRehydrate,
             handoff_text,
             next_rollup,
-            tokens_before,
-            tokens_after,
+            tokens_before: compaction.tokens_before_estimate,
+            tokens_after: compaction.tokens_after_estimate,
+            compaction_audit: Some(compaction.audit),
         }))
     }
+}
+
+fn render_compaction_anchors(epoch: &ContextEpochProjection, req: &LlmRequest) -> String {
+    let mut parts = Vec::new();
+    if !epoch.rollup.goal.is_empty() {
+        parts.push(format!("- Goal: {}", epoch.rollup.goal));
+    }
+    for verification in &epoch.rollup.verifications {
+        if matches!(verification.status, VerificationStatus::Valid) {
+            parts.push(format!(
+                "- Valid verification [{}]: {}",
+                verification.command_or_source, verification.summary
+            ));
+        }
+    }
+    if let Some(snapshot) = epoch.rollup.extensions.get(CONTEXT_DELTA_SNAPSHOT_KEY) {
+        let rendered = render_context_delta_snapshot(snapshot);
+        if !rendered.trim().is_empty() {
+            parts.push(format!("- Surviving context deltas:\n{rendered}"));
+        }
+    }
+    if parts.is_empty() {
+        // ~keep 保留请求中的系统块作为工作区上下文线索，但不把工具清单当作事实摘要。
+        for block in &req.system_blocks {
+            if !block.trim().is_empty() {
+                parts.push(format!(
+                    "- Request system context:\n{}",
+                    preview_compact(block, 1024)
+                ));
+            }
+        }
+    }
+    parts.join("\n")
 }
 
 fn read_compaction_streak(extensions: &BTreeMap<String, serde_json::Value>) -> (u32, u64) {
@@ -929,26 +1003,4 @@ fn read_compaction_streak(extensions: &BTreeMap<String, serde_json::Value>) -> (
         .and_then(|value| value.as_u64())
         .unwrap_or(0);
     (count, last_user_seq)
-}
-
-fn render_compact_transcript(req: &LlmRequest) -> String {
-    let mut lines = Vec::new();
-    for m in &req.messages {
-        match m {
-            ProviderMessage::User { content, .. } => lines.push(format!("USER: {content}")),
-            ProviderMessage::Assistant { content, .. } => {
-                lines.push(format!("ASSISTANT: {content}"))
-            }
-            ProviderMessage::ToolResult {
-                wire_name, content, ..
-            } => lines.push(format!(
-                "TOOL({wire_name}): {}",
-                preview_compact(content, 512)
-            )),
-            ProviderMessage::ReadOnlyHistoricalFact { label, body } => {
-                lines.push(format!("FACT({label}): {}", preview_compact(body, 512)));
-            }
-        }
-    }
-    lines.join("\n")
 }

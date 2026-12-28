@@ -87,6 +87,11 @@ export function Composer(props: { store: AppStore }) {
   } = useComposerCompletion(props.store);
   const { navigateHistory, insertNewline, resetHistory } = useComposerHistory(props.store);
 
+  // ~keep 首次进入对话视图时由输入框取得默认焦点，键盘可直接继续输入。
+  effect(() => {
+    if (!props.store.isReadOnly()) props.store.requestComposerFocus();
+  });
+
   const threadId = () => props.store.thread().thread_id;
   const isRunning = () => props.store.nav().context.isRunning;
   const queue = computed(() => props.store.followUpsFor(threadId()));
@@ -289,8 +294,8 @@ export function Composer(props: { store: AppStore }) {
     const context = props.store.nav().context;
     let cols = context.viewportCols;
     if (cols >= DOCK_MIN_COLS) {
-      if (context.docks.left.open) cols -= 28;
-      if (context.docks.right.open) cols -= 28;
+      if (context.docks.left.open) cols -= props.store.dockWidths().left;
+      if (context.docks.right.open) cols -= props.store.dockWidths().right;
     }
     // ~keep 扣除 Composer 左右内边距与 FacetSurface 竖条/内边距后，留出安全余量保证单行不折行。
     return Math.max(16, cols - 12);

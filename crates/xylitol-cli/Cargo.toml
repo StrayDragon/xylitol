@@ -10,13 +10,6 @@ publish = false
 [dependencies]
 base64 = "0.22"
 blake3 = "1.8"
-# ~keep 终端 Mermaid 渲染采用 merman 0.13.1（仅开 ascii + 14 个常用工程图），内置 CJK 宽字符与窄屏结构化降级。
-merman = { version = "0.13.1", default-features = false, features = [
-    "ascii",
-    "core-diagrams",
-    "diagram-git-graph",
-    "diagram-timeline",
-] }
 clap = { version = "4.6", features = ["derive"] }
 # ~keep nsh-* 只能出现在本 crate 与 app/（scripts/check_crate_graph.py 强制），不得提升进根 [workspace.dependencies]。
 nsh-platform-tui = { version = "0.11.0", default-features = false, features = ["js"] }

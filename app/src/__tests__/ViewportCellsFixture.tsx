@@ -82,8 +82,8 @@ class ViewportTransport extends MemoryMockTransport {
     };
   }
 
-  async renderMermaid(): Promise<string[] | null> {
-    return ["[A]──▶[B]"];
+  async renderMermaid(): Promise<{ lines: string[] | null; svg?: string | null } | null> {
+    return { lines: ["[A]──▶[B]"], svg: null };
   }
 
   async submitInput(

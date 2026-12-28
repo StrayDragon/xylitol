@@ -6,8 +6,8 @@
 
 XYlitol 的界面哲学是**克制、高信噪比、拒绝「方框堆叠」**（零阴影、零嵌套四面边框、零复古 `[IDLE]`/`[ok]` 方括号、零虚假 IDE chrome）。层级仅靠四条规则表达：
 
-1. **开放画布（`surface`）**：正文、思考流与折叠工具行直接落在 1px 左侧时间轴导轨上。
-2. **微下沉槽位（`surface-code` + 左侧 2px 语义竖条）**：`<DiffView>`、代码块、Mermaid 图表与补全浮层采用轻色带对比 + 左侧竖条（TUI 用单列 `▎`，Web/GUI 用 `border-l-2`）。
+1. **开放画布（`surface`）**：Agent 正文、思考流与折叠工具行直接落在 1px 左侧时间轴导轨上；用户消息与常规步骤、工具、执行、差异行使用低对比 Surface 色带区分层级。
+2. **高关注语义竖条（`FacetSurface` 2px）**：错误、中止/待恢复、审批门、展开态思考、外部注入来源与源码回退提示使用左侧 2px 语义竖条（TUI 用单列 `▎`，Web/GUI 用 `border-l-2`）；常规步骤色带不叠加竖条。
 3. **介入态凝聚（`surface-variant` + 左侧 2px 语义竖条）**：需要人工决策或输入时（`SurfaceCard`、`DecisionCard`、`InlineBanner`、`Composer`），靠 Surface 色带分层与左侧语义竖条凝聚视线。
 4. **零抖动选中与可折叠区悬停纪律**：列表项、Picker 选项、补全项与 Tab 选中态统一使用**整行高亮色带 + 前景加粗**（绝不前置 `>` 造成横向抖动，也**不在列表项左侧叠竖条**；左侧 2px 语义竖条专留给 `FacetSurface` 容器）。**任意可折叠区在指针移入时背景微微提亮**（TUI 复用 `nsh` 悬停色带，Web 用 `hover:` 轻提亮），整行支持点击或 `Enter`/`Space` 切换，箭头方向严格统一 `▸`（收起）/ `▾`（展开）。
 
@@ -93,7 +93,7 @@ XYlitol 的界面哲学是**克制、高信噪比、拒绝「方框堆叠」**�
 | `aborted` | 工具中止（超时/取消） | `⊘` | `!` | 琥珀色，区别于红叉报错 |
 | `surface` | Surface 交互卡锚点 | `◇` | `<>` | 流内定位锚点 |
 | `rewind` | 检查点回退 / 撤销 | `↺` | `undo` | 文件回退系统微行 |
-| `swap` | Dock 左右槽换挂 | `⇄` | `<->` | 可换挂边栏切换 |
+| `swap` | 模型或配置切换 | `⇄` | `<->` | 模型切换事件行 |
 | `promote` | Follow-up 立即插队 | `⇧` | `^` | 队列插队动作 |
 | `paused` | 自动出队已暂停 | `‖` (`U+2016`) | `\|\|` | 严禁使用 `⏸` (`U+23F8`) |
 | `edit` / `externalLink` | 编辑队列 / 外链跳转 | `✎` / `↗` | `edit` / `->` | 操作微标与浏览器跳转 |
@@ -105,10 +105,18 @@ XYlitol 的界面哲学是**克制、高信噪比、拒绝「方框堆叠」**�
 - **分层纪律**：Feature Views 只消费 Headless Store 与 `src/ui/`，禁止直调 `nsh/base` 交互控件或手搓按钮；`nsh` 具体版本的实证 workaround 与过期清理条件维护在项目 skill [.agents/skills/xylitol-app-nsh/SKILL.md](../.agents/skills/xylitol-app-nsh/SKILL.md)（不固化为永久文档债务）。
 - **跨端交互约定**：
   - Diff 视图宽度 `>= 120` 列默认 `split`，`< 120` 列 `unified`；
-  - 3 栏 Dock 仅在可用宽度 `>= 86` 列时同时展开，窄屏自动折叠护住对话流主栏最小宽度；
+  - Dock 槽位状态为 `{ open, pages, activeWidget }`，左右栏完全独立并只由界面流转状态机持有：`open` 是打开意图，`pages` 是页签归属顺序，`activeWidget` 是当前页；实际可见性为 `canShowDocks && open`，空间不足仅隐藏显示并完整保留意图与归属，空间恢复后按意图恢复显示。默认归属左栏 `[threads, mcpSkills, btwBranch]`、右栏 `[inspectSummary, activeSurface]`；页签经跨栏移动改变归属：当前页从源栏移除、插入目标栏首位并设为目标栏当前页且打开目标栏，源栏非空保持打开并选中相邻页，源栏排空则关闭并清除打开意图；空栏重新打开补默认页签，已被他栏拥有的页保持单一归属；
+  - Dock 页签栏按运行时测得的可用宽度容纳紧凑页签，放不下的页收入「更多(N)」溢出选择器（支持滚动、点击与键盘选择，选中即设为当前页），全部放得下时不出选择器；
+  - Dock 内侧边框是可聚焦分隔条：hover/active/focus 有可见反馈，支持指针拖拽与 `←`/`→` 键盘步进、`Home`/`End` 到达上下界，宽度按运行时视口可用列数钳制并护住对话流主栏最小宽度；
+  - C5 Footer 的左右栏提示是可点击开关：图标 + 动态绑定的快捷键 + 打开态高亮，激活态仅反映实际可见性，空间不足隐藏时不点亮；
   - Composer 在 Running 态锁定：`Enter = Steer`、`Shift+Enter`（Kitty/CSI-u）与 `Ctrl+J`（通用 0x0A）= 换行、`Alt+Enter` / `Ctrl+Enter` = Follow-up 排队、`mod+shift+enter` = 立即插队；`Ctrl+G` 打开内置编辑器；快捷键展示交由 `keymap.label` 自动适配 macOS 与 Linux；
+  - 选择型浮层（命令面板、模型选择、线程与 MCP、帮助速查）采用非遮蔽形态：TUI 把面板锚定在窗口底部（输入区之上）且浮层区域外保持透明，Web/GUI 使用半透明 scrim 加浮动面板，底层对话保持可辨识；全屏编辑弹窗（`Ctrl+G`）保留全屏形态；
+  - 对话流中 Agent 主回复头部显示品牌图标、模型名与 effort；思考态使用「思考中 / 已思考」两个名称，两态均可展开查看推理内容；
+  - Mermaid 以整条消息内全部代码围栏闭合作为渲染门控；闭合后默认显示渲染结果并可切换源码，解析失败或超宽回退源码；TUI 使用 merman Unicode/CJK 文本图，Web/GUI 在宿主返回 SVG 时显示可缩放矢量图；
+  - 上下文压缩按真实压缩/交接事件渲染行；压缩行展示摘要要点、明确标注的近似 token 与压缩比，并保留原始记录提示与 Inspect 入口；活动纪元摘要由 Inspect 与事件展开承接；Inspect 诚实展示压缩操作、程序保障与摘要助手和 LLM API 的实际请求、响应及 usage；
   - TUI 输入框沿用终端行编辑习惯（`Ctrl+A` / `Ctrl+E` / `Ctrl+U` 等）；Web/GUI 输入框沿用平台原生编辑、选择、复制、粘贴与撤销习惯；`Ctrl+C` 在 TUI 中先清空当前输入内容（草稿、附件、粘贴芯片），输入为空且运行中时先取消运行，再次按下由宿主退出；存在文本选区时保留复制行为；
   - Esc 分级退栈顺序为关闭浮层 → 取消运行 → S3_Inspect 返回对话，输入草稿保留；瞬态 Toast（C8）仅由超时或显式关闭退场；
+  - 默认焦点位于输入框，`Tab` / `Shift+Tab` 保留在输入框；按 `F6` 进入选择模式后可用 `Tab` / `Shift+Tab` 遍历交互项，再按 `F6` 回到输入框；模态浮层沿用自身焦点循环；
   - Web/GUI 对话流 `<List>` 启用 `fadingEdgeLength={12}`；TUI 保持整格对齐。
 - **3 条有据例外（相对 NSH 通用指南默认项）**：
   1. **TUI 瞬态通知走右上角非聚焦 `<Overlay>`**：实证 `nsh 0.11.0` TUI `ToastStack` 会直接覆盖底栏输入行（Web/GUI 照常使用 `ToastStack(topRight)`）。

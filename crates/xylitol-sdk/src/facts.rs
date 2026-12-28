@@ -345,12 +345,17 @@ impl Fact {
             Self::ContextEpochOpened {
                 manifest,
                 handoff_cas_ref,
+                rollup,
                 ..
             } => {
                 push(&manifest.harness_config_hash);
                 push(&manifest.tool_manifest_hash);
                 if let Some(h) = handoff_cas_ref {
                     push(&h.blake3);
+                }
+                // ~keep 扩展区中保存的 64 位十六进制引用（如压缩审计）同样纳入 GC 标记与受限读取归属校验。
+                for value in rollup.extensions.values() {
+                    collect_extension_cas_hashes(value, &mut push);
                 }
             }
             Self::ContextEpochCompacted {
@@ -367,6 +372,27 @@ impl Fact {
         }
 
         refs
+    }
+}
+
+fn collect_extension_cas_hashes(value: &serde_json::Value, push: &mut dyn FnMut(&str)) {
+    match value {
+        serde_json::Value::String(text) => {
+            if text.len() == 64 && text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                push(text);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                collect_extension_cas_hashes(item, push);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for item in map.values() {
+                collect_extension_cas_hashes(item, push);
+            }
+        }
+        _ => {}
     }
 }
 

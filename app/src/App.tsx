@@ -244,6 +244,20 @@ export function App(props: { store?: AppStore }) {
     };
   });
 
+  // ~keep 默认聚焦输入框时消费 Tab/Shift+Tab；F6 选择模式交由原生焦点遍历。
+  effect(() => {
+    if (store.nav().overlay !== "none") return;
+    if (store.focusZone() !== "composer") return;
+    const consume = safeHandler(() => store.requestComposerFocus());
+    const unbinds = [
+      keymap.bind("tab", consume, { when: "always", overFocused: true }),
+      keymap.bind("shift+tab", consume, { when: "always", overFocused: true }),
+    ];
+    return () => {
+      for (const unbind of unbinds) unbind();
+    };
+  });
+
   effect(() => {
     if (store.nav().screen === "S1_Start" && shouldShowConversation(store)) {
       store.dispatchNav({ type: "OPEN_THREAD" });

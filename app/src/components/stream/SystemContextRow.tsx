@@ -4,6 +4,13 @@
 import { computed, Text, View } from "nsh";
 import type { AppStore, TranscriptItem } from "../../store";
 import { Button, CollapsibleRow, FacetSurface, Icon } from "../../ui";
+import {
+  compactionMetadataFromRollup,
+  compactionSummaryPreview,
+  formatApproxTokens,
+  formatCompactionRatio,
+  formatCompactionUsage,
+} from "../../compaction";
 import { formatClockTime, formatDuration } from "./helpers";
 import { STREAM_IDS } from "./ids";
 
@@ -20,12 +27,7 @@ function summaryText(item: TranscriptItem): string {
   return item.text || "已完成";
 }
 
-function isActiveEpochEntry(item: TranscriptItem): boolean {
-  return item.id.startsWith("epoch-active:");
-}
-
 function epochTitle(item: TranscriptItem): string {
-  if (isActiveEpochEntry(item)) return item.title ?? "上下文摘要";
   if (item.epochKind === "handoff") return "上下文已交接";
   if (item.epochKind === "compacted") return "上下文已压缩";
   return item.title ?? "上下文摘要";
@@ -39,7 +41,6 @@ export function SystemContextRow(props: {
   const systemKind = computed(() => props.item().systemKind ?? "info");
   const createdAt = computed(() => formatClockTime(props.item().createdAtMs));
   const isEpoch = computed(() => role() === "epoch");
-  const isActiveEpoch = computed(() => isActiveEpochEntry(props.item()));
   const rowKey = computed(() => `epoch:${props.item().id}`);
   const isOpen = () => {
     const map = props.store.expandedItemIds();
@@ -47,6 +48,7 @@ export function SystemContextRow(props: {
     return false;
   };
   const rollup = computed(() => props.item().rollup ?? null);
+  const metadata = computed(() => compactionMetadataFromRollup(rollup()));
   const hasRollup = computed(() => Boolean(rollup()));
   const rollupEmpty = computed(() => {
     const current = rollup();
@@ -60,6 +62,35 @@ export function SystemContextRow(props: {
     );
   });
   const detail = computed(() => props.item().text ?? "");
+  const compactionSummary = computed(() => compactionSummaryPreview(metadata()));
+  const compactionMetrics = computed(() => {
+    const current = metadata();
+    if (!current) return "";
+    const parts: string[] = [];
+    if (
+      typeof current.tokens_before === "number" &&
+      typeof current.tokens_after === "number"
+    ) {
+      parts.push(
+        `${formatApproxTokens(current.tokens_before)} → ${formatApproxTokens(current.tokens_after)} tokens（估算）`,
+      );
+    }
+    if (typeof current.ratio === "number") {
+      parts.push(formatCompactionRatio(current.ratio));
+    }
+    if ((current.retained_user_turns ?? 0) > 0) {
+      parts.push(`保留最近 ${current.retained_user_turns} 个用户轮次`);
+    }
+    return parts.join(" · ");
+  });
+  const compactionUsage = computed(() => {
+    const current = metadata();
+    if (!current?.usage) return "";
+    return `摘要调用实际用量（API 返回）：${formatCompactionUsage(current.usage)}`;
+  });
+  const hasCompactionDetail = computed(
+    () => metadata() !== null || (hasRollup() && !rollupEmpty()),
+  );
   const isModelSwitch = computed(() => (props.item().text ?? "").startsWith("已切换模型"));
   const summary = computed(() => summaryText(props.item()));
 
@@ -68,16 +99,8 @@ export function SystemContextRow(props: {
       <If when={isEpoch()}>
         {() => (
           <CollapsibleRow
-            testID={
-              isActiveEpoch()
-                ? STREAM_IDS.epochCard
-                : STREAM_IDS.epochRow(props.item().id)
-            }
-            triggerTestID={
-              isActiveEpoch()
-                ? STREAM_IDS.epochTrigger
-                : STREAM_IDS.epochTriggerFor(props.item().id)
-            }
+            testID={STREAM_IDS.epochRow(props.item().id)}
+            triggerTestID={STREAM_IDS.epochTriggerFor(props.item().id)}
             open={isOpen()}
             title={epochTitle(props.item())}
             detail={detail()}
@@ -87,7 +110,7 @@ export function SystemContextRow(props: {
             onToggle={() => props.store.setItemExpanded(rowKey(), !isOpen())}
           >
             <If
-              when={hasRollup() && !rollupEmpty()}
+              when={hasCompactionDetail()}
               else={
                 <Text class="select-none text-xs text-muted-foreground">
                   暂无摘要明细
@@ -98,6 +121,59 @@ export function SystemContextRow(props: {
                 const current = () => rollup();
                 return (
                   <View testID={STREAM_IDS.epochRollup(props.item().id)} class="gap-1 py-1">
+                    <If when={compactionSummary().length > 0}>
+                      {() => (
+                        <View class="gap-0.5 rounded-(--radius) bg-muted px-2 py-1.5">
+                          <Text class="select-none text-xs font-semibold text-foreground">
+                            摘要要点
+                          </Text>
+                          <Text class="select-text text-xs text-foreground">
+                            {compactionSummary()}
+                          </Text>
+                        </View>
+                      )}
+                    </If>
+                    <If when={compactionMetrics().length > 0}>
+                      {() => (
+                        <Text class="select-text text-xs text-muted-foreground">
+                          {compactionMetrics()}
+                        </Text>
+                      )}
+                    </If>
+                    <If when={compactionUsage().length > 0}>
+                      {() => (
+                        <Text class="select-text text-xs text-muted-foreground">
+                          {compactionUsage()}
+                        </Text>
+                      )}
+                    </If>
+                    <If when={metadata() !== null}>
+                      {() => (
+                        <View class="flex-row flex-wrap items-center gap-2">
+                          <Button
+                            testID={STREAM_IDS.compactionInspect(props.item().id)}
+                            label="在 Inspect 查看完整记录"
+                            variant="secondary"
+                            size="xs"
+                            onPress={() =>
+                              void props.store.openCompactionInspect(
+                                metadata()?.audit_cas_ref ?? null,
+                              )
+                            }
+                          />
+                          <Text class="select-none text-xs text-muted-foreground">
+                            摘要调用用量为 API 返回值；前后 token 为估算近似值。
+                          </Text>
+                        </View>
+                      )}
+                    </If>
+                    <If when={compactionSummary().length > 0}>
+                      {() => (
+                        <Text class="select-none text-xs text-muted-foreground">
+                          原始记录保留在账本与交接记录中，摘要要点只作接续背景。
+                        </Text>
+                      )}
+                    </If>
                     <If when={(current()?.goal ?? "").length > 0}>
                       {() => (
                         <Text class="select-text text-xs text-muted-foreground">

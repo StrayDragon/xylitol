@@ -5,6 +5,7 @@
 
 pub mod anthropic;
 pub mod catalog;
+pub mod compaction;
 pub mod config;
 pub mod manifest;
 pub mod normalize;
@@ -17,6 +18,16 @@ pub use crate::anthropic::{
 };
 pub use crate::catalog::{
     CatalogError, DEFAULT_FALLBACK_CONTEXT_WINDOW, ModelCatalog, ModelCatalogEntry, ModelModalities,
+};
+pub use crate::compaction::{
+    COMPACTION_AUDIT_CAS_KEY, COMPACTION_METADATA_KEY, COMPACTION_POLICY_ID,
+    COMPACTION_POLICY_VERSION, COMPACTION_SYSTEM_PROMPT, COMPACTION_USER_INSTRUCTION,
+    CompactionAudit, CompactionAuditResponse, CompactionError, CompactionInput, CompactionOutput,
+    CompactionPolicyPlugin, DEFAULT_RETAINED_USER_TURNS, DEFAULT_SUMMARY_MAX_OUTPUT_TOKENS,
+    DEFAULT_SUMMARY_TIMEOUT_SECONDS, MIN_SHRINK_PROOF_BEFORE_TOKENS, MIN_SUMMARY_OUTPUT_TOKENS,
+    RetainedUserTurn, SUMMARY_PREVIEW_MAX_CHARS, SharedCompactionPlugin, SummaryCompactionPlugin,
+    build_compaction_user_prompt, compaction_metadata, estimate_facts_tokens, estimate_text_tokens,
+    extract_recent_user_turns, previous_summary_from_rollup, render_fact_transcript,
 };
 pub use crate::config::{
     DEFAULT_ANTHROPIC_MODEL, DEFAULT_OPENAI_MODEL, FRONTIER_MINIMAL_PROFILE_NAME, ModelEntryConfig,

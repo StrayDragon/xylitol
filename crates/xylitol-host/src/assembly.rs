@@ -35,9 +35,10 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 use xylitol_core::*;
 use xylitol_providers::{
-    DefaultWindowGuard, EpochProjector, ModelCatalog, ProviderAvailability, ProviderRouter,
-    ProvidersConfigFile, apply_reasoning_effort_override, configured_reasoning_effort,
-    unavailable_provider_hint,
+    COMPACTION_AUDIT_CAS_KEY, COMPACTION_METADATA_KEY, DefaultWindowGuard, EpochProjector,
+    ModelCatalog, ProviderAvailability, ProviderRouter, ProvidersConfigFile,
+    SharedCompactionPlugin, SummaryCompactionPlugin, apply_reasoning_effort_override,
+    configured_reasoning_effort, unavailable_provider_hint,
 };
 use xylitol_sdk::*;
 use xylitol_storage::{DefaultSnapshotDriver, FtsCatchUpProjector, SqliteStorage};
@@ -238,9 +239,10 @@ impl HostConfig {
             router_for_preview.preview_wire_request(req)
         }));
         let router: Arc<dyn ModelProvider> = router;
-        let guard: Arc<dyn ContextWindowGuard> = Arc::new(ProviderWindowGuardAdapter(
-            DefaultWindowGuard::new(Arc::clone(&router), Arc::clone(&catalog)),
-        ));
+        let guard: Arc<dyn ContextWindowGuard> = Arc::new(ProviderWindowGuardAdapter {
+            guard: DefaultWindowGuard::new(Arc::clone(&router), Arc::clone(&catalog)),
+            cas_slot: Some(Arc::clone(&cas_slot)),
+        });
         self.default_config = resolved.snapshot;
         self.apply_telemetry_extension_overrides();
         self.extensions.provider = Some(router);
@@ -292,7 +294,10 @@ impl HostConfig {
     }
 }
 
-struct ProviderWindowGuardAdapter(DefaultWindowGuard);
+struct ProviderWindowGuardAdapter {
+    guard: DefaultWindowGuard,
+    cas_slot: Option<Arc<OnceLock<Arc<dyn CasStore>>>>,
+}
 
 #[async_trait]
 impl ContextWindowGuard for ProviderWindowGuardAdapter {
@@ -305,10 +310,32 @@ impl ContextWindowGuard for ProviderWindowGuardAdapter {
         req: &LlmRequest,
         cancel: CancellationToken,
     ) -> Result<Option<CompactionDecision>, CoreError> {
-        let plan = self
-            .0
+        let mut plan = self
+            .guard
             .evaluate_and_compact(thread, epoch, facts, config, req, cancel)
             .await?;
+        if let Some(plan) = plan.as_mut()
+            && let Some(audit) = plan.compaction_audit.take()
+        {
+            let bytes = serde_json::to_vec(&audit).map_err(|error| {
+                CoreError::InvalidOperation(format!("serialize compaction audit: {error}"))
+            })?;
+            if let Some(cas) = self.cas_slot.as_ref().and_then(|slot| slot.get()).cloned() {
+                let audit_ref = cas
+                    .put_bytes(&bytes, "application/json")
+                    .await
+                    .map_err(CoreError::Storage)?;
+                plan.next_rollup.extensions.insert(
+                    COMPACTION_AUDIT_CAS_KEY.into(),
+                    serde_json::json!(audit_ref.blake3),
+                );
+                if let Some(serde_json::Value::Object(metadata)) =
+                    plan.next_rollup.extensions.get_mut(COMPACTION_METADATA_KEY)
+                {
+                    metadata.insert("audit_cas_ref".into(), serde_json::json!(audit_ref.blake3));
+                }
+            }
+        }
         Ok(plan.map(|p| CompactionDecision {
             strategy: p.strategy,
             handoff_text: p.handoff_text,
@@ -574,6 +601,7 @@ pub struct HostRuntime {
     provider_availability: BTreeMap<String, ProviderAvailability>,
     catalog: Arc<ModelCatalog>,
     provider: Arc<dyn ModelProvider>,
+    compaction_plugin: SharedCompactionPlugin,
     pending_switches: Mutex<HashMap<ThreadId, PendingThreadSwitch>>,
     restored_threads: Mutex<HashSet<ThreadId>>,
     staged_attachments: Mutex<VecDeque<(String, String)>>,
@@ -634,6 +662,9 @@ impl HostRuntime {
         let catalog = catalog.unwrap_or_else(|| Arc::new(ModelCatalog::builtin()));
         let catalog_for_runtime = Arc::clone(&catalog);
         let provider_for_runtime = provider.unwrap_or_else(|| Arc::new(UnconfiguredProvider));
+        let compaction_plugin: SharedCompactionPlugin = Arc::new(SummaryCompactionPlugin::new(
+            Arc::clone(&provider_for_runtime),
+        ));
         let upcasters = upcasters.unwrap_or_else(|| Arc::new(UpcasterRegistry::new()));
 
         let manager = plugin_mount.unwrap_or_else(|| Arc::new(PluginMountManager::new()));
@@ -897,6 +928,7 @@ impl HostRuntime {
             provider_availability,
             catalog: catalog_for_runtime,
             provider: provider_for_runtime,
+            compaction_plugin,
             pending_switches: Mutex::new(HashMap::new()),
             restored_threads: Mutex::new(HashSet::new()),
             staged_attachments: Mutex::new(VecDeque::new()),
@@ -921,6 +953,11 @@ impl HostRuntime {
     /// 当前装配的模型 Provider（交接摘要失败时调用方自行降级）。
     pub fn provider(&self) -> &Arc<dyn ModelProvider> {
         &self.provider
+    }
+
+    /// 返回默认启用的压缩策略插件；自动窗口守卫与手动 `/compact` 共用同一策略契约。
+    pub fn compaction_plugin(&self) -> &SharedCompactionPlugin {
+        &self.compaction_plugin
     }
 
     /// 登记某主体经 `cas.put` 暂存的对象哈希，供受限主体提交时校验归属。

@@ -57,8 +57,9 @@ export function runCommand(
     case "compact":
       void store.compactEpoch(argText || undefined).then((response) => {
         if (!response) return;
+        const approx = response.tokens_approximate ? "约 " : "";
         store.pushToast(
-          `上下文已压缩 ${response.tokens_before} → ${response.tokens_after}`,
+          `上下文已压缩 ${approx}${Math.round(response.tokens_before)} → ${approx}${Math.round(response.tokens_after)} tokens（${Math.round(response.ratio * 100)}%）`,
           "success",
         );
       });

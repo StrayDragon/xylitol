@@ -216,7 +216,7 @@ test("UI-018/019/023/031/033：Ctrl+O 展开长输出了，实时思考不泄露
       app.accessibility(byId(STREAM_IDS.execTrigger("tool:tc_long")))?.expanded === false,
   );
 
-  await app.press("label:思考过程");
+  await app.press("label:已思考");
   expect(app.texts()).toContain("已提交推理不应实时悬挂");
 
   const surfaceText = app.texts(byId(STREAM_IDS.toolRow("tool:tc_surface"))).join("");
@@ -255,7 +255,7 @@ test("UI-024/032：窄屏隐藏 Dock 保留展开意图，放大恢复且跨栏�
   await app.press(byId(OVERLAY_IDS.paletteDock("inspectSummary")));
   await app.waitFor(byId(DOCK_IDS.root("right")));
   await app.press(byId(DOCK_IDS.move("left")));
-  expect(app.texts(byId(DOCK_IDS.root("left"))).join("")).toContain("Inspect 摘要");
+  expect(app.texts(byId(DOCK_IDS.title("right"))).join("")).toContain("Threads");
   expect(app.texts(byId(DOCK_IDS.root("right"))).join("")).toContain("nsh 跨端主干");
   app.dispose();
 

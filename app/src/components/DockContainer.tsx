@@ -1,17 +1,25 @@
 // ~keep
-// 左右 Dock 容器：默认左 Threads / MCP / btw，右 Inspect 摘要 / 活跃卡片；页头显式跨栏移动当前页，空间不足时仅隐藏并保留打开意图。
+// 左右 Dock 容器：页签归属由状态机 pages 决定；可见页签按运行时测得宽度溢出为「更多(N)」菜单，内侧分隔条可拖拽/键盘调宽，空间不足时仅隐藏并保留打开意图。
 
 import { computed, effect, signal, Text, View } from "nsh";
-import { canShowDocks } from "../navigation";
+import {
+  canShowDocks,
+  clampDockWidthCols,
+  DOCK_MAX_WIDTH_COLS,
+  DOCK_MIN_WIDTH_COLS,
+  type DockWidget,
+} from "../navigation";
 import { THREAD_STATUS_LABEL, type AppStore } from "../store";
 import {
   Button,
   Icon,
   Input,
   LAYOUT,
+  Menu,
+  ResizeHandle,
   TreeView,
 } from "../ui";
-import { dockWidgetMeta, widgetsForEdge } from "./dockWidgets";
+import { dockWidgetMeta, fitDockTabs } from "./dockWidgets";
 import { classifyMcpState, MCP_PANEL_LABEL, MCP_PANEL_TONE } from "./mcpState";
 
 export const DOCK_IDS = {
@@ -19,7 +27,11 @@ export const DOCK_IDS = {
   title: (edge: string) => `dock-title-${edge}`,
   move: (edge: string) => `dock-move-${edge}`,
   close: (edge: string) => `dock-close-${edge}`,
+  tabs: (edge: string) => `dock-tabs-${edge}`,
   widget: (edge: string, widgetId: string) => `dock-widget-${edge}-${widgetId}`,
+  more: (edge: string) => `dock-more-${edge}`,
+  moreItem: (widgetId: string) => `dock-more-item-${widgetId}`,
+  resize: (edge: string) => `dock-resize-${edge}`,
   threads: (edge: string) => `dock-threads-${edge}`,
   filter: (edge: string) => `dock-filter-${edge}`,
   threadsTree: (edge: string) => `dock-threads-tree-${edge}`,
@@ -39,18 +51,23 @@ interface DockTreeItem {
 export function DockContainer(props: { store: AppStore; edge: "left" | "right" }) {
   const filter = signal("");
   const expanded = signal(["mcp", "skills"]);
+  const tabsAvailPt = signal(0);
+  const overflowOpen = signal(false);
 
-  const widgetId = () => props.store.docks()[props.edge].widget;
+  const slot = () => props.store.docks()[props.edge];
+  const pages = () => slot().pages;
+  const activeWidget = (): DockWidget | null =>
+    slot().activeWidget ?? pages()[0] ?? null;
+  const activeId = () => activeWidget() ?? "";
   const visible = () =>
-    props.store.docks()[props.edge].open &&
-    canShowDocks(props.store.nav().context);
-  const widgetTitle = () => dockWidgetMeta(widgetId())?.title ?? widgetId();
+    slot().open && canShowDocks(props.store.nav().context);
+  const widgetTitle = () => dockWidgetMeta(activeId())?.title ?? activeId();
   const moveLabel = () => (props.edge === "left" ? "移至右栏" : "移至左栏");
   const moveIcon = () => (props.edge === "left" ? "moveRight" : "moveLeft");
 
   effect(() => {
     if (!visible()) return;
-    const id = widgetId();
+    const id = activeId();
     if (id === "threads") void props.store.refreshThreads();
     if (id === "mcpSkills") void props.store.listSkills();
   });
@@ -106,13 +123,25 @@ export function DockContainer(props: { store: AppStore; edge: "left" | "right" }
     return items;
   });
 
-  const activeWidget = () => props.store.docks()[props.edge].widget;
-  const switchWidgets = () => {
-    const edgeWidgets = widgetsForEdge(props.edge);
-    const active = activeWidget();
-    if (edgeWidgets.some((widget) => widget.id === active)) return edgeWidgets;
-    const activeMeta = dockWidgetMeta(active);
-    return activeMeta ? [activeMeta, ...edgeWidgets] : edgeWidgets;
+  // ~keep 可见页签数由运行时测得的页签行宽度决定；当前页落入溢出时由「更多」菜单承担选择。
+  const tabFit = computed(() => fitDockTabs(pages(), tabsAvailPt()));
+
+  const widthBounds = () => {
+    const viewportCols = props.store.nav().context.viewportCols;
+    const minPt =
+      clampDockWidthCols(DOCK_MIN_WIDTH_COLS, viewportCols) * LAYOUT.cellWidthPt;
+    const maxPt = Math.max(
+      minPt,
+      clampDockWidthCols(DOCK_MAX_WIDTH_COLS, viewportCols) * LAYOUT.cellWidthPt,
+    );
+    return { minPt, maxPt };
+  };
+  const widthPt = () => {
+    const { minPt, maxPt } = widthBounds();
+    return Math.min(maxPt, Math.max(minPt, props.store.dockWidths()[props.edge] * LAYOUT.cellWidthPt));
+  };
+  const applyWidthPt = (nextPt: number) => {
+    props.store.setDockWidth(props.edge, Math.round(nextPt / LAYOUT.cellWidthPt));
   };
 
   return (
@@ -120,13 +149,22 @@ export function DockContainer(props: { store: AppStore; edge: "left" | "right" }
       {() => (
         <View
           testID={DOCK_IDS.root(props.edge)}
-          class="flex-col border-border"
-          style={{
-            width: LAYOUT.cellWidthPt * 28,
-            borderLeftWidth: props.edge === "right" ? 1 : 0,
-            borderRightWidth: props.edge === "left" ? 1 : 0,
-          }}
+          class="flex-row border-border"
+          style={{ width: widthPt() }}
         >
+          <If when={props.edge === "right"}>
+            {() => (
+              <ResizeHandle
+                testID={DOCK_IDS.resize(props.edge)}
+                accessibilityLabel="调整右栏宽度"
+                valuePt={widthPt()}
+                minPt={widthBounds().minPt}
+                maxPt={widthBounds().maxPt}
+                direction={-1}
+                onChange={applyWidthPt}
+              />
+            )}
+          </If>
           {/* ~keep 外框保持无填色以保留 TUI 边栏分割线，内层单独填充 sidebar Surface。 */}
           <View class="flex-1 flex-col gap-1 bg-sidebar px-2 py-1">
             <View class="flex-row items-center justify-between gap-1">
@@ -164,20 +202,51 @@ export function DockContainer(props: { store: AppStore; edge: "left" | "right" }
               </View>
             </View>
 
-            <View class="flex-row flex-wrap items-center gap-0.5">
-              <Each of={switchWidgets()} key={(widget) => widget.id}>
+            <View
+              testID={DOCK_IDS.tabs(props.edge)}
+              class="flex-row items-center gap-0.5"
+              style={{ overflow: "hidden" }}
+              onLayout={(event) => tabsAvailPt.set(event.bounds.size.width)}
+            >
+              <Each of={tabFit().visiblePages} key={(widget) => widget}>
                 {(widget) => (
                   <Button
-                    testID={DOCK_IDS.widget(props.edge, widget().id)}
+                    testID={DOCK_IDS.widget(props.edge, widget())}
                     variant="ghost"
                     size="xs"
-                    selected={widget().id === activeWidget()}
-                    class={widget().id === activeWidget() ? "bg-accent font-semibold" : undefined}
-                    label={widget().tabLabel}
-                    onPress={() => props.store.setDockWidget(props.edge, widget().id)}
+                    selected={widget() === activeId()}
+                    class={widget() === activeId() ? "bg-accent font-semibold" : undefined}
+                    label={dockWidgetMeta(widget())?.tabLabel ?? widget()}
+                    onPress={() => props.store.setDockWidget(props.edge, widget())}
                   />
                 )}
               </Each>
+              <If when={tabFit().overflowPages.length > 0}>
+                {() => (
+                  <Menu
+                    accessibilityLabel="更多页签"
+                    open={overflowOpen()}
+                    onOpenChange={(open) => overflowOpen.set(open)}
+                    onSelect={(id) => props.store.setDockWidget(props.edge, id)}
+                    items={tabFit().overflowPages.map((widget) => ({
+                      id: widget,
+                      label: dockWidgetMeta(widget)?.tabLabel ?? widget,
+                      selected: widget === activeId(),
+                      testID: DOCK_IDS.moreItem(widget),
+                    }))}
+                    trigger={
+                      <Button
+                        testID={DOCK_IDS.more(props.edge)}
+                        variant="ghost"
+                        size="xs"
+                        selected={overflowOpen()}
+                        label={`更多(${tabFit().overflowPages.length})`}
+                        accessibilityLabel={`更多页签 ${tabFit().overflowPages.length} 个`}
+                      />
+                    }
+                  />
+                )}
+              </If>
             </View>
 
           <If when={activeWidget() === "threads"}>
@@ -299,6 +368,19 @@ export function DockContainer(props: { store: AppStore; edge: "left" | "right" }
             )}
           </If>
           </View>
+          <If when={props.edge === "left"}>
+            {() => (
+              <ResizeHandle
+                testID={DOCK_IDS.resize(props.edge)}
+                accessibilityLabel="调整左栏宽度"
+                valuePt={widthPt()}
+                minPt={widthBounds().minPt}
+                maxPt={widthBounds().maxPt}
+                direction={1}
+                onChange={applyWidthPt}
+              />
+            )}
+          </If>
         </View>
       )}
     </If>

@@ -385,6 +385,11 @@ pub enum HostRequest {
         #[serde(default)]
         instructions: Option<String>,
     },
+    #[serde(rename = "markdown_mermaid")]
+    RenderMermaid {
+        source: String,
+        width: u64,
+    },
     ListProjectFiles {
         #[serde(default)]
         thread_id: Option<ThreadId>,
@@ -517,6 +522,17 @@ pub struct CompactEpochResponse {
     pub new_epoch_id: EpochId,
     pub tokens_before: u64,
     pub tokens_after: u64,
+    /// 前后 token 均为近似估算；摘要调用自身的 usage 为厂商返回的确定值。
+    pub tokens_approximate: bool,
+    pub ratio: f64,
+    pub retained_user_turns: usize,
+    pub summary_preview: String,
+    pub summary_truncated: bool,
+    pub usage: TokenUsage,
+    pub plugin_id: String,
+    pub plugin_version: String,
+    pub handoff_cas_ref: Option<String>,
+    pub audit_cas_ref: Option<String>,
 }
 
 /// `project.files` 响应。

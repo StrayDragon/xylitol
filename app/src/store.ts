@@ -50,9 +50,19 @@ import {
   type StreamHandlers,
 } from "./transport";
 import {
+  compactionEventSummary,
+  compactionMetadataFromRollup,
+  type CompactionAudit,
+} from "./compaction";
+import {
   createUiNavigationMachine,
   isSameNavigationState,
   projectNavigationSnapshot,
+  clampDockWidthCols,
+  canShowDocks,
+  DOCK_DEFAULT_WIDTH_COLS,
+  DOCK_MIN_MAIN_COLS,
+  DOCK_MIN_WIDTH_COLS,
   type DocksState,
   type InspectTab,
   type TransitionResult,
@@ -87,6 +97,7 @@ export interface MermaidRenderState {
   width: number;
   status: "loading" | "ready" | "fallback";
   lines: string[] | null;
+  svg: string | null;
 }
 
 export interface LightboxState {
@@ -96,9 +107,32 @@ export interface LightboxState {
   zoom: number;
 }
 
-export interface DockState {
-  open: boolean;
-  widget: string;
+// ~keep Dock 两栏运行时宽度（列数）：拖拽与键盘步进写入，按当前视口可用列数钳制；打开意图与页归属只归导航状态机。
+export interface DockWidths {
+  left: number;
+  right: number;
+}
+
+function fitDockWidths(
+  widths: DockWidths,
+  context: UiNavigationState["context"],
+): DockWidths {
+  if (!canShowDocks(context)) return widths;
+  let left = clampDockWidthCols(widths.left, context.viewportCols);
+  let right = clampDockWidthCols(widths.right, context.viewportCols);
+  if (!context.docks.left.open || !context.docks.right.open) return { left, right };
+  const available = Math.max(0, context.viewportCols - DOCK_MIN_MAIN_COLS);
+  let overflow = left + right - available;
+  while (
+    overflow > 0 &&
+    (left > DOCK_MIN_WIDTH_COLS || right > DOCK_MIN_WIDTH_COLS)
+  ) {
+    if (left >= right && left > DOCK_MIN_WIDTH_COLS) left -= 1;
+    else if (right > DOCK_MIN_WIDTH_COLS) right -= 1;
+    else break;
+    overflow -= 1;
+  }
+  return { left, right };
 }
 
 export interface FollowUpItem {
@@ -236,7 +270,9 @@ export interface AppStore {
   readonly taskHeartbeat: Signal<TaskHeartbeat | null>;
   readonly surfaces: Signal<SurfacePayload[]>;
   readonly started: Signal<boolean>;
-  readonly compactionLabel: Signal<string>;
+  readonly compactionAudit: Signal<CompactionAudit | null>;
+  readonly compactionAuditRef: Signal<string | null>;
+  readonly compactionAuditError: Signal<string | null>;
   readonly lastGlobalSeq: Signal<number>;
   readonly models: Signal<ListModelsResponse | null>;
   readonly activeReasoningEffort: Signal<string | null>;
@@ -245,6 +281,7 @@ export interface AppStore {
   readonly nav: () => UiNavigationState;
   readonly inspectTab: Signal<InspectTab>;
   readonly docks: Signal<DocksState>;
+  readonly dockWidths: Signal<DockWidths>;
   readonly viewportCols: Signal<number>;
   readonly toasts: Signal<ToastItem[]>;
   readonly frameTickets: Signal<Record<string, FrameTicketRecord>>;
@@ -304,6 +341,8 @@ export interface AppStore {
     req: Omit<SwitchModelRequest, "thread_id"> & { thread_id?: string },
   ): Promise<SwitchModelResponse | null>;
   compactEpoch(instructions?: string): Promise<CompactEpochResponse | null>;
+  loadCompactionAudit(auditRef?: string | null): Promise<void>;
+  openCompactionInspect(auditRef?: string | null): Promise<void>;
   newThread(req?: Partial<CreateThreadRequest>): Promise<AttachThreadResponse | null>;
   switchThread(threadId: string): Promise<AttachThreadResponse | null>;
   followUpsFor(threadId?: string): FollowUpItem[];
@@ -334,6 +373,7 @@ export interface AppStore {
   closeDock(side: "left" | "right"): void;
   setDockWidget(side: "left" | "right", widget: string): void;
   moveDockPage(fromEdge: "left" | "right"): void;
+  setDockWidth(side: "left" | "right", cols: number): void;
   pushToast(message: string, variant?: ToastVariant, durationMs?: number): string;
   dismissToast(id: string): void;
   setThemeMode(mode: ThemeMode): void;
@@ -617,7 +657,10 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   const taskHeartbeat = signal<TaskHeartbeat | null>(null);
   const surfaces = signal<SurfacePayload[]>([]);
   const started = signal(false);
-  const compactionLabel = signal("上下文整理");
+  const compactionAudit = signal<CompactionAudit | null>(null);
+  const compactionAuditRef = signal<string | null>(null);
+  const compactionAuditError = signal<string | null>(null);
+  let compactionAuditSeq = 0;
   const lastGlobalSeq = signal(0);
   const models = signal<ListModelsResponse | null>(null);
   const activeReasoningEffort = signal<string | null>(null);
@@ -635,9 +678,11 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   );
   const nav = navMachine.state;
   const inspectTab = signal<InspectTab>("traceAndDiff");
-  const docks = signal<DocksState>({
-    left: { open: false, widget: "threads" },
-    right: { open: false, widget: "inspectSummary" },
+  // ~keep docks 只镜像导航状态机 context，Dock 归属与打开意图仅保存在状态机上下文。
+  const docks = signal<DocksState>(nav().context.docks);
+  const dockWidths = signal<DockWidths>({
+    left: DOCK_DEFAULT_WIDTH_COLS,
+    right: DOCK_DEFAULT_WIDTH_COLS,
   });
   const viewportCols = signal<number>(nav().context.viewportCols);
   const toasts = signal<ToastItem[]>([]);
@@ -752,6 +797,10 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
         inspectTab.set(res.state.context.inspectTab);
         docks.set(res.state.context.docks);
         viewportCols.set(res.state.context.viewportCols);
+        const fitted = fitDockWidths(dockWidths(), res.state.context);
+        if (fitted.left !== dockWidths().left || fitted.right !== dockWidths().right) {
+          dockWidths.set(fitted);
+        }
       });
     }
     if (prevOverlay === "imageLightbox" && res.state.overlay === "none" && lightbox() !== null) {
@@ -1577,18 +1626,30 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
           end_seq: null,
           status: "active",
           rollup: p.rollup,
+          handoff_cas_hash: p.handoff_cas_ref?.blake3 ?? null,
         });
         if (p.open_reason === "compacted") {
+          const metadata = compactionMetadataFromRollup(p.rollup);
+          const detail = compactionEventSummary(metadata);
           transcript.update((rows) => {
             for (let index = rows.length - 1; index >= 0; index -= 1) {
               if (rows[index].role === "epoch" && rows[index].epochKind === "compacted") {
                 const next = rows.slice();
-                next[index] = { ...rows[index], rollup: p.rollup };
+                next[index] = {
+                  ...rows[index],
+                  rollup: p.rollup,
+                  title: "上下文已压缩",
+                  text: detail || rows[index].text,
+                };
                 return next;
               }
             }
             return rows;
           });
+          compactionAuditSeq += 1;
+          compactionAudit.set(null);
+          compactionAuditRef.set(null);
+          compactionAuditError.set(null);
         } else if (
           p.open_reason === "tool_manifest_changed" ||
           p.open_reason === "model_or_config_switch"
@@ -1605,15 +1666,14 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
         }
         break;
       case "context_epoch_compacted":
-        compactionLabel.set(`上下文已压缩（${p.strategy}）`);
         activeEpoch.update((epoch) => (epoch ? { ...epoch, end_seq: p.end_seq } : epoch));
         pushItem({
           role: "epoch",
           epochKind: "compacted",
           createdAtMs: env.created_at_ms,
           epochId: p.closed_epoch_id,
-          title: `上下文已压缩（${p.strategy}）`,
-          text: `${p.tokens_before} → ${p.tokens_after} tokens`,
+          title: "上下文已压缩",
+          text: `约 ${p.tokens_before} → 约 ${p.tokens_after} tokens（估算）`,
         });
         break;
       case "extension_fact":
@@ -1841,6 +1901,10 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
         started.set(false);
         presences.set([]);
         expandedItemIds.set({});
+        compactionAuditSeq += 1;
+        compactionAudit.set(null);
+        compactionAuditRef.set(null);
+        compactionAuditError.set(null);
         mermaidBlocks.set({});
         composerDraft.set("");
         composerAttachments.set([]);
@@ -2438,11 +2502,72 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     } catch (err) {
       pushItem({
         role: "system",
-        text: `上下文压缩失败：${errorMessage(err)}`,
+        text: `上下文压缩失败：${errorMessage(err)}。当前纪元保持不变，可重新运行 /compact 重试。`,
         isError: true,
       });
       return null;
     }
+  };
+
+  const loadCompactionAudit = async (requestedRef?: string | null): Promise<void> => {
+    const resolved =
+      requestedRef ??
+      compactionAuditRef() ??
+      compactionMetadataFromRollup(activeEpoch()?.rollup)?.audit_cas_ref ??
+      null;
+    if (!resolved) {
+      compactionAudit.set(null);
+      compactionAuditRef.set(null);
+      compactionAuditError.set("当前纪元没有可用的压缩审计记录");
+      return;
+    }
+    if (resolved === compactionAuditRef() && compactionAudit() && !compactionAuditError()) return;
+    const seq = compactionAuditSeq + 1;
+    compactionAuditSeq = seq;
+    compactionAuditRef.set(resolved);
+    compactionAuditError.set(null);
+    try {
+      const maxBytes = 8 * 1024 * 1024;
+      let offset = 0;
+      let text = "";
+      let truncated = true;
+      let checkedSize = false;
+      while (truncated) {
+        const page = await transport.readCasBlob(resolved, offset, 65_536);
+        if (compactionAuditSeq !== seq) return;
+        if (!page) throw new Error("压缩审计记录读取失败");
+        if (!checkedSize) {
+          checkedSize = true;
+          if (page.byte_len > maxBytes) {
+            throw new Error("压缩审计记录超过 8 MiB，当前视图无法完整加载");
+          }
+        }
+        text += page.content;
+        offset = page.offset + utf8ByteLength(page.content);
+        truncated = page.truncated;
+        if (offset > maxBytes && truncated) {
+          throw new Error("压缩审计记录超过 8 MiB，当前视图无法完整加载");
+        }
+      }
+      if (compactionAuditSeq !== seq) return;
+      const parsed = JSON.parse(text) as CompactionAudit;
+      batch(() => {
+        compactionAudit.set(parsed);
+        compactionAuditError.set(null);
+      });
+    } catch (err) {
+      if (compactionAuditSeq !== seq) return;
+      batch(() => {
+        compactionAudit.set(null);
+        compactionAuditError.set(errorMessage(err));
+      });
+    }
+  };
+
+  const openCompactionInspect = async (auditRef?: string | null): Promise<void> => {
+    setItemExpanded("inspect:compaction", true);
+    dispatchNav({ type: "OPEN_INSPECT", tab: "traceAndDiff" });
+    await loadCompactionAudit(auditRef);
   };
 
   const newThread = async (
@@ -2745,15 +2870,18 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     if (cacheKey) {
       mermaidBlocks.update((blocks) => ({
         ...blocks,
-        [cacheKey]: { source, width, status: "loading", lines: null },
+        [cacheKey]: { source, width, status: "loading", lines: null, svg: null },
       }));
     }
-    let lines: string[] | null = null;
+    let rendered: { lines?: string[] | null; svg?: string | null } | null = null;
     try {
-      lines = await transport.renderMermaid(source, width);
+      rendered = await transport.renderMermaid(source, width);
     } catch {
-      lines = null;
+      rendered = null;
     }
+    const lines = Array.isArray(rendered?.lines) && rendered.lines.length > 0 ? rendered.lines : null;
+    const svg = typeof rendered?.svg === "string" && rendered.svg.length > 0 ? rendered.svg : null;
+    const ready = Boolean(lines || svg);
     if (cacheKey) {
       mermaidBlocks.update((blocks) => {
         const latest = blocks[cacheKey];
@@ -2765,8 +2893,9 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
           [cacheKey]: {
             source,
             width,
-            status: lines && lines.length > 0 ? "ready" : "fallback",
-            lines: lines && lines.length > 0 ? lines : null,
+            status: ready ? "ready" : "fallback",
+            lines,
+            svg,
           },
         };
       });
@@ -2887,6 +3016,18 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     dispatchNav({ type: "MOVE_DOCK_PAGE", fromEdge });
   };
 
+  const setDockWidth = (side: "left" | "right", cols: number) => {
+    const next = fitDockWidths(
+      {
+        ...dockWidths(),
+        [side]: clampDockWidthCols(cols, nav().context.viewportCols),
+      },
+      nav().context,
+    );
+    if (next.left === dockWidths().left && next.right === dockWidths().right) return;
+    dockWidths.set(next);
+  };
+
   const dispose = () => {
     disposed = true;
     clearConnectionRetry();
@@ -2922,7 +3063,9 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     taskHeartbeat,
     surfaces,
     started,
-    compactionLabel,
+    compactionAudit,
+    compactionAuditRef,
+    compactionAuditError,
     lastGlobalSeq,
     models,
     activeReasoningEffort,
@@ -2976,6 +3119,8 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     preflightModelSwitch: preflightModelSwitchFor,
     switchModel,
     compactEpoch,
+    loadCompactionAudit,
+    openCompactionInspect,
     newThread,
     switchThread,
     followUpsFor,
@@ -2998,6 +3143,8 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     closeDock,
     setDockWidget,
     moveDockPage,
+    dockWidths,
+    setDockWidth,
     pushToast,
     dismissToast,
     setThemeMode,

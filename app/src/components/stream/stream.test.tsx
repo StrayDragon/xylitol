@@ -18,6 +18,8 @@ import type { FactEnvelope, FactPayload } from "../../protocol";
 import {
   extractMermaidBlocks,
   stripMermaidBlocks,
+  hasUnclosedFence,
+  pendingMermaidFence,
 } from "./AssistantAndMermaidRow";
 import { formatBytes, formatElapsed, modalityOf } from "./helpers";
 import { byId } from "../../ui";
@@ -41,9 +43,15 @@ function envelope(seq: number, payload: FactPayload): FactEnvelope {
 }
 
 class StreamTestTransport extends MemoryMockTransport {
-  async renderMermaid(source: string, _width: number): Promise<string[] | null> {
+  async renderMermaid(
+    source: string,
+    _width: number,
+  ): Promise<{ lines: string[] | null; svg?: string | null } | null> {
     if (source.includes("FAIL")) return null;
-    return ["[A]──▶[B]"];
+    if (source.includes("SVG")) {
+      return { lines: null, svg: "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>" };
+    }
+    return { lines: ["[A]──▶[B]"], svg: null };
   }
 }
 
@@ -102,6 +110,29 @@ test("Mermaid 围栏提取/剥离与 4 模态/字节/耗时展示辅助", () => 
   expect(body).not.toContain("flowchart LR");
   expect(body).toContain("正文");
   expect(body).toContain("中间");
+
+  // ~keep 封口门控：存在未闭合围栏时不产出任何可渲染块，等待封口态给出围栏前正文与未封口源码。
+  const halfClosed = ["正文", "```mermaid", "flowchart LR", "  A --> B"].join("\n");
+  expect(hasUnclosedFence(halfClosed)).toBe(true);
+  expect(extractMermaidBlocks("item_h", halfClosed)).toHaveLength(0);
+  const pendingFence = pendingMermaidFence(halfClosed);
+  expect(pendingFence?.before).toContain("正文");
+  expect(pendingFence?.body).toContain("```mermaid");
+  expect(pendingFence?.body).toContain("A --> B");
+  expect(hasUnclosedFence(source)).toBe(false);
+  expect(pendingMermaidFence(source)).toBeNull();
+
+  const nested = [
+    "````markdown",
+    "```mermaid",
+    "flowchart LR",
+    "A --> B",
+    "```",
+    "````",
+  ].join("\n");
+  expect(hasUnclosedFence(nested)).toBe(false);
+  expect(extractMermaidBlocks("item_nested", nested)).toHaveLength(0);
+  expect(stripMermaidBlocks(nested)).toContain("```mermaid");
 
   expect(modalityOf("image/png")).toBe("image");
   expect(modalityOf("application/pdf")).toBe("pdf");
@@ -194,6 +225,10 @@ test("store CAS 尾读/续读、Mermaid 渲染缓存与灯箱缩放", async () =
   const fallback = await store.renderMermaid("FAIL", 60, "diagram-2");
   expect(fallback).toBeNull();
   expect(store.mermaidBlocks()["diagram-2"].status).toBe("fallback");
+  const svg = await store.renderMermaid("SVG flow", 60, "diagram-svg");
+  expect(svg).toBeNull();
+  expect(store.mermaidBlocks()["diagram-svg"].status).toBe("ready");
+  expect(store.mermaidBlocks()["diagram-svg"].svg).toContain("<svg");
 
   store.openLightbox("item_1:0", "cas://blake3", "图像预览");
   expect(store.lightbox()?.zoom).toBe(1);
@@ -263,25 +298,48 @@ test("用户消息与媒体灯箱：时间戳、插队、4 模态芯片、32x32 
   expect(view.texts().some((text) => text.includes("第 12 行粘贴内容"))).toBe(false);
 });
 
-test("助手与系统模块：思考折叠、心跳、Mermaid、截断尾标、去抽象化上下文与系统微行", async () => {
+test("助手与系统模块：思考两态均可展开、Mermaid 封口门控与源码切换、截断尾标、去抽象化上下文与系统微行", async () => {
   const view = await open("./__tests__/StreamFixture.tsx", { width: 1280, height: 4000 });
-  expect(view.texts()).toContain("XYlitol");
+  expect(view.texts()).toContain("claude-sonnet-4");
   expect(view.texts()).not.toContain("检查宽度与回退策略");
+  expect(view.texts()).toContain("已思考");
   await view.press(byId(STREAM_IDS.reasoningTrigger("item_3")));
   expect(view.texts()).toContain("检查宽度与回退策略");
+  await view.press(byId(STREAM_IDS.reasoningTrigger("item_3")));
+  expect(view.texts()).not.toContain("检查宽度与回退策略");
   expect(view.texts()).toContain("tool · 2.5s");
+
+  // ~keep live「思考中」可展开查看进行中的推理内容
+  expect(view.texts()).not.toContain("正在核对窄屏 64 列布局边界");
+  await view.press(byId(STREAM_IDS.reasoningLiveTrigger("stream:live")));
+  expect(view.texts()).toContain("正在核对窄屏 64 列布局边界");
+  await view.press(byId(STREAM_IDS.reasoningLiveTrigger("stream:live")));
+  expect(view.texts()).not.toContain("正在核对窄屏 64 列布局边界");
 
   if (platform.idiom === "terminal") {
     expect(view.shows(byId(STREAM_IDS.mermaid("item_3:mermaid:0")))).toBe(true);
     expect(view.texts(byId(STREAM_IDS.mermaidAscii("item_3:mermaid:0")))).toContain("[A]──▶[B]");
     expect(view.shows(byId(STREAM_IDS.mermaidFallback("item_3:mermaid:1")))).toBe(true);
-    expect(view.texts()).toContain("图表超出可用宽度或无法解析，已降级为源码");
+    expect(view.texts()).toContain("解析失败或超出可用宽度");
   } else {
     expect(view.shows(byId(STREAM_IDS.assistantMarkdown("item_3")))).toBe(true);
     expect(view.shows(byId(STREAM_IDS.mermaid("item_3:mermaid:0")))).toBe(true);
     expect(view.texts(byId(STREAM_IDS.mermaidAscii("item_3:mermaid:0")))).toContain("[A]──▶[B]");
     expect(view.shows(byId(STREAM_IDS.mermaidFallback("item_3:mermaid:1")))).toBe(true);
   }
+
+  // ~keep 默认渲染态，点击切源码后再切回渲染
+  expect(view.texts().some((text) => text.includes("A --> B"))).toBe(false);
+  await view.press(byId(STREAM_IDS.mermaidToggle("item_3:mermaid:0")));
+  expect(view.texts(byId(STREAM_IDS.mermaidSource("item_3:mermaid:0")))[0]).toContain("flowchart LR");
+  await view.press(byId(STREAM_IDS.mermaidToggle("item_3:mermaid:0")));
+  expect(view.texts().some((text) => text.includes("A --> B"))).toBe(false);
+
+  // ~keep 未封口围栏整条消息不渲染 Mermaid，显示等待封口态与源码
+  expect(view.texts()).toContain("mermaid · 围栏流式输入中");
+  expect(view.texts()).toContain("等待围栏闭合 · 暂不渲染");
+  expect(view.texts().some((text) => text.includes("P --> Q"))).toBe(true);
+  expect(view.shows(byId(STREAM_IDS.mermaid("item_3:mermaid:0")))).toBe(true);
 
   expect(view.shows(byId(STREAM_IDS.truncationTail("item_3")))).toBe(true);
   expect(view.texts()).toContain("输出已达上限，回复可能不完整");
@@ -295,8 +353,8 @@ test("助手与系统模块：思考折叠、心跳、Mermaid、截断尾标、�
   expect(view.texts().some((text) => text.includes("纪元"))).toBe(false);
   expect(view.texts().some((text) => text.includes("晶脉节点"))).toBe(false);
   expect(view.texts()).toContain("待确认：窄屏 64 列如何处理?");
-  await view.press("label:上下文摘要 · seq 34–now");
-  expect(view.texts()).toContain("暂无摘要明细");
+  // ~keep 对话流由真实事实驱动：活动纪元摘要经 Inspect 等入口查看
+  expect(view.texts().some((text) => text.includes("上下文摘要 · seq"))).toBe(false);
 
   expect(view.texts().some((text) => text.includes("已回退项目文件至检查点 cp_4"))).toBe(true);
   expect(view.texts().some((text) => text.includes("已完成 · 3 步"))).toBe(true);

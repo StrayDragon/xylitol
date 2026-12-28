@@ -86,16 +86,21 @@ mod tests {
             handoff_cas_ref: Some(cas),
             rollup: EpochRollup {
                 goal: "ship sdk".into(),
+                extensions: std::collections::BTreeMap::from([(
+                    "xylitol.compaction".into(),
+                    serde_json::json!({ "audit_cas_ref": "d".repeat(64) }),
+                )]),
                 ..Default::default()
             },
             open_reason: EpochOpenReason::Initial,
         };
 
         let refs = fact.collect_cas_refs();
-        assert_eq!(refs.len(), 3);
+        assert_eq!(refs.len(), 4);
         assert!(refs.contains(&"a".repeat(64)));
         assert!(refs.contains(&"b".repeat(64)));
         assert!(refs.contains(&"c".repeat(64)));
+        assert!(refs.contains(&"d".repeat(64)));
 
         let raw = serde_json::to_value(&fact).expect("serialize fact");
         let decoded: Fact = serde_json::from_value(raw).expect("deserialize fact");

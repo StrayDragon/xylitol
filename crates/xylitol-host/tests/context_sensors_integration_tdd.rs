@@ -14,7 +14,8 @@ use uuid::Uuid;
 use xylitol_core::{CompactionDecision, ContextWindowGuard, CreateThreadRequest, ManualClock};
 use xylitol_host::*;
 use xylitol_providers::{
-    CONTEXT_DELTA_SNAPSHOT_KEY, DefaultWindowGuard, ModelCatalog, configured_profile_tools,
+    COMPACTION_SYSTEM_PROMPT, CONTEXT_DELTA_SNAPSHOT_KEY, DefaultWindowGuard, ModelCatalog,
+    configured_profile_tools,
 };
 use xylitol_sdk::*;
 
@@ -225,7 +226,7 @@ impl ModelProvider for IntegrationProvider {
         if req
             .system_blocks
             .iter()
-            .any(|block| block.starts_with("Summarize the conversation"))
+            .any(|block| block == COMPACTION_SYSTEM_PROMPT)
         {
             return Ok(LlmResponse {
                 model_id: req.fingerprint.model_id.clone(),
@@ -1011,7 +1012,7 @@ async fn i2_compaction_persists_context_delta_snapshot_and_rehydrates_new_epoch(
         seen[0]
             .system_blocks
             .iter()
-            .any(|block| block.starts_with("Summarize the conversation"))
+            .any(|block| block == COMPACTION_SYSTEM_PROMPT)
     );
     let main_system = seen[1].system_blocks.join("\n");
     assert!(main_system.contains("stable preamble"));

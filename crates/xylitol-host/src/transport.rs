@@ -2,9 +2,8 @@
 
 use crate::assembly::{HostError, HostRuntime};
 use crate::handoff::{
-    build_explicit_handoff, build_fork_handoff, build_manual_handoff,
-    collect_workspace_anchors_with_facts, estimate_facts_tokens, execute_explicit_handoff,
-    recent_transcript,
+    build_compaction_handoff, build_fork_handoff, collect_workspace_anchors_with_facts,
+    estimate_facts_tokens, execute_explicit_handoff, recent_transcript,
 };
 use crate::protocol::{
     AttachThreadResponse, CompactEpochResponse, HostFrame, HostRequest, HostRequestEnvelope,
@@ -43,11 +42,36 @@ use uuid::Uuid;
 use walkdir::WalkDir;
 use xylitol_core::{CreateThreadRequest, SubmitInputRequest};
 use xylitol_providers::{
-    FRONTIER_MINIMAL_PROFILE_NAME, NEUTRAL_PROFILE_ALIAS, UNIVERSAL_PROFILE_NAME,
-    canonical_json_bytes, configured_profile_tools, configured_reasoning_effort,
-    unavailable_provider_hint,
+    COMPACTION_METADATA_KEY, COMPACTION_POLICY_ID, COMPACTION_POLICY_VERSION,
+    DEFAULT_SUMMARY_MAX_OUTPUT_TOKENS, FRONTIER_MINIMAL_PROFILE_NAME, NEUTRAL_PROFILE_ALIAS,
+    SUMMARY_PREVIEW_MAX_CHARS, UNIVERSAL_PROFILE_NAME, canonical_json_bytes,
+    configured_context_window, configured_max_output_tokens, configured_profile_tools,
+    configured_reasoning_effort, unavailable_provider_hint,
 };
 use xylitol_sdk::*;
+
+fn compaction_limits(
+    runtime: &HostRuntime,
+    config: &HarnessConfigSnapshot,
+    model_id: &str,
+) -> (u64, u32) {
+    let context_window = runtime
+        .catalog()
+        .effective_window(model_id, configured_context_window(config));
+    let max_output = configured_max_output_tokens(config)
+        .unwrap_or(DEFAULT_SUMMARY_MAX_OUTPUT_TOKENS)
+        .min(DEFAULT_SUMMARY_MAX_OUTPUT_TOKENS);
+    (context_window, max_output)
+}
+
+fn preview_summary(summary: &str) -> String {
+    let chars: Vec<char> = summary.trim().chars().collect();
+    if chars.len() <= SUMMARY_PREVIEW_MAX_CHARS {
+        return chars.into_iter().collect();
+    }
+    let head: String = chars.into_iter().take(SUMMARY_PREVIEW_MAX_CHARS).collect();
+    format!("{head}...")
+}
 
 fn role_label(role: PrincipalRole) -> &'static str {
     match role {
@@ -931,6 +955,13 @@ impl HostDispatcher {
                     Err(err) => HostFrame::err(req_id, err),
                 }
             }
+            HostRequest::RenderMermaid { source, width } => {
+                let width = usize::try_from(width).unwrap_or(usize::MAX);
+                match crate::mermaid::render_mermaid(&source, width) {
+                    Ok(rendered) => HostFrame::ok(req_id, rendered),
+                    Err(err) => HostFrame::err(req_id, err),
+                }
+            }
             HostRequest::ListProjectFiles {
                 thread_id,
                 project_root,
@@ -1666,13 +1697,6 @@ impl HostDispatcher {
             let preserved_start = preview.active_epoch.as_ref().map(|epoch| epoch.start_seq);
             self.open_aligned_epoch(thread, preserved_start).await?;
         } else {
-            engine.set_thread_config(&thread.thread_id, preview.target.snapshot.clone());
-            self.runtime.mark_thread_restored(&thread.thread_id);
-            self.runtime
-                .plugin_mount()
-                .sync_turn_boundary(thread, &preview.target.snapshot, engine)
-                .await
-                .map_err(|err| err.to_string())?;
             let Some(active_epoch) = &preview.active_epoch else {
                 return Err("thread has no active epoch to hand off from".into());
             };
@@ -1682,16 +1706,32 @@ impl HostDispatcher {
                 &preview.active_facts,
             )
             .await;
-            let transcript = recent_transcript(&preview.active_facts);
-            let handoff = build_explicit_handoff(
-                self.runtime.provider(),
+            let (context_window, max_output) = compaction_limits(
+                &self.runtime,
+                &preview.target.snapshot,
                 &preview.target.model_id,
+            );
+            let handoff = build_compaction_handoff(
+                self.runtime.compaction_plugin(),
+                &preview.target.model_id,
+                active_epoch,
+                &preview.active_facts,
                 &anchors,
-                &transcript,
-                Some(active_epoch),
-                preview.cold_cache_est_tokens,
+                None,
+                estimate_facts_tokens(&preview.active_facts),
+                context_window,
+                max_output,
+                CancellationToken::new(),
             )
-            .await;
+            .await
+            .map_err(|err| format!("{}: {}", err.code(), err))?;
+            engine.set_thread_config(&thread.thread_id, preview.target.snapshot.clone());
+            self.runtime.mark_thread_restored(&thread.thread_id);
+            self.runtime
+                .plugin_mount()
+                .sync_turn_boundary(thread, &preview.target.snapshot, engine)
+                .await
+                .map_err(|err| err.to_string())?;
             execute_explicit_handoff(engine, &thread.thread_id, handoff)
                 .await
                 .map_err(|err| err.to_string())?;
@@ -1753,24 +1793,68 @@ impl HostDispatcher {
             &facts,
         )
         .await;
-        let transcript = recent_transcript(&facts);
         let tokens_before = estimate_facts_tokens(&facts);
-        let handoff = build_manual_handoff(
+        let (context_window, max_output) =
+            compaction_limits(&self.runtime, &effective_config, &active_epoch.model_id);
+        let handoff = build_compaction_handoff(
+            self.runtime.compaction_plugin(),
+            &active_epoch.model_id,
+            &active_epoch,
+            &facts,
             &anchors,
             instructions,
-            &transcript,
-            Some(&active_epoch),
             tokens_before,
-        );
+            context_window,
+            max_output,
+            CancellationToken::new(),
+        )
+        .await
+        .map_err(|err| format!("{}: {}", err.code(), err))?;
+        let summary_preview = preview_summary(&handoff.summary_text);
+        let summary_truncated = handoff.summary_truncated;
+        let ratio = handoff.ratio;
+        let retained_user_turns = handoff.retained_user_turns;
+        let usage = handoff.usage.clone();
         let tokens_after = handoff.tokens_after;
+        let latest = self.authorize_thread(principal, thread_id).await?;
+        let latest_epoch = store
+            .get_active_epoch(thread_id)
+            .await
+            .map_err(|err| err.to_string())?;
+        if latest.status == ThreadStatus::Running
+            || latest.head_thread_seq != thread.head_thread_seq
+            || latest_epoch.as_ref().map(|epoch| &epoch.epoch_id) != Some(&active_epoch.epoch_id)
+        {
+            return Err(
+                "compaction_stale: thread changed while the summary was generated; current epoch kept, retry /compact"
+                    .into(),
+            );
+        }
         let new_epoch = execute_explicit_handoff(engine, &thread.thread_id, handoff)
             .await
             .map_err(|err| err.to_string())?;
+        let audit_cas_ref = new_epoch
+            .rollup
+            .extensions
+            .get(COMPACTION_METADATA_KEY)
+            .and_then(|metadata| metadata.get("audit_cas_ref"))
+            .and_then(serde_json::Value::as_str)
+            .map(ToOwned::to_owned);
         Ok(CompactEpochResponse {
             closed_epoch_id: active_epoch.epoch_id,
             new_epoch_id: new_epoch.epoch_id,
             tokens_before,
             tokens_after,
+            tokens_approximate: true,
+            ratio,
+            retained_user_turns,
+            summary_preview,
+            summary_truncated,
+            usage,
+            plugin_id: COMPACTION_POLICY_ID.to_owned(),
+            plugin_version: COMPACTION_POLICY_VERSION.to_owned(),
+            handoff_cas_ref: new_epoch.handoff_cas_hash,
+            audit_cas_ref,
         })
     }
 
@@ -1940,7 +2024,19 @@ impl HostDispatcher {
         } else {
             0
         };
-        let end = (start + cap).min(bytes.len());
+        let mut start = start;
+        let mut end = (start + cap).min(bytes.len());
+        // ~keep 文本 CAS 的分页边界落在 UTF-8 字符边界上，避免客户端按解码文本长度推进 offset 时跳字。
+        if end < bytes.len()
+            && let Ok(text) = std::str::from_utf8(&bytes)
+        {
+            while start < bytes.len() && !text.is_char_boundary(start) {
+                start += 1;
+            }
+            while end > start && !text.is_char_boundary(end) {
+                end -= 1;
+            }
+        }
         let slice = &bytes[start..end];
         let is_utf8 = std::str::from_utf8(slice).is_ok();
         let content = String::from_utf8_lossy(slice).into_owned();

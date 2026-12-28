@@ -10,6 +10,7 @@ pub mod handoff;
 pub mod js_runtime;
 pub mod js_tools;
 pub mod lockfile;
+pub mod mermaid;
 pub mod plugin_mount;
 pub mod primitives;
 pub mod protocol;
@@ -31,10 +32,9 @@ pub use codemode::{
     NestedToolBridge, RunCodeTool, generate_mcp_dts, generate_tools_dts,
 };
 pub use handoff::{
-    ExplicitHandoff, WorkspaceAnchors, build_explicit_handoff, build_fork_handoff,
-    build_manual_handoff, collect_workspace_anchors, collect_workspace_anchors_with_facts,
-    estimate_facts_tokens, estimate_text_tokens, execute_explicit_handoff, recent_transcript,
-    transcript_excerpt,
+    ExplicitHandoff, WorkspaceAnchors, build_compaction_handoff, build_fork_handoff,
+    collect_workspace_anchors, collect_workspace_anchors_with_facts, estimate_facts_tokens,
+    estimate_text_tokens, execute_explicit_handoff, recent_transcript, transcript_excerpt,
 };
 pub use js_runtime::{
     BridgeError, BridgeNamespace, JsRunOutcome, NoBridge, SandboxAbort, SandboxBridge,
@@ -42,6 +42,7 @@ pub use js_runtime::{
 };
 pub use js_tools::{JsToolAdapter, JsToolRegistry, manifest as js_tool_manifest};
 pub use lockfile::HostLockInfo;
+pub use mermaid::{MERMAID_MAX_SOURCE_BYTES, MermaidRender, render_mermaid};
 pub use plugin_mount::{
     ControlPlane, EffectivePluginState, FiberSummary, MountDirective, MountScope,
     PluginCapabilityKind, PluginListSnapshot, PluginListTool, PluginMountDescriptor,

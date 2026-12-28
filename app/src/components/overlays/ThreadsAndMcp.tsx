@@ -47,6 +47,7 @@ export function ThreadsAndMcp(props: { store: AppStore }) {
       open={props.store.nav().overlay === "threadsAndMcp"}
       title="线程与 MCP"
       tone="primary"
+      variant="floating"
       closeOnEscape={false}
       closeOnBackdropPress={false}
       testID={OVERLAY_IDS.threadsAndMcp}

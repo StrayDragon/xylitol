@@ -105,20 +105,6 @@ export function Transcript(props: { store: AppStore }) {
       };
       list.push({ kind: "item", item: live });
     }
-    const epoch = props.store.activeEpoch();
-    if (epoch) {
-      list.push({
-        kind: "item",
-        item: {
-          id: `epoch-active:${epoch.epoch_id}`,
-          role: "epoch",
-          title: `上下文摘要 · seq ${epoch.start_seq}–${epoch.end_seq ?? "now"}`,
-          text: props.store.compactionLabel(),
-          epochId: epoch.epoch_id,
-          rollup: epoch.rollup,
-        },
-      });
-    }
     return list;
   });
 
@@ -185,7 +171,7 @@ export function Transcript(props: { store: AppStore }) {
         onFocus={() => props.store.setFocusZone("transcript")}
         each={entries()}
         keyExtractor={(entry) => entryKey(entry)}
-        contentClass={isTerminal ? "gap-4 py-2" : "gap-2 py-3"}
+        contentClass={isTerminal ? "gap-4 py-2" : "gap-4 py-3"}
         fadingEdgeLength={isTerminal ? undefined : LAYOUT.streamFadingEdgePt}
         initialScrollAtEnd
         maintainVisibleContentPosition={{

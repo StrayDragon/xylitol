@@ -23,9 +23,15 @@ export const STREAM_IDS = {
 
   mermaid: (key: string) => `mermaid-${key}`,
   mermaidAscii: (key: string) => `mermaid-ascii-${key}`,
+  mermaidSvg: (key: string) => `mermaid-svg-${key}`,
+  mermaidSource: (key: string) => `mermaid-source-${key}`,
+  mermaidToggle: (key: string) => `mermaid-toggle-${key}`,
+  mermaidPending: (key: string) => `mermaid-pending-${key}`,
   mermaidFallback: (key: string) => `mermaid-fallback-${key}`,
   assistantRow: (id: string) => `assistant-row-${id}`,
   reasoningLive: (id: string) => `reasoning-live-${id}`,
+  reasoningLiveTrigger: (id: string) => `reasoning-live-trigger-${id}`,
+  reasoningLiveBody: (id: string) => `reasoning-live-body-${id}`,
   reasoning: (id: string) => `reasoning-${id}`,
   reasoningTrigger: (id: string) => `reasoning-trigger-${id}`,
   taskHeartbeat: "task-heartbeat",
@@ -64,11 +70,10 @@ export const STREAM_IDS = {
   execPreviewMore: (id: string) => `exec-preview-more-${id}`,
 
   systemRow: (id: string) => `system-row-${id}`,
-  epochCard: "epoch-card",
   epochRow: (id: string) => `epoch-row-${id}`,
-  epochTrigger: "epoch-trigger",
   epochTriggerFor: (id: string) => `epoch-trigger-${id}`,
   epochRollup: (id: string) => `epoch-rollup-${id}`,
+  compactionInspect: (id: string) => `compaction-inspect-${id}`,
   turnSummary: (id: string) => `turn-summary-${id}`,
   systemMicro: (id: string) => `system-micro-${id}`,
 

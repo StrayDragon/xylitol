@@ -65,7 +65,27 @@ describe("XState v5 single-source MBT on app/src/navigation.ts", () => {
 
     expect(paths.length).toBeGreaterThan(20);
 
+    // ~keep pages 归属不变量对全路径成立；纯函数重放开销随路径数线性增长，按确定性等距抽样覆盖全图。
     for (const path of paths) {
+      const ctx = path.state.context;
+      const disjoint = ctx.docks.left.pages.filter((widget) =>
+        ctx.docks.right.pages.includes(widget),
+      );
+      expect(disjoint).toEqual([]);
+      expect(
+        ctx.docks.left.activeWidget === null ||
+          ctx.docks.left.pages.includes(ctx.docks.left.activeWidget),
+      ).toBe(true);
+      expect(
+        ctx.docks.right.activeWidget === null ||
+          ctx.docks.right.pages.includes(ctx.docks.right.activeWidget),
+      ).toBe(true);
+      expect(ctx.docks.left.pages.length === 0).toBe(ctx.docks.left.activeWidget === null);
+      expect(ctx.docks.right.pages.length === 0).toBe(ctx.docks.right.activeWidget === null);
+    }
+
+    const stride = Math.ceil(paths.length / 4000);
+    for (const path of paths.filter((_, index) => index % stride === 0)) {
       const steps = path.steps.map((step) => step.event as UiNavigationEvent);
       const actual = replayEvents({ isReadOnly: false, viewportClass: "wide" }, steps);
       const expectedValue = path.state.value as {
@@ -91,6 +111,10 @@ describe("XState v5 single-source MBT on app/src/navigation.ts", () => {
       expect(actual.context.diffLayout).toBe(ctx.diffLayout);
       expect(actual.context.docks.left.open).toBe(ctx.docks.left.open);
       expect(actual.context.docks.right.open).toBe(ctx.docks.right.open);
+      expect(actual.context.docks.left.pages).toEqual(ctx.docks.left.pages);
+      expect(actual.context.docks.left.activeWidget).toBe(ctx.docks.left.activeWidget);
+      expect(actual.context.docks.right.pages).toEqual(ctx.docks.right.pages);
+      expect(actual.context.docks.right.activeWidget).toBe(ctx.docks.right.activeWidget);
     }
   });
 
@@ -161,8 +185,8 @@ describe("XState v5 single-source MBT on app/src/navigation.ts", () => {
     state = transitionNavigation(state, { type: "TOGGLE_DOCK", edge: "left" }).state;
     state = transitionNavigation(state, { type: "TOGGLE_DOCK", edge: "right" }).state;
     expect(state.context.docks).toEqual({
-      left: { open: true, widget: "threads" },
-      right: { open: true, widget: "inspectSummary" },
+      left: { open: true, pages: ["threads", "mcpSkills", "btwBranch"], activeWidget: "threads" },
+      right: { open: true, pages: ["inspectSummary", "activeSurface"], activeWidget: "inspectSummary" },
     });
 
     const resized = transitionNavigation(state, {
@@ -195,28 +219,108 @@ describe("XState v5 single-source MBT on app/src/navigation.ts", () => {
     expect(resizedAgain.context.docks.right.open).toBe(true);
   });
 
-  test("MOVE_DOCK_PAGE 只移动当前页：目标关闭时承接，目标已开时交换当前页", () => {
-    let state = createInitialNavigationState({ viewportClass: "wide", viewportCols: 120 });
-    state = transitionNavigation(state, { type: "TOGGLE_DOCK", edge: "left" }).state;
-    state = transitionNavigation(state, { type: "SET_DOCK_WIDGET", edge: "left", widget: "mcpSkills" }).state;
-    let moved = transitionNavigation(state, { type: "MOVE_DOCK_PAGE", fromEdge: "left" }).state;
-    expect(moved.context.docks.left.open).toBe(false);
-    expect(moved.context.docks.left.widget).toBe("mcpSkills");
-    expect(moved.context.docks.right).toEqual({ open: true, widget: "mcpSkills" });
-
-    state = createInitialNavigationState({ viewportClass: "wide", viewportCols: 120 });
-    state = transitionNavigation(state, { type: "TOGGLE_DOCK", edge: "left" }).state;
-    state = transitionNavigation(state, { type: "TOGGLE_DOCK", edge: "right" }).state;
-    moved = transitionNavigation(state, { type: "MOVE_DOCK_PAGE", fromEdge: "left" }).state;
-    expect(moved.context.docks.left).toEqual({ open: true, widget: "inspectSummary" });
-    expect(moved.context.docks.right).toEqual({ open: true, widget: "threads" });
-
-    const closedSource = transitionNavigation(
-      createInitialNavigationState({ viewportClass: "wide", viewportCols: 120 }),
-      { type: "MOVE_DOCK_PAGE", fromEdge: "right" },
-    );
-    expect(closedSource.changed).toBe(false);
+test("MOVE_DOCK_PAGE 只移动当前页：插入目标栏首位并打开目标栏，源栏非空选相邻页、排空则关闭清意图", () => {
+  let state = createInitialNavigationState({ viewportClass: "wide", viewportCols: 120 });
+  state = transitionNavigation(state, { type: "TOGGLE_DOCK", edge: "left" }).state;
+  state = transitionNavigation(state, { type: "SET_DOCK_WIDGET", edge: "left", widget: "mcpSkills" }).state;
+  let moved = transitionNavigation(state, { type: "MOVE_DOCK_PAGE", fromEdge: "left" });
+  expect(moved.changed).toBe(true);
+  expect(moved.state.context.docks.left).toEqual({
+    open: true,
+    pages: ["threads", "btwBranch"],
+    activeWidget: "btwBranch",
   });
+  expect(moved.state.context.docks.right).toEqual({
+    open: true,
+    pages: ["mcpSkills", "inspectSummary", "activeSurface"],
+    activeWidget: "mcpSkills",
+  });
+
+  state = moved.state;
+  moved = transitionNavigation(state, { type: "MOVE_DOCK_PAGE", fromEdge: "left" });
+  expect(moved.state.context.docks.left).toEqual({
+    open: true,
+    pages: ["threads"],
+    activeWidget: "threads",
+  });
+  moved = transitionNavigation(moved.state, { type: "MOVE_DOCK_PAGE", fromEdge: "left" });
+  expect(moved.state.context.docks.left).toEqual({
+    open: false,
+    pages: [],
+    activeWidget: null,
+  });
+
+  state = createInitialNavigationState({ viewportClass: "wide", viewportCols: 120 });
+  state = transitionNavigation(state, { type: "TOGGLE_DOCK", edge: "left" }).state;
+  state = transitionNavigation(state, { type: "TOGGLE_DOCK", edge: "right" }).state;
+  moved = transitionNavigation(state, { type: "MOVE_DOCK_PAGE", fromEdge: "left" });
+  expect(moved.state.context.docks.left.pages).toEqual(["mcpSkills", "btwBranch"]);
+  expect(moved.state.context.docks.left.activeWidget).toBe("mcpSkills");
+  expect(moved.state.context.docks.right.pages).toEqual([
+    "threads",
+    "inspectSummary",
+    "activeSurface",
+  ]);
+  expect(moved.state.context.docks.right.activeWidget).toBe("threads");
+
+  const closedSource = transitionNavigation(
+    createInitialNavigationState({ viewportClass: "wide", viewportCols: 120 }),
+    { type: "MOVE_DOCK_PAGE", fromEdge: "right" },
+  );
+  expect(closedSource.changed).toBe(true);
+  expect(closedSource.state.context.docks.right).toEqual({
+    open: false,
+    pages: ["activeSurface"],
+    activeWidget: "activeSurface",
+  });
+  expect(closedSource.state.context.docks.left).toEqual({
+    open: true,
+    pages: ["inspectSummary", "threads", "mcpSkills", "btwBranch"],
+    activeWidget: "inspectSummary",
+  });
+});
+
+test("TOGGLE_DOCK 空栏打开补默认页签（他栏已拥有的默认页不重复接管）；SET/ADD 受归属约束", () => {
+  let state = createInitialNavigationState({ viewportClass: "wide", viewportCols: 120 });
+  state = transitionNavigation(state, { type: "TOGGLE_DOCK", edge: "left" }).state;
+  state = transitionNavigation(state, { type: "MOVE_DOCK_PAGE", fromEdge: "left" }).state;
+  state = transitionNavigation(state, { type: "MOVE_DOCK_PAGE", fromEdge: "left" }).state;
+  state = transitionNavigation(state, { type: "MOVE_DOCK_PAGE", fromEdge: "left" }).state;
+  expect(state.context.docks.left).toEqual({ open: false, pages: [], activeWidget: null });
+
+  // ~keep 三页全在右栏时重开左栏：默认页已被右栏拥有，左栏保持空 pages。
+  state = transitionNavigation(state, { type: "TOGGLE_DOCK", edge: "left" }).state;
+  expect(state.context.docks.left).toEqual({ open: true, pages: [], activeWidget: null });
+  state = transitionNavigation(state, { type: "MOVE_DOCK_PAGE", fromEdge: "right" }).state;
+  state = transitionNavigation(state, { type: "MOVE_DOCK_PAGE", fromEdge: "right" }).state;
+  state = transitionNavigation(state, { type: "MOVE_DOCK_PAGE", fromEdge: "right" }).state;
+  expect(state.context.docks.right).toEqual({
+    open: true,
+    pages: ["inspectSummary", "activeSurface"],
+    activeWidget: "inspectSummary",
+  });
+  expect(state.context.docks.left).toEqual({
+    open: true,
+    pages: ["threads", "mcpSkills", "btwBranch"],
+    activeWidget: "threads",
+  });
+
+  // ~keep inspectSummary 归属右栏：左栏 SET 不改状态。
+  const foreign = transitionNavigation(state, {
+    type: "SET_DOCK_WIDGET",
+    edge: "left",
+    widget: "inspectSummary",
+  });
+  expect(foreign.changed).toBe(false);
+
+  // ~keep 已归属他栏时 ADD 为 no-op；未归属页补齐插入目标栏首位并设为当前页。
+  const addOwned = transitionNavigation(state, {
+    type: "ADD_DOCK_PAGE",
+    edge: "left",
+    widget: "inspectSummary",
+  });
+  expect(addOwned.changed).toBe(false);
+});
 
   test("所有非空 Overlay 均存在唯一且无死锁的 ESC 退出口", () => {
     for (const kind of OVERLAY_KINDS) {

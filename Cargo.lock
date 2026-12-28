@@ -2898,6 +2898,7 @@ dependencies = [
  "merman-ascii",
  "merman-core",
  "merman-editor-core",
+ "merman-markup",
  "merman-model",
  "merman-render",
  "merman-theme-contract",
@@ -3086,6 +3087,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "merman-layout-shoal"
+version = "0.13.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8ac50e3c4e65dac9c5cbb88f2eab4fa02ef250bb24fe38e52f7826197c460f23"
+
+[[package]]
 name = "merman-markup"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3122,6 +3129,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "241b4697bacf7faf909fc426451b3abbcce0ea02200ed8dfd08f1d27c885725c"
 dependencies = [
  "indexmap",
+ "kurbo",
+ "merman-layout-shoal",
  "merman-model",
  "merman-render-charts",
  "merman-render-core",
@@ -3167,6 +3176,7 @@ dependencies = [
  "indexmap",
  "kurbo",
  "memchr",
+ "merman-layout-shoal",
  "merman-markup",
  "merman-model",
  "merman-theme-contract",
@@ -3194,6 +3204,7 @@ dependencies = [
  "indexmap",
  "kurbo",
  "memchr",
+ "merman-layout-shoal",
  "merman-markup",
  "merman-model",
  "merman-render-core",
@@ -7081,7 +7092,6 @@ dependencies = [
  "base64 0.22.1",
  "blake3",
  "clap",
- "merman",
  "nsh-platform-tui",
  "nsh-tui-host",
  "reqwest",
@@ -7126,6 +7136,7 @@ dependencies = [
  "futures-util",
  "globset",
  "libc",
+ "merman",
  "quickjs-oxide",
  "regex",
  "rutis",

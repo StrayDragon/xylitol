@@ -1,5 +1,5 @@
 // ~keep
-// 受控模态弹窗壳：基于 nsh 0.11 原生 Dialog 构建（无 Modal），统一 closeOnEscape / closeOnBackdropPress 与无框 FacetSurface 外观。
+// 受控弹窗壳：基于 nsh 0.11 原生 Dialog 构建（无 Modal），统一 closeOnEscape / closeOnBackdropPress 与无框 FacetSurface 外观；选择型浮层用 floating 变体保持底层对话可辨识。
 
 import { platform, Scroll, Text, View, windowSize, type JSX } from "nsh";
 import { Dialog as BaseDialog, type DialogChangeReason } from "nsh/base";
@@ -12,6 +12,9 @@ export interface UiDialogProps {
   title: string;
   tone?: SemanticTone;
   role?: "dialog" | "alertdialog";
+  // ~keep
+  /** `modal` 全屏居中（编辑弹窗等需要沉浸输入的场景）；`floating` 锚定输入区上方浮动面板，底层对话仍可辨识。 */
+  variant?: "modal" | "floating";
   closeOnEscape?: boolean;
   closeOnBackdropPress?: boolean;
   testID?: string;
@@ -29,7 +32,11 @@ export function Dialog(props: UiDialogProps) {
     props.onError,
   );
   const isTerminal = platform.idiom === "terminal";
-  const bodyMaxHeight = () => Math.max(120, windowSize().height - 160);
+  const floating = () => (props.variant ?? "modal") === "floating";
+  const bodyMaxHeight = () =>
+    floating()
+      ? Math.max(120, windowSize().height * 0.55)
+      : Math.max(120, windowSize().height - 160);
   const titleRow = (
     <View class="flex-row items-center justify-between">
       <Text class="select-none text-sm font-semibold text-foreground">
@@ -48,14 +55,23 @@ export function Dialog(props: UiDialogProps) {
       closeOnBackdropPress={props.closeOnBackdropPress ?? true}
       backdropClass="bg-background/60"
       class={isTerminal ? "flex-1" : `w-full max-w-xl ${props.class ?? ""}`}
+      style={isTerminal ? undefined : floating() ? { maxHeight: bodyMaxHeight() } : undefined}
       onOpenChange={handleOpenChange}
     >
       {isTerminal ? (
-        <View class="flex-1 items-center justify-center bg-background p-4">
+        <View
+          // ~keep floating 层保持透明并把面板锚到窗口底部（输入区之上），对话流保持可辨识。
+          class={
+            floating()
+              ? "flex-1 items-center justify-end p-2"
+              : "flex-1 items-center justify-center bg-background p-4"
+          }
+        >
           <FacetSurface
             tone={props.tone ?? "primary"}
             elevation="focus"
             class={`w-full max-w-4xl min-h-0 bg-card ${props.class ?? ""}`}
+            style={floating() ? { maxHeight: bodyMaxHeight() } : undefined}
           >
             {titleRow}
             <Scroll class="flex-1" style={{ maxHeight: bodyMaxHeight() }}>

@@ -141,7 +141,8 @@ export const ACTION_REGISTRY: readonly ActionDefinition[] = Object.freeze([
   },
   {
     id: ACTION_IDS.focusCards,
-    title: "焦点切换至卡片/对话流",
+    title: "切换输入/选择模式",
+    description: "默认聚焦输入框；选择模式下用 Tab / Shift+Tab 遍历交互项",
     defaultBinding: "f6",
     secondaryBindings: ["ctrl+]"],
     dispatch: "action",

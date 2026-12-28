@@ -84,9 +84,12 @@ class StreamFixtureTransport extends MemoryMockTransport {
     return super.readCasBlob(blake3, offset, maxBytes, tailBytes);
   }
 
-  async renderMermaid(source: string, _width: number): Promise<string[] | null> {
+  async renderMermaid(
+    source: string,
+    _width: number,
+  ): Promise<{ lines: string[] | null; svg?: string | null } | null> {
     if (source.includes("FAIL")) return null;
-    return ["[A]──▶[B]"];
+    return { lines: ["[A]──▶[B]"], svg: null };
   }
 }
 
@@ -510,6 +513,27 @@ function seedStream(store: ReturnType<typeof createAppStore>) {
       },
     }),
   );
+  // ~keep 未闭合 mermaid 围栏：验证「整条消息全闭合才渲染」门控下的等待封口态。
+  store.applyFact(
+    envelope(35, {
+      kind: "llm_call_committed",
+      step_index: 2,
+      epoch_id: "ep_empty",
+      model_id: "claude-sonnet-4",
+      assistant_text: {
+        storage: "inline",
+        text: ["待补架构图", "", "```mermaid", "flowchart TD", "  P --> Q"].join("\n"),
+      },
+    }),
+  );
+  // ~keep 末位推理增量：构造「思考中」live 态。
+  store.applyDelta({
+    kind: "reasoning_delta",
+    thread_id: FIXTURE_THREAD,
+    correlation_id: "corr_fixture",
+    step_index: 3,
+    delta: "正在核对窄屏 64 列布局边界",
+  });
 }
 
 const streamStore = createAppStore(new StreamFixtureTransport());

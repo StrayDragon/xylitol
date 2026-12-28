@@ -1,12 +1,14 @@
 // ~keep
-// 无框单行常驻 Footer（16pt / 1 Cell）：消费 formatFooterMetrics，展示状态、模型、effort、ctx 进度、cache% 与费用；不含 MCP 数。
+// 无框单行常驻 Footer（16pt / 1 Cell）：消费 formatFooterMetrics，展示状态、模型、effort、ctx 进度、cache% 与费用；左右栏提示为可点击开关，激活态仅反映实际可见。
 
 import { computed, platform, Text, View, type JSX } from "nsh";
+import { canShowDocks } from "../navigation";
 import { ACTION_IDS } from "../keymap";
 import { formatFooterMetrics } from "../selectors";
 import type { AppStore } from "../store";
 import { shortcutLabel } from "./shortcutLabel";
 import {
+  Button,
   Icon,
   LAYOUT,
   TONE_CLASSES,
@@ -27,6 +29,8 @@ export const FOOTER_IDS = {
   pluginSlot: "footer-plugin-slot",
   online: "footer-online",
   dockHints: "footer-dock-hints",
+  dockLeftToggle: "footer-dock-left-toggle",
+  dockRightToggle: "footer-dock-right-toggle",
 } as const;
 
 function statusIcon(status: string, connectionState: string): IconName {
@@ -78,7 +82,33 @@ export function Footer(props: {
     const primary = props.store
       .keybindings()
       .find((row) => row.actionId === actionId)?.binding;
-    return primary ? `${shortcutLabel(primary)} ${edgeLabel}` : "";
+    return primary ? `${shortcutLabel(primary)} ${edgeLabel}` : edgeLabel;
+  };
+  // ~keep 激活态仅反映实际可见性：空间不足隐藏时不点亮开关。
+  const dockVisible = (edge: "left" | "right"): boolean =>
+    props.store.docks()[edge].open && canShowDocks(props.store.nav().context);
+  const dockToggle = (edge: "left" | "right", actionId: string) => {
+    const edgeLabel = edge === "left" ? "左栏" : "右栏";
+    const iconName = edge === "left" ? "dockLeft" : "dockRight";
+    const selected = dockVisible(edge);
+    return (
+      <Button
+        testID={edge === "left" ? FOOTER_IDS.dockLeftToggle : FOOTER_IDS.dockRightToggle}
+        variant="ghost"
+        size="xs"
+        selected={selected}
+        class={selected ? "bg-accent font-semibold" : undefined}
+        accessibilityLabel={`切换${edgeLabel}`}
+        onPress={() => props.store.toggleDock(edge)}
+      >
+        <View class="flex-row items-center gap-0.5">
+          <Icon name={iconName} tone="primary" size="xs" />
+          <Text class="select-none text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
+            {dockHint(actionId, edgeLabel)}
+          </Text>
+        </View>
+      </Button>
+    );
   };
   const toneClass = () => TONE_CLASSES[metrics().statusTone as SemanticTone];
   const alertTone = () =>
@@ -164,16 +194,9 @@ export function Footer(props: {
 
       <If when={showDockHints()}>
         {() => (
-          <View testID={FOOTER_IDS.dockHints} class="flex-row items-center gap-1">
-            <Icon name="dockLeft" tone="primary" size="xs" />
-            <Text class="select-none text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
-              {dockHint(ACTION_IDS.dockToggleLeft, "左栏")}
-            </Text>
-            <Text class="select-none text-xs text-muted-foreground">·</Text>
-            <Icon name="dockRight" tone="primary" size="xs" />
-            <Text class="select-none text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
-              {dockHint(ACTION_IDS.dockToggleRight, "右栏")}
-            </Text>
+          <View testID={FOOTER_IDS.dockHints} class="flex-row items-center gap-0.5">
+            {dockToggle("left", ACTION_IDS.dockToggleLeft)}
+            {dockToggle("right", ACTION_IDS.dockToggleRight)}
           </View>
         )}
       </If>

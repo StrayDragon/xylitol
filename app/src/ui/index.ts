@@ -18,8 +18,10 @@ export {
 } from "./icons";
 export { Input, type UiInputProps } from "./Input";
 export { Link, type UiLinkProps } from "./Link";
+export { Menu, type UiMenuItem, type UiMenuProps } from "./Menu";
 export { MOTION_CLASSES, MOTION_DURATION_MS } from "./motion";
 export { Radio, RadioGroup, type UiRadioGroupProps, type UiRadioProps } from "./RadioGroup";
+export { ResizeHandle, type UiResizeHandleProps } from "./ResizeHandle";
 export { safeAsyncHandler, safeHandler, type HandlerErrorSink } from "./safe";
 export { Tabs, type UiTabItem, type UiTabsProps } from "./Tabs";
 export { byId, type TestId } from "./testIds";

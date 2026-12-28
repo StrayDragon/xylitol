@@ -11,6 +11,7 @@ import {
   type IconName,
   type SemanticTone,
 } from "../../ui";
+import { StreamBand } from "./StreamBand";
 import {
   firstLine,
   formatBytes,
@@ -163,28 +164,39 @@ export function ExecAndCodeModeRow(props: { store: AppStore; item: () => Transcr
     return `CAS · 已载 ${loaded} / ${formatBytes(ref.byte_len)} · cas:${shortHash(ref.blake3)}`;
   });
 
+  // ~keep 失败/中止/待恢复属于高关注执行行，保留 2px 语义竖条；常规执行行仅低对比色带。
+  const attentionTone = computed<SemanticTone | null>(() => {
+    if (isIndeterminate()) return "warning";
+    if (props.item().isError) return "danger";
+    if (props.item().status === "aborted") return "warning";
+    return null;
+  });
+
   return (
     <View testID={STREAM_IDS.execRow(props.item().id)}>
       <If when={isIndeterminate()}>
         {() => (
-          <View
+          <StreamBand
             testID={STREAM_IDS.execIndeterminate(props.item().id)}
-            class="flex-row items-center gap-1.5 border-l-2 border-warning bg-muted px-2 py-1"
+            striped
+            tone="warning"
           >
-            <Icon name="alert" tone="warning" size="xs" />
-            <Text class="select-none text-xs font-semibold text-foreground">
-              {props.item().toolCallId ?? "工具"}
-            </Text>
-            <Text class="select-text text-xs text-warning">
-              {`状态待恢复：${props.item().text}`}
-            </Text>
-          </View>
+            <View class="flex-row items-center gap-1.5">
+              <Icon name="alert" tone="warning" size="xs" />
+              <Text class="select-none text-xs font-semibold text-foreground">
+                {props.item().toolCallId ?? "工具"}
+              </Text>
+              <Text class="select-text text-xs text-warning">
+                {`状态待恢复：${props.item().text}`}
+              </Text>
+            </View>
+          </StreamBand>
         )}
       </If>
 
       <If when={!isIndeterminate()}>
         {() => (
-          <View class="gap-1">
+          <StreamBand striped={attentionTone() !== null} tone={attentionTone() ?? "neutral"}>
             <CollapsibleRow
               testID={STREAM_IDS.execCollapse(props.item().id)}
               triggerTestID={STREAM_IDS.execTrigger(props.item().id)}
@@ -424,7 +436,7 @@ export function ExecAndCodeModeRow(props: { store: AppStore; item: () => Transcr
                 </View>
               )}
             </If>
-          </View>
+          </StreamBand>
         )}
       </If>
     </View>

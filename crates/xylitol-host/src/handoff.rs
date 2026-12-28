@@ -2,21 +2,23 @@
 
 use std::process::Stdio;
 use std::time::Duration;
-use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 use xylitol_core::CoreEngine;
-use xylitol_providers::{CONTEXT_DELTA_SNAPSHOT_KEY, build_context_delta_snapshot};
+use xylitol_providers::{
+    COMPACTION_AUDIT_CAS_KEY, COMPACTION_METADATA_KEY, CONTEXT_DELTA_SNAPSHOT_KEY, CompactionAudit,
+    CompactionError, CompactionInput, DEFAULT_RETAINED_USER_TURNS, SUMMARY_PREVIEW_MAX_CHARS,
+    SharedCompactionPlugin, build_context_delta_snapshot, compaction_metadata,
+    estimate_facts_tokens as estimate_facts, estimate_text_tokens as estimate_text,
+    extract_recent_user_turns, previous_summary_from_rollup, render_fact_transcript,
+};
 use xylitol_sdk::{
-    CachePrefixFingerprint, CompactionStrategy, ContextEpochProjection, CoreError, CorrelationId,
-    EpochManifest, EpochRollup, Fact, FactEnvelope, LlmRequest, ModelProvider, PayloadOrCas,
-    ProviderMessage, ThreadId, VerificationStatus,
+    CompactionStrategy, ContextEpochProjection, CoreError, CorrelationId, EpochRollup, Fact,
+    FactEnvelope, PayloadOrCas, ThreadId, TokenUsage, VerificationStatus,
 };
 
 /// Git 锚点子进程的硬超时。
 const GIT_ANCHOR_TIMEOUT: Duration = Duration::from_secs(3);
-/// 摘要模型调用超时（失败即确定性降级）。
-const SUMMARIZER_TIMEOUT: Duration = Duration::from_secs(10);
 /// 近期对话摘录字符上限。
 const TRANSCRIPT_EXCERPT_MAX_CHARS: usize = 4_000;
 
@@ -37,6 +39,13 @@ pub struct ExplicitHandoff {
     pub next_rollup: EpochRollup,
     pub tokens_before: u64,
     pub tokens_after: u64,
+    pub ratio: f64,
+    pub retained_user_turns: usize,
+    pub approx: bool,
+    pub usage: TokenUsage,
+    pub summary_text: String,
+    pub summary_truncated: bool,
+    pub audit: Option<CompactionAudit>,
 }
 
 /// 采集确定性工作区锚点（无本纪元事实时仅继承已有快照基线）。
@@ -179,23 +188,14 @@ fn truncate_tail(text: &str, max_chars: usize) -> String {
     format!("...{tail}")
 }
 
-/// 粗略令牌估算：4 字符 ≈ 1 token，空文本为 0。
+/// 粗略令牌估算统一委托压缩策略模块，界面明确标注为近似值。
 pub fn estimate_text_tokens(text: &str) -> u64 {
-    if text.trim().is_empty() {
-        return 0;
-    }
-    (text.chars().count() as u64 / 4).max(1)
+    estimate_text(text)
 }
 
 /// 估算事实窗口的令牌量（规范化 JSON 字符数 / 4）。
 pub fn estimate_facts_tokens(facts: &[FactEnvelope]) -> u64 {
-    let mut chars = 0usize;
-    for fact in facts {
-        if let Ok(value) = serde_json::to_value(&fact.payload) {
-            chars += value.to_string().chars().count();
-        }
-    }
-    chars as u64 / 4
+    estimate_facts(facts)
 }
 
 fn render_anchors(anchors: &WorkspaceAnchors) -> String {
@@ -257,136 +257,71 @@ fn next_rollup_from_epoch(
     rollup
 }
 
-/// 生成显式交接：优先低价/配置模型摘要，失败时确定性降级为锚点 + 近期对话摘录。
-pub async fn build_explicit_handoff(
-    provider: &std::sync::Arc<dyn ModelProvider>,
+/// 自动窗口守卫、手动 `/compact` 与模型切换交接共用的摘要入口。
+///
+/// 摘要失败沿用当前纪元并返回可重试错误；成功后将完整交接正文、最近 3 个用户轮次与
+/// 不可变工作区锚点写入 CAS，再由 `execute_explicit_handoff` 原子切换纪元。
+#[allow(clippy::too_many_arguments)]
+pub async fn build_compaction_handoff(
+    plugin: &SharedCompactionPlugin,
     model_id: &str,
-    anchors: &WorkspaceAnchors,
-    transcript_excerpt: &str,
-    active_epoch: Option<&ContextEpochProjection>,
-    tokens_before: u64,
-) -> ExplicitHandoff {
-    let summary = summarize_with_provider(
-        provider,
-        model_id,
-        anchors,
-        transcript_excerpt,
-        active_epoch,
-    )
-    .await;
-    let mut text = String::from("# Explicit Epoch Handoff\n\n");
-    match summary {
-        Some(summary) => {
-            text.push_str("## Summary\n");
-            text.push_str(summary.trim());
-            text.push_str("\n\n");
-        }
-        None => {
-            text.push_str("## Recent Transcript\n");
-            if transcript_excerpt.trim().is_empty() {
-                text.push_str("(no transcript excerpt available)\n\n");
-            } else {
-                text.push_str(transcript_excerpt.trim());
-                text.push_str("\n\n");
-            }
-        }
-    }
-    text.push_str("## Workspace Anchors\n");
-    text.push_str(&render_anchors(anchors));
-    let tokens_after = estimate_text_tokens(&text);
-    ExplicitHandoff {
-        handoff_text: text,
-        next_rollup: next_rollup_from_epoch(anchors, active_epoch),
-        tokens_before,
-        tokens_after,
-    }
-}
-
-async fn summarize_with_provider(
-    provider: &std::sync::Arc<dyn ModelProvider>,
-    model_id: &str,
-    anchors: &WorkspaceAnchors,
-    transcript_excerpt: &str,
-    active_epoch: Option<&ContextEpochProjection>,
-) -> Option<String> {
-    let prompt = format!(
-        "Summarize the completed work into a compact handoff for a new model in a clean context epoch.\nInclude progress, decisions, open questions and unresolved work. Be concise and concrete.\n\n## Workspace Anchors\n{}\n\n## Recent Transcript\n{}\n",
-        render_anchors(anchors),
-        transcript_excerpt
-    );
-    let manifest = active_epoch
-        .map(|epoch| epoch.manifest.clone())
-        .unwrap_or(EpochManifest {
-            harness_config_hash: String::new(),
-            tool_manifest_hash: String::new(),
-        });
-    let request = LlmRequest {
-        fingerprint: CachePrefixFingerprint {
-            model_id: model_id.to_owned(),
-            manifest,
-        },
-        system_blocks: vec![
-            "You produce structured epoch handoff summaries for a coding agent.".into(),
-        ],
-        messages: vec![ProviderMessage::User {
-            content: prompt,
-            attachments: vec![],
-        }],
-        tools: Vec::new(),
-        max_output_tokens: Some(2_048),
-        temperature: None,
-        provider_options: Default::default(),
-    };
-    let (delta_tx, mut delta_rx) = mpsc::channel(16);
-    tokio::spawn(async move { while delta_rx.recv().await.is_some() {} });
-    let cancel = CancellationToken::new();
-    let result = tokio::time::timeout(
-        SUMMARIZER_TIMEOUT,
-        provider.complete(request, delta_tx, cancel),
-    )
-    .await;
-    match result {
-        Ok(Ok(response)) => {
-            let text = response.assistant_text.trim().to_owned();
-            (!text.is_empty()).then_some(text)
-        }
-        _ => None,
-    }
-}
-
-/// 手动压缩交接：确定性锚点 + 用户指令 + 近期对话摘录。
-pub fn build_manual_handoff(
+    active_epoch: &ContextEpochProjection,
+    facts: &[FactEnvelope],
     anchors: &WorkspaceAnchors,
     instructions: Option<&str>,
-    transcript_excerpt: &str,
-    active_epoch: Option<&ContextEpochProjection>,
     tokens_before: u64,
-) -> ExplicitHandoff {
-    let mut text = String::from("# Epoch Compaction Handoff\n\n");
-    if let Some(instructions) = instructions
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        text.push_str("## Instructions\n");
-        text.push_str(instructions);
-        text.push_str("\n\n");
-    }
-    text.push_str("## Recent Transcript\n");
-    if transcript_excerpt.trim().is_empty() {
-        text.push_str("(no transcript excerpt available)\n\n");
-    } else {
-        text.push_str(transcript_excerpt.trim());
-        text.push_str("\n\n");
-    }
-    text.push_str("## Workspace Anchors\n");
-    text.push_str(&render_anchors(anchors));
-    let tokens_after = estimate_text_tokens(&text);
-    ExplicitHandoff {
-        handoff_text: text,
-        next_rollup: next_rollup_from_epoch(anchors, active_epoch),
-        tokens_before,
-        tokens_after,
-    }
+    context_window_tokens: u64,
+    max_output_tokens: u32,
+    cancel: CancellationToken,
+) -> Result<ExplicitHandoff, CompactionError> {
+    let input = CompactionInput {
+        model_id: model_id.to_owned(),
+        manifest: active_epoch.manifest.clone(),
+        source_thread_id: active_epoch.thread_id.to_string(),
+        source_epoch_id: active_epoch.epoch_id.to_string(),
+        source_seq_start: active_epoch.start_seq,
+        source_seq_end: active_epoch.end_seq.unwrap_or_else(|| {
+            facts
+                .iter()
+                .filter(|fact| {
+                    fact.thread_seq >= active_epoch.start_seq
+                        && active_epoch
+                            .end_seq
+                            .is_none_or(|end| fact.thread_seq <= end)
+                })
+                .map(|fact| fact.thread_seq)
+                .max()
+                .unwrap_or(active_epoch.start_seq)
+        }),
+        instructions: instructions.map(ToOwned::to_owned),
+        anchors_markdown: render_anchors(anchors),
+        transcript: render_fact_transcript(facts, active_epoch),
+        recent_turns: extract_recent_user_turns(facts, active_epoch, DEFAULT_RETAINED_USER_TURNS),
+        previous_summary: previous_summary_from_rollup(&active_epoch.rollup),
+        tokens_before_estimate: tokens_before,
+        max_output_tokens,
+        context_window_tokens,
+    };
+    let compaction = plugin.compact(input, cancel).await?;
+    let metadata = compaction_metadata(&compaction, None, model_id);
+    let mut next_rollup = next_rollup_from_epoch(anchors, Some(active_epoch));
+    next_rollup
+        .extensions
+        .insert(COMPACTION_METADATA_KEY.into(), metadata);
+    let summary_truncated = compaction.summary_text.chars().count() > SUMMARY_PREVIEW_MAX_CHARS;
+    Ok(ExplicitHandoff {
+        handoff_text: compaction.handoff_text,
+        next_rollup,
+        tokens_before: compaction.tokens_before_estimate,
+        tokens_after: compaction.tokens_after_estimate,
+        ratio: compaction.ratio,
+        retained_user_turns: compaction.retained_user_turns,
+        approx: true,
+        usage: compaction.usage,
+        summary_text: compaction.summary_text,
+        summary_truncated,
+        audit: Some(compaction.audit),
+    })
 }
 
 /// 分叉交接：确定性回水父线程交接正文与 `[[EpochRollup]]`。
@@ -417,6 +352,13 @@ pub fn build_fork_handoff(
         next_rollup: next_rollup_from_epoch(anchors, active_epoch),
         tokens_before,
         tokens_after,
+        ratio: 0.0,
+        retained_user_turns: 0,
+        approx: false,
+        usage: TokenUsage::default(),
+        summary_text: String::new(),
+        summary_truncated: false,
+        audit: None,
     }
 }
 
@@ -424,8 +366,25 @@ pub fn build_fork_handoff(
 pub async fn execute_explicit_handoff(
     engine: &std::sync::Arc<CoreEngine>,
     thread_id: &ThreadId,
-    handoff: ExplicitHandoff,
+    mut handoff: ExplicitHandoff,
 ) -> Result<ContextEpochProjection, CoreError> {
+    if let Some(audit) = handoff.audit {
+        let bytes = serde_json::to_vec(&audit).map_err(|error| {
+            CoreError::InvalidOperation(format!("serialize compaction audit: {error}"))
+        })?;
+        let audit_ref = engine.cas().put_bytes(&bytes, "application/json").await?;
+        handoff.next_rollup.extensions.insert(
+            COMPACTION_AUDIT_CAS_KEY.into(),
+            serde_json::json!(audit_ref.blake3),
+        );
+        if let Some(serde_json::Value::Object(metadata)) = handoff
+            .next_rollup
+            .extensions
+            .get_mut(COMPACTION_METADATA_KEY)
+        {
+            metadata.insert("audit_cas_ref".into(), serde_json::json!(audit_ref.blake3));
+        }
+    }
     let correlation_id = CorrelationId::from(format!("corr_{}", Uuid::now_v7()));
     engine
         .compact_active_epoch(

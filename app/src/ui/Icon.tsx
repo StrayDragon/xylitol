@@ -59,6 +59,7 @@ export interface UiIconProps {
   size?: IconSize;
   iconTier?: IconTier;
   testID?: string;
+  accessibilityLabel?: string;
 }
 
 export function Icon(props: UiIconProps) {
@@ -78,7 +79,8 @@ export function Icon(props: UiIconProps) {
     <Image
       testID={props.testID}
       src={svgDataUri(props.name)}
-      accessibilityElementsHidden
+      accessibilityLabel={props.accessibilityLabel}
+      accessibilityElementsHidden={props.accessibilityLabel ? undefined : true}
       style={{
         width: px(),
         height: px(),

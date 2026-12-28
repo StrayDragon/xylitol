@@ -171,8 +171,10 @@ test("CommandPalette 全量命令、保留键拒绝与 Dock 跨栏移动及窄�
   expect(app.texts(byId(DOCK_IDS.root("right"))).some((text) => text.includes("Inspect 摘要"))).toBe(true);
 
   await app.press(byId(DOCK_IDS.move("left")));
-  expect(app.texts(byId(DOCK_IDS.title("left"))).join("")).toContain("Inspect 摘要");
+  // ~keep 当前页插入目标栏首位并打开目标栏；源栏非空保留打开并选相邻页。
   expect(app.texts(byId(DOCK_IDS.title("right"))).join("")).toContain("Threads");
+  expect(app.texts(byId(DOCK_IDS.title("left"))).join("")).toContain("MCP & Skills");
+  expect(app.shows(byId(DOCK_IDS.root("left")))).toBe(true);
 });
 
 test("Dock 空间不足时自动折叠并回落 C7c，不显示实体侧栏", async () => {

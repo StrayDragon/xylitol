@@ -392,6 +392,22 @@ fn make_fact_env(seq: u64, payload: Fact) -> FactEnvelope {
     }
 }
 
+fn make_llm_call_fact(seq: u64, text: &str) -> FactEnvelope {
+    make_fact_env(
+        seq,
+        Fact::LlmCallCommitted {
+            step_index: seq as u32,
+            epoch_id: EpochId::from("ep_norm"),
+            model_id: "test-model".into(),
+            assistant_text: PayloadOrCas::try_inline(text).unwrap(),
+            reasoning: None,
+            tool_calls: vec![],
+            usage: TokenUsage::default(),
+            finish_reason: FinishReason::Stop,
+        },
+    )
+}
+
 fn make_epoch(model_id: &str, start_seq: u64) -> ContextEpochProjection {
     ContextEpochProjection {
         epoch_id: EpochId::from("ep_norm"),
@@ -846,7 +862,7 @@ fn guard_config(max_consecutive_compactions: u32) -> HarnessConfigSnapshot {
     config.extensions.insert(
         PROVIDER_EXTENSIONS_NAMESPACE.into(),
         serde_json::json!({
-            "context_window": 10,
+            "context_window": 1000,
             "window_policy": {
                 "clear_ratio": 0.2,
                 "compact_ratio": 1.0,
@@ -915,21 +931,25 @@ async fn default_window_guard_caps_consecutive_compactions_and_resets_on_new_use
             },
         },
         system_blocks: vec!["sys".into()],
-        messages: vec![user("long context ".repeat(30).as_str())],
+        messages: vec![user("long context ".repeat(300).as_str())],
         tools: vec![],
         max_output_tokens: None,
         temperature: None,
         provider_options: BTreeMap::new(),
     };
     let mut epoch = make_epoch("test-model", 1);
-    let facts = vec![make_fact_env(
-        1,
-        Fact::UserInputAccepted {
-            content: PayloadOrCas::try_inline("start").unwrap(),
-            attachments: vec![],
-            source: "test".into(),
-        },
-    )];
+    let facts = vec![
+        make_fact_env(
+            1,
+            Fact::UserInputAccepted {
+                content: PayloadOrCas::try_inline("start").unwrap(),
+                attachments: vec![],
+                source: "test".into(),
+            },
+        ),
+        make_llm_call_fact(2, "step one"),
+        make_llm_call_fact(3, "step two"),
+    ];
     let cancel = CancellationToken::new();
 
     let first = guard
@@ -991,7 +1011,7 @@ async fn default_window_guard_caps_consecutive_compactions_and_resets_on_new_use
 
     let mut facts_with_new_user = facts.clone();
     facts_with_new_user.push(make_fact_env(
-        3,
+        4,
         Fact::UserInputAccepted {
             content: PayloadOrCas::try_inline("new user turn").unwrap(),
             attachments: vec![],
@@ -1012,6 +1032,6 @@ async fn default_window_guard_caps_consecutive_compactions_and_resets_on_new_use
         .expect("new user input must reset the streak and allow compaction");
     assert_eq!(
         resumed.next_rollup.extensions[COMPACTION_STREAK_KEY],
-        serde_json::json!({"count": 0, "last_user_seq": 3})
+        serde_json::json!({"count": 0, "last_user_seq": 4})
     );
 }

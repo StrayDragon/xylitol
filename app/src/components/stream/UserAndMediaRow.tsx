@@ -4,6 +4,7 @@
 import { computed, Image, Text, View } from "nsh";
 import type { AppStore, TranscriptItem } from "../../store";
 import { Badge, Button, CollapsibleRow, Dialog, Icon, LAYOUT } from "../../ui";
+import { StreamBand } from "./StreamBand";
 import {
   attachmentSrc,
   formatBytes,
@@ -32,7 +33,12 @@ export function UserAndMediaRow(props: { store: AppStore; item: () => Transcript
   );
 
   return (
-    <View testID={STREAM_IDS.userRow(props.item().id)} class="gap-1">
+    // ~keep 用户消息整块落在低对比 Surface 色带上；外部注入来源叠加 skill 竖条区分。
+    <StreamBand
+      testID={STREAM_IDS.userRow(props.item().id)}
+      striped={isExternalSource()}
+      tone="skill"
+    >
       <View class="flex-row items-center gap-1.5">
         <Icon name="prompt" tone="primary" size="xs" />
         <Text class="select-none text-xs font-semibold text-foreground">你</Text>
@@ -151,7 +157,7 @@ export function UserAndMediaRow(props: { store: AppStore; item: () => Transcript
                       {() => (
                         <View
                           testID={STREAM_IDS.attachmentChip(props.item().id, index())}
-                          class="flex-row items-center gap-1 rounded-(--radius) bg-muted px-2 py-1"
+                          class="flex-row items-center gap-1 rounded-(--radius) bg-surface-code px-2 py-1"
                         >
                           <Icon name="file" tone="primary" size="xs" />
                           <Text class="select-none text-xs font-semibold text-foreground">
@@ -168,7 +174,7 @@ export function UserAndMediaRow(props: { store: AppStore; item: () => Transcript
           </View>
         )}
       </If>
-    </View>
+    </StreamBand>
   );
 }
 

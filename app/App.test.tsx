@@ -11,12 +11,11 @@ import { COMPOSER_IDS } from "./src/components/Composer";
 import { DECISION_CARD_IDS } from "./src/components/DecisionCard";
 import { EMPTY_STATE_IDS } from "./src/components/EmptyState";
 import { FOOTER_IDS } from "./src/components/Footer";
+import { INSPECT_IDS } from "./src/components/inspect/ids";
 import { STREAM_IDS } from "./src/components/stream/ids";
 import { SURFACE_CARD_IDS } from "./src/components/SurfaceCard";
 import { TOP_TABS_IDS } from "./src/components/TopTabs";
 import { TRANSCRIPT_IDS } from "./src/components/Transcript";
-
-const GOAL = "目标 跑通 nsh TUI 与 Web 同源最小链路";
 
 test("空态展示项目/模型/工具概况与无内部术语，首条输入同帧退场切入对话流", async () => {
   const app = await open("./App.tsx");
@@ -41,25 +40,44 @@ test("空态展示项目/模型/工具概况与无内部术语，首条输入同
   expect(app.texts().some((text) => text.includes("已完成 · 1 步"))).toBe(true);
 });
 
-test("里程碑卡片默认折叠，按下后展开 [[EpochRollup]]", async () => {
+test("压缩事件行按真实元数据展示摘要与近似 token，并在 Inspect 查看诚实审计", async () => {
   const app = await open("./App.tsx");
   await app.type(byId(EMPTY_STATE_IDS.input), "看看里程碑");
   await app.submit(byId(EMPTY_STATE_IDS.input));
+  await app.waitFor(byId(COMPOSER_IDS.input));
 
-  expect(app.shows(byId(STREAM_IDS.epochCard))).toBe(true);
-  expect(app.texts()).not.toContain(GOAL);
-  expect(app.texts()).not.toContain("纪元");
-  expect(app.texts()).not.toContain("晶脉节点");
+  await app.type(byId(COMPOSER_IDS.input), "/compact");
+  await app.submit(byId(COMPOSER_IDS.input));
+  await app.waitFor("label:上下文已压缩");
 
-  await app.press(byId(STREAM_IDS.epochTrigger));
+  expect(
+    app.texts().some((text) => text.includes("约 12,000 → 约 3,400 tokens")),
+  ).toBe(true);
+  expect(
+    app.texts().some((text) => text.includes("约为原上下文 28%")),
+  ).toBe(true);
+  expect(app.texts()).not.toContain("已完成上下文整理");
 
-  expect(app.texts()).toContain(GOAL);
-  expect(app.texts()).not.toContain("纪元");
-  expect(app.texts()).not.toContain("晶脉节点");
+  await app.press("label:上下文已压缩");
+  await app.waitFor("label:在 Inspect 查看完整记录");
+  expect(app.texts()).toContain("已完成上下文整理，保留关键决策、约束、验证结果与下一步。");
+  expect(app.texts().some((text) => text.includes("摘要调用实际用量（API 返回）：输入 12,480"))).toBe(
+    true,
+  );
 
-  await app.press(byId(STREAM_IDS.epochTrigger));
+  await app.press("label:在 Inspect 查看完整记录");
+  await app.waitFor(byId(INSPECT_IDS.workspace));
+  await app.waitFor(byId(INSPECT_IDS.compactionOperations));
+  expect(app.texts()).toContain("Agent 操作");
+  expect(app.texts()).toContain("程序保障");
+  expect(app.texts()).toContain("与 LLM API 的实际沟通（摘要助手）");
+  expect(
+    app.texts().some((text) => text.includes("摘要请求不携带工具定义，摘要助手无法调用工具。")),
+  ).toBe(true);
+  expect(app.texts().some((text) => text.includes("tools 0"))).toBe(true);
 
-  expect(app.texts()).not.toContain(GOAL);
+  await app.keyboard.press("escape");
+  await app.waitFor(byId(COMPOSER_IDS.input));
 });
 
 test("一等 DecisionCard 批准后由 Fact::DecisionResolved 自动消隐", async () => {

@@ -36,7 +36,7 @@ pub const ALLOWED_HOST_METHODS: &[&str] = &[
 ];
 
 /// `markdown.mermaid` 单次渲染允许的源码字节上限。
-pub const MERMAID_MAX_SOURCE_BYTES: usize = 32_768;
+pub const MERMAID_MAX_SOURCE_BYTES: usize = xylitol_host::MERMAID_MAX_SOURCE_BYTES;
 
 /// 为内嵌 `nsh` TUI 装配 `HostChannel`，绑定 `host.params` 与全部受控动词处理器。
 #[cfg(unix)]
@@ -465,7 +465,7 @@ pub fn configure_host_channel_with_lock(
     });
 }
 
-/// 把 `markdown.mermaid` 请求转换为宿主应答：超限源码直接拒绝，渲染失败/panic 统一降级 `null`。
+/// 把 `markdown.mermaid` 请求转换为宿主应答：超限源码直接拒绝，渲染失败统一返回空结构由前端回退源码。
 #[cfg(unix)]
 fn render_mermaid_host_value(data: &Value) -> Result<Value, String> {
     let source = data
@@ -476,41 +476,9 @@ fn render_mermaid_host_value(data: &Value) -> Result<Value, String> {
         .get("width")
         .and_then(Value::as_u64)
         .ok_or_else(|| "missing width".to_owned())?;
-    if source.len() > MERMAID_MAX_SOURCE_BYTES {
-        return Err(format!("source exceeds {MERMAID_MAX_SOURCE_BYTES} bytes"));
-    }
     let width = usize::try_from(width).unwrap_or(usize::MAX);
-    if width == 0 {
-        return Ok(serde_json::json!({ "lines": Value::Null }));
-    }
-    // ~keep 配合 release panic=unwind，渲染边界统一 catch_unwind 降级为 null，不让异常 Mermaid 拖垮终端宿主。
-    let rendered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let mut options = merman::ascii::AsciiRenderOptions::default();
-        options.charset = merman::ascii::AsciiCharset::Unicode;
-        options.terminal_width_profile = merman::ascii::TerminalWidthProfile::Cjk;
-        // ~keep 复杂分支/回边图在 canonical 布局下边线横贯；固定 compact 提升可读性并保留视口降级。
-        options.layout_profile = merman::ascii::AsciiLayoutProfile::Compact;
-        options.color_mode = merman::ascii::AsciiColorMode::Plain;
-
-        let viewport = merman::ascii::AsciiViewportPolicy::with_max_width(width)
-            .overflow(merman::ascii::AsciiOverflowPolicy::Fallback)
-            .trim(merman::ascii::AsciiTrimPolicy::TrimTrailingSpaces);
-
-        let request = merman::AsciiRequest {
-            options,
-            viewport,
-            ..Default::default()
-        };
-        merman::Renderer::new().render_ascii_with(source, request, merman::OperationControl::new())
-    }));
-    let lines = match rendered {
-        Ok(Ok(output)) => {
-            let rows: Vec<String> = output.as_text().lines().map(ToOwned::to_owned).collect();
-            if rows.is_empty() { None } else { Some(rows) }
-        }
-        _ => None,
-    };
-    Ok(serde_json::json!({ "lines": lines }))
+    let rendered = xylitol_host::render_mermaid(source, width)?;
+    serde_json::to_value(rendered).map_err(|err| format!("serialize mermaid: {err}"))
 }
 
 /// 通过本机 loopback HTTP 申请 Surface 帧票证，并把相对地址补成本机绝对 URL。

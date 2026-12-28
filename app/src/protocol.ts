@@ -173,6 +173,24 @@ export interface CompactEpochResponse {
   new_epoch_id: string;
   tokens_before: number;
   tokens_after: number;
+  tokens_approximate: boolean;
+  ratio: number;
+  retained_user_turns: number;
+  summary_preview: string;
+  summary_truncated: boolean;
+  usage: CompactionTokenUsage;
+  plugin_id: string;
+  plugin_version: string;
+  handoff_cas_ref?: string | null;
+  audit_cas_ref?: string | null;
+}
+
+export interface CompactionTokenUsage {
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens?: number;
+  cache_write_tokens?: number;
+  cost_micros?: number;
 }
 
 export interface ProjectFileEntry {
@@ -236,6 +254,7 @@ export interface EpochRollup {
   decisions: RollupDecision[];
   verifications: VerificationEvidence[];
   open_questions: string[];
+  extensions?: Record<string, unknown>;
 }
 
 export interface ContextEpochProjection {
@@ -247,6 +266,7 @@ export interface ContextEpochProjection {
   end_seq?: number | null;
   status: string;
   rollup: EpochRollup;
+  handoff_cas_hash?: string | null;
 }
 
 export interface PendingDecisionProjection {
@@ -611,6 +631,7 @@ export interface FrameTicketResponse {
 
 export interface MermaidRenderResult {
   lines: string[] | null;
+  svg?: string | null;
 }
 
 export interface HostRequestEnvelope {

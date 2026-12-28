@@ -19,7 +19,7 @@ import {
   TONE_CLASSES,
 } from "../../ui";
 import { runCommand } from "../commandRunner";
-import { DOCK_WIDGETS, primaryEdgeForWidget } from "../dockWidgets";
+import { DOCK_WIDGETS, dockWidgetMeta, primaryEdgeForWidget } from "../dockWidgets";
 import { shortcutLabel } from "../shortcutLabel";
 import { OVERLAY_IDS } from "./ids";
 
@@ -92,9 +92,25 @@ export function CommandPalette(props: { store: AppStore }) {
   };
 
   const chooseDockWidget = (widgetId: string): void => {
+    const meta = dockWidgetMeta(widgetId);
+    if (!meta) return;
     const edge = primaryEdgeForWidget(widgetId);
     props.store.dispatchNav({ type: "CLOSE_OVERLAY" });
-    props.store.setDockWidget(edge, widgetId);
+    const docks = props.store.nav().context.docks;
+    const owner: "left" | "right" | null = docks.left.pages.includes(meta.id)
+      ? "left"
+      : docks.right.pages.includes(meta.id)
+        ? "right"
+        : null;
+    // ~keep 命令显式唤起页签：未归属则补齐到主栏首位，归属他栏则按跨栏移动接管，本栏则仅切当前页；打开容器由开关命令完成。
+    if (owner === null) {
+      props.store.dispatchNav({ type: "ADD_DOCK_PAGE", edge, widget: meta.id });
+    } else if (owner !== edge) {
+      props.store.setDockWidget(owner, widgetId);
+      props.store.dispatchNav({ type: "MOVE_DOCK_PAGE", fromEdge: owner });
+    } else {
+      props.store.setDockWidget(edge, widgetId);
+    }
     if (!props.store.nav().context.docks[edge].open) {
       props.store.toggleDock(edge);
     }
@@ -105,6 +121,7 @@ export function CommandPalette(props: { store: AppStore }) {
       open={props.store.nav().overlay === "commandPalette"}
       title="命令面板"
       tone="primary"
+      variant="floating"
       closeOnEscape={false}
       closeOnBackdropPress={false}
       testID={OVERLAY_IDS.commandPalette}

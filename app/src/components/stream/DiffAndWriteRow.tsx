@@ -6,6 +6,7 @@ import { DiffView } from "nsh/base";
 import { summarizeToolCall } from "../../selectors";
 import type { AppStore, TranscriptItem } from "../../store";
 import { CollapsibleRow, type IconName, type SemanticTone } from "../../ui";
+import { StreamBand } from "./StreamBand";
 import {
   formatDuration,
   lineCount,
@@ -81,8 +82,19 @@ export function DiffAndWriteRow(props: { store: AppStore; item: () => Transcript
       .join("\n"),
   );
 
+  // ~keep 错误/中止差异行保留 2px 语义竖条；常规差异行仅低对比色带。
+  const attentionTone = computed<SemanticTone | null>(() => {
+    if (props.item().isError) return "danger";
+    if (props.item().status === "aborted") return "warning";
+    return null;
+  });
+
   return (
-    <View testID={STREAM_IDS.diffRow(props.item().id)}>
+    <StreamBand
+      testID={STREAM_IDS.diffRow(props.item().id)}
+      striped={attentionTone() !== null}
+      tone={attentionTone() ?? "neutral"}
+    >
       <CollapsibleRow
         testID={STREAM_IDS.diffCollapse(props.item().id)}
         triggerTestID={STREAM_IDS.diffTrigger(props.item().id)}
@@ -140,6 +152,6 @@ export function DiffAndWriteRow(props: { store: AppStore; item: () => Transcript
           )}
         </If>
       </CollapsibleRow>
-    </View>
+    </StreamBand>
   );
 }

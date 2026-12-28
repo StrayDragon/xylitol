@@ -7,6 +7,7 @@ import { buildTraceTree, type TraceNode } from "../../selectors";
 import type { AppStore } from "../../store";
 import { Input, LAYOUT, TreeView } from "../../ui";
 import { INSPECT_IDS } from "./ids";
+import { CompactionInspect } from "./CompactionInspect";
 import {
   collectFolderIds,
   filterTraceTree,
@@ -140,8 +141,10 @@ export function TraceAndDiffView(props: { store: AppStore }) {
   return (
     <View
       testID={INSPECT_IDS.view("traceAndDiff")}
-      class="flex-1 flex-row gap-2 p-2"
+      class="flex-1 flex-col gap-2 p-2"
     >
+      <CompactionInspect store={props.store} />
+      <View class="flex-1 flex-row gap-2">
       <View class="flex-1 gap-1">
         <Input
           testID={INSPECT_IDS.traceFilter}
@@ -225,6 +228,7 @@ export function TraceAndDiffView(props: { store: AppStore }) {
             </View>
           )}
         </If>
+      </View>
       </View>
     </View>
   );

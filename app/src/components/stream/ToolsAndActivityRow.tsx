@@ -15,6 +15,7 @@ import {
   type IconName,
   type SemanticTone,
 } from "../../ui";
+import { StreamBand } from "./StreamBand";
 import { formatDuration, truncateOutput } from "./helpers";
 import { STREAM_IDS } from "./ids";
 
@@ -55,6 +56,8 @@ function toolStatusTone(item: TranscriptItem, external: boolean): SemanticTone {
 export function ToolsAndActivityRow(props: {
   store: AppStore;
   item: () => TranscriptItem;
+  // ~keep 组内嵌套行仅保留行内容，色带由外层活动组容器承担。
+  nested?: boolean;
 }) {
   const wireName = computed(() => props.item().wireName ?? "");
   const renderer = computed(() => resolveToolRenderer(wireName()));
@@ -90,9 +93,20 @@ export function ToolsAndActivityRow(props: {
   const outputTone = computed(() =>
     props.item().isError ? "text-destructive" : "text-muted-foreground",
   );
+  // ~keep 错误/中止属于高关注步骤，保留 2px 语义竖条；其余常规工具行仅低对比色带。
+  const attentionTone = computed<SemanticTone | null>(() => {
+    if (props.item().isError) return "danger";
+    if (props.item().status === "aborted") return "warning";
+    return null;
+  });
 
   return (
-    <View testID={STREAM_IDS.toolRow(props.item().id)}>
+    <StreamBand
+      testID={STREAM_IDS.toolRow(props.item().id)}
+      striped={attentionTone() !== null}
+      tone={attentionTone() ?? "neutral"}
+      bare={props.nested}
+    >
       <If when={renderer().kind === "surface"}>
         {() => (
           <View class="flex-row items-start gap-1.5 px-1.5 py-0.5">
@@ -158,7 +172,7 @@ export function ToolsAndActivityRow(props: {
           </CollapsibleRow>
         )}
       </If>
-    </View>
+    </StreamBand>
   );
 }
 
@@ -175,7 +189,7 @@ export function ToolsActivityGroupRow(props: {
   const duration = computed(() => formatDuration(props.group().totalDurationMs));
 
   return (
-    <View testID={STREAM_IDS.activityGroup(props.group().id)}>
+    <StreamBand testID={STREAM_IDS.activityGroup(props.group().id)}>
       <CollapsibleRow
         testID={STREAM_IDS.toolGroup(props.group().id)}
         triggerTestID={STREAM_IDS.toolGroupTrigger(props.group().id)}
@@ -190,11 +204,11 @@ export function ToolsActivityGroupRow(props: {
         <View class="gap-1 pl-2">
           <Each of={props.group().items} key={(item) => item.id}>
             {(item) => (
-              <ToolsAndActivityRow store={props.store} item={item} />
+              <ToolsAndActivityRow store={props.store} item={item} nested />
             )}
           </Each>
         </View>
       </CollapsibleRow>
-    </View>
+    </StreamBand>
   );
 }

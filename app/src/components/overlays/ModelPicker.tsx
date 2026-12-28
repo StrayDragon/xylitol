@@ -199,6 +199,7 @@ export function ModelPicker(props: { store: AppStore }) {
       open={props.store.nav().overlay === "modelPicker"}
       title="切换模型 (/model)"
       tone="primary"
+      variant="floating"
       closeOnEscape={false}
       closeOnBackdropPress={false}
       testID={OVERLAY_IDS.modelPicker}

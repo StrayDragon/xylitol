@@ -5,6 +5,7 @@ use serde::de::DeserializeOwned;
 use std::collections::VecDeque;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tempfile::TempDir;
@@ -103,14 +104,304 @@ models:
 }
 
 async fn boot_runtime(data_dir: PathBuf, yaml: &str) -> Arc<HostRuntime> {
+    boot_runtime_with_provider(data_dir, yaml, Arc::new(FixedProvider::new(Vec::new()))).await
+}
+
+async fn boot_runtime_with_provider(
+    data_dir: PathBuf,
+    yaml: &str,
+    provider: Arc<dyn ModelProvider>,
+) -> Arc<HostRuntime> {
     let mut cfg = HostConfig::new(data_dir);
     cfg.configure_providers_yaml(yaml, None, Arc::new(ModelCatalog::builtin()), |_| {
         Some("sk-test".into())
     })
     .expect("configure providers");
-    cfg.extensions.provider = Some(Arc::new(FixedProvider::new(Vec::new())));
+    cfg.extensions.provider = Some(provider);
     cfg.extensions.clock = Some(Arc::new(ManualClock::new(1_700_000_000_000)));
     Arc::new(HostRuntime::boot(cfg).await.expect("boot host"))
+}
+
+#[tokio::test]
+async fn manual_compact_uses_model_summary_and_retries_after_provider_failure() {
+    let dir = TempDir::new().unwrap();
+    let project = dir.path().join("project");
+    fs::create_dir_all(&project).unwrap();
+    let provider = Arc::new(ToggleCompactionProvider {
+        fail: AtomicBool::new(true),
+    });
+    let runtime = boot_runtime_with_provider(
+        dir.path().join("data"),
+        &providers_yaml(false),
+        Arc::clone(&provider) as Arc<dyn ModelProvider>,
+    )
+    .await;
+    let created =
+        create_thread_with_model(&runtime, &project, None, None, Some("compact goal")).await;
+    let thread_id = created.thread.thread_id.clone();
+    let epoch_id = created
+        .active_epoch
+        .as_ref()
+        .expect("new thread has active epoch")
+        .epoch_id
+        .clone();
+    append_fact(
+        &runtime,
+        &thread_id,
+        Fact::UserInputAccepted {
+            content: PayloadOrCas::try_inline("please summarize this turn").unwrap(),
+            attachments: vec![],
+            source: "test".into(),
+        },
+    )
+    .await;
+    append_fact(
+        &runtime,
+        &thread_id,
+        Fact::LlmCallCommitted {
+            step_index: 1,
+            epoch_id,
+            model_id: "model-a".into(),
+            assistant_text: PayloadOrCas::try_inline("completed first step").unwrap(),
+            reasoning: None,
+            tool_calls: vec![],
+            usage: TokenUsage::default(),
+            finish_reason: FinishReason::Stop,
+        },
+    )
+    .await;
+    let before = runtime
+        .engine()
+        .store()
+        .get_active_epoch(&thread_id)
+        .await
+        .unwrap()
+        .expect("active epoch before failing compact");
+
+    let failed = rpc(
+        &runtime,
+        HostRequest::CompactEpoch {
+            thread_id: thread_id.clone(),
+            instructions: Some("keep the important bits".into()),
+        },
+    )
+    .await;
+    let error = error_message(failed, "failing manual compact");
+    assert!(
+        error.contains("compaction_missing_access"),
+        "missing access error should be typed: {error}"
+    );
+    assert!(error.contains("current epoch kept"));
+    let unchanged = runtime
+        .engine()
+        .store()
+        .get_active_epoch(&thread_id)
+        .await
+        .unwrap()
+        .expect("active epoch after failing compact");
+    assert_eq!(unchanged.epoch_id, before.epoch_id);
+    assert_eq!(unchanged.start_seq, before.start_seq);
+
+    provider.fail.store(false, Ordering::Relaxed);
+    let compacted: CompactEpochResponse = decode_ok(
+        rpc(
+            &runtime,
+            HostRequest::CompactEpoch {
+                thread_id: thread_id.clone(),
+                instructions: Some("keep the important bits".into()),
+            },
+        )
+        .await,
+        "retry manual compact",
+    );
+    assert_eq!(compacted.closed_epoch_id, before.epoch_id);
+    assert_ne!(compacted.new_epoch_id, before.epoch_id);
+    assert!(compacted.tokens_approximate);
+    assert!(compacted.ratio > 0.0);
+    assert_eq!(compacted.retained_user_turns, 1);
+    assert_eq!(compacted.summary_preview, "summary after retry");
+    assert_eq!(compacted.usage.input_tokens, 611);
+    assert_eq!(compacted.usage.output_tokens, 42);
+    assert_eq!(compacted.plugin_id, "xylitol.compaction.summary");
+    let audit_ref = compacted
+        .audit_cas_ref
+        .clone()
+        .expect("compaction audit cas ref");
+    let handoff_ref = compacted
+        .handoff_cas_ref
+        .clone()
+        .expect("compaction handoff cas ref");
+
+    let after = runtime
+        .engine()
+        .store()
+        .get_active_epoch(&thread_id)
+        .await
+        .unwrap()
+        .expect("active epoch after retry compact");
+    assert_eq!(after.epoch_id, compacted.new_epoch_id);
+    assert_eq!(
+        after.handoff_cas_hash.as_deref(),
+        Some(handoff_ref.as_str())
+    );
+    let metadata = after
+        .rollup
+        .extensions
+        .get("xylitol.compaction")
+        .expect("compaction metadata in rollup extensions");
+    assert_eq!(metadata["tokens_approximate"], true);
+    assert_eq!(metadata["usage_exact"], true);
+    assert_eq!(metadata["usage"]["input_tokens"], 611);
+    assert_eq!(metadata["retained_user_turns"], 1);
+    assert_eq!(metadata["audit_cas_ref"], audit_ref.as_str());
+
+    let handoff = runtime
+        .engine()
+        .cas()
+        .get_bytes(&handoff_ref)
+        .await
+        .unwrap()
+        .expect("handoff stored in cas");
+    let handoff = String::from_utf8_lossy(&handoff);
+    assert!(handoff.contains("<compacted-summary>"));
+    assert!(handoff.contains("summary after retry"));
+    assert!(handoff.contains("## Immutable workspace anchors"));
+    assert!(handoff.contains("<recent-messages>"));
+    assert!(handoff.contains("please summarize this turn"));
+    assert!(handoff.contains("completed first step"));
+
+    let audit_bytes = runtime
+        .engine()
+        .cas()
+        .get_bytes(&audit_ref)
+        .await
+        .unwrap()
+        .expect("audit stored in cas");
+    let audit: serde_json::Value = serde_json::from_slice(&audit_bytes).unwrap();
+    assert_eq!(audit["response"]["usage"]["input_tokens"], 611);
+    assert_eq!(audit["response"]["assistant_text"], "summary after retry");
+    assert_eq!(audit["request"]["tools"], serde_json::json!([]));
+    assert!(
+        audit["guarantees"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry.as_str().unwrap_or("").contains("可安全重试"))
+    );
+    assert_eq!(audit["retained_user_turns"], 1);
+    runtime.shutdown().await.expect("shutdown");
+}
+
+struct ToggleCompactionProvider {
+    fail: AtomicBool,
+}
+
+#[tokio::test]
+async fn render_mermaid_rpc_returns_unicode_lines_and_svg() {
+    let dir = TempDir::new().unwrap();
+    let runtime = boot_runtime(dir.path().join("data"), &providers_yaml(false)).await;
+    let rendered: serde_json::Value = decode_ok(
+        rpc(
+            &runtime,
+            HostRequest::RenderMermaid {
+                source: "flowchart LR\n  A[请求入口] --> B[模型路由]".into(),
+                width: 80,
+            },
+        )
+        .await,
+        "render mermaid",
+    );
+    let lines = rendered["lines"].as_array().expect("Unicode lines");
+    assert!(!lines.is_empty());
+    let joined = lines
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(joined.contains("请求入口"));
+    assert!(
+        rendered["svg"]
+            .as_str()
+            .is_some_and(|svg| svg.contains("<svg")),
+        "Web/GUI receives scalable SVG"
+    );
+    runtime.shutdown().await.expect("shutdown");
+}
+
+#[tokio::test]
+async fn paged_utf8_cas_read_preserves_multibyte_characters() {
+    let dir = TempDir::new().unwrap();
+    let runtime = boot_runtime(dir.path().join("data"), &providers_yaml(false)).await;
+    let original = "压缩审计中文字符".repeat(8_000);
+    let blob = runtime
+        .engine()
+        .cas()
+        .put_bytes(original.as_bytes(), "text/plain")
+        .await
+        .expect("put utf8 blob");
+    let mut offset = 0u64;
+    let mut assembled = String::new();
+    loop {
+        let page: ReadCasBlobResponse = decode_ok(
+            rpc(
+                &runtime,
+                HostRequest::ReadCasBlob {
+                    blake3: blob.blake3.clone(),
+                    thread_id: None,
+                    offset: Some(offset),
+                    tail_bytes: None,
+                    max_bytes: None,
+                },
+            )
+            .await,
+            "read utf8 page",
+        );
+        assert!(
+            page.is_utf8,
+            "page boundary must stay on a UTF-8 character boundary"
+        );
+        assembled.push_str(&page.content);
+        offset = page.offset + page.content.len() as u64;
+        if !page.truncated {
+            break;
+        }
+    }
+    assert_eq!(assembled, original);
+    runtime.shutdown().await.expect("shutdown");
+}
+
+#[async_trait]
+impl ModelProvider for ToggleCompactionProvider {
+    fn provider_id(&self) -> &str {
+        "toggle_compaction"
+    }
+
+    async fn complete(
+        &self,
+        req: LlmRequest,
+        _delta_tx: mpsc::Sender<EphemeralDelta>,
+        _cancel: CancellationToken,
+    ) -> Result<LlmResponse, ProviderError> {
+        if self.fail.load(Ordering::Relaxed) {
+            return Err(ProviderError::Fatal(
+                "missing API key for provider `mock`".into(),
+            ));
+        }
+        Ok(LlmResponse {
+            model_id: req.fingerprint.model_id,
+            assistant_text: "summary after retry".into(),
+            reasoning: None,
+            tool_calls: vec![],
+            usage: TokenUsage {
+                input_tokens: 611,
+                output_tokens: 42,
+                cache_read_tokens: 0,
+                cache_write_tokens: 0,
+                cost_micros: 17,
+            },
+            finish_reason: FinishReason::Stop,
+        })
+    }
 }
 
 fn admin() -> Principal {

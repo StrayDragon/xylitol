@@ -1854,6 +1854,15 @@ async fn u2_repeated_compaction_merges_previous_snapshot_and_clears_removed_keys
         ]),
     );
     let facts = vec![
+        make_fact_env(
+            1,
+            Fact::UserInputAccepted {
+                content: PayloadOrCas::try_inline("continue from the retained workspace state")
+                    .unwrap(),
+                attachments: vec![],
+                source: "test".into(),
+            },
+        ),
         context_delta_fact(
             2,
             "rules_delta",
