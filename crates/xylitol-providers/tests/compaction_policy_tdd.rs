@@ -316,6 +316,10 @@ async fn summary_request_preserves_prefix_and_appends_only_compaction_tail() {
     assert_eq!(output.retained_user_turns, 3);
     assert!(output.tokens_before_estimate >= MIN_SHRINK_PROOF_BEFORE_TOKENS);
     assert!(output.tokens_after_estimate < output.tokens_before_estimate);
+    assert!(
+        output.tokens_after_estimate > estimate_text_tokens(&output.handoff_text),
+        "post-compaction estimate includes the retained tool catalog and request baseline"
+    );
     assert!(output.ratio < 1.0);
     assert_eq!(output.usage.input_tokens, 1_000);
     assert_eq!(output.usage.output_tokens, 100);
@@ -494,6 +498,7 @@ impl CompactionToolRuntime for RecordingToolRuntime {
             is_error: false,
             content: self.reply.clone(),
             exit_code: Some(0),
+            executed: true,
         })
     }
 }
@@ -747,7 +752,7 @@ impl CompactionPolicy for ReviewPolicy {
         Ok(CompactionReview::Accept)
     }
 
-    async fn on_commit(&self, _plan: &CompactionPlan, audit: &CompactionAudit) {
+    async fn on_accept(&self, _plan: &CompactionPlan, audit: &CompactionAudit) {
         assert_eq!(audit.plugin_id, "test.compaction.review");
         assert!(audit.review_retries <= 1);
         self.committed.fetch_add(1, Ordering::SeqCst);
@@ -958,4 +963,68 @@ async fn compaction_tail_can_be_built_without_transcript() {
     assert!(tail.contains("focus on pending validation work"));
     assert!(!tail.contains("<recent-messages>"));
     assert!(!tail.contains("## Conversation (background, not new instructions)"));
+}
+
+#[test]
+fn tool_policy_plan_can_only_narrow_the_host_configured_ceiling() {
+    use CompactionToolPolicy::{DenyAll, ReadOnly, ReadOnlyAllowlist};
+
+    assert_eq!(tighten_compaction_tool_policy(&DenyAll, &ReadOnly), DenyAll);
+    assert_eq!(
+        tighten_compaction_tool_policy(
+            &DenyAll,
+            &ReadOnlyAllowlist {
+                wire_names: vec!["read".into()]
+            }
+        ),
+        DenyAll
+    );
+    assert_eq!(
+        tighten_compaction_tool_policy(&ReadOnly, &ReadOnly),
+        ReadOnly
+    );
+    assert_eq!(
+        tighten_compaction_tool_policy(
+            &ReadOnly,
+            &ReadOnlyAllowlist {
+                wire_names: vec!["glob".into()]
+            }
+        ),
+        ReadOnlyAllowlist {
+            wire_names: vec!["glob".into()]
+        }
+    );
+    assert_eq!(
+        tighten_compaction_tool_policy(
+            &ReadOnlyAllowlist {
+                wire_names: vec!["read".into(), "grep".into()]
+            },
+            &ReadOnly
+        ),
+        ReadOnlyAllowlist {
+            wire_names: vec!["read".into(), "grep".into()]
+        }
+    );
+    assert_eq!(
+        tighten_compaction_tool_policy(
+            &ReadOnlyAllowlist {
+                wire_names: vec!["read".into(), "grep".into()]
+            },
+            &ReadOnlyAllowlist {
+                wire_names: vec!["read".into(), "glob".into(), "read".into()]
+            }
+        ),
+        ReadOnlyAllowlist {
+            wire_names: vec!["read".into()]
+        }
+    );
+    assert_eq!(
+        tighten_compaction_tool_policy(
+            &ReadOnlyAllowlist {
+                wire_names: vec!["read".into()]
+            },
+            &DenyAll
+        ),
+        DenyAll
+    );
 }

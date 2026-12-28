@@ -12,6 +12,7 @@ import {
   View,
   type JSX,
   type Signal,
+  type ViewRef,
 } from "nsh";
 import {
   canShowDocks,
@@ -397,6 +398,7 @@ function DockViewCapsule(props: {
   pane: DockPaneKey;
   pageSignal: Signal<number>;
 }) {
+  let capsuleRef: ViewRef | null = null;
   const slot = () => props.store.docks()[props.edge];
   const group = () => slot().group;
   const view = (): DockViewId | null => {
@@ -469,6 +471,9 @@ function DockViewCapsule(props: {
   };
   const capsuleButton = () => (
     <Button
+      ref={(node: ViewRef) => {
+        capsuleRef = node;
+      }}
       testID={DOCK_IDS.capsule(props.edge, props.pane)}
       variant="ghost"
       size="xs"
@@ -518,6 +523,7 @@ function DockViewCapsule(props: {
         onOpenChange={handleOpenChange}
         onSelect={handleSelect}
         onSplit={handleSplit}
+        onClosed={() => capsuleRef?.focus()}
         hint={menuHint()}
         testID={DOCK_IDS.viewMenu(props.edge, props.pane)}
         prevTestID={DOCK_IDS.gridPrev(props.edge, props.pane)}

@@ -750,6 +750,9 @@ models:
     provider: local_gateway
     profile: guided
     context_window: 4096
+extensions:
+  xylitol.compaction:
+    retain_user_turns: 0
 "#;
     let cfg = ProvidersConfigFile::from_yaml_str(tight_yaml)
         .expect("yaml")

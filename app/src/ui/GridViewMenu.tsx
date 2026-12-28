@@ -36,6 +36,7 @@ export interface UiGridViewMenuProps {
   onOpenChange: (open: boolean) => void;
   onSelect: (id: string) => void;
   onSplit?: (id: string) => void;
+  onClosed?: () => void;
   emptyLabel?: string;
   hint?: string;
   testID?: string;
@@ -60,13 +61,16 @@ export function GridViewMenu(props: UiGridViewMenuProps) {
   const handleSelect = safeHandler((id: string) => {
     props.onSelect(id);
     props.onOpenChange(false);
+    props.onClosed?.();
   }, props.onError);
   const handleSplit = safeHandler((id: string) => {
     props.onSplit?.(id);
     props.onOpenChange(false);
+    props.onClosed?.();
   }, props.onError);
   const handleOpenChange = safeHandler((event: { open: boolean }) => {
     props.onOpenChange(event.open);
+    if (!event.open) props.onClosed?.();
   }, props.onError);
   const handleKeyDown = safeHandler((event: { key: string }) => {
     if (event.key === "ArrowLeft") handlePage(props.page - 1);

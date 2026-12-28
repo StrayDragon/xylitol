@@ -52,9 +52,9 @@ const SVG_PATHS: Readonly<Record<IconName, string>> = Object.freeze({
 
 const DOCK_OPEN_FILLS: Readonly<Partial<Record<IconName, string>>> = Object.freeze({
   dockLeftOpen:
-    '<rect x="2" y="2.5" width="4.5" height="11" fill="currentColor" fill-opacity="0.3" stroke="none"/>',
+    '<path d="M3.5 2.5H6.5V13.5H3.5A1.5 1.5 0 0 1 2 12V4A1.5 1.5 0 0 1 3.5 2.5Z" fill="currentColor" fill-opacity="0.3" stroke="none"/>',
   dockRightOpen:
-    '<rect x="9.5" y="2.5" width="4.5" height="11" fill="currentColor" fill-opacity="0.3" stroke="none"/>',
+    '<path d="M9.5 2.5H12.5A1.5 1.5 0 0 1 14 4V12A1.5 1.5 0 0 1 12.5 13.5H9.5Z" fill="currentColor" fill-opacity="0.3" stroke="none"/>',
 });
 
 export function iconSvgMarkup(name: IconName): string {

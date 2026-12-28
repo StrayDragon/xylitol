@@ -17,6 +17,7 @@
     }
   },
   "side_effect": "read_only",
+  "ephemeral_read_only": true,
   "idempotent_hint": true,
   "control_plane": "human_only",
   "limits": { "timeout_ms": 15000, "heap_mb": 16 }

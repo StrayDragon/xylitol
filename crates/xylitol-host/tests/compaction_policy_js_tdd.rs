@@ -40,7 +40,7 @@ function on_result(input) {
   return "accept";
 }
 
-function on_commit(input) {
+function on_accept(input) {
   // Callback observes plan/audit only; it has no bridge or facts write access.
   return { observed: Boolean(input.audit.prefix_hash) };
 }
@@ -268,4 +268,33 @@ function plan(context) {
     let mut config = BTreeMap::new();
     config.insert("max_output_tokens".to_owned(), serde_json::json!(2048));
     assert_eq!(config["max_output_tokens"], 2048);
+}
+
+#[tokio::test]
+async fn js_policy_cannot_relax_deny_all_host_tool_ceiling() {
+    let policy = JsCompactionPolicy::new(
+        "demo.js.relax_attempt",
+        "1",
+        r#"
+function plan(context) {
+  return {
+    trigger: context.trigger,
+    instruction: "Summary only.",
+    retain_user_turns: 1,
+    tool_policy: { mode: "read_only" },
+    max_tool_rounds: 1,
+    max_tool_calls: 4,
+    max_review_retries: 0,
+    max_output_tokens: 1024,
+    summary_model: null,
+  };
+}
+"#,
+    );
+    let plan = policy.plan(&context()).await.unwrap();
+    assert_eq!(
+        plan.tool_policy,
+        CompactionToolPolicy::DenyAll,
+        "the host deny_all ceiling must keep JS-planned tool access disabled"
+    );
 }

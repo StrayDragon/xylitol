@@ -89,6 +89,15 @@ test("快切胶囊网格：所有视图可按页直接点选，首/尾页翻页�
   await app.waitUntil(() => capsuleText(app, "left", "primary").includes("Outline"));
   expect(capsuleText(app, "left", "primary")).toContain("5/8");
   expect(app.shows(byId(DOCK_IDS.outline("left")))).toBe(true);
+  // ~keep 选择后焦点回到胶囊触发器：Enter 能重新打开视图网格，Esc 关闭后仍回到触发器。
+  await app.keyboard.press("enter");
+  await app.waitFor(byId(DOCK_IDS.viewMenu("left", "primary")));
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows(byId(DOCK_IDS.viewMenu("left", "primary"))));
+  await app.keyboard.press("enter");
+  await app.waitFor(byId(DOCK_IDS.viewMenu("left", "primary")));
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows(byId(DOCK_IDS.viewMenu("left", "primary"))));
 
   // ~keep 重新展开回到当前视图所在页。
   await app.press("label:Outline，打开视图选单");

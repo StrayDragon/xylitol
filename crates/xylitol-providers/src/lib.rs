@@ -35,6 +35,7 @@ pub use crate::compaction::{
     SUMMARY_PREVIEW_MAX_CHARS, SharedCompactionPolicy, build_compaction_tail_prompt,
     compaction_metadata, estimate_facts_tokens, estimate_text_tokens, extract_recent_user_turns,
     previous_summary_from_rollup, render_fact_transcript, render_handoff,
+    tighten_compaction_tool_policy,
 };
 pub use crate::compaction_eval::{
     CompactionEvalCase, CompactionEvalReply, CompactionEvalReport, CompactionEvalVariant,

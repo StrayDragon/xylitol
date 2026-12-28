@@ -17,8 +17,7 @@ use crate::compaction::{
     CompactionToolAdvice, CompactionToolDecision, CompactionToolPolicy, CompactionTrigger,
     DEFAULT_SUMMARY_MAX_OUTPUT_TOKENS, DEFAULT_SUMMARY_TIMEOUT_SECONDS,
     MAX_EPHEMERAL_TOOL_RESULT_CHARS, MIN_SHRINK_PROOF_BEFORE_TOKENS, MIN_SUMMARY_OUTPUT_TOKENS,
-    PrefixForkPolicy, SharedCompactionPolicy, build_compaction_tail_prompt, estimate_text_tokens,
-    render_handoff,
+    PrefixForkPolicy, SharedCompactionPolicy, build_compaction_tail_prompt, render_handoff,
 };
 use crate::manifest::canonical_json_bytes;
 use crate::projector::estimate_request_tokens;
@@ -29,6 +28,8 @@ pub struct CompactionToolOutput {
     pub is_error: bool,
     pub content: String,
     pub exit_code: Option<i32>,
+    /// 工具是否真正执行；仅在能力检查通过并调用后才为 true。
+    pub executed: bool,
 }
 
 /// Harness 提供的临时只读工具执行运行时；实现方必须不写事实、不触发主线程审批链。
@@ -132,6 +133,10 @@ impl CompactionRuntime {
         let prefix_hash = compaction_prefix_hash(&input.prefix_request);
         let config_hash = compaction_config_hash(plan)?;
         let tokens_before_estimate = estimate_request_tokens(&input.prefix_request);
+        // ~keep 收缩证明按可变上下文（system 与消息，不含两侧不变的工具目录）判断规模，
+        // 成本展示与 ratio 统一计入完整请求；工具定义在压缩前后保持同一份。
+        let variable_tokens_before = tokens_before_estimate
+            .saturating_sub(estimate_tools_tokens(&input.prefix_request.tools));
 
         let prefix_message_count = input.prefix_request.messages.len();
         let mut request = input.prefix_request.clone();
@@ -283,8 +288,9 @@ impl CompactionRuntime {
         };
         let summary = response.assistant_text.trim().to_owned();
         let handoff_text = render_handoff(&input, &summary);
-        let tokens_after_estimate = estimate_text_tokens(&handoff_text);
-        let shrink_proof_applicable = tokens_before_estimate >= MIN_SHRINK_PROOF_BEFORE_TOKENS;
+        let tokens_after_estimate =
+            estimate_post_compaction_request_tokens(&input.prefix_request, &handoff_text);
+        let shrink_proof_applicable = variable_tokens_before >= MIN_SHRINK_PROOF_BEFORE_TOKENS;
         let shrink_proof =
             !shrink_proof_applicable || tokens_after_estimate < tokens_before_estimate;
         if !shrink_proof {
@@ -354,7 +360,7 @@ impl CompactionRuntime {
             ],
         };
 
-        self.policy.on_commit(plan, &audit).await;
+        self.policy.on_accept(plan, &audit).await;
 
         Ok(CompactionOutput {
             handoff_text,
@@ -513,6 +519,21 @@ impl CompactionRuntime {
         match tool_result {
             Ok(output) => {
                 let content = truncate_tool_result(&output.content);
+                if !output.executed {
+                    return Ok(GateOutcome {
+                        decision: CompactionToolDecision {
+                            round,
+                            tool_call_id: call.tool_call_id.as_str().to_owned(),
+                            wire_name: call.wire_name.clone(),
+                            side_effect,
+                            decision: "denied_by_runtime".into(),
+                            code: Some("compaction_tool_not_ephemeral_safe".into()),
+                            error: Some(content.clone()),
+                        },
+                        result_content: content,
+                        is_error: true,
+                    });
+                }
                 let (decision, code, error) = if output.is_error {
                     (
                         "execution_error",
@@ -625,6 +646,28 @@ fn effective_summary_output_tokens(
         });
     }
     Ok(chosen)
+}
+
+fn estimate_tools_tokens(tools: &[ToolDescriptor]) -> u64 {
+    let chars: usize = tools
+        .iter()
+        .map(|tool| tool.wire_name.len() + tool.description.chars().count())
+        .sum();
+    (chars as u64).div_ceil(3)
+}
+
+fn estimate_post_compaction_request_tokens(prefix: &LlmRequest, handoff_text: &str) -> u64 {
+    let mut chars = handoff_text.chars().count();
+    for block in &prefix.system_blocks {
+        if !block.contains("## Compacted Handoff") {
+            chars += block.chars().count();
+        }
+    }
+    for tool in &prefix.tools {
+        chars += tool.wire_name.len() + tool.description.chars().count();
+    }
+    chars += "Continue based on the compacted context handoff above.".len();
+    (chars as u64).div_ceil(3).max(1)
 }
 
 /// 规范化前缀哈希：覆盖路由/清单指纹、system、tools、旧消息、厂商选项与采样温度。

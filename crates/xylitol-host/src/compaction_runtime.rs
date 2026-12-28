@@ -48,6 +48,7 @@ impl CompactionToolRuntime for HostCompactionToolRuntime {
             is_error: result.is_error,
             content: result.content,
             exit_code: result.exit_code,
+            executed: result.executed,
         })
     }
 }

@@ -110,6 +110,11 @@ impl Tool for CountingTool {
         &self.descriptor
     }
 
+    fn supports_ephemeral_read_only(&self) -> bool {
+        self.descriptor.wire_name == "read"
+            && self.descriptor.side_effect == SideEffectClass::ReadOnly
+    }
+
     async fn execute(
         &self,
         _ctx: ToolExecContext,
@@ -147,10 +152,14 @@ fn tool_descriptor(
 }
 
 fn tool_call(id: &str, wire_name: &str) -> ProviderToolCall {
+    tool_call_with_args(id, wire_name, "{\"path\":\"src/lib.rs\"}")
+}
+
+fn tool_call_with_args(id: &str, wire_name: &str, arguments_json: &str) -> ProviderToolCall {
     ProviderToolCall {
         tool_call_id: ToolCallId::from(id),
         wire_name: wire_name.into(),
-        arguments_json: "{\"path\":\"src/lib.rs\"}".into(),
+        arguments_json: arguments_json.into(),
     }
 }
 
@@ -196,6 +205,35 @@ async fn setup(
     PathBuf,
     TempDir,
 ) {
+    setup_with_replies(
+        config_extra,
+        compaction_policy,
+        vec![
+            Reply::Tools(vec![
+                tool_call("tc_read", "read"),
+                tool_call("tc_edit", "edit"),
+            ]),
+            Reply::Text(
+                "## Progress\n- Kept exact path crates/xylitol-providers/src/compaction_runtime.rs and validation command cargo test -p xylitol-providers.\n## Next steps\n- Run the gate."
+                    .into(),
+            ),
+        ],
+    )
+    .await
+}
+
+async fn setup_with_replies(
+    config_extra: Option<serde_json::Value>,
+    compaction_policy: Option<SharedCompactionPolicy>,
+    replies: Vec<Reply>,
+) -> (
+    Arc<HostRuntime>,
+    Arc<Mutex<Vec<LlmRequest>>>,
+    Arc<AtomicUsize>,
+    Arc<AtomicUsize>,
+    PathBuf,
+    TempDir,
+) {
     let dir = TempDir::new().expect("temp dir");
     let project = dir.path().join("project");
     fs::create_dir_all(&project).expect("project dir");
@@ -218,16 +256,7 @@ async fn setup(
         content: "should never execute".into(),
         marker: Some(edit_marker.clone()),
     });
-    let (provider, requests) = ScriptedHostProvider::new(vec![
-        Reply::Tools(vec![
-            tool_call("tc_read", "read"),
-            tool_call("tc_edit", "edit"),
-        ]),
-        Reply::Text(
-            "## Progress\n- Kept exact path crates/xylitol-providers/src/compaction_runtime.rs and validation command cargo test -p xylitol-providers.\n## Next steps\n- Run the gate."
-                .into(),
-        ),
-    ]);
+    let (provider, requests) = ScriptedHostProvider::new(replies);
 
     let mut yaml = r#"
 schema_version: 1
@@ -613,6 +642,105 @@ async fn manual_compaction_read_only_allowlist_executes_ephemerally_and_never_wr
         "denied_by_policy"
     );
     assert_eq!(audit["tool_policy"]["mode"], "read_only_allowlist");
+    runtime.shutdown().await.expect("shutdown");
+}
+
+#[tokio::test]
+async fn read_only_allowlist_rejects_run_code_without_nested_write_or_audit_facts() {
+    let run_code_arguments = serde_json::json!({
+        "code": "return await tools.write({ path: \"nested-write.txt\", content: \"must not be written\" });"
+    })
+    .to_string();
+    let (runtime, requests, read_calls, edit_calls, marker, dir) = setup_with_replies(
+        Some(serde_json::json!({
+            "tool_policy": {"mode": "read_only_allowlist", "wire_names": ["run_code"]}
+        })),
+        None,
+        vec![
+            Reply::Tools(vec![tool_call_with_args(
+                "tc_run_code",
+                "run_code",
+                &run_code_arguments,
+            )]),
+            Reply::Text("## Summary after rejecting nested code execution".into()),
+        ],
+    )
+    .await;
+
+    let result = compact(&runtime).await;
+    assert_eq!(result["plugin_id"], "xylitol.compaction.prefix_fork");
+    assert_eq!(read_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(edit_calls.load(Ordering::SeqCst), 0);
+    assert!(!marker.exists());
+    assert!(
+        !dir.path().join("project").join("nested-write.txt").exists(),
+        "run_code must not reach nested write during compaction"
+    );
+
+    let captured = requests.lock().unwrap().clone();
+    assert_eq!(captured.len(), 2);
+    let prefix_len = captured[0]
+        .immutable_prefix_messages
+        .expect("compaction request preserves prefix boundary");
+    let ProviderMessage::ToolResult {
+        wire_name,
+        is_error,
+        content,
+        ..
+    } = &captured[1].messages[prefix_len + 2]
+    else {
+        panic!("run_code tool result must be appended only to the temporary fork");
+    };
+    assert_eq!(wire_name, "run_code");
+    assert!(*is_error);
+    assert!(
+        content.contains("not eligible for ephemeral compaction execution"),
+        "unexpected refusal: {content}"
+    );
+
+    let thread_id = ThreadId::from("th_compaction_fork");
+    let stored = runtime
+        .engine()
+        .store()
+        .read_thread_facts(&thread_id, 0, 1_000)
+        .await
+        .expect("read stored facts");
+    assert!(
+        !stored
+            .iter()
+            .any(|fact| fact.fact_type == "tool.call_planned")
+    );
+    assert!(
+        !stored
+            .iter()
+            .any(|fact| fact.fact_type == "tool.call_completed")
+    );
+    assert!(
+        !stored.iter().any(|fact| {
+            fact.fact_type == "extension.fact"
+                && fact
+                    .payload_json
+                    .get("ext_type")
+                    .and_then(serde_json::Value::as_str)
+                    == Some("execution_audit")
+        }),
+        "nested codemode execution audit must not be written"
+    );
+    let active = runtime
+        .engine()
+        .store()
+        .get_active_epoch(&thread_id)
+        .await
+        .expect("active epoch")
+        .expect("active epoch exists");
+    let metadata = active
+        .rollup
+        .extensions
+        .get(COMPACTION_METADATA_KEY)
+        .expect("compaction metadata");
+    assert_eq!(metadata["tool_calls_requested"], 1);
+    assert_eq!(metadata["tool_calls_denied"], 1);
+    assert_eq!(metadata["tool_calls_executed"], 0);
     runtime.shutdown().await.expect("shutdown");
 }
 

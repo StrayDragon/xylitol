@@ -408,6 +408,10 @@ impl Tool for JsToolAdapter {
         &self.descriptor
     }
 
+    fn supports_ephemeral_read_only(&self) -> bool {
+        self.package.manifest.ephemeral_read_only
+    }
+
     async fn execute(
         &self,
         ctx: ToolExecContext,

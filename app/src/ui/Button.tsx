@@ -1,7 +1,7 @@
 // ~keep
 // 语义按钮封装：基于 nsh/base Button 构建，集成动效 Token、focus-visible 与 safeHandler 异常护栏。
 
-import { platform, Text, type JSX } from "nsh";
+import { platform, Text, type JSX, type ViewRef } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { MOTION_CLASSES } from "./motion";
 import { safeHandler, type HandlerErrorSink } from "./safe";
@@ -55,6 +55,7 @@ export interface UiButtonProps {
   accessibilityLabel?: string;
   class?: string;
   children?: JSX.Element;
+  ref?: ViewRef | ((ref: ViewRef) => void);
   onPress?: () => void;
   onError?: HandlerErrorSink;
 }
@@ -74,6 +75,7 @@ export function Button(props: UiButtonProps) {
 
   return (
     <BaseButton
+      ref={props.ref}
       testID={props.testID}
       disabled={props.disabled}
       selected={props.selected}

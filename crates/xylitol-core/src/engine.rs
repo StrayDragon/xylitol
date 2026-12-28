@@ -227,6 +227,8 @@ pub struct EphemeralToolResult {
     pub is_error: bool,
     pub content: String,
     pub exit_code: Option<i32>,
+    /// 是否真正调用了工具；能力未获准或未注册时保持 false，不执行也不计入已执行工具。
+    pub executed: bool,
 }
 
 /// 事件驱动微内核主引擎。
@@ -517,6 +519,7 @@ impl CoreEngine {
                 is_error: true,
                 content: format!("tool `{wire_name}` is not registered"),
                 exit_code: None,
+                executed: false,
             });
         };
         if tool.descriptor().side_effect != SideEffectClass::ReadOnly {
@@ -526,6 +529,17 @@ impl CoreEngine {
                     "tool `{wire_name}` is not read-only; ephemeral compaction execution only permits read-only tools"
                 ),
                 exit_code: None,
+                executed: false,
+            });
+        }
+        if !tool.supports_ephemeral_read_only() {
+            return Ok(EphemeralToolResult {
+                is_error: true,
+                content: format!(
+                    "tool `{wire_name}` is not eligible for ephemeral compaction execution; only pure read-only tools without nested tool/approval/fact capability can opt in"
+                ),
+                exit_code: None,
+                executed: false,
             });
         }
         let arguments: serde_json::Value =
@@ -576,6 +590,7 @@ impl CoreEngine {
                     is_error,
                     content,
                     exit_code,
+                    executed: true,
                 })
             }
             Ok(ToolExecOutput::Aborted {
@@ -595,6 +610,7 @@ impl CoreEngine {
                     is_error: true,
                     content: format!("tool `{wire_name}` aborted: {reason:?}\n{partial}"),
                     exit_code: None,
+                    executed: true,
                 })
             }
             Ok(ToolExecOutput::NeedsDecision(_)) => Ok(EphemeralToolResult {
@@ -603,11 +619,13 @@ impl CoreEngine {
                     "tool `{wire_name}` requires approval; compaction mode ephemeral tools cannot open a DecisionGate request"
                 ),
                 exit_code: None,
+                executed: true,
             }),
             Err(error) => Ok(EphemeralToolResult {
                 is_error: true,
                 content: error.to_string(),
                 exit_code: None,
+                executed: true,
             }),
         }
     }

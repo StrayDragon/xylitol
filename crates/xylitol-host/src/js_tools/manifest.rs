@@ -75,6 +75,9 @@ pub struct JsToolManifest {
     pub description: String,
     pub json_schema: serde_json::Value,
     pub side_effect: SideEffectClass,
+    /// 是否允许作为压缩分叉的临时只读工具；仅纯只读且无嵌套调用的 JS 工具可开启。
+    #[serde(default)]
+    pub ephemeral_read_only: bool,
     pub idempotent_hint: bool,
     pub control_plane: ControlPlane,
     #[serde(default)]
@@ -130,6 +133,11 @@ impl JsToolManifest {
         if !self.json_schema.is_object() {
             return Err(JsToolError::InvalidManifest(
                 "json_schema must be a JSON object".into(),
+            ));
+        }
+        if self.ephemeral_read_only && self.side_effect != SideEffectClass::ReadOnly {
+            return Err(JsToolError::InvalidManifest(
+                "ephemeral_read_only requires side_effect read_only".into(),
             ));
         }
         if self.limits.timeout_ms == 0 || self.limits.timeout_ms > MAX_JS_TOOL_TIMEOUT_MS {

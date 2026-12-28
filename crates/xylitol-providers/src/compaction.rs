@@ -108,6 +108,62 @@ impl CompactionToolPolicy {
     }
 }
 
+/// 将策略计划请求的工具策略收紧到宿主配置的能力上限内：`deny_all` 永远保持拒绝，
+/// 宿主只读白名单只能进一步收窄策略给出的只读白名单，不能放宽配置。
+pub fn tighten_compaction_tool_policy(
+    ceiling: &CompactionToolPolicy,
+    requested: &CompactionToolPolicy,
+) -> CompactionToolPolicy {
+    let narrowed_allowlist = |names: &[String]| {
+        let mut unique: Vec<String> = Vec::new();
+        for name in names {
+            if !unique.iter().any(|existing| existing == name) {
+                unique.push(name.clone());
+            }
+        }
+        if unique.is_empty() {
+            CompactionToolPolicy::DenyAll
+        } else {
+            CompactionToolPolicy::ReadOnlyAllowlist { wire_names: unique }
+        }
+    };
+    match (ceiling, requested) {
+        (CompactionToolPolicy::DenyAll, _) => CompactionToolPolicy::DenyAll,
+        (CompactionToolPolicy::ReadOnly, CompactionToolPolicy::DenyAll) => {
+            CompactionToolPolicy::DenyAll
+        }
+        (CompactionToolPolicy::ReadOnly, CompactionToolPolicy::ReadOnly) => {
+            CompactionToolPolicy::ReadOnly
+        }
+        (
+            CompactionToolPolicy::ReadOnly,
+            CompactionToolPolicy::ReadOnlyAllowlist { wire_names },
+        ) => narrowed_allowlist(wire_names),
+        (
+            CompactionToolPolicy::ReadOnlyAllowlist {
+                wire_names: ceiling_names,
+            },
+            CompactionToolPolicy::ReadOnly,
+        ) => narrowed_allowlist(ceiling_names),
+        (
+            CompactionToolPolicy::ReadOnlyAllowlist {
+                wire_names: ceiling_names,
+            },
+            CompactionToolPolicy::ReadOnlyAllowlist { wire_names },
+        ) => {
+            let intersection: Vec<String> = wire_names
+                .iter()
+                .filter(|name| ceiling_names.iter().any(|allowed| allowed == *name))
+                .cloned()
+                .collect();
+            narrowed_allowlist(&intersection)
+        }
+        (CompactionToolPolicy::ReadOnlyAllowlist { .. }, CompactionToolPolicy::DenyAll) => {
+            CompactionToolPolicy::DenyAll
+        }
+    }
+}
+
 /// 可从配置扩展区加载的压缩策略参数。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -228,7 +284,8 @@ pub trait CompactionPolicy: Send + Sync {
         Ok(CompactionReview::Accept)
     }
 
-    async fn on_commit(&self, _plan: &CompactionPlan, _audit: &CompactionAudit) {}
+    /// 摘要通过接受检查、尚未提交事实时的观测回调；真实纪元切换由 Harness 事务完成。
+    async fn on_accept(&self, _plan: &CompactionPlan, _audit: &CompactionAudit) {}
 }
 
 /// 默认前缀保持策略：读取配置并返回 `xylitol.compaction.prefix_fork` 计划。

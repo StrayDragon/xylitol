@@ -687,6 +687,12 @@ pub enum ToolExecOutput {
 pub trait Tool: Send + Sync {
     fn descriptor(&self) -> &ToolDescriptor;
 
+    /// 是否允许在压缩分叉的无账本临时路径中执行；仅纯只读、无嵌套工具调用、
+    /// 无 DecisionGate 与事实写入能力的工具可显式开启，默认拒绝。
+    fn supports_ephemeral_read_only(&self) -> bool {
+        false
+    }
+
     async fn execute(
         &self,
         ctx: ToolExecContext,

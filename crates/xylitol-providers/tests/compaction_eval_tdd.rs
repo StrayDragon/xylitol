@@ -65,7 +65,10 @@ async fn builtin_evaluation_compares_cache_tool_policy_and_model_routing() {
     let prefix = warm_prefix();
     let reports = run_builtin_compaction_eval(&prefix).await;
     assert_eq!(reports.len(), 5);
-    for report in &reports {
+    for report in reports
+        .iter()
+        .filter(|report| report.variant != "provider_native")
+    {
         assert!(report.succeeded, "{}: {:?}", report.variant, report.notes);
     }
     let by_variant = |name: &str| {
@@ -132,10 +135,25 @@ async fn builtin_evaluation_compares_cache_tool_policy_and_model_routing() {
     assert!(separate.uncached_input_tokens > default.uncached_input_tokens);
     assert!(default.uncached_input_tokens < separate.uncached_input_tokens);
 
-    assert!(native.delegated_to_provider);
+    assert!(!native.succeeded);
+    assert!(native.configuration_probe_only);
+    assert!(!native.delegated_to_provider);
     assert_eq!(native.model_calls, 0);
-    assert_eq!(native.policy_id.as_deref(), Some("provider.native"));
-    assert!(native.prefix_preserved);
+    assert_eq!(
+        native.policy_id.as_deref(),
+        Some("provider.native.config_probe")
+    );
+    assert!(!native.prefix_preserved);
+    assert_eq!(
+        native.error_code.as_deref(),
+        Some("provider_native_not_verified")
+    );
+    assert!(
+        native
+            .notes
+            .iter()
+            .any(|note| note.contains("configuration"))
+    );
 
     let markdown = render_compaction_eval_markdown(&reports);
     for name in [

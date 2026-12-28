@@ -7,7 +7,7 @@ use tokio_util::sync::CancellationToken;
 use xylitol_providers::{
     CompactionAudit, CompactionError, CompactionPlan, CompactionPlanningContext, CompactionPolicy,
     CompactionReview, CompactionToolAdvice, DEFAULT_SUMMARY_MAX_OUTPUT_TOKENS,
-    MIN_SUMMARY_OUTPUT_TOKENS,
+    MIN_SUMMARY_OUTPUT_TOKENS, tighten_compaction_tool_policy,
 };
 use xylitol_sdk::{ProviderToolCall, ToolDescriptor};
 
@@ -16,7 +16,7 @@ use crate::js_runtime::{NoBridge, SandboxAbort, SandboxConfig, run_script};
 const DEFAULT_JS_POLICY_TIMEOUT_MS: u64 = 5_000;
 
 /// QuickJS 压缩策略：脚本定义 `plan(context)`、可选 `on_tool_call(input)`、
-/// `on_result(input)` 与 `on_commit(input)` 回调。
+/// `on_result(input)` 与 `on_accept(input)` 回调；`on_accept` 在提交事实之前观察被接受的摘要。
 pub struct JsCompactionPolicy {
     plugin_id: String,
     plugin_version: String,
@@ -64,8 +64,8 @@ impl JsCompactionPolicy {
             "on_result" => format!(
                 "if (typeof on_result !== \"function\") return {fallback_json};\nreturn await on_result(__input);"
             ),
-            "on_commit" => format!(
-                "if (typeof on_commit !== \"function\") return {fallback_json};\nreturn await on_commit(__input);"
+            "on_accept" => format!(
+                "if (typeof on_accept !== \"function\") return {fallback_json};\nreturn await on_accept(__input);"
             ),
             other => {
                 return Err(CompactionError::Policy(format!(
@@ -119,6 +119,8 @@ impl JsCompactionPolicy {
         plan.max_output_tokens = plan
             .max_output_tokens
             .clamp(MIN_SUMMARY_OUTPUT_TOKENS, DEFAULT_SUMMARY_MAX_OUTPUT_TOKENS);
+        plan.tool_policy =
+            tighten_compaction_tool_policy(&context.config.tool_policy, &plan.tool_policy);
         plan.summary_model = plan
             .summary_model
             .as_deref()
@@ -245,13 +247,13 @@ impl CompactionPolicy for JsCompactionPolicy {
         }
     }
 
-    async fn on_commit(&self, plan: &CompactionPlan, audit: &CompactionAudit) {
+    async fn on_accept(&self, plan: &CompactionPlan, audit: &CompactionAudit) {
         let input = serde_json::json!({ "plan": plan, "audit": audit });
         if let Err(error) = self
-            .run_callback("on_commit", input, serde_json::Value::Null)
+            .run_callback("on_accept", input, serde_json::Value::Null)
             .await
         {
-            tracing::warn!(%error, "JS compaction on_commit callback failed");
+            tracing::warn!(%error, "JS compaction on_accept callback failed");
         }
     }
 }

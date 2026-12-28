@@ -78,6 +78,9 @@ pub struct CompactionEvalReport {
     pub policy_version: Option<String>,
     pub succeeded: bool,
     pub error_code: Option<String>,
+    /// 仅做配置探测，没有发起真实 Provider 原生压缩调用；此时不声明委托成功或前缀保持。
+    #[serde(default)]
+    pub configuration_probe_only: bool,
     pub delegated_to_provider: bool,
     pub prefix_preserved: bool,
     pub prefix_hash: Option<String>,
@@ -225,6 +228,7 @@ impl CompactionToolRuntime for SimulatedReadOnlyToolRuntime {
             is_error: false,
             content: format!("simulated read result for `{wire_name}`: {arguments_json}"),
             exit_code: Some(0),
+            executed: true,
         })
     }
 }
@@ -354,6 +358,7 @@ fn report_from_output(
         policy_version: Some(output.audit.plugin_version.clone()),
         succeeded: true,
         error_code: None,
+        configuration_probe_only: false,
         delegated_to_provider: false,
         prefix_preserved: output.audit.prefix_preserved,
         prefix_hash: Some(output.audit.prefix_hash.clone()),
@@ -392,6 +397,7 @@ fn failed_report(variant: &CompactionEvalVariant, error: &CompactionError) -> Co
         policy_version: None,
         succeeded: false,
         error_code: Some(error.code().into()),
+        configuration_probe_only: false,
         delegated_to_provider: false,
         prefix_preserved: false,
         prefix_hash: None,
@@ -430,19 +436,25 @@ pub async fn run_compaction_eval_case(
             "anthropic".into(),
             serde_json::json!({"compaction": {"enabled": true}}),
         );
-        let supported = has_provider_native_compaction(&native_prefix);
+        let configured = has_provider_native_compaction(&native_prefix);
+        let detail = if configured {
+            "configuration includes a provider-native compaction option; this evaluation case only probes configuration and made no provider call, so delegation, prefix preservation and cache usage remain unverified"
+        } else {
+            "no provider-native compaction option is present in the probe configuration; no provider call was made"
+        };
         return CompactionEvalReport {
             variant: case.variant.name().into(),
-            policy_id: Some("provider.native".into()),
-            policy_version: Some("provider".into()),
-            succeeded: supported,
-            error_code: if supported {
-                None
+            policy_id: Some("provider.native.config_probe".into()),
+            policy_version: None,
+            succeeded: false,
+            error_code: if configured {
+                Some("provider_native_not_verified".into())
             } else {
-                Some("provider_native_compaction_unavailable".into())
+                Some("provider_native_not_configured".into())
             },
-            delegated_to_provider: supported,
-            prefix_preserved: supported,
+            configuration_probe_only: true,
+            delegated_to_provider: false,
+            prefix_preserved: false,
             prefix_hash: Some(compaction_prefix_hash(&native_prefix)),
             config_hash: None,
             model_calls: 0,
@@ -463,9 +475,7 @@ pub async fn run_compaction_eval_case(
             summary_model: Some(prefix.fingerprint.model_id.clone()),
             summary_text: None,
             handoff_text: None,
-            notes: vec![
-                "provider handles compaction server-side; no local summary call is made".into(),
-            ],
+            notes: vec![detail.into()],
         };
     }
 
