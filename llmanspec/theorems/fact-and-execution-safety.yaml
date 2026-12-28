@@ -11,7 +11,7 @@ status: active
 scope:
   - crates/xylitol-core/**
   - crates/xylitol-storage/**
-  - llmanspec/specs/event-ledger-and-workstream/**
+  - llmanspec/specs/thread-and-fact-log/**
   - llmanspec/specs/turn-execution-and-cancel/**
 tags:
   - fact

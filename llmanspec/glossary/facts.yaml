@@ -1,0 +1,25 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/StrayDragon/llman-sdd/main/artifacts/schema/glossary/llmanspec-glossary.schema.json
+domain: facts
+description: 持久与瞬态的二分：什么必须落盘编号，什么只走内存
+terms:
+  - id: fact
+    name: "[[Fact]]"
+    summary: 影响恢复、状态跃迁或副作用边界的不可变持久记录
+    aliases: ["[[事实记录]]"]
+    meaning: 持久化到 `facts` 表的只追加不可变条目（对应 `enum Fact`），携带全局序号、线程内序号与因果标识，且严格在事务提交成功后才广播。全部 `[[Fact]]` 按序号组成的只追加序列，即代码与文档中口语所称的「账本」——它是唯一持久化与投影真源，不是独立术语。`Event` 一词留给 `rutis` 运行时总线的广义事件。
+    not:
+      - 不是不落盘的内存流式碎片（那是瞬态增量）
+      - 不是跨纪元累积汇总（那是纪元累积）
+      - 不是 `rutis` 运行时总线消息
+    anchors:
+      - llmanspec/specs/thread-and-fact-log/thread-and-fact-log.feature
+  - id: ephemeral-delta
+    name: "[[EphemeralDelta]]"
+    summary: 不落盘、不占序号的内存流式片段
+    aliases: ["[[瞬态增量]]"]
+    meaning: Token 流式片段、工具实时 stdout/stderr 与进度心跳。绝不分配序号、绝不写入 `facts` 表，仅走内存广播且背压可丢弃；任务结束时必须由单条持久化事实记录收口。
+    not:
+      - 不是持久化事实记录
+      - 不是任务终态凭证
+    anchors:
+      - llmanspec/specs/thread-and-fact-log/thread-and-fact-log.feature

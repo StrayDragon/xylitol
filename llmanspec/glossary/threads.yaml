@@ -1,0 +1,26 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/StrayDragon/llman-sdd/main/artifacts/schema/glossary/llmanspec-glossary.schema.json
+domain: threads
+description: 谁在写、谁在看：内部单写者执行流与对外会话句柄
+terms:
+  - id: thread
+    name: "[[Thread]]"
+    summary: 内部单写者、持久化的顺序执行流（主任务或子任务）
+    aliases: ["[[执行线程]]"]
+    meaning: 内核中最小的单写者持久化执行流（对应 `threads` 表与 `facts.thread_id`）。每条线程按单调 `thread_seq` 追加事实记录，在其上依次推进多个上下文纪元，并绑定不可变的绝对项目根路径。
+    not:
+      - 不是面向用户或外部协议的会话句柄（那是会话）
+      - 不是单次模型窗口（那是上下文纪元）
+      - 不是操作系统物理线程
+    anchors:
+      - llmanspec/specs/thread-and-fact-log/thread-and-fact-log.feature
+  - id: session
+    name: "[[Session]]"
+    summary: 面向用户与外部协议的句柄与读投影，托管 1 或 N 条执行线程
+    aliases: ["[[会话]]"]
+    meaning: 面向人类交互端与外部协议（ACP、OAR、客户端 UI）的统一入口与纯读投影，可 1:1 绑定单条内部执行线程，也可 1:N 自动托管并聚合多条执行线程（隐藏底层线程与窗口切换复杂度）。
+    not:
+      - 不是内部单写者事实流本身（那是执行线程）
+      - 不是易失的上下文窗口（那是上下文纪元）
+    anchors:
+      - llmanspec/specs/thread-and-fact-log/thread-and-fact-log.feature
+      - llmanspec/specs/approval-and-execution-seams/approval-and-execution-seams.feature

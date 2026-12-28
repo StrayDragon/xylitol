@@ -1,0 +1,35 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/StrayDragon/llman-sdd/main/artifacts/schema/glossary/llmanspec-glossary.schema.json
+domain: context
+description: 模型看到什么：可丢弃的上下文纪元及其累积沉淀与不可变清单
+terms:
+  - id: context-epoch
+    name: "[[ContextEpoch]]"
+    summary: 执行线程上绑定序号区间的可丢弃模型上下文阶段
+    aliases: ["[[上下文纪元]]"]
+    meaning: 对应 `context_epochs` 表的一行，表示模型在某次上下文窗口内走完的一个纪元，绑定明确的 `[start_seq, end_seq]` 区间，是 `[[Fact]]` 序列的纯函数投影。同纪元首包发出后静态前缀严格冻结、运行期变更仅尾部追加；切换模型、工具契约变更或窗口压缩时终结旧纪元并开启新纪元，历史事实记录不受影响。
+    not:
+      - 不是持久化事实记录（它可丢弃重建）
+      - 不是执行线程或外部会话
+    anchors:
+      - llmanspec/specs/context-epoch-and-abi/context-epoch-and-abi.feature
+  - id: epoch-rollup
+    name: "[[EpochRollup]]"
+    summary: 跨上下文纪元累积沉淀的结构化结果
+    aliases: ["[[纪元累积]]"]
+    meaning: 随上下文纪元阶段性累积沉淀的结构化数据（目标、进度、关键决策、验证证据；对应 `context_epochs.rollup_json`），用于在新纪元开场时确定性回水，避免因翻页或切模型失忆。
+    not:
+      - 不是逐条原始流水（那是事实记录）
+      - 不是人工或跨 Agent 对话交接（handoff）
+      - 不是纯文本摘要正文
+    anchors:
+      - llmanspec/specs/context-epoch-and-abi/context-epoch-and-abi.feature
+  - id: epoch-manifest
+    name: "[[EpochManifest]]"
+    summary: 单个上下文纪元钉死的不可变配置与工具清单指纹
+    aliases: ["[[纪元清单]]"]
+    meaning: 绑定到单个上下文纪元的内容寻址快照对（已解析配置单哈希 + 工具与描述清单哈希，存入 `cas_blobs`）。与模型标识共同构成 Prompt Cache 精确前缀指纹，保障重放一致与工具无损版本化演进；其工具清单哈希也是切模型时判定「同契约原地续跑」或「异契约显式纪元交接」的唯一门控依据。
+    not:
+      - 不是二进制 FFI 或插件 ABI
+      - 不是运行时可变的工具注册表
+    anchors:
+      - llmanspec/specs/context-epoch-and-abi/context-epoch-and-abi.feature

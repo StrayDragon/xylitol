@@ -1,7 +1,7 @@
 # language: zh-CN
-# purpose: "T0 账本面：以 [[Thread]]（内部单写者执行流）与 [[Session]]（面向用户与外部协议的 1:1/1:N 入口）分离账本与展示，严分 [[Fact]] 与 [[EphemeralDelta]]，用单写者与双层序号保证崩溃恢复、追赶与提交后广播。"
+# purpose: "T0 事实日志面：以 [[Thread]]（内部单写者执行流）与 [[Session]]（面向用户与外部协议的 1:1/1:N 入口）分离事实写入与展示，严分 [[Fact]] 与 [[EphemeralDelta]]，用单写者与双层序号保证崩溃恢复、追赶与提交后广播。"
 
-功能: event-ledger-and-workstream
+功能: thread-and-fact-log
 
   @req:r3
   规则: 执行线程与会话分离
