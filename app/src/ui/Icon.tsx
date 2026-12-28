@@ -44,6 +44,7 @@ const SVG_PATHS: Readonly<Record<IconName, string>> = Object.freeze({
   dockRight: "M3.5 2.5H12.5A1.5 1.5 0 0 1 14 4V12A1.5 1.5 0 0 1 12.5 13.5H3.5A1.5 1.5 0 0 1 2 12V4A1.5 1.5 0 0 1 3.5 2.5Z M9.5 2.5V13.5",
   dockLeftOpen: "M3.5 2.5H12.5A1.5 1.5 0 0 1 14 4V12A1.5 1.5 0 0 1 12.5 13.5H3.5A1.5 1.5 0 0 1 2 12V4A1.5 1.5 0 0 1 3.5 2.5Z M6.5 2.5V13.5",
   dockRightOpen: "M3.5 2.5H12.5A1.5 1.5 0 0 1 14 4V12A1.5 1.5 0 0 1 12.5 13.5H3.5A1.5 1.5 0 0 1 2 12V4A1.5 1.5 0 0 1 3.5 2.5Z M9.5 2.5V13.5",
+  dockViews: "M3 4.5H13M3 8H13M3 12H13",
   close: "M4 4L12 12M12 4L4 12",
   moveRight: "M3 8H13M9 4L13 8L9 12",
   moveLeft: "M13 8H3M7 4L3 8L7 12",

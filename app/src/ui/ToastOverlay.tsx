@@ -72,6 +72,7 @@ export function ToastOverlay(props: ToastOverlayProps) {
                   testID={TOAST_IDS.item(item().id)}
                   class="flex-row items-center gap-1 bg-popover px-1"
                 >
+                  <Icon name="stripe" tone={toneKey()} size="xs" iconTier={props.iconTier} />
                   <Icon name={iconName()} tone={toneKey()} size="xs" iconTier={props.iconTier} />
                   <Text
                     testID={TOAST_IDS.message}

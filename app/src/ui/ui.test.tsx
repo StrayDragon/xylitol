@@ -53,6 +53,7 @@ test("三档符号表完备、对齐 G1 码位、无多余尾随空格且机械�
   expect(icon("dockRightOpen", "nerd")).toBe(icon("dockRight", "nerd"));
   expect(icon("dockLeft", "unicode")).toBe("◧");
   expect(icon("dockLeftOpen", "unicode")).toBe("◩");
+  expect(icon("dockViews", "unicode")).toBe("≡");
   expect(icon("dockRight", "unicode")).toBe("◨");
   expect(icon("dockRightOpen", "unicode")).toBe("◪");
   expect(icon("dockLeft", "ascii")).toBe("[| ]");

@@ -36,6 +36,7 @@ import {
 import { THREAD_STATUS_LABEL, type AppStore } from "../store";
 import {
   Button,
+  FacetSurface,
   GridViewMenu,
   Icon,
   Input,
@@ -479,6 +480,7 @@ function DockViewCapsule(props: {
       accessibilityLabel={view() === null ? "无视图，打开视图选单" : `${title()}，打开视图选单`}
     >
       <View class="min-w-0 flex-1 flex-row items-center gap-1">
+        <Icon name="dockViews" tone="neutral" size="xs" />
         <Text
           class="min-w-0 flex-1 select-none text-xs font-semibold text-foreground"
           style={{ numberOfLines: 1 }}
@@ -813,15 +815,17 @@ function DockPaneBody(props: {
 
       <If when={view() === "btw"}>
         {() => (
-          <View testID={DOCK_IDS.btw(props.edge)} class="flex-1 flex-col gap-1">
-            <View class="flex-row items-center gap-1.5">
-              <Icon name="branch" tone="skill" size="xs" />
-              <Text class="select-none text-xs font-semibold text-skill">btw 旁路槽位</Text>
+          <FacetSurface tone="skill" elevation="well" gap="roomy" class="flex-1">
+            <View testID={DOCK_IDS.btw(props.edge)} class="gap-1">
+              <View class="flex-row items-center gap-1.5">
+                <Icon name="branch" tone="skill" size="xs" />
+                <Text class="select-none text-xs font-semibold text-skill">btw 旁路槽位</Text>
+              </View>
+              <Text class="select-none text-xs text-muted-foreground">
+                预留旁路分支视图，后续接入
+              </Text>
             </View>
-            <Text class="select-none text-xs text-muted-foreground">
-              预留旁路分支视图，后续接入
-            </Text>
-          </View>
+          </FacetSurface>
         )}
       </If>
 
