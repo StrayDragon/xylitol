@@ -167,6 +167,12 @@ async fn builtin_evaluation_compares_cache_tool_policy_and_model_routing() {
     }
     assert!(markdown.contains("缓存读"));
     assert!(markdown.contains("工具请求/拒绝/执行"));
+    assert!(
+        markdown.contains(
+            "| provider_native | provider.native.config_probe | 失败 | provider_native_not_verified | 仅配置探测 | 否 |"
+        ),
+        "provider-native row must make configuration-probe scope, failure status and non-delegation explicit"
+    );
 }
 
 #[tokio::test]

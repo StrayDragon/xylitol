@@ -241,7 +241,7 @@ fn eval_tool_call(id: &str) -> ProviderToolCall {
     }
 }
 
-/// 内置四组本地策略与一个 Provider 原生委托对照。
+/// 内置四组本地策略与一个 Provider 原生配置探测对照。
 pub fn builtin_compaction_eval_cases() -> Vec<CompactionEvalCase> {
     let tool_replies = || {
         vec![
@@ -303,6 +303,7 @@ fn eval_input(prefix: LlmRequest) -> CompactionInput {
         anchors_markdown:
             "- branch: rewrite\n- exact path: crates/xylitol-providers/src/compaction_runtime.rs\n"
                 .into(),
+        next_rehydration_markdown: String::new(),
         recent_turns: vec![
             RetainedUserTurn {
                 ordinal: 0,
@@ -534,13 +535,28 @@ pub async fn run_builtin_compaction_eval(prefix: &LlmRequest) -> Vec<CompactionE
 /// 将评估报告渲染为稳定的 Markdown 表，供人工审查或未来 CLI 输出。
 pub fn render_compaction_eval_markdown(reports: &[CompactionEvalReport]) -> String {
     let mut out = String::from(
-        "| 变体 | 策略 | 模型调用 | 缓存读 | 未缓存输入 | 输出 | 缓存命中率 | 工具请求/拒绝/执行 | 摘要模型 |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n",
+        "| 变体 | 策略 | 状态 | 错误码 | 评估范围 | 委托 Provider | 模型调用 | 缓存读 | 未缓存输入 | 输出 | 缓存命中率 | 工具请求/拒绝/执行 | 摘要模型 |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n",
     );
     for report in reports {
+        let status = if report.succeeded { "成功" } else { "失败" };
+        let scope = if report.configuration_probe_only {
+            "仅配置探测"
+        } else {
+            "本地压缩"
+        };
+        let delegated = if report.delegated_to_provider {
+            "是"
+        } else {
+            "否"
+        };
         out.push_str(&format!(
-            "| {} | {} | {} | {} | {} | {} | {:.2}% | {}/{}/{} | {} |\n",
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {:.2}% | {}/{}/{} | {} |\n",
             report.variant,
             report.policy_id.as_deref().unwrap_or("—"),
+            status,
+            report.error_code.as_deref().unwrap_or("—"),
+            scope,
+            delegated,
             report.model_calls,
             report.cached_input_tokens,
             report.uncached_input_tokens,

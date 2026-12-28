@@ -3,7 +3,8 @@
 use crate::catalog::ModelCatalog;
 use crate::compaction::{
     CompactionAudit, CompactionError, CompactionInput, CompactionPolicyConfig, CompactionTrigger,
-    DEFAULT_SUMMARY_MAX_OUTPUT_TOKENS, extract_recent_user_turns, render_fact_transcript,
+    DEFAULT_SUMMARY_MAX_OUTPUT_TOKENS, extract_recent_user_turns,
+    render_compacted_rehydration_context, render_context_delta_snapshot, render_fact_transcript,
 };
 use crate::compaction_runtime::{CompactionRuntime, SharedCompactionRuntime};
 use crate::config::{
@@ -439,24 +440,9 @@ impl ContextProjector for EpochProjector {
                 rehydrate_parts.push(format!("## Compacted Handoff\n{text}"));
             }
         }
-        if let Some(snapshot) = epoch.rollup.extensions.get(CONTEXT_DELTA_SNAPSHOT_KEY) {
-            let rendered = render_context_delta_snapshot(snapshot);
-            if !rendered.trim().is_empty() {
-                rehydrate_parts.push(format!("## Restored Environment Context\n{rendered}"));
-            }
-        }
-        if !epoch.rollup.goal.is_empty() {
-            rehydrate_parts.push(format!("Goal: {}", epoch.rollup.goal));
-        }
-        let valid_verifications: Vec<String> = epoch
-            .rollup
-            .verifications
-            .iter()
-            .filter(|v| matches!(v.status, VerificationStatus::Valid))
-            .map(|v| format!("[valid] {}: {}", v.command_or_source, v.summary))
-            .collect();
-        if !valid_verifications.is_empty() {
-            rehydrate_parts.push(valid_verifications.join("\n"));
+        let rehydration_context = render_compacted_rehydration_context(&epoch.rollup);
+        if !rehydration_context.is_empty() {
+            rehydrate_parts.push(rehydration_context);
         }
         if !rehydrate_parts.is_empty() {
             system_blocks.push(rehydrate_parts.join("\n\n"));
@@ -751,22 +737,6 @@ fn snapshot_entry_fits(
         .unwrap_or(false)
 }
 
-fn render_context_delta_snapshot(snapshot: &serde_json::Value) -> String {
-    let Some(entries) = snapshot.as_array() else {
-        return String::new();
-    };
-    let mut parts = Vec::new();
-    for entry in entries {
-        let Some(key) = entry.get("key").and_then(|v| v.as_str()) else {
-            continue;
-        };
-        let Some(rendered) = entry.get("rendered_text").and_then(|v| v.as_str()) else {
-            continue;
-        };
-        parts.push(format!("[context.delta:{key}]\n{rendered}"));
-    }
-    parts.join("\n\n")
-}
 /// OT2 可插拔窗口压力守卫（`Frontier` 仅守 90–95% 防爆底线，`Guided`/`Neutral` 在阈值触发极简摘要回水）。
 pub struct DefaultWindowGuard {
     catalog: Arc<ModelCatalog>,
@@ -876,6 +846,29 @@ impl DefaultWindowGuard {
         if transcript.trim().is_empty() && recent_turns.is_empty() && anchors.trim().is_empty() {
             return Ok(None);
         }
+        let snapshot = build_context_delta_snapshot(facts, epoch);
+        // ~keep 稀疏继承 Rollup：只保留 goal、仍为 Valid 的验证证据与扩展段，绝不造重型工作记忆提取器。
+        let mut next_rollup = EpochRollup {
+            goal: epoch.rollup.goal.clone(),
+            verifications: epoch
+                .rollup
+                .verifications
+                .iter()
+                .filter(|v| matches!(v.status, VerificationStatus::Valid))
+                .cloned()
+                .collect(),
+            extensions: epoch.rollup.extensions.clone(),
+            ..Default::default()
+        };
+        if snapshot.is_empty() {
+            next_rollup.extensions.remove(CONTEXT_DELTA_SNAPSHOT_KEY);
+        } else {
+            next_rollup.extensions.insert(
+                CONTEXT_DELTA_SNAPSHOT_KEY.into(),
+                serde_json::Value::Array(snapshot),
+            );
+        }
+        let next_rehydration_markdown = render_compacted_rehydration_context(&next_rollup);
         let compaction_input = CompactionInput {
             trigger: CompactionTrigger::AutoWindow,
             prefix_request: req.clone(),
@@ -895,6 +888,7 @@ impl DefaultWindowGuard {
             }),
             instructions: None,
             anchors_markdown: anchors,
+            next_rehydration_markdown,
             recent_turns,
             context_window_tokens: effective_window,
         };
@@ -905,16 +899,6 @@ impl DefaultWindowGuard {
             .map_err(CompactionError::to_core_error)?;
         let handoff_text = compaction.handoff_text.clone();
 
-        let snapshot = build_context_delta_snapshot(facts, epoch);
-        let mut extensions = epoch.rollup.extensions.clone();
-        if snapshot.is_empty() {
-            extensions.remove(CONTEXT_DELTA_SNAPSHOT_KEY);
-        } else {
-            extensions.insert(
-                CONTEXT_DELTA_SNAPSHOT_KEY.into(),
-                serde_json::Value::Array(snapshot),
-            );
-        }
         let tokens_after = compaction.tokens_after_estimate;
         if has_new_user_input && tokens_after >= threshold.saturating_mul(85) / 100 {
             // ~keep 压缩后仍逼近阈值时同样计入连续压缩，阻断「压缩 → 重读 → 再爆窗」自诱循环。
@@ -930,31 +914,17 @@ impl DefaultWindowGuard {
                 return Ok(None);
             }
         }
-        extensions.insert(
+        next_rollup.extensions.insert(
             COMPACTION_STREAK_KEY.into(),
             serde_json::json!({
                 "count": streak_count,
                 "last_user_seq": latest_user_seq.max(previous_last_user_seq),
             }),
         );
-        extensions.insert(
+        next_rollup.extensions.insert(
             crate::compaction::COMPACTION_METADATA_KEY.into(),
             crate::compaction::compaction_metadata(&compaction, None, &req.fingerprint.model_id),
         );
-
-        // ~keep 稀疏继承 Rollup：只保留 goal、仍为 Valid 的验证证据与扩展段，绝不造重型工作记忆提取器。
-        let next_rollup = EpochRollup {
-            goal: epoch.rollup.goal.clone(),
-            verifications: epoch
-                .rollup
-                .verifications
-                .iter()
-                .filter(|v| matches!(v.status, VerificationStatus::Valid))
-                .cloned()
-                .collect(),
-            extensions,
-            ..Default::default()
-        };
 
         Ok(Some(WindowCompactionPlan {
             strategy: CompactionStrategy::SummaryAndRehydrate,

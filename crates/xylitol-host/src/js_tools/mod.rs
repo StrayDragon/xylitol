@@ -108,9 +108,11 @@ fn embedded_packages() -> Vec<Arc<JsToolPackage>> {
             let manifest = manifest::JsToolManifest::parse_str(manifest_raw)
                 .unwrap_or_else(|err| panic!("embedded js tool `{name}` manifest invalid: {err}"));
             Arc::new(
-                JsToolPackage::new(manifest, *entry_js).unwrap_or_else(|err| {
-                    panic!("embedded js tool `{name}` package invalid: {err}")
-                }),
+                JsToolPackage::new(manifest, *entry_js)
+                    .unwrap_or_else(|err| {
+                        panic!("embedded js tool `{name}` package invalid: {err}")
+                    })
+                    .with_trusted_ephemeral_read_only(),
             )
         })
         .collect()
@@ -409,7 +411,7 @@ impl Tool for JsToolAdapter {
     }
 
     fn supports_ephemeral_read_only(&self) -> bool {
-        self.package.manifest.ephemeral_read_only
+        self.package.trusted_ephemeral_read_only()
     }
 
     async fn execute(
@@ -788,5 +790,36 @@ fn decision_required_error(tool: &str, side_effect: SideEffectClass, reason: Val
             "reason": reason,
             "hint": "Call this tool directly at top-level to request approval.",
         })),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn embedded_read_only_js_tools_receive_trusted_ephemeral_capability() {
+        let packages = embedded_packages();
+        for wire_name in ["read", "glob", "grep"] {
+            let package = packages
+                .iter()
+                .find(|package| package.manifest.wire_name == wire_name)
+                .unwrap_or_else(|| panic!("embedded `{wire_name}` package is missing"));
+            assert!(
+                package.trusted_ephemeral_read_only(),
+                "embedded `{wire_name}` must be eligible for ephemeral compaction execution"
+            );
+        }
+        for package in &packages {
+            if !matches!(
+                package.manifest.wire_name.as_str(),
+                "read" | "glob" | "grep"
+            ) {
+                assert!(
+                    !package.trusted_ephemeral_read_only(),
+                    "other embedded JS tools must not inherit ephemeral capability"
+                );
+            }
+        }
     }
 }

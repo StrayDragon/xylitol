@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use xylitol_sdk::{
     ContextEpochProjection, EpochRollup, Fact, FactEnvelope, FinishReason, HarnessConfigSnapshot,
     LlmRequest, PayloadOrCas, ProviderToolCall, SideEffectClass, TokenUsage, ToolDescriptor,
+    VerificationStatus,
 };
 
 /// 内置压缩策略标识：复制当前请求前缀，只在尾部追加压缩指令。
@@ -466,6 +467,8 @@ pub struct CompactionInput {
     pub source_seq_end: u64,
     pub instructions: Option<String>,
     pub anchors_markdown: String,
+    /// 新纪元投影将回水的确定性上下文块（不含交接正文），用于按实际新纪元请求估算 token。
+    pub next_rehydration_markdown: String,
     pub recent_turns: Vec<RetainedUserTurn>,
     pub context_window_tokens: u64,
 }
@@ -640,6 +643,56 @@ pub fn render_handoff(input: &CompactionInput, summary: &str) -> String {
         out.push_str("</recent-messages>\n");
     }
     out
+}
+
+pub(crate) fn render_context_delta_snapshot(snapshot: &serde_json::Value) -> String {
+    let Some(entries) = snapshot.as_array() else {
+        return String::new();
+    };
+    let mut parts = Vec::new();
+    for entry in entries {
+        let Some(key) = entry.get("key").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let Some(rendered) = entry.get("rendered_text").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        parts.push(format!("[context.delta:{key}]\n{rendered}"));
+    }
+    parts.join("\n\n")
+}
+
+/// 渲染新纪元投影将回水的确定性上下文（`context.delta` 基线、目标与有效验证证据）；
+/// 交接正文由投影器另行加 `## Compacted Handoff` 前缀，调用方传入同一份新 Rollup 即可让估算与投影一致。
+pub fn render_compacted_rehydration_context(rollup: &EpochRollup) -> String {
+    let mut parts = Vec::new();
+    if let Some(snapshot) = rollup
+        .extensions
+        .get(crate::projector::CONTEXT_DELTA_SNAPSHOT_KEY)
+    {
+        let rendered = render_context_delta_snapshot(snapshot);
+        if !rendered.trim().is_empty() {
+            parts.push(format!("## Restored Environment Context\n{rendered}"));
+        }
+    }
+    if !rollup.goal.is_empty() {
+        parts.push(format!("Goal: {}", rollup.goal));
+    }
+    let valid_verifications: Vec<String> = rollup
+        .verifications
+        .iter()
+        .filter(|verification| matches!(verification.status, VerificationStatus::Valid))
+        .map(|verification| {
+            format!(
+                "[valid] {}: {}",
+                verification.command_or_source, verification.summary
+            )
+        })
+        .collect();
+    if !valid_verifications.is_empty() {
+        parts.push(valid_verifications.join("\n"));
+    }
+    parts.join("\n\n")
 }
 
 /// 粗略 token 估算：4 字符约 1 token；界面会明确标注为近似值。

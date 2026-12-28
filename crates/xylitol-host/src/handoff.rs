@@ -11,6 +11,7 @@ use xylitol_providers::{
     SUMMARY_PREVIEW_MAX_CHARS, SharedCompactionRuntime, build_context_delta_snapshot,
     compaction_metadata, estimate_facts_tokens as estimate_facts,
     estimate_text_tokens as estimate_text, extract_recent_user_turns,
+    render_compacted_rehydration_context,
 };
 use xylitol_sdk::{
     CompactionStrategy, ContextEpochProjection, CoreError, CorrelationId, EpochRollup, Fact,
@@ -288,6 +289,8 @@ pub async fn build_compaction_handoff(
         )
         .await?;
     let recent_turns = extract_recent_user_turns(facts, active_epoch, plan.retain_user_turns);
+    let mut next_rollup = next_rollup_from_epoch(anchors, Some(active_epoch));
+    let next_rehydration_markdown = render_compacted_rehydration_context(&next_rollup);
     let input = CompactionInput {
         trigger,
         prefix_request,
@@ -309,12 +312,12 @@ pub async fn build_compaction_handoff(
         }),
         instructions: instructions.map(ToOwned::to_owned),
         anchors_markdown: render_anchors(anchors),
+        next_rehydration_markdown,
         recent_turns,
         context_window_tokens,
     };
     let compaction = runtime.compact(input, &plan, cancel).await?;
     let metadata = compaction_metadata(&compaction, None, metadata_model_id);
-    let mut next_rollup = next_rollup_from_epoch(anchors, Some(active_epoch));
     next_rollup
         .extensions
         .insert(COMPACTION_METADATA_KEY.into(), metadata);

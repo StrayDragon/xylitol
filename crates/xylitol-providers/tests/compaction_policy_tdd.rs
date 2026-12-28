@@ -183,6 +183,7 @@ fn sample_input(prefix: LlmRequest) -> CompactionInput {
         anchors_markdown:
             "- branch: rewrite\n- modified file: crates/xylitol-providers/src/compaction.rs\n"
                 .into(),
+        next_rehydration_markdown: String::new(),
         recent_turns: vec![
             RetainedUserTurn {
                 ordinal: 0,
@@ -1026,5 +1027,60 @@ fn tool_policy_plan_can_only_narrow_the_host_configured_ceiling() {
             &DenyAll
         ),
         DenyAll
+    );
+}
+
+#[tokio::test]
+async fn post_compaction_estimate_includes_restored_context_delta_and_goal() {
+    let summary = "## Progress\n- Preserve the restored environment context and goal.";
+    let (baseline, _) = compact_with_default_config(
+        vec![Reply::Text(summary.into())],
+        CompactionPolicyConfig::default(),
+        prefix_request("model-test", false),
+    )
+    .await
+    .expect("baseline compaction succeeds");
+
+    let mut rollup = EpochRollup {
+        goal: "Keep the restored context delta visible after compaction.".into(),
+        ..Default::default()
+    };
+    rollup.extensions.insert(
+        CONTEXT_DELTA_SNAPSHOT_KEY.into(),
+        serde_json::json!([
+            {"key": "workspace", "rendered_text": "branch rewrite; modified crates/xylitol-providers/src/compaction_runtime.rs"},
+            {"key": "validation", "rendered_text": "cargo test -p xylitol-providers --test compaction_policy_tdd"}
+        ]),
+    );
+    let rehydration = render_compacted_rehydration_context(&rollup);
+    assert!(rehydration.starts_with("## Restored Environment Context\n"));
+    assert!(rehydration.contains("[context.delta:workspace]"));
+    assert!(
+        rehydration.contains("Goal: Keep the restored context delta visible after compaction.")
+    );
+
+    let (provider, _) = scripted(vec![Reply::Text(summary.into())]);
+    let (runtime, _) = runtime(provider);
+    let prefix = prefix_request("model-test", false);
+    let plan = runtime
+        .plan(
+            CompactionTrigger::AutoWindow,
+            &prefix.fingerprint.model_id,
+            200_000,
+            &CompactionPolicyConfig::default(),
+        )
+        .await
+        .expect("plan succeeds");
+    let mut input = sample_input(prefix);
+    input.next_rehydration_markdown = rehydration.clone();
+    let with_rehydration = runtime
+        .compact(input, &plan, CancellationToken::new())
+        .await
+        .expect("compaction with restored context succeeds");
+    assert_eq!(with_rehydration.handoff_text, baseline.handoff_text);
+    assert!(
+        with_rehydration.tokens_after_estimate > baseline.tokens_after_estimate,
+        "post-compaction estimate must count restored context delta and goal for a {}-char rehydration block",
+        rehydration.chars().count()
     );
 }

@@ -178,6 +178,8 @@ pub struct JsToolPackage {
     pub entry_js: String,
     pub entry_js_blake3: String,
     pub schema_digest: String,
+    /// 仅由宿主内嵌可信包构造时开启的临时只读执行能力；外部目录加载的包始终为 false。
+    ephemeral_read_only: bool,
 }
 
 impl JsToolPackage {
@@ -197,7 +199,17 @@ impl JsToolPackage {
             entry_js,
             entry_js_blake3,
             schema_digest,
+            ephemeral_read_only: false,
         })
+    }
+
+    pub(crate) fn with_trusted_ephemeral_read_only(mut self) -> Self {
+        self.ephemeral_read_only = self.manifest.ephemeral_read_only;
+        self
+    }
+
+    pub(crate) fn trusted_ephemeral_read_only(&self) -> bool {
+        self.ephemeral_read_only
     }
 }
 

@@ -288,8 +288,11 @@ impl CompactionRuntime {
         };
         let summary = response.assistant_text.trim().to_owned();
         let handoff_text = render_handoff(&input, &summary);
-        let tokens_after_estimate =
-            estimate_post_compaction_request_tokens(&input.prefix_request, &handoff_text);
+        let tokens_after_estimate = estimate_post_compaction_request_tokens(
+            &input.prefix_request,
+            &handoff_text,
+            &input.next_rehydration_markdown,
+        );
         let shrink_proof_applicable = variable_tokens_before >= MIN_SHRINK_PROOF_BEFORE_TOKENS;
         let shrink_proof =
             !shrink_proof_applicable || tokens_after_estimate < tokens_before_estimate;
@@ -355,7 +358,7 @@ impl CompactionRuntime {
                 "压缩模式下的工具调用只由 Harness 工具门最终裁决；默认拒绝全部工具，默认策略不产生主线程 ToolCallPlanned/ToolCallCompleted 事实或文件副作用".into(),
                 "旧 [[ContextEpoch]] 事实只做遮蔽，原始事实与交接正文写入账本与 CAS".into(),
                 "ContextEpochCompacted 与 ContextEpochOpened 在同一事务提交；摘要调用失败时不写入任何事实，当前 [[ContextEpoch]] 保持不变，可安全重试".into(),
-                "达到收缩证明规模的上下文，交接正文估算 token 严格小于压缩前请求估算值，否则拒绝切换纪元；极小上下文按免检处理".into(),
+                "达到收缩证明规模的上下文，新纪元请求估算 token（交接正文、固定交接头、重水化上下文、保留系统与工具目录、续跑提示）严格小于压缩前完整请求估算值，否则拒绝切换纪元；极小可变上下文按免检处理".into(),
                 "前缀保持不保证厂商一定命中缓存；缓存读、缓存写与未缓存输入以 Provider 返回的 usage 为准，压缩后新纪元首次主调用仍会建立新的前缀缓存".into(),
             ],
         };
@@ -656,8 +659,15 @@ fn estimate_tools_tokens(tools: &[ToolDescriptor]) -> u64 {
     (chars as u64).div_ceil(3)
 }
 
-fn estimate_post_compaction_request_tokens(prefix: &LlmRequest, handoff_text: &str) -> u64 {
-    let mut chars = handoff_text.chars().count();
+fn estimate_post_compaction_request_tokens(
+    prefix: &LlmRequest,
+    handoff_text: &str,
+    next_rehydration_markdown: &str,
+) -> u64 {
+    let mut chars = "## Compacted Handoff\n".len() + handoff_text.chars().count();
+    if !next_rehydration_markdown.trim().is_empty() {
+        chars += 2 + next_rehydration_markdown.chars().count();
+    }
     for block in &prefix.system_blocks {
         if !block.contains("## Compacted Handoff") {
             chars += block.chars().count();
@@ -666,6 +676,7 @@ fn estimate_post_compaction_request_tokens(prefix: &LlmRequest, handoff_text: &s
     for tool in &prefix.tools {
         chars += tool.wire_name.len() + tool.description.chars().count();
     }
+    // ~keep 新纪元尚无新用户消息时投影器总会补一条续跑提示，立即续跑请求始终包含该基线。
     chars += "Continue based on the compacted context handoff above.".len();
     (chars as u64).div_ceil(3).max(1)
 }
