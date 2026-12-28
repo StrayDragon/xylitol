@@ -32,6 +32,8 @@ export type IconName =
   | "externalLink"
   | "dockLeft"
   | "dockRight"
+  | "dockLeftOpen"
+  | "dockRightOpen"
   | "close"
   | "moveRight"
   | "moveLeft";
@@ -65,6 +67,8 @@ const NERD_ICONS: Readonly<Record<IconName, string>> = Object.freeze({
   externalLink: "↗",
   dockLeft: "\u{F01AB}",
   dockRight: "\u{F01AC}",
+  dockLeftOpen: "◩",
+  dockRightOpen: "◪",
   close: "\u{EA76}",
   moveRight: "\u{F0054}",
   moveLeft: "\u{F004D}",
@@ -99,6 +103,8 @@ const UNICODE_ICONS: Readonly<Record<IconName, string>> = Object.freeze({
   externalLink: "↗",
   dockLeft: "◧",
   dockRight: "◨",
+  dockLeftOpen: "◩",
+  dockRightOpen: "◪",
   close: "×",
   moveRight: "→",
   moveLeft: "←",
@@ -133,6 +139,8 @@ const ASCII_ICONS: Readonly<Record<IconName, string>> = Object.freeze({
   externalLink: "->",
   dockLeft: "[| ]",
   dockRight: "[ |]",
+  dockLeftOpen: "[<|]",
+  dockRightOpen: "[|>]",
   close: "x",
   moveRight: "->",
   moveLeft: "<-",

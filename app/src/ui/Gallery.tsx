@@ -131,9 +131,9 @@ export function UiGallery() {
           testID={GALLERY_IDS.collapsible}
           triggerTestID={GALLERY_IDS.collapsibleTrigger}
           open={detailsOpen()}
-          title="上下文摘要示例"
-          detail="· 3 项决策"
-          meta="3 项决策"
+          title="折叠行示例"
+          detail="· 示例摘要"
+          meta="示例摘要"
           statusIcon="check"
           statusTone="success"
           onToggle={() => detailsOpen.update((v) => !v)}

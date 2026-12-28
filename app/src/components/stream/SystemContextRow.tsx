@@ -1,9 +1,10 @@
 // ~keep
-// C2f 系统与上下文摘要原子行：去抽象化上下文压缩/交接摘要、模型切换/回退/审批/取消微行与轮次收束。
+// C2f 系统与上下文压缩/交接事件行：事件驱动展示摘要、模型切换/回退/审批/取消微行与轮次收束。
 
 import { computed, Text, View } from "nsh";
+import { TextView } from "nsh/base";
 import type { AppStore, TranscriptItem } from "../../store";
-import { Button, CollapsibleRow, FacetSurface, Icon } from "../../ui";
+import { Button, FacetSurface, Icon } from "../../ui";
 import {
   compactionMetadataFromRollup,
   compactionSummaryPreview,
@@ -28,9 +29,42 @@ function summaryText(item: TranscriptItem): string {
 }
 
 function epochTitle(item: TranscriptItem): string {
-  if (item.epochKind === "handoff") return "上下文已交接";
+  if (item.epochKind === "handoff") return item.title ?? "上下文已交接";
   if (item.epochKind === "compacted") return "上下文已压缩";
-  return item.title ?? "上下文摘要";
+  return item.title ?? "上下文事件";
+}
+
+function compactTokenLabel(value: number | undefined): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "约 — tok";
+  if (value >= 1000) {
+    const thousands = value / 1000;
+    return `约 ${thousands.toFixed(1).replace(/\.0$/, "")}k tok`;
+  }
+  return `约 ${Math.round(value)} tok`;
+}
+
+function reductionLabel(ratio: number | undefined): string {
+  if (typeof ratio !== "number" || !Number.isFinite(ratio)) return "";
+  if (ratio >= 0 && ratio <= 1) {
+    return `压缩比 ${Math.round((1 - ratio) * 100)}%`;
+  }
+  return `约为原上下文 ${Math.round(ratio * 100)}%`;
+}
+
+function epochHeadline(
+  item: TranscriptItem,
+  metadata: ReturnType<typeof compactionMetadataFromRollup>,
+): string {
+  const title = epochTitle(item);
+  const current = metadata;
+  if (
+    current &&
+    typeof current.tokens_before === "number" &&
+    typeof current.tokens_after === "number"
+  ) {
+    return `${title} · ${compactTokenLabel(current.tokens_before)} → ${compactTokenLabel(current.tokens_after)}`;
+  }
+  return title;
 }
 
 export function SystemContextRow(props: {
@@ -49,6 +83,12 @@ export function SystemContextRow(props: {
   };
   const rollup = computed(() => props.item().rollup ?? null);
   const metadata = computed(() => compactionMetadataFromRollup(rollup()));
+  const epochLabel = computed(() => epochTitle(props.item()));
+  const epochHeadlineText = computed(() => epochHeadline(props.item(), metadata()));
+  const epochPanelTitle = computed(() =>
+    props.item().epochKind === "handoff" ? "上下文交接摘要" : "上下文压缩摘要",
+  );
+  const epochReduction = computed(() => reductionLabel(metadata()?.ratio));
   const hasRollup = computed(() => Boolean(rollup()));
   const rollupEmpty = computed(() => {
     const current = rollup();
@@ -61,7 +101,6 @@ export function SystemContextRow(props: {
       (current.open_questions?.length ?? 0) === 0
     );
   });
-  const detail = computed(() => props.item().text ?? "");
   const compactionSummary = computed(() => compactionSummaryPreview(metadata()));
   const compactionMetrics = computed(() => {
     const current = metadata();
@@ -98,129 +137,201 @@ export function SystemContextRow(props: {
     <View testID={STREAM_IDS.systemRow(props.item().id)} class="gap-1">
       <If when={isEpoch()}>
         {() => (
-          <CollapsibleRow
-            testID={STREAM_IDS.epochRow(props.item().id)}
-            triggerTestID={STREAM_IDS.epochTriggerFor(props.item().id)}
-            open={isOpen()}
-            title={epochTitle(props.item())}
-            detail={detail()}
-            statusIcon="brand"
-            statusTone={props.item().epochKind === "handoff" ? "skill" : "primary"}
-            accessibilityLabel={epochTitle(props.item())}
-            onToggle={() => props.store.setItemExpanded(rowKey(), !isOpen())}
-          >
-            <If
-              when={hasCompactionDetail()}
-              else={
-                <Text class="select-none text-xs text-muted-foreground">
-                  暂无摘要明细
-                </Text>
-              }
+          <View testID={STREAM_IDS.epochRow(props.item().id)} class="gap-1">
+            <Button
+              testID={STREAM_IDS.epochTriggerFor(props.item().id)}
+              variant="ghost"
+              size="xs"
+              class="w-full flex-row items-center gap-2 px-1.5 py-1"
+              accessibilityLabel={epochLabel()}
+              onPress={() => props.store.setItemExpanded(rowKey(), !isOpen())}
             >
-              {() => {
-                const current = () => rollup();
-                return (
-                  <View testID={STREAM_IDS.epochRollup(props.item().id)} class="gap-1 py-1">
-                    <If when={compactionSummary().length > 0}>
-                      {() => (
-                        <View class="gap-0.5 rounded-(--radius) bg-muted px-2 py-1.5">
-                          <Text class="select-none text-xs font-semibold text-foreground">
-                            摘要要点
-                          </Text>
-                          <Text class="select-text text-xs text-foreground">
-                            {compactionSummary()}
-                          </Text>
+              <View class="min-w-0 flex-1 border-t border-dashed border-border" />
+              <View class="min-w-0 shrink-0 flex-row items-center gap-1.5">
+                <Icon
+                  name="brand"
+                  tone={props.item().epochKind === "handoff" ? "skill" : "primary"}
+                  size="xs"
+                />
+                <Text
+                  class="select-none text-xs text-muted-foreground"
+                  style={{ numberOfLines: 1 }}
+                >
+                  {epochHeadlineText()}
+                </Text>
+                <Icon
+                  name={isOpen() ? "expanded" : "collapsed"}
+                  tone="neutral"
+                  size="xs"
+                />
+                <Text class="select-none text-xs text-muted-foreground">
+                  {isOpen() ? "收起摘要" : "展开摘要"}
+                </Text>
+              </View>
+              <View class="min-w-0 flex-1 border-t border-dashed border-border" />
+            </Button>
+            <If when={isOpen()}>
+              {() => (
+                <If
+                  when={hasCompactionDetail()}
+                  else={
+                    <Text class="select-none text-xs text-muted-foreground">
+                      暂无摘要明细
+                    </Text>
+                  }
+                >
+                  {() => {
+                    const current = () => rollup();
+                    return (
+                      <FacetSurface
+                        testID={STREAM_IDS.epochRollup(props.item().id)}
+                        tone={props.item().epochKind === "handoff" ? "skill" : "primary"}
+                        elevation="well"
+                      >
+                        <View class="gap-1">
+                          <View class="flex-row items-center justify-between gap-2">
+                            <Text class="select-none text-xs font-semibold text-foreground">
+                              {epochPanelTitle()}
+                            </Text>
+                            <If when={epochReduction().length > 0}>
+                              {() => (
+                                <Text class="select-none text-xs text-muted-foreground">
+                                  {epochReduction()}
+                                </Text>
+                              )}
+                            </If>
+                          </View>
+                          <If when={metadata() !== null}>
+                            {() => (
+                              <View class="gap-1">
+                                <If
+                                  when={compactionSummary().length > 0}
+                                  else={
+                                    <Text class="select-none text-xs text-muted-foreground">
+                                      摘要正文正在读取
+                                    </Text>
+                                  }
+                                >
+                                  {() => (
+                                    <TextView
+                                      markdown={compactionSummary()}
+                                      selectable
+                                      classes={{
+                                        root: "text-xs text-foreground",
+                                        codeBlock: "bg-surface-code",
+                                        codeBlockCode: "text-xs",
+                                      }}
+                                    />
+                                  )}
+                                </If>
+                                <If when={Boolean(metadata()?.summary_truncated)}>
+                                  {() => (
+                                    <Text class="select-none text-xs text-muted-foreground">
+                                      摘要预览已截断，完整正文保存在交接记录与 Inspect 中。
+                                    </Text>
+                                  )}
+                                </If>
+                                <If when={compactionMetrics().length > 0}>
+                                  {() => (
+                                    <Text class="select-text text-xs text-muted-foreground">
+                                      {compactionMetrics()}
+                                    </Text>
+                                  )}
+                                </If>
+                                <If when={compactionUsage().length > 0}>
+                                  {() => (
+                                    <Text class="select-text text-xs text-muted-foreground">
+                                      {compactionUsage()}
+                                    </Text>
+                                  )}
+                                </If>
+                              </View>
+                            )}
+                          </If>
+                          <If when={metadata() === null}>
+                            {() => (
+                              <View class="gap-1">
+                                <If when={(current()?.goal ?? "").length > 0}>
+                                  {() => (
+                                    <Text class="select-text text-xs text-muted-foreground">
+                                      {`目标 ${current()?.goal ?? ""}`}
+                                    </Text>
+                                  )}
+                                </If>
+                                <Each of={current()?.progress ?? []} key={(entry) => entry.id}>
+                                  {(entry) => (
+                                    <Text class="select-text text-xs text-foreground">
+                                      {`· ${entry().summary}`}
+                                    </Text>
+                                  )}
+                                </Each>
+                                <Each of={current()?.decisions ?? []} key={(entry) => entry.id}>
+                                  {(decision) => (
+                                    <Text class="select-text text-xs text-foreground">
+                                      {`· ${decision().title}：${decision().rationale}`}
+                                    </Text>
+                                  )}
+                                </Each>
+                                <Each of={current()?.verifications ?? []} key={(entry) => entry.id}>
+                                  {(verification) => (
+                                    <View class="flex-row items-center gap-1.5">
+                                      <Icon
+                                        name={
+                                          verification().status.state === "valid"
+                                            ? "check"
+                                            : "error"
+                                        }
+                                        tone={
+                                          verification().status.state === "valid"
+                                            ? "success"
+                                            : "danger"
+                                        }
+                                        size="xs"
+                                      />
+                                      <Text class="select-text text-xs text-foreground">
+                                        {verification().summary}
+                                      </Text>
+                                    </View>
+                                  )}
+                                </Each>
+                                <Each of={current()?.open_questions ?? []} key={(question) => question}>
+                                  {(question) => (
+                                    <Text class="select-text text-xs text-warning">
+                                      {`待确认：${question()}`}
+                                    </Text>
+                                  )}
+                                </Each>
+                              </View>
+                            )}
+                          </If>
+                          <View class="flex-row flex-wrap items-center justify-between gap-2 pt-1">
+                            <Text class="select-none text-xs text-muted-foreground">
+                              原始对话记录仍完整保存
+                            </Text>
+                            <If when={metadata() !== null}>
+                              {() => (
+                                <Button
+                                  testID={STREAM_IDS.compactionInspect(props.item().id)}
+                                  label="在 Inspect 查看完整记录"
+                                  variant="ghost"
+                                  size="xs"
+                                  onPress={() =>
+                                    void props.store.openCompactionInspect(
+                                      metadata()?.audit_cas_ref ?? null,
+                                    )
+                                  }
+                                />
+                              )}
+                            </If>
+                          </View>
                         </View>
-                      )}
-                    </If>
-                    <If when={compactionMetrics().length > 0}>
-                      {() => (
-                        <Text class="select-text text-xs text-muted-foreground">
-                          {compactionMetrics()}
-                        </Text>
-                      )}
-                    </If>
-                    <If when={compactionUsage().length > 0}>
-                      {() => (
-                        <Text class="select-text text-xs text-muted-foreground">
-                          {compactionUsage()}
-                        </Text>
-                      )}
-                    </If>
-                    <If when={metadata() !== null}>
-                      {() => (
-                        <View class="flex-row flex-wrap items-center gap-2">
-                          <Button
-                            testID={STREAM_IDS.compactionInspect(props.item().id)}
-                            label="在 Inspect 查看完整记录"
-                            variant="secondary"
-                            size="xs"
-                            onPress={() =>
-                              void props.store.openCompactionInspect(
-                                metadata()?.audit_cas_ref ?? null,
-                              )
-                            }
-                          />
-                          <Text class="select-none text-xs text-muted-foreground">
-                            摘要调用用量为 API 返回值；前后 token 为估算近似值。
-                          </Text>
-                        </View>
-                      )}
-                    </If>
-                    <If when={compactionSummary().length > 0}>
-                      {() => (
-                        <Text class="select-none text-xs text-muted-foreground">
-                          原始记录保留在账本与交接记录中，摘要要点只作接续背景。
-                        </Text>
-                      )}
-                    </If>
-                    <If when={(current()?.goal ?? "").length > 0}>
-                      {() => (
-                        <Text class="select-text text-xs text-muted-foreground">
-                          {`目标 ${current()?.goal ?? ""}`}
-                        </Text>
-                      )}
-                    </If>
-                    <Each of={current()?.progress ?? []} key={(entry) => entry.id}>
-                      {(entry) => (
-                        <Text class="select-text text-xs text-foreground">
-                          {`· ${entry().summary}`}
-                        </Text>
-                      )}
-                    </Each>
-                    <Each of={current()?.decisions ?? []} key={(entry) => entry.id}>
-                      {(decision) => (
-                        <Text class="select-text text-xs text-foreground">
-                          {`· ${decision().title}：${decision().rationale}`}
-                        </Text>
-                      )}
-                    </Each>
-                    <Each of={current()?.verifications ?? []} key={(entry) => entry.id}>
-                      {(verification) => (
-                        <View class="flex-row items-center gap-1.5">
-                          <Icon
-                            name={verification().status.state === "valid" ? "check" : "error"}
-                            tone={verification().status.state === "valid" ? "success" : "danger"}
-                            size="xs"
-                          />
-                          <Text class="select-text text-xs text-foreground">
-                            {verification().summary}
-                          </Text>
-                        </View>
-                      )}
-                    </Each>
-                    <Each of={current()?.open_questions ?? []} key={(question) => question}>
-                      {(question) => (
-                        <Text class="select-text text-xs text-warning">
-                          {`待确认：${question()}`}
-                        </Text>
-                      )}
-                    </Each>
-                  </View>
-                );
-              }}
+                      </FacetSurface>
+                    );
+                  }}
+                </If>
+              )}
             </If>
-          </CollapsibleRow>
+          </View>
         )}
       </If>
 

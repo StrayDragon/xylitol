@@ -108,7 +108,11 @@ export function TopTabs(props: { store: AppStore }) {
               onPress={() => props.store.toggleDock("left")}
             >
               <View class="flex-row items-center gap-0.5">
-                <Icon name="dockLeft" tone="primary" size="xs" />
+                <Icon
+                  name={dockVisible("left") ? "dockLeftOpen" : "dockLeft"}
+                  tone="primary"
+                  size="xs"
+                />
                 <Text class="select-none text-xs text-foreground">左栏</Text>
               </View>
             </Button>
@@ -122,7 +126,11 @@ export function TopTabs(props: { store: AppStore }) {
               onPress={() => props.store.toggleDock("right")}
             >
               <View class="flex-row items-center gap-0.5">
-                <Icon name="dockRight" tone="primary" size="xs" />
+                <Icon
+                  name={dockVisible("right") ? "dockRightOpen" : "dockRight"}
+                  tone="primary"
+                  size="xs"
+                />
                 <Text class="select-none text-xs text-foreground">右栏</Text>
               </View>
             </Button>

@@ -53,7 +53,7 @@ export function Dialog(props: UiDialogProps) {
       accessibilityLabel={props.title}
       closeOnEscape={props.closeOnEscape ?? true}
       closeOnBackdropPress={props.closeOnBackdropPress ?? true}
-      backdropClass="bg-background/60"
+      backdropClass={isTerminal && floating() ? undefined : "bg-background/60"}
       class={isTerminal ? "flex-1" : `w-full max-w-xl ${props.class ?? ""}`}
       style={isTerminal ? undefined : floating() ? { maxHeight: bodyMaxHeight() } : undefined}
       onOpenChange={handleOpenChange}

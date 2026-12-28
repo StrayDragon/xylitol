@@ -89,8 +89,15 @@ export function Footer(props: {
     props.store.docks()[edge].open && canShowDocks(props.store.nav().context);
   const dockToggle = (edge: "left" | "right", actionId: string) => {
     const edgeLabel = edge === "left" ? "左栏" : "右栏";
-    const iconName = edge === "left" ? "dockLeft" : "dockRight";
     const selected = dockVisible(edge);
+    const iconName =
+      edge === "left"
+        ? selected
+          ? "dockLeftOpen"
+          : "dockLeft"
+        : selected
+          ? "dockRightOpen"
+          : "dockRight";
     return (
       <Button
         testID={edge === "left" ? FOOTER_IDS.dockLeftToggle : FOOTER_IDS.dockRightToggle}

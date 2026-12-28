@@ -48,8 +48,10 @@ test("三档符号表完备、对齐 G1 码位、无多余尾随空格且机械�
   expect(icon("paused", "nerd")).toBe("‖");
   expect(icon("dockLeft", "nerd")).toBe("\u{F01AB}");
   expect(icon("dockLeft", "unicode")).toBe("◧");
+  expect(icon("dockLeftOpen", "unicode")).toBe("◩");
   expect(icon("dockRight", "nerd")).toBe("\u{F01AC}");
   expect(icon("dockRight", "unicode")).toBe("◨");
+  expect(icon("dockRightOpen", "unicode")).toBe("◪");
   expect(icon("close", "nerd")).toBe("\u{EA76}");
   expect(icon("close", "unicode")).toBe("×");
   expect(icon("moveRight", "nerd")).toBe("\u{F0054}");
