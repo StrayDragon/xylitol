@@ -1,0 +1,24 @@
+id: layer-and-dependency-boundaries
+title: T0/T2 分层与依赖铁律：契约内核是叶子、框架与方言不外泄、UI 不进 T0
+statement: |-
+  - `xylitol-sdk` 零 workspace 依赖，`xylitol-core` 仅允许依赖 `xylitol-sdk`；两者均不得依赖 `rutis`、`rusqlite`、`reqwest`、`rmcp`、`nsh-*` 或任何厂商模型 SDK，保持纯 Rust 可嵌入。
+  - `rutis` 与 `rutis-loader` 只允许出现在组合根 `xylitol-host`，不得提升进 `[workspace.dependencies]`；插件模块间禁止直接 `use`，只经契约端口与事件通信。
+  - `nsh-*` 只允许出现在 `app/` 与入口 crate `xylitol-cli` 的界面挂载层，不得提升进 `[workspace.dependencies]`；UI / 展示层属 T2 变量面，严禁写入 `llmanspec/specs/`（T0）或渗入内核。
+  - 业务代码只依赖模型端口，厂商方言与特判留在 `xylitol-providers` 适配层，内核不得内置按单一厂商或模型族分叉的特判逻辑。
+rationale: |-
+  T0 不变面是客户端、协议适配器与插件共同链接的唯一稳定面。
+  守住单向依赖叶子与 T0/T2 隔离，才能保证换存储、换厂商方言、换插件框架或 10 分钟替换前端 UI 时均不伤内核与契约层。
+severity: hard
+status: active
+scope:
+  - crates/**
+  - app/**
+  - Cargo.toml
+  - llmanspec/specs/**
+tags:
+  - architecture
+  - dependency
+  - boundary
+verify:
+  command: uv run scripts/check_crate_graph.py
+  timeout_sec: 60

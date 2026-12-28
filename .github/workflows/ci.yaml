@@ -108,6 +108,18 @@ jobs:
       - name: nsh test
         run: cd app && nsh test
 
+      - name: Install bun
+        run: |
+          curl -fsSL https://bun.sh/install | bash
+          echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
+
+      - name: app MBT and vendor drift check
+        run: |
+          cd tools/ui-state-check
+          bun install --frozen-lockfile
+          bun run build-vendor.ts --check
+          bun test --timeout 30000
+
   # ~keep Layer 2：最终全量兜底终闸（仅在 static 通过后执行）。
   qa:
     runs-on: ubuntu-24.04

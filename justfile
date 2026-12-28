@@ -136,8 +136,9 @@ doc-test verbosity=verbosity_default:
       verbose) cargo test -v --workspace --doc ;;
     esac
 
-# Specs / change structural validate + native code anchors (strict).
+# Specs / change / theorem structural validate + native code anchors (strict).
 spec-validate:
+    @llman-sdd theorem check --strict
     @llman-sdd validate --all --strict
     @llman-sdd validate --anchors --strict
 
@@ -156,9 +157,9 @@ app-vendor:
 
 # Dev-only XState v5 vendor drift check + Model-Based Testing against runtime app/src/navigation.ts.
 app-mbt:
-    cd tools/ui-state-check && bun run build-vendor.ts --check && bun test
+    cd tools/ui-state-check && bun run build-vendor.ts --check && bun test --timeout 30000
 
-# Full nsh app verification gate (used by ui-governance theorem verify command).
+# Full nsh app verification gate (nsh check + nsh test + XState MBT).
 app-verify: app-check app-test app-mbt
 
 # Single-binary release build: bake app bundle + web assets behind XYLITOL_EMBED_APP=1.

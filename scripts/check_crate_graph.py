@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""门禁检查：3 条机械强制依赖铁律（根 AGENTS.md 与 llmanspec/theorems/architecture/）。
+"""门禁检查：3 条机械强制依赖铁律（根 AGENTS.md 与 llmanspec/theorems/layer-and-dependency-boundaries.yaml）。
 
   1. 契约与内核叶子约束：`xylitol-sdk` 不得依赖任何 workspace crate；`xylitol-core`
      仅允许依赖 `xylitol-sdk`。两者均不得依赖 `rutis`、`rusqlite`、`reqwest`、`rmcp`、

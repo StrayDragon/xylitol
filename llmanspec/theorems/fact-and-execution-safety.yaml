@@ -1,0 +1,19 @@
+id: fact-and-execution-safety
+title: "[[Fact]] 落盘顺序、副作用写前意图与取消整组回收"
+statement: |-
+  - 影响崩溃恢复、状态跃迁或外部副作用边界的记录必须作为 `[[Fact]]` 单调编号落盘，并在持久化事务提交成功后才广播；流式输出与心跳作为 `[[EphemeralDelta]]` 不分配序号、不写库，任务终态必须由持久化 `[[Fact]]` 收口。
+  - 任何有外部副作用的工具调用必须走写前意图三阶段（提交带幂等键的计划事实 → 执行外部操作 → 提交完成事实）；崩溃恢复发现未闭合意图必须进入显式「不确定态」经幂等探测或人工确认收口，严禁无计划执行或对非幂等写盲目重跑。
+  - 取消必须回收整个操作系统进程组并强制落盘取消事实与最新工作区锚点，严禁只丢弃等待任务、留下僵尸子进程或允许已取消轮次继续写事实。
+rationale: |-
+  提交前广播制造崩溃幽灵态，缺失写前意图会让崩溃恢复重放破坏性副作用，丢弃 Future 不杀进程组会留下孤儿进程并破坏单写者终态——三者均属不可逆数据/系统安全故障面。
+severity: hard
+status: active
+scope:
+  - crates/xylitol-core/**
+  - crates/xylitol-storage/**
+  - llmanspec/specs/event-ledger-and-workstream/**
+  - llmanspec/specs/turn-execution-and-cancel/**
+tags:
+  - fact
+  - execution
+  - safety

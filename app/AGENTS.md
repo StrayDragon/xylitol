@@ -1,6 +1,6 @@
 # app/ 目录 Agent 指南
 
-`app/` 是 nsh TSX 同源应用（TUI + Web），整体属 T2 变量面，受硬定理 `ui-governance`（[ui-governance.yml](../llmanspec/theorems/architecture/ui-governance.yml)）约束，不写入 `llmanspec/specs/`。
+`app/` 是 nsh TSX 同源应用（TUI + Web），整体属 T2 变量面，受硬定理 `layer-and-dependency-boundaries`（[layer-and-dependency-boundaries.yaml](../llmanspec/theorems/layer-and-dependency-boundaries.yaml)）约束，不写入 `llmanspec/specs/`。四槽位零重叠分工：稳定视觉哲学与红线归 `DESIGN.md` / 本文件，色值/符号/界面状态机代码化收口于 `theme.json` 与 `src/`，组件视觉比选与实机验收归 `.anyfacts/`。
 
 ## 三层边界（不变量）
 

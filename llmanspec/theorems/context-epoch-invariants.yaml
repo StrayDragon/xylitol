@@ -1,0 +1,22 @@
+id: context-epoch-invariants
+title: 上下文纪元前缀冻结、只遮蔽不删工具与异构切模型禁伪折叠
+statement: |-
+  - 同一个 `[[ContextEpoch]]` 发出首个模型请求后，`system_blocks`、`tools` 与已发出的历史消息前缀必须严格冻结，只允许尾部追加；运行期增量（`context.delta`、Hook 结果、资源仪表、`$skill` 正文披露）只能走尾部追加槽，严禁原地改写前缀。
+  - 模式切换或临时禁权必须经 `[[DecisionGate]]` 执行前 Fail-Closed 遮蔽，严禁在同纪元内增删发往模型的 `tools` 数组；确需更换工具集或大改系统提示词时必须轮换至新的 `[[ContextEpoch]]`。
+  - 同一 `[[Thread]]` 显式切换模型时，必须按 `[[EpochManifest]]` 的 `tool_manifest_hash` 实施双轨门控：同工具契约允许读时纯函数协议清洗后原地开新纪元；异构工具契约必须走显式纪元交接（基于工作区锚点与结构化 `[[EpochRollup]]`）或分叉新 `[[Thread]]`。
+  - 严禁在跨模型切换或压缩时将历史工具调用折叠为纯文本伪调用（如 `[Assistant tool call]: ...`）回喂模型。
+rationale: |-
+  KV Cache 前缀匹配与 Preserved Thinking 对前缀改写零容忍（冷写成本 12–50 倍或直接 HTTP 400）；
+  异构工具轨迹重放与纯文本伪工具折叠会触发强上下文学习下的 Few-Shot 伪调用自锁与协议错误。
+severity: hard
+status: active
+scope:
+  - crates/xylitol-sdk/**
+  - crates/xylitol-core/**
+  - crates/xylitol-providers/**
+  - crates/xylitol-host/**
+  - llmanspec/specs/context-epoch-and-abi/**
+tags:
+  - context
+  - cache
+  - model-switch
