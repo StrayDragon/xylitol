@@ -12,7 +12,20 @@ export const COMPACTION_EXTENSION_KEY = "xylitol.compaction";
 export interface CompactionMetadata {
   plugin_id?: string;
   plugin_version?: string;
+  policy_id?: string;
+  config_hash?: string;
+  prefix_hash?: string;
+  prefix_preserved?: boolean;
+  trigger?: string;
+  tool_policy?: CompactionToolPolicy;
+  tool_calls_requested?: number;
+  tool_calls_denied?: number;
+  tool_calls_executed?: number;
+  tool_rounds?: number;
+  review_retries?: number;
   model_id?: string;
+  summary_model_id?: string;
+  source_model_id?: string;
   tokens_before?: number;
   tokens_after?: number;
   tokens_approximate?: boolean;
@@ -23,6 +36,34 @@ export interface CompactionMetadata {
   usage?: CompactionTokenUsage;
   usage_exact?: boolean;
   audit_cas_ref?: string | null;
+}
+
+export interface CompactionToolPolicy {
+  mode?: string;
+  wire_names?: string[];
+}
+
+export interface CompactionToolDecision {
+  round?: number;
+  tool_call_id?: string;
+  wire_name?: string;
+  side_effect?: string;
+  decision?: string;
+  code?: string | null;
+  error?: string | null;
+}
+
+export interface CompactionAuditReview {
+  decision?: string;
+  detail?: string | null;
+}
+
+export interface CompactionAuditRound {
+  round?: number;
+  request_max_output_tokens?: number | null;
+  response?: CompactionAuditResponse;
+  tool_decisions?: CompactionToolDecision[];
+  review?: CompactionAuditReview | null;
 }
 
 export interface CompactionAuditMessage {
@@ -42,6 +83,7 @@ export interface CompactionAuditRequest {
   tools?: unknown[];
   max_output_tokens?: number | null;
   temperature?: number | null;
+  immutable_prefix_messages?: number | null;
 }
 
 export interface CompactionAuditResponse {
@@ -57,7 +99,13 @@ export interface CompactionAuditResponse {
 export interface CompactionAudit {
   plugin_id?: string;
   plugin_version?: string;
+  config_hash?: string;
+  prefix_hash?: string;
+  prefix_preserved?: boolean;
+  trigger?: string;
+  tool_policy?: CompactionToolPolicy;
   model_id?: string;
+  source_model_id?: string;
   provider_id?: string;
   source_thread_id?: string;
   source_epoch_id?: string;
@@ -67,6 +115,13 @@ export interface CompactionAudit {
   instructions?: string | null;
   request?: CompactionAuditRequest;
   response?: CompactionAuditResponse;
+  rounds?: CompactionAuditRound[];
+  total_usage?: CompactionTokenUsage;
+  tool_calls_requested?: number;
+  tool_calls_denied?: number;
+  tool_calls_executed?: number;
+  tool_rounds?: number;
+  review_retries?: number;
   tokens_before_estimate?: number;
   tokens_after_estimate?: number;
   approximate_ratio?: number;
@@ -137,6 +192,55 @@ export function compactionEventSummary(metadata: CompactionMetadata | null): str
     parts.push(`保留最近 ${metadata.retained_user_turns} 个用户轮次`);
   }
   return parts.join(" · ");
+}
+
+export function compactionTriggerLabel(trigger?: string): string {
+  switch (trigger) {
+    case "auto_window":
+      return "自动窗口守卫";
+    case "manual":
+      return "手动 /compact";
+    case "model_handoff":
+      return "模型切换交接";
+    default:
+      return trigger ?? "";
+  }
+}
+
+export function compactionToolPolicyLabel(policy?: CompactionToolPolicy): string {
+  if (!policy) return "";
+  switch (policy.mode) {
+    case "deny_all":
+      return "拒绝全部工具";
+    case "read_only":
+      return "仅允许只读工具";
+    case "read_only_allowlist": {
+      const names = (policy.wire_names ?? []).filter(Boolean);
+      return names.length > 0
+        ? `只读白名单：${names.join("、")}`
+        : "只读白名单（空）";
+    }
+    default:
+      return policy.mode ?? "";
+  }
+}
+
+export function compactionToolDecisionLabel(decision: CompactionToolDecision): string {
+  const wire = decision.wire_name ?? "tool";
+  const round =
+    typeof decision.round === "number" ? `第 ${decision.round} 轮` : "压缩轮次";
+  switch (decision.decision) {
+    case "executed":
+      return `${round} · ${wire} · 临时只读执行成功`;
+    case "execution_error":
+      return `${round} · ${wire} · 临时执行失败${decision.code ? `（${decision.code}）` : ""}`;
+    case "denied_by_plugin":
+      return `${round} · ${wire} · 策略插件拒绝执行`;
+    case "denied_by_runtime":
+      return `${round} · ${wire} · 临时工具运行时不可用，已拒绝`;
+    default:
+      return `${round} · ${wire} · 压缩模式拒绝执行${decision.code ? `（${decision.code}）` : ""}`;
+  }
 }
 
 export function formatAuditMessage(message: CompactionAuditMessage): string {

@@ -744,12 +744,12 @@ profiles:
     context_mode: guided
     window_policy:
       clear_ratio: 0.40
-      compact_ratio: 0.60
+      compact_ratio: 0.25
 models:
   tiny-local:
     provider: local_gateway
     profile: guided
-    context_window: 200
+    context_window: 4096
 "#;
     let cfg = ProvidersConfigFile::from_yaml_str(tight_yaml)
         .expect("yaml")
@@ -860,7 +860,7 @@ models:
         .await
         .expect("commit context delta");
 
-    let long_input = "very long prompt context ".repeat(40);
+    let long_input = "very long prompt context ".repeat(120);
     engine
         .submit_input(SubmitInputRequest {
             thread_id: thread.thread_id.clone(),

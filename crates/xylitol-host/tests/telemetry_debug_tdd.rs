@@ -241,6 +241,7 @@ fn bare_llm_request(model_id: &str) -> LlmRequest {
         max_output_tokens: None,
         temperature: None,
         provider_options: BTreeMap::new(),
+        immutable_prefix_messages: None,
     }
 }
 

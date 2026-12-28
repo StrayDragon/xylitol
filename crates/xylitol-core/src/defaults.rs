@@ -654,6 +654,7 @@ impl ContextProjector for MinimalContextProjector {
             max_output_tokens: None,
             temperature: None,
             provider_options: BTreeMap::new(),
+            immutable_prefix_messages: None,
         })
     }
 }

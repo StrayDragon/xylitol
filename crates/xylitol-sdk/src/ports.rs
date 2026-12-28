@@ -590,6 +590,10 @@ pub struct LlmRequest {
     pub temperature: Option<f32>,
     #[serde(default)]
     pub provider_options: BTreeMap<String, serde_json::Value>,
+    /// 编码期保留的不可变消息前缀边界：前 N 条消息在方言编码后不得被尾部消息改写，
+    /// 厂商缓存断点仍锚定原前缀；缺省表示无额外边界，由方言归一化按原规则处理。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub immutable_prefix_messages: Option<usize>,
 }
 
 /// 厂商无关的消息视图。

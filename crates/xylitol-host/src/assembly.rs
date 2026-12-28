@@ -2,6 +2,7 @@
 
 use crate::auth::{FrameTicketStore, InviteStore};
 use crate::codemode::RunCodeTool;
+use crate::compaction_runtime::HostCompactionToolRuntime;
 use crate::js_tools::JsToolRegistry;
 use crate::plugin_mount::{
     ControlPlane, FiberSummary, MountDirective, PluginCapabilityKind, PluginListTool,
@@ -37,8 +38,9 @@ use xylitol_core::*;
 use xylitol_providers::{
     COMPACTION_AUDIT_CAS_KEY, COMPACTION_METADATA_KEY, DefaultWindowGuard, EpochProjector,
     ModelCatalog, ProviderAvailability, ProviderRouter, ProvidersConfigFile,
-    SharedCompactionPlugin, SummaryCompactionPlugin, apply_reasoning_effort_override,
-    configured_reasoning_effort, unavailable_provider_hint,
+    SharedCompactionPolicy, SharedCompactionRuntime, SharedCompactionToolRuntime,
+    apply_reasoning_effort_override, configured_reasoning_effort, default_policy,
+    shared_compaction_runtime, unavailable_provider_hint,
 };
 use xylitol_sdk::*;
 use xylitol_storage::{DefaultSnapshotDriver, FtsCatchUpProjector, SqliteStorage};
@@ -158,6 +160,12 @@ pub struct HostExtensions {
     pub wire_request_previewer: Option<WireRequestPreviewer>,
     /// 与 Provider 共享的延迟绑定 CAS 槽位，存储打开后填充真实 `CasStore`。
     pub provider_cas_slot: Option<Arc<OnceLock<Arc<dyn CasStore>>>>,
+    /// 外部压缩策略插件；缺省使用 `xylitol.compaction.prefix_fork`。
+    pub compaction_policy: Option<SharedCompactionPolicy>,
+    /// 宿主共享的压缩执行器；缺省由 Provider 与默认策略装配。
+    pub compaction_runtime: Option<SharedCompactionRuntime>,
+    /// 延迟绑定内核的临时只读工具运行时槽位，由宿主装配后填充。
+    pub compaction_engine_slot: Option<Arc<OnceLock<Arc<CoreEngine>>>>,
 }
 
 /// Host 启动配置。
@@ -239,8 +247,32 @@ impl HostConfig {
             router_for_preview.preview_wire_request(req)
         }));
         let router: Arc<dyn ModelProvider> = router;
+        let (compaction_runtime, _compaction_engine_slot) =
+            if let Some(runtime) = self.extensions.compaction_runtime.clone() {
+                (runtime, self.extensions.compaction_engine_slot.clone())
+            } else {
+                let slot = self
+                    .extensions
+                    .compaction_engine_slot
+                    .clone()
+                    .unwrap_or_else(|| Arc::new(OnceLock::new()));
+                let tool_runtime: SharedCompactionToolRuntime =
+                    Arc::new(HostCompactionToolRuntime::new(Arc::clone(&slot)));
+                let policy = self
+                    .extensions
+                    .compaction_policy
+                    .clone()
+                    .unwrap_or_else(default_policy);
+                let runtime =
+                    shared_compaction_runtime(Arc::clone(&router), policy, Some(tool_runtime));
+                self.extensions.compaction_engine_slot = Some(Arc::clone(&slot));
+                (runtime, Some(slot))
+            };
         let guard: Arc<dyn ContextWindowGuard> = Arc::new(ProviderWindowGuardAdapter {
-            guard: DefaultWindowGuard::new(Arc::clone(&router), Arc::clone(&catalog)),
+            guard: DefaultWindowGuard::with_runtime(
+                Arc::clone(&compaction_runtime),
+                Arc::clone(&catalog),
+            ),
             cas_slot: Some(Arc::clone(&cas_slot)),
         });
         self.default_config = resolved.snapshot;
@@ -601,7 +633,7 @@ pub struct HostRuntime {
     provider_availability: BTreeMap<String, ProviderAvailability>,
     catalog: Arc<ModelCatalog>,
     provider: Arc<dyn ModelProvider>,
-    compaction_plugin: SharedCompactionPlugin,
+    compaction_runtime: SharedCompactionRuntime,
     pending_switches: Mutex<HashMap<ThreadId, PendingThreadSwitch>>,
     restored_threads: Mutex<HashSet<ThreadId>>,
     staged_attachments: Mutex<VecDeque<(String, String)>>,
@@ -649,6 +681,9 @@ impl HostRuntime {
             telemetry_sinks,
             wire_request_previewer,
             provider_cas_slot,
+            compaction_policy,
+            compaction_runtime,
+            compaction_engine_slot,
         } = extensions;
         let mcp_bridge = mcp_bridge;
         let clock = clock.unwrap_or_else(|| Arc::new(SystemClock));
@@ -662,9 +697,23 @@ impl HostRuntime {
         let catalog = catalog.unwrap_or_else(|| Arc::new(ModelCatalog::builtin()));
         let catalog_for_runtime = Arc::clone(&catalog);
         let provider_for_runtime = provider.unwrap_or_else(|| Arc::new(UnconfiguredProvider));
-        let compaction_plugin: SharedCompactionPlugin = Arc::new(SummaryCompactionPlugin::new(
-            Arc::clone(&provider_for_runtime),
-        ));
+        let (compaction_runtime, compaction_engine_slot) = if let Some(runtime) = compaction_runtime
+        {
+            (runtime, compaction_engine_slot)
+        } else {
+            let slot = compaction_engine_slot.unwrap_or_else(|| Arc::new(OnceLock::new()));
+            let tool_runtime: SharedCompactionToolRuntime =
+                Arc::new(HostCompactionToolRuntime::new(Arc::clone(&slot)));
+            let policy = compaction_policy.unwrap_or_else(default_policy);
+            (
+                shared_compaction_runtime(
+                    Arc::clone(&provider_for_runtime),
+                    policy,
+                    Some(tool_runtime),
+                ),
+                Some(slot),
+            )
+        };
         let upcasters = upcasters.unwrap_or_else(|| Arc::new(UpcasterRegistry::new()));
 
         let manager = plugin_mount.unwrap_or_else(|| Arc::new(PluginMountManager::new()));
@@ -817,6 +866,9 @@ impl HostRuntime {
         let core_svc = root_ctx
             .get::<CoreEngineService>()
             .ok_or_else(|| HostError::Assembly("CoreEngineService missing after boot".into()))?;
+        if let Some(slot) = &compaction_engine_slot {
+            let _ = slot.set(Arc::clone(&core_svc.engine));
+        }
 
         manager.set_audit_sink(
             storage_svc.storage.clone(),
@@ -928,7 +980,7 @@ impl HostRuntime {
             provider_availability,
             catalog: catalog_for_runtime,
             provider: provider_for_runtime,
-            compaction_plugin,
+            compaction_runtime,
             pending_switches: Mutex::new(HashMap::new()),
             restored_threads: Mutex::new(HashSet::new()),
             staged_attachments: Mutex::new(VecDeque::new()),
@@ -955,9 +1007,9 @@ impl HostRuntime {
         &self.provider
     }
 
-    /// 返回默认启用的压缩策略插件；自动窗口守卫与手动 `/compact` 共用同一策略契约。
-    pub fn compaction_plugin(&self) -> &SharedCompactionPlugin {
-        &self.compaction_plugin
+    /// 返回宿主共享的压缩执行器；自动窗口守卫、手动 `/compact` 与模型切换交接共用。
+    pub fn compaction_runtime(&self) -> &SharedCompactionRuntime {
+        &self.compaction_runtime
     }
 
     /// 登记某主体经 `cas.put` 暂存的对象哈希，供受限主体提交时校验归属。

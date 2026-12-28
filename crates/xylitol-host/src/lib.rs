@@ -6,6 +6,8 @@
 mod assembly;
 pub mod auth;
 pub mod codemode;
+pub mod compaction_policy_js;
+pub mod compaction_runtime;
 pub mod handoff;
 pub mod js_runtime;
 pub mod js_tools;
@@ -31,6 +33,8 @@ pub use codemode::{
     DEFAULT_MAX_NESTED_CONCURRENCY, DTS_STATIC_BUDGET_BYTES, NestedCallAuditEntry,
     NestedToolBridge, RunCodeTool, generate_mcp_dts, generate_tools_dts,
 };
+pub use compaction_policy_js::JsCompactionPolicy;
+pub use compaction_runtime::HostCompactionToolRuntime;
 pub use handoff::{
     ExplicitHandoff, WorkspaceAnchors, build_compaction_handoff, build_fork_handoff,
     collect_workspace_anchors, collect_workspace_anchors_with_facts, estimate_facts_tokens,

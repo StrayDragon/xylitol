@@ -667,6 +667,7 @@ fn openai_wire_mapping_sets_prompt_cache_key_store_false_and_preserves_structure
             ),
             ("native_defer_loading".into(), serde_json::json!(true)),
         ]),
+        immutable_prefix_messages: None,
     };
 
     let body = build_create_response(&req);
@@ -758,6 +759,7 @@ fn anthropic_wire_mapping_sets_cache_breakpoints_defer_loading_and_compaction() 
                 "compaction": {"enabled": true}
             }),
         )]),
+        immutable_prefix_messages: None,
     };
 
     let wire = build_anthropic_wire_request(&req);
@@ -880,6 +882,7 @@ async fn openai_provider_streams_sse_parses_tool_calls_and_maps_errors() {
         max_output_tokens: Some(128),
         temperature: None,
         provider_options: BTreeMap::new(),
+        immutable_prefix_messages: None,
     };
 
     let (tx, mut rx) = mpsc::channel(16);
@@ -998,6 +1001,7 @@ async fn anthropic_provider_streams_sse_and_router_dispatches_by_model() {
         max_output_tokens: Some(256),
         temperature: None,
         provider_options: BTreeMap::new(),
+        immutable_prefix_messages: None,
     };
 
     let (tx, mut rx) = mpsc::channel(16);
@@ -1216,7 +1220,7 @@ fn guided_config_with_tiny_window() -> HarnessConfigSnapshot {
         PROVIDER_EXTENSIONS_NAMESPACE.into(),
         serde_json::json!({
             "system_preamble": "stable preamble",
-            "context_window": 1,
+            "context_window": 4096,
             "window_policy": {
                 "clear_ratio": 0.72,
                 "compact_ratio": 0.0,
@@ -1663,6 +1667,7 @@ async fn u2_compaction_snapshots_surviving_context_delta_and_rehydrates() {
         max_output_tokens: None,
         temperature: None,
         provider_options: BTreeMap::new(),
+        immutable_prefix_messages: None,
     };
     let guard = DefaultWindowGuard::new(
         Arc::new(FixedSummaryProvider {
@@ -1819,6 +1824,7 @@ fn anthropic_wire_passes_thinking_and_output_config() {
                 "output_config": {"effort": "high"}
             }),
         )]),
+        immutable_prefix_messages: None,
     };
     let wire = build_anthropic_wire_request(&req);
     let json = wire.to_json_value().expect("anthropic json");
@@ -1918,6 +1924,7 @@ async fn u2_repeated_compaction_merges_previous_snapshot_and_clears_removed_keys
         max_output_tokens: None,
         temperature: None,
         provider_options: BTreeMap::new(),
+        immutable_prefix_messages: None,
     };
     let guard = DefaultWindowGuard::new(
         Arc::new(FixedSummaryProvider {
@@ -2094,6 +2101,7 @@ models:
             max_output_tokens: Some(256),
             temperature: None,
             provider_options,
+            immutable_prefix_messages: None,
         };
 
     let openai_wire = build_create_response(&base_req(

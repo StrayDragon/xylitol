@@ -6,6 +6,8 @@
 pub mod anthropic;
 pub mod catalog;
 pub mod compaction;
+pub mod compaction_eval;
+pub mod compaction_runtime;
 pub mod config;
 pub mod manifest;
 pub mod normalize;
@@ -20,14 +22,29 @@ pub use crate::catalog::{
     CatalogError, DEFAULT_FALLBACK_CONTEXT_WINDOW, ModelCatalog, ModelCatalogEntry, ModelModalities,
 };
 pub use crate::compaction::{
-    COMPACTION_AUDIT_CAS_KEY, COMPACTION_METADATA_KEY, COMPACTION_POLICY_ID,
-    COMPACTION_POLICY_VERSION, COMPACTION_SYSTEM_PROMPT, COMPACTION_USER_INSTRUCTION,
-    CompactionAudit, CompactionAuditResponse, CompactionError, CompactionInput, CompactionOutput,
-    CompactionPolicyPlugin, DEFAULT_RETAINED_USER_TURNS, DEFAULT_SUMMARY_MAX_OUTPUT_TOKENS,
-    DEFAULT_SUMMARY_TIMEOUT_SECONDS, MIN_SHRINK_PROOF_BEFORE_TOKENS, MIN_SUMMARY_OUTPUT_TOKENS,
-    RetainedUserTurn, SUMMARY_PREVIEW_MAX_CHARS, SharedCompactionPlugin, SummaryCompactionPlugin,
-    build_compaction_user_prompt, compaction_metadata, estimate_facts_tokens, estimate_text_tokens,
-    extract_recent_user_turns, previous_summary_from_rollup, render_fact_transcript,
+    COMPACTION_AUDIT_CAS_KEY, COMPACTION_CONFIG_EXTENSION_KEY, COMPACTION_METADATA_KEY,
+    COMPACTION_POLICY_ID, COMPACTION_POLICY_VERSION, COMPACTION_TOOL_UNAVAILABLE_NOTE,
+    COMPACTION_USER_INSTRUCTION, CompactionAudit, CompactionAuditResponse, CompactionAuditReview,
+    CompactionAuditRound, CompactionError, CompactionInput, CompactionOutput, CompactionPlan,
+    CompactionPlanningContext, CompactionPolicy, CompactionPolicyConfig, CompactionReview,
+    CompactionToolAdvice, CompactionToolDecision, CompactionToolPolicy, CompactionTrigger,
+    DEFAULT_MAX_REVIEW_RETRIES, DEFAULT_MAX_TOOL_CALLS, DEFAULT_MAX_TOOL_ROUNDS,
+    DEFAULT_RETAINED_USER_TURNS, DEFAULT_SUMMARY_MAX_OUTPUT_TOKENS,
+    DEFAULT_SUMMARY_TIMEOUT_SECONDS, MAX_EPHEMERAL_TOOL_RESULT_CHARS,
+    MIN_SHRINK_PROOF_BEFORE_TOKENS, MIN_SUMMARY_OUTPUT_TOKENS, PrefixForkPolicy, RetainedUserTurn,
+    SUMMARY_PREVIEW_MAX_CHARS, SharedCompactionPolicy, build_compaction_tail_prompt,
+    compaction_metadata, estimate_facts_tokens, estimate_text_tokens, extract_recent_user_turns,
+    previous_summary_from_rollup, render_fact_transcript, render_handoff,
+};
+pub use crate::compaction_eval::{
+    CompactionEvalCase, CompactionEvalReply, CompactionEvalReport, CompactionEvalVariant,
+    EVAL_SUMMARY, SimulatedReadOnlyToolRuntime, builtin_compaction_eval_cases,
+    render_compaction_eval_markdown, run_builtin_compaction_eval, run_compaction_eval_case,
+};
+pub use crate::compaction_runtime::{
+    CompactionRuntime, CompactionToolOutput, CompactionToolRuntime, SharedCompactionRuntime,
+    SharedCompactionToolRuntime, compaction_prefix_hash, default_policy, default_policy_id,
+    shared_compaction_runtime,
 };
 pub use crate::config::{
     DEFAULT_ANTHROPIC_MODEL, DEFAULT_OPENAI_MODEL, FRONTIER_MINIMAL_PROFILE_NAME, ModelEntryConfig,
@@ -43,7 +60,10 @@ pub use crate::manifest::{
     canonical_json_bytes, canonicalize_json_value, compute_tool_schema_digest, detect_epoch_drift,
     materialize_epoch_manifest,
 };
-pub use crate::normalize::{normalize_messages_for_dialect, strip_foreign_provider_options};
+pub use crate::normalize::{
+    normalize_messages_for_dialect, normalize_messages_for_dialect_with_prefix,
+    normalize_request_messages, strip_foreign_provider_options,
+};
 pub use crate::openai::{OpenAiResponsesProvider, build_create_response};
 pub use crate::packages::{
     MODEL_PACKAGE_SCHEMA_VERSION, ModelPluginPackage, PackageError, apply_packages,
@@ -368,6 +388,7 @@ models:
             max_output_tokens: Some(64),
             temperature: None,
             provider_options: BTreeMap::new(),
+            immutable_prefix_messages: None,
         }
     }
 

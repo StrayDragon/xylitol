@@ -43,25 +43,21 @@ use walkdir::WalkDir;
 use xylitol_core::{CreateThreadRequest, SubmitInputRequest};
 use xylitol_providers::{
     COMPACTION_METADATA_KEY, COMPACTION_POLICY_ID, COMPACTION_POLICY_VERSION,
-    DEFAULT_SUMMARY_MAX_OUTPUT_TOKENS, FRONTIER_MINIMAL_PROFILE_NAME, NEUTRAL_PROFILE_ALIAS,
-    SUMMARY_PREVIEW_MAX_CHARS, UNIVERSAL_PROFILE_NAME, canonical_json_bytes,
-    configured_context_window, configured_max_output_tokens, configured_profile_tools,
-    configured_reasoning_effort, unavailable_provider_hint,
+    CompactionPolicyConfig, CompactionTrigger, FRONTIER_MINIMAL_PROFILE_NAME,
+    NEUTRAL_PROFILE_ALIAS, SUMMARY_PREVIEW_MAX_CHARS, UNIVERSAL_PROFILE_NAME, canonical_json_bytes,
+    configured_context_window, configured_profile_tools, configured_reasoning_effort,
+    unavailable_provider_hint,
 };
 use xylitol_sdk::*;
 
-fn compaction_limits(
+fn compaction_context_window(
     runtime: &HostRuntime,
     config: &HarnessConfigSnapshot,
     model_id: &str,
-) -> (u64, u32) {
-    let context_window = runtime
+) -> u64 {
+    runtime
         .catalog()
-        .effective_window(model_id, configured_context_window(config));
-    let max_output = configured_max_output_tokens(config)
-        .unwrap_or(DEFAULT_SUMMARY_MAX_OUTPUT_TOKENS)
-        .min(DEFAULT_SUMMARY_MAX_OUTPUT_TOKENS);
-    (context_window, max_output)
+        .effective_window(model_id, configured_context_window(config))
 }
 
 fn preview_summary(summary: &str) -> String {
@@ -1706,21 +1702,27 @@ impl HostDispatcher {
                 &preview.active_facts,
             )
             .await;
-            let (context_window, max_output) = compaction_limits(
+            let prefix_request = engine
+                .project_active_request(&thread.thread_id)
+                .await
+                .map_err(|err| err.to_string())?;
+            let current_config = engine.effective_config(&thread.thread_id);
+            let context_window = compaction_context_window(
                 &self.runtime,
-                &preview.target.snapshot,
-                &preview.target.model_id,
+                &current_config,
+                &prefix_request.fingerprint.model_id,
             );
             let handoff = build_compaction_handoff(
-                self.runtime.compaction_plugin(),
+                self.runtime.compaction_runtime(),
+                CompactionTrigger::ModelHandoff,
+                prefix_request,
+                &CompactionPolicyConfig::from_snapshot(&current_config),
                 &preview.target.model_id,
                 active_epoch,
                 &preview.active_facts,
                 &anchors,
                 None,
-                estimate_facts_tokens(&preview.active_facts),
                 context_window,
-                max_output,
                 CancellationToken::new(),
             )
             .await
@@ -1793,23 +1795,39 @@ impl HostDispatcher {
             &facts,
         )
         .await;
-        let tokens_before = estimate_facts_tokens(&facts);
-        let (context_window, max_output) =
-            compaction_limits(&self.runtime, &effective_config, &active_epoch.model_id);
+        let prefix_request = engine
+            .project_active_request(&thread.thread_id)
+            .await
+            .map_err(|err| err.to_string())?;
+        let context_window = compaction_context_window(
+            &self.runtime,
+            &effective_config,
+            &prefix_request.fingerprint.model_id,
+        );
         let handoff = build_compaction_handoff(
-            self.runtime.compaction_plugin(),
+            self.runtime.compaction_runtime(),
+            CompactionTrigger::Manual,
+            prefix_request,
+            &CompactionPolicyConfig::from_snapshot(&effective_config),
             &active_epoch.model_id,
             &active_epoch,
             &facts,
             &anchors,
             instructions,
-            tokens_before,
             context_window,
-            max_output,
             CancellationToken::new(),
         )
         .await
         .map_err(|err| format!("{}: {}", err.code(), err))?;
+        let tokens_before = handoff.tokens_before;
+        let policy_id = handoff
+            .policy_id
+            .clone()
+            .unwrap_or_else(|| COMPACTION_POLICY_ID.to_owned());
+        let policy_version = handoff
+            .policy_version
+            .clone()
+            .unwrap_or_else(|| COMPACTION_POLICY_VERSION.to_owned());
         let summary_preview = preview_summary(&handoff.summary_text);
         let summary_truncated = handoff.summary_truncated;
         let ratio = handoff.ratio;
@@ -1851,8 +1869,8 @@ impl HostDispatcher {
             summary_preview,
             summary_truncated,
             usage,
-            plugin_id: COMPACTION_POLICY_ID.to_owned(),
-            plugin_version: COMPACTION_POLICY_VERSION.to_owned(),
+            plugin_id: policy_id,
+            plugin_version: policy_version,
             handoff_cas_ref: new_epoch.handoff_cas_hash,
             audit_cas_ref,
         })

@@ -1382,10 +1382,41 @@ export class MemoryMockTransport implements HostTransport {
       cache_write_tokens: 0,
       cost_micros: 0,
     };
-    const audit: CompactionAudit = {
-      plugin_id: "xylitol.compaction.summary",
-      plugin_version: "1",
+    const prefixHash = "a".repeat(64);
+    const configHash = "c".repeat(64);
+    const firstRoundUsage = {
+      input_tokens: 6_000,
+      output_tokens: 40,
+      cache_read_tokens: 4_000,
+      cache_write_tokens: 0,
+      cost_micros: 0,
+    };
+    const finalRoundUsage = {
+      input_tokens: 6_480,
+      output_tokens: 380,
+      cache_read_tokens: 4_200,
+      cache_write_tokens: 0,
+      cost_micros: 0,
+    };
+    const finalResponse = {
       model_id: this.activeModelId,
+      provider_id: "mock",
+      assistant_text: summary,
+      reasoning: null,
+      tool_calls: 0,
+      usage: finalRoundUsage,
+      finish_reason: "stop" as const,
+    };
+    const audit: CompactionAudit = {
+      plugin_id: "xylitol.compaction.prefix_fork",
+      plugin_version: "2",
+      config_hash: configHash,
+      prefix_hash: prefixHash,
+      prefix_preserved: true,
+      trigger: "manual",
+      tool_policy: { mode: "deny_all" },
+      model_id: this.activeModelId,
+      source_model_id: this.activeModelId,
       provider_id: "mock",
       source_thread_id: _threadId,
       source_epoch_id: "ep_1",
@@ -1396,28 +1427,65 @@ export class MemoryMockTransport implements HostTransport {
       request: {
         fingerprint: { model_id: this.activeModelId },
         system_blocks: [
-          "You compress one coding-agent context epoch into a handoff summary for a fresh epoch on the SAME model.",
+          "You are a coding agent working in XYlitol. Immutable workspace anchors are preserved in the original request prefix.",
         ],
         messages: [
+          {
+            role: "user",
+            content: "保留的原始对话前缀：关键决策、精确路径与验证命令。",
+          },
           {
             role: "user",
             content:
               "You are performing a CONTEXT CHECKPOINT COMPACTION. Create a handoff summary for another LLM that will resume the task.",
           },
         ],
-        tools: [],
+        tools: [{ plugin_id: "mock", wire_name: "read", side_effect: "read_only" }],
         max_output_tokens: 4_096,
-        temperature: 0,
+        temperature: null,
+        immutable_prefix_messages: 1,
       },
-      response: {
-        model_id: this.activeModelId,
-        provider_id: "mock",
-        assistant_text: summary,
-        reasoning: null,
-        tool_calls: 0,
-        usage,
-        finish_reason: { reason: "stop" },
-      },
+      response: finalResponse,
+      rounds: [
+        {
+          round: 1,
+          request_max_output_tokens: 4_096,
+          response: {
+            model_id: this.activeModelId,
+            provider_id: "mock",
+            assistant_text: "",
+            reasoning: null,
+            tool_calls: 1,
+            usage: firstRoundUsage,
+            finish_reason: "tool_use",
+          },
+          tool_decisions: [
+            {
+              round: 1,
+              tool_call_id: "tc_mock_read",
+              wire_name: "read",
+              side_effect: "read_only",
+              decision: "denied_by_policy",
+              code: "compaction_mode_tool_unavailable",
+              error: "Tool `read` is unavailable in compaction mode under deny_all.",
+            },
+          ],
+          review: null,
+        },
+        {
+          round: 2,
+          request_max_output_tokens: 4_096,
+          response: finalResponse,
+          tool_decisions: [],
+          review: { decision: "accept", detail: null },
+        },
+      ],
+      total_usage: usage,
+      tool_calls_requested: 1,
+      tool_calls_denied: 1,
+      tool_calls_executed: 0,
+      tool_rounds: 1,
+      review_retries: 0,
       tokens_before_estimate: 12_000,
       tokens_after_estimate: 3_400,
       approximate_ratio: 0.283,
@@ -1425,7 +1493,8 @@ export class MemoryMockTransport implements HostTransport {
       shrink_proof: true,
       shrink_proof_applicable: true,
       guarantees: [
-        "摘要请求不携带工具定义，摘要助手无法调用工具。",
+        "摘要分叉保留当前请求的 system、工具目录与消息前缀，只在尾部追加压缩指令。",
+        "压缩模式工具调用由 Harness 工具门最终裁决；默认拒绝全部工具，不产生主线程工具事实或文件副作用。",
         "旧纪元事实只做遮蔽，原始事实与交接正文写入账本与 CAS。",
         "ContextEpochCompacted 与 ContextEpochOpened 在同一事务提交。",
         "摘要调用失败时当前纪元保持不变，可安全重试。",
@@ -1452,9 +1521,22 @@ export class MemoryMockTransport implements HostTransport {
       open_questions: [],
       extensions: {
         "xylitol.compaction": {
-          plugin_id: "xylitol.compaction.summary",
-          plugin_version: "1",
+          plugin_id: "xylitol.compaction.prefix_fork",
+          plugin_version: "2",
+          policy_id: "xylitol.compaction.prefix_fork",
+          config_hash: configHash,
+          prefix_hash: prefixHash,
+          prefix_preserved: true,
+          trigger: "manual",
+          tool_policy: { mode: "deny_all" },
+          tool_calls_requested: 1,
+          tool_calls_denied: 1,
+          tool_calls_executed: 0,
+          tool_rounds: 1,
+          review_retries: 0,
           model_id: this.activeModelId,
+          summary_model_id: this.activeModelId,
+          source_model_id: this.activeModelId,
           tokens_before: 12_000,
           tokens_after: 3_400,
           tokens_approximate: true,
@@ -1507,8 +1589,8 @@ export class MemoryMockTransport implements HostTransport {
       summary_preview: summary,
       summary_truncated: false,
       usage,
-      plugin_id: "xylitol.compaction.summary",
-      plugin_version: "1",
+      plugin_id: "xylitol.compaction.prefix_fork",
+      plugin_version: "2",
       handoff_cas_ref: handoffHash,
       audit_cas_ref: auditHash,
     };

@@ -17,7 +17,7 @@ use xylitol_host::sensors::{
     SKILL_INDEX_MAX_BYTES, SKILL_TRIGGER_EXT_TYPE, SensorContext, SkillIndexSensor,
 };
 use xylitol_host::*;
-use xylitol_providers::ModelCatalog;
+use xylitol_providers::{COMPACTION_POLICY_ID, COMPACTION_POLICY_VERSION, ModelCatalog};
 use xylitol_sdk::*;
 
 struct FixedProvider {
@@ -222,7 +222,8 @@ async fn manual_compact_uses_model_summary_and_retries_after_provider_failure() 
     assert_eq!(compacted.summary_preview, "summary after retry");
     assert_eq!(compacted.usage.input_tokens, 611);
     assert_eq!(compacted.usage.output_tokens, 42);
-    assert_eq!(compacted.plugin_id, "xylitol.compaction.summary");
+    assert_eq!(compacted.plugin_id, COMPACTION_POLICY_ID);
+    assert_eq!(compacted.plugin_version, COMPACTION_POLICY_VERSION);
     let audit_ref = compacted
         .audit_cas_ref
         .clone()
@@ -254,6 +255,9 @@ async fn manual_compact_uses_model_summary_and_retries_after_provider_failure() 
     assert_eq!(metadata["usage"]["input_tokens"], 611);
     assert_eq!(metadata["retained_user_turns"], 1);
     assert_eq!(metadata["audit_cas_ref"], audit_ref.as_str());
+    assert_eq!(metadata["policy_id"], COMPACTION_POLICY_ID);
+    assert_eq!(metadata["prefix_preserved"], true);
+    assert_eq!(metadata["prefix_hash"].as_str().map(str::len), Some(64));
 
     let handoff = runtime
         .engine()
@@ -280,7 +284,28 @@ async fn manual_compact_uses_model_summary_and_retries_after_provider_failure() 
     let audit: serde_json::Value = serde_json::from_slice(&audit_bytes).unwrap();
     assert_eq!(audit["response"]["usage"]["input_tokens"], 611);
     assert_eq!(audit["response"]["assistant_text"], "summary after retry");
-    assert_eq!(audit["request"]["tools"], serde_json::json!([]));
+    assert!(
+        audit["request"]["tools"]
+            .as_array()
+            .is_some_and(|tools| !tools.is_empty()),
+        "compaction fork must keep the tool catalog registered"
+    );
+    let request_messages = audit["request"]["messages"]
+        .as_array()
+        .expect("audit request messages");
+    assert_eq!(
+        audit["request"]["immutable_prefix_messages"].as_u64(),
+        Some((request_messages.len() - 1) as u64),
+        "all but the appended compaction tail are the immutable prefix"
+    );
+    assert_eq!(audit["plugin_id"], COMPACTION_POLICY_ID);
+    assert_eq!(audit["plugin_version"], COMPACTION_POLICY_VERSION);
+    assert_eq!(audit["trigger"], "manual");
+    assert_eq!(audit["tool_policy"]["mode"], "deny_all");
+    assert_eq!(audit["prefix_preserved"], true);
+    assert_eq!(audit["tool_calls_requested"], 0);
+    assert_eq!(audit["tool_calls_denied"], 0);
+    assert_eq!(audit["tool_calls_executed"], 0);
     assert!(
         audit["guarantees"]
             .as_array()

@@ -5,6 +5,9 @@ import { computed, effect, Scroll, Text, View } from "nsh";
 import type { AppStore } from "../../store";
 import {
   compactionMetadataFromRollup,
+  compactionToolDecisionLabel,
+  compactionToolPolicyLabel,
+  compactionTriggerLabel,
   formatApproxTokens,
   formatAuditMessage,
   formatCompactionRatio,
@@ -95,21 +98,70 @@ export function CompactionInspect(props: { store: AppStore }) {
     return parts.join(" · ");
   });
   const usageLabel = computed(() => {
-    const current = audit()?.response?.usage ?? metadata()?.usage;
+    const current = audit()?.total_usage ?? audit()?.response?.usage ?? metadata()?.usage;
     if (!current) return "";
-    return `摘要调用实际用量（API 返回的确定值）：${formatCompactionUsage(current)}`;
+    const rounds = audit()?.rounds?.length ?? 0;
+    const lead =
+      rounds > 1
+        ? `摘要分叉共 ${rounds} 轮 API 调用，合计用量（确定值）：`
+        : "摘要调用实际用量（API 返回的确定值）：";
+    return `${lead}${formatCompactionUsage(current)}`;
   });
   const operationsLine = computed(() => {
     const current = audit();
     if (!current) return "";
     const instructions = current.instructions?.trim();
     return [
-      `摘要助手使用零工具调用，只生成交接摘要。`,
+      "摘要助手在原请求前缀之后生成交接摘要；下方列出真实策略与工具门裁决。",
       instructions ? `用户附加压缩重点：${instructions}` : "",
     ]
       .filter(Boolean)
       .join(" ");
   });
+  const policyLine = computed(() => {
+    const current = audit();
+    const meta = metadata();
+    const trigger = current?.trigger ?? meta?.trigger;
+    const toolPolicy = current?.tool_policy ?? meta?.tool_policy;
+    const prefixPreserved = current?.prefix_preserved ?? meta?.prefix_preserved;
+    const parts = [
+      trigger ? `触发：${compactionTriggerLabel(trigger)}` : "",
+      toolPolicy ? `工具门：${compactionToolPolicyLabel(toolPolicy)}` : "",
+      typeof prefixPreserved === "boolean"
+        ? prefixPreserved
+          ? "前缀：保留原请求前缀"
+          : "前缀：未复用原模型路由前缀"
+        : "",
+    ];
+    return parts.filter(Boolean).join(" · ");
+  });
+  const prefixHashLabel = computed(() => {
+    const hash = audit()?.prefix_hash ?? metadata()?.prefix_hash;
+    if (!hash) return "";
+    return `前缀指纹：${hash.slice(0, 16)}…`;
+  });
+  const toolStatsLabel = computed(() => {
+    const current = audit();
+    const meta = metadata();
+    const requested = current?.tool_calls_requested ?? meta?.tool_calls_requested;
+    if (typeof requested !== "number") return "";
+    const denied = current?.tool_calls_denied ?? meta?.tool_calls_denied ?? 0;
+    const executed = current?.tool_calls_executed ?? meta?.tool_calls_executed ?? 0;
+    const rounds = current?.tool_rounds ?? meta?.tool_rounds ?? 0;
+    return `工具调用：请求 ${requested} · 拒绝 ${denied} · 临时执行 ${executed} · 工具轮次 ${rounds}`;
+  });
+  const toolDecisionItems = computed(() =>
+    (audit()?.rounds ?? [])
+      .flatMap((round, roundIndex) =>
+        (round.tool_decisions ?? []).map((decision, decisionIndex) => ({
+          id: `tool-decision-${round.round ?? roundIndex}-${decisionIndex}`,
+          line: compactionToolDecisionLabel({
+            ...decision,
+            round: decision.round ?? round.round,
+          }),
+        })),
+      ),
+  );
   const requestLabel = computed(() => {
     const request = audit()?.request;
     if (!request) return "";
@@ -117,6 +169,9 @@ export function CompactionInspect(props: { store: AppStore }) {
       request.fingerprint?.model_id ? `模型 ${request.fingerprint.model_id}` : "",
       typeof request.max_output_tokens === "number"
         ? `max output tokens ${request.max_output_tokens}`
+        : "",
+      typeof request.immutable_prefix_messages === "number"
+        ? `不可变前缀消息 ${request.immutable_prefix_messages} 条`
         : "",
       `tools ${request.tools?.length ?? 0}`,
       `temperature ${request.temperature ?? 0}`,
@@ -168,7 +223,8 @@ export function CompactionInspect(props: { store: AppStore }) {
     const current = audit()?.guarantees ?? [];
     if (current.length > 0) return current;
     return [
-      "摘要请求不携带工具定义，摘要助手无法调用工具。",
+      "摘要分叉保留当前请求的 system、工具目录与消息前缀，只在尾部追加压缩指令。",
+      "压缩模式工具调用由 Harness 工具门最终裁决；默认拒绝全部工具，不产生主线程工具事实或文件副作用。",
       "旧纪元事实只做遮蔽，原始事实与交接正文写入账本与 CAS。",
       "ContextEpochCompacted 与 ContextEpochOpened 在同一事务提交。",
       "摘要调用失败时当前纪元保持不变，可安全重试。",
@@ -289,6 +345,46 @@ export function CompactionInspect(props: { store: AppStore }) {
                       <Text class="select-text text-xs text-muted-foreground">
                         {`策略插件：${pluginLabel()}`}
                       </Text>
+                    )}
+                  </If>
+                  <If when={policyLine().length > 0}>
+                    {() => (
+                      <Text class="select-text text-xs text-muted-foreground">
+                        {policyLine()}
+                      </Text>
+                    )}
+                  </If>
+                  <If when={prefixHashLabel().length > 0}>
+                    {() => (
+                      <Text class="select-text text-xs text-muted-foreground">
+                        {prefixHashLabel()}
+                      </Text>
+                    )}
+                  </If>
+                  <If when={toolStatsLabel().length > 0}>
+                    {() => (
+                      <Text
+                        testID={INSPECT_IDS.compactionToolStats}
+                        class="select-text text-xs text-muted-foreground"
+                      >
+                        {toolStatsLabel()}
+                      </Text>
+                    )}
+                  </If>
+                  <If when={toolDecisionItems().length > 0}>
+                    {() => (
+                      <View testID={INSPECT_IDS.compactionToolDecisions} class="gap-0.5">
+                        <Text class="select-none text-xs font-semibold text-muted-foreground">
+                          工具门裁决
+                        </Text>
+                        <Each of={toolDecisionItems()} key={(entry) => entry.id}>
+                          {(entry) => (
+                            <Text class="select-text text-xs text-muted-foreground">
+                              {`· ${entry().line}`}
+                            </Text>
+                          )}
+                        </Each>
+                      </View>
                     )}
                   </If>
                 </View>

@@ -2,7 +2,7 @@
 
 use crate::catalog::ModelCatalog;
 use crate::config::{ProviderConfigError, ProviderDialect};
-use crate::normalize::{normalize_messages_for_dialect, strip_foreign_provider_options};
+use crate::normalize::{normalize_request_messages, strip_foreign_provider_options};
 use anthropic::Client;
 use anthropic::error::{CallError, StreamError};
 use anthropic::types::messages::{
@@ -163,12 +163,13 @@ fn assemble_anthropic_wire_request(
     resolved: &HashMap<String, Vec<u8>>,
     catalog: &ModelCatalog,
 ) -> AnthropicWireRequest {
-    let normalized_messages =
-        normalize_messages_for_dialect(&req.messages, ProviderDialect::AnthropicMessages);
+    let (normalized_messages, immutable_prefix_len) =
+        normalize_request_messages(req, ProviderDialect::AnthropicMessages);
     let provider_options =
         strip_foreign_provider_options(&req.provider_options, ProviderDialect::AnthropicMessages);
     let mut role_groups: Vec<(bool, Vec<ContentBlockParam>)> = Vec::new();
-    let mut push_block = |is_user: bool, block: ContentBlockParam| {
+    let mut prefix_group_indices: Vec<usize> = Vec::new();
+    let mut push_block = |is_user: bool, block: ContentBlockParam, is_prefix: bool| {
         if let Some((last_is_user, blocks)) = role_groups.last_mut()
             && *last_is_user == is_user
         {
@@ -176,20 +177,32 @@ fn assemble_anthropic_wire_request(
             return;
         }
         role_groups.push((is_user, vec![block]));
+        if is_prefix {
+            prefix_group_indices.push(role_groups.len() - 1);
+        }
     };
 
-    for msg in &normalized_messages {
+    for (index, msg) in normalized_messages.iter().enumerate() {
+        let is_prefix = immutable_prefix_len.is_some_and(|len| index < len);
         match msg {
             ProviderMessage::User {
                 content,
                 attachments,
             } => {
                 if attachments.is_empty() {
-                    push_block(true, ContentBlockParam::Text(TextBlockParam::new(content)));
+                    push_block(
+                        true,
+                        ContentBlockParam::Text(TextBlockParam::new(content)),
+                        is_prefix,
+                    );
                     continue;
                 }
                 if !content.is_empty() {
-                    push_block(true, ContentBlockParam::Text(TextBlockParam::new(content)));
+                    push_block(
+                        true,
+                        ContentBlockParam::Text(TextBlockParam::new(content)),
+                        is_prefix,
+                    );
                 }
                 let model_id = req.fingerprint.model_id.as_str();
                 for attachment in attachments {
@@ -206,6 +219,7 @@ fn assemble_anthropic_wire_request(
                                 ContentBlockParam::Image(ImageBlockParam::new(
                                     ImageBlockParamSource::base64(b64, media_type),
                                 )),
+                                is_prefix,
                             );
                         }
                         (Some(bytes), None) if attachment.content_type == "application/pdf" => {
@@ -215,6 +229,7 @@ fn assemble_anthropic_wire_request(
                                 ContentBlockParam::Document(DocumentBlockParam::new(
                                     DocumentBlockParamSource::base64(b64),
                                 )),
+                                is_prefix,
                             );
                         }
                         _ => {
@@ -224,6 +239,7 @@ fn assemble_anthropic_wire_request(
                                     "[attachment omitted: {}, {}B, cas={}]",
                                     attachment.content_type, attachment.byte_len, short_hash
                                 ))),
+                                is_prefix,
                             );
                         }
                     }
@@ -235,6 +251,7 @@ fn assemble_anthropic_wire_request(
                     ContentBlockParam::Text(TextBlockParam::new(format!(
                         "[historical_fact:{label}]\n{body}"
                     ))),
+                    is_prefix,
                 );
             }
             ProviderMessage::ToolResult {
@@ -246,14 +263,18 @@ fn assemble_anthropic_wire_request(
                 let block = ToolResultBlockParam::new(tool_call_id.as_str())
                     .content(content.clone())
                     .is_error(*is_error);
-                push_block(true, ContentBlockParam::ToolResult(block));
+                push_block(true, ContentBlockParam::ToolResult(block), is_prefix);
             }
             ProviderMessage::Assistant {
                 content,
                 tool_calls,
             } => {
                 if !content.is_empty() {
-                    push_block(false, ContentBlockParam::Text(TextBlockParam::new(content)));
+                    push_block(
+                        false,
+                        ContentBlockParam::Text(TextBlockParam::new(content)),
+                        is_prefix,
+                    );
                 }
                 for tc in tool_calls {
                     let input_val: serde_json::Value = serde_json::from_str(&tc.arguments_json)
@@ -263,11 +284,12 @@ fn assemble_anthropic_wire_request(
                         .name(tc.wire_name.as_str())
                         .input(input_val)
                         .build();
-                    push_block(false, ContentBlockParam::ToolUse(tu));
+                    push_block(false, ContentBlockParam::ToolUse(tu), is_prefix);
                 }
             }
         }
     }
+    drop(push_block);
 
     if role_groups.is_empty() {
         role_groups.push((
@@ -276,12 +298,20 @@ fn assemble_anthropic_wire_request(
         ));
     }
 
-    // ~keep 在倒数第二条消息的最后一个内容块上打 ephemeral 缓存断点，提高长对话前缀命中率。
-    if role_groups.len() >= 2 {
-        let bp_idx = role_groups.len() - 2;
-        if let Some(last_block) = role_groups[bp_idx].1.last_mut() {
-            apply_cache_control_to_block(last_block);
-        }
+    // ~keep 普通请求在倒数第二条消息打 ephemeral 断点；压缩分叉沿用原前缀的第二末组，
+    // 不因追加尾部而挪动旧前缀缓存断点。
+    let bp_idx = if immutable_prefix_len.is_some() {
+        prefix_group_indices
+            .len()
+            .checked_sub(2)
+            .and_then(|index| prefix_group_indices.get(index).copied())
+    } else {
+        role_groups.len().checked_sub(2)
+    };
+    if let Some(bp_idx) = bp_idx
+        && let Some(last_block) = role_groups[bp_idx].1.last_mut()
+    {
+        apply_cache_control_to_block(last_block);
     }
 
     let messages: Vec<MessageParam> = role_groups

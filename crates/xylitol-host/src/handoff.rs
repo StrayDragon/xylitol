@@ -7,14 +7,14 @@ use uuid::Uuid;
 use xylitol_core::CoreEngine;
 use xylitol_providers::{
     COMPACTION_AUDIT_CAS_KEY, COMPACTION_METADATA_KEY, CONTEXT_DELTA_SNAPSHOT_KEY, CompactionAudit,
-    CompactionError, CompactionInput, DEFAULT_RETAINED_USER_TURNS, SUMMARY_PREVIEW_MAX_CHARS,
-    SharedCompactionPlugin, build_context_delta_snapshot, compaction_metadata,
-    estimate_facts_tokens as estimate_facts, estimate_text_tokens as estimate_text,
-    extract_recent_user_turns, previous_summary_from_rollup, render_fact_transcript,
+    CompactionError, CompactionInput, CompactionPolicyConfig, CompactionTrigger,
+    SUMMARY_PREVIEW_MAX_CHARS, SharedCompactionRuntime, build_context_delta_snapshot,
+    compaction_metadata, estimate_facts_tokens as estimate_facts,
+    estimate_text_tokens as estimate_text, extract_recent_user_turns,
 };
 use xylitol_sdk::{
     CompactionStrategy, ContextEpochProjection, CoreError, CorrelationId, EpochRollup, Fact,
-    FactEnvelope, PayloadOrCas, ThreadId, TokenUsage, VerificationStatus,
+    FactEnvelope, LlmRequest, PayloadOrCas, ThreadId, TokenUsage, VerificationStatus,
 };
 
 /// Git 锚点子进程的硬超时。
@@ -46,6 +46,9 @@ pub struct ExplicitHandoff {
     pub summary_text: String,
     pub summary_truncated: bool,
     pub audit: Option<CompactionAudit>,
+    pub policy_id: Option<String>,
+    pub policy_version: Option<String>,
+    pub prefix_hash: Option<String>,
 }
 
 /// 采集确定性工作区锚点（无本纪元事实时仅继承已有快照基线）。
@@ -263,20 +266,31 @@ fn next_rollup_from_epoch(
 /// 不可变工作区锚点写入 CAS，再由 `execute_explicit_handoff` 原子切换纪元。
 #[allow(clippy::too_many_arguments)]
 pub async fn build_compaction_handoff(
-    plugin: &SharedCompactionPlugin,
-    model_id: &str,
+    runtime: &SharedCompactionRuntime,
+    trigger: CompactionTrigger,
+    prefix_request: LlmRequest,
+    policy_config: &CompactionPolicyConfig,
+    metadata_model_id: &str,
     active_epoch: &ContextEpochProjection,
     facts: &[FactEnvelope],
     anchors: &WorkspaceAnchors,
     instructions: Option<&str>,
-    tokens_before: u64,
     context_window_tokens: u64,
-    max_output_tokens: u32,
     cancel: CancellationToken,
 ) -> Result<ExplicitHandoff, CompactionError> {
+    let source_model_id = prefix_request.fingerprint.model_id.clone();
+    let plan = runtime
+        .plan(
+            trigger,
+            &source_model_id,
+            context_window_tokens,
+            policy_config,
+        )
+        .await?;
+    let recent_turns = extract_recent_user_turns(facts, active_epoch, plan.retain_user_turns);
     let input = CompactionInput {
-        model_id: model_id.to_owned(),
-        manifest: active_epoch.manifest.clone(),
+        trigger,
+        prefix_request,
         source_thread_id: active_epoch.thread_id.to_string(),
         source_epoch_id: active_epoch.epoch_id.to_string(),
         source_seq_start: active_epoch.start_seq,
@@ -295,15 +309,11 @@ pub async fn build_compaction_handoff(
         }),
         instructions: instructions.map(ToOwned::to_owned),
         anchors_markdown: render_anchors(anchors),
-        transcript: render_fact_transcript(facts, active_epoch),
-        recent_turns: extract_recent_user_turns(facts, active_epoch, DEFAULT_RETAINED_USER_TURNS),
-        previous_summary: previous_summary_from_rollup(&active_epoch.rollup),
-        tokens_before_estimate: tokens_before,
-        max_output_tokens,
+        recent_turns,
         context_window_tokens,
     };
-    let compaction = plugin.compact(input, cancel).await?;
-    let metadata = compaction_metadata(&compaction, None, model_id);
+    let compaction = runtime.compact(input, &plan, cancel).await?;
+    let metadata = compaction_metadata(&compaction, None, metadata_model_id);
     let mut next_rollup = next_rollup_from_epoch(anchors, Some(active_epoch));
     next_rollup
         .extensions
@@ -320,6 +330,9 @@ pub async fn build_compaction_handoff(
         usage: compaction.usage,
         summary_text: compaction.summary_text,
         summary_truncated,
+        policy_id: Some(compaction.audit.plugin_id.clone()),
+        policy_version: Some(compaction.audit.plugin_version.clone()),
+        prefix_hash: Some(compaction.audit.prefix_hash.clone()),
         audit: Some(compaction.audit),
     })
 }
@@ -358,6 +371,9 @@ pub fn build_fork_handoff(
         usage: TokenUsage::default(),
         summary_text: String::new(),
         summary_truncated: false,
+        policy_id: None,
+        policy_version: None,
+        prefix_hash: None,
         audit: None,
     }
 }

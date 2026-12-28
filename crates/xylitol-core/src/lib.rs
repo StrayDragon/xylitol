@@ -14,7 +14,7 @@ pub use defaults::{
 };
 pub use engine::{
     BootReconcileReport, Clock, CompactionDecision, ContextWindowGuard, CoreDependencies,
-    CoreEngine, CreateThreadRequest, ManualClock, ResolveDecisionOutcome, SubmitInputOutcome,
-    SubmitInputRequest, SystemClock, TurnLease,
+    CoreEngine, CreateThreadRequest, EphemeralToolResult, ManualClock, ResolveDecisionOutcome,
+    SubmitInputOutcome, SubmitInputRequest, SystemClock, TurnLease,
 };
 pub use upcaster::{UpcastFn, UpcasterRegistry};

@@ -315,6 +315,7 @@ fn lenient_router_records_missing_key_and_returns_actionable_hint() {
         max_output_tokens: None,
         temperature: None,
         provider_options: BTreeMap::new(),
+        immutable_prefix_messages: None,
     };
     let (delta_tx, _delta_rx) = mpsc::channel(4);
     let err = futures_executor_block_on(router.complete(req, delta_tx, CancellationToken::new()))

@@ -3,7 +3,7 @@
 use crate::config::ProviderDialect;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
-use xylitol_sdk::{CasRef, ProviderMessage, ProviderToolCall, ToolCallId};
+use xylitol_sdk::{CasRef, LlmRequest, ProviderMessage, ProviderToolCall, ToolCallId};
 
 /// 中断后缺失闭合结果时补写的结构化错误正文。
 const MISSING_TOOL_RESULT_CONTENT: &str = "tool execution did not complete";
@@ -12,6 +12,48 @@ const MAX_ANTHROPIC_TOOL_CALL_ID_LEN: usize = 64;
 
 /// 按目标方言归一化消息序列，避免跨厂商 ID 非法、角色断裂与孤儿工具结果触发上游 HTTP 400。
 pub fn normalize_messages_for_dialect(
+    messages: &[ProviderMessage],
+    dialect: ProviderDialect,
+) -> Vec<ProviderMessage> {
+    normalize_messages_for_dialect_with_prefix(messages, dialect, None)
+}
+
+/// 按声明的不可变前缀边界归一化：前缀与尾部各自处理同角色合并、孤儿配对与 ID 重映射，
+/// 保证压缩分叉的旧前缀线协议字节不变，尾部指令只追加在新的原生消息块中。
+pub fn normalize_messages_for_dialect_with_prefix(
+    messages: &[ProviderMessage],
+    dialect: ProviderDialect,
+    immutable_prefix_messages: Option<usize>,
+) -> Vec<ProviderMessage> {
+    let Some(prefix_len) =
+        immutable_prefix_messages.filter(|len| *len > 0 && *len < messages.len())
+    else {
+        return normalize_segment(messages, dialect);
+    };
+    let mut out = normalize_segment(&messages[..prefix_len], dialect);
+    out.extend(normalize_segment(&messages[prefix_len..], dialect));
+    out
+}
+
+/// 供方言 wire 构造器使用的请求级归一化；返回值同时给出归一化后的不可变前缀消息数。
+pub fn normalize_request_messages(
+    req: &LlmRequest,
+    dialect: ProviderDialect,
+) -> (Vec<ProviderMessage>, Option<usize>) {
+    let Some(prefix_len) = req
+        .immutable_prefix_messages
+        .filter(|len| *len > 0 && *len < req.messages.len())
+    else {
+        return (normalize_segment(&req.messages, dialect), None);
+    };
+    let mut prefix = normalize_segment(&req.messages[..prefix_len], dialect);
+    let suffix = normalize_segment(&req.messages[prefix_len..], dialect);
+    let normalized_prefix_len = prefix.len();
+    prefix.extend(suffix);
+    (prefix, Some(normalized_prefix_len))
+}
+
+fn normalize_segment(
     messages: &[ProviderMessage],
     dialect: ProviderDialect,
 ) -> Vec<ProviderMessage> {

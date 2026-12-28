@@ -17,6 +17,8 @@ export const INSPECT_IDS = {
   compactionTrigger: "inspect-compaction-trigger",
   compactionSummary: "inspect-compaction-summary",
   compactionOperations: "inspect-compaction-operations",
+  compactionToolStats: "inspect-compaction-tool-stats",
+  compactionToolDecisions: "inspect-compaction-tool-decisions",
   compactionGuarantees: "inspect-compaction-guarantees",
   compactionCommunication: "inspect-compaction-communication",
   compactionError: "inspect-compaction-error",

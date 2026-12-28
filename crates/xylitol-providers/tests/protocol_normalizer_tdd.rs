@@ -197,6 +197,7 @@ fn encoders_strip_foreign_options_before_building_wire_requests() {
             "openai".into(),
             serde_json::json!({"reasoning": {"effort": "high", "encrypted_content": "secret"}}),
         )]),
+        immutable_prefix_messages: None,
     };
     let wire_json = build_anthropic_wire_request(&anthropic_req)
         .to_json_value()
@@ -219,6 +220,7 @@ fn encoders_strip_foreign_options_before_building_wire_requests() {
             "anthropic".into(),
             serde_json::json!({"thinking": {"type": "enabled"}}),
         )]),
+        immutable_prefix_messages: None,
     };
     let create = build_create_response(&openai_req);
     let body = serde_json::to_value(&create).expect("serialize openai request");
@@ -862,11 +864,11 @@ fn guard_config(max_consecutive_compactions: u32) -> HarnessConfigSnapshot {
     config.extensions.insert(
         PROVIDER_EXTENSIONS_NAMESPACE.into(),
         serde_json::json!({
-            "context_window": 1000,
+            "context_window": 6000,
             "window_policy": {
                 "clear_ratio": 0.2,
-                "compact_ratio": 1.0,
-                "emergency_compact_ratio": 1.0,
+                "compact_ratio": 0.3,
+                "emergency_compact_ratio": 0.3,
                 "keep_recent_steps": 4,
                 "max_consecutive_compactions": max_consecutive_compactions,
                 "expose_meter": false
@@ -931,11 +933,12 @@ async fn default_window_guard_caps_consecutive_compactions_and_resets_on_new_use
             },
         },
         system_blocks: vec!["sys".into()],
-        messages: vec![user("long context ".repeat(300).as_str())],
+        messages: vec![user("long context ".repeat(600).as_str())],
         tools: vec![],
         max_output_tokens: None,
         temperature: None,
         provider_options: BTreeMap::new(),
+        immutable_prefix_messages: None,
     };
     let mut epoch = make_epoch("test-model", 1);
     let facts = vec![
@@ -1033,5 +1036,204 @@ async fn default_window_guard_caps_consecutive_compactions_and_resets_on_new_use
     assert_eq!(
         resumed.next_rollup.extensions[COMPACTION_STREAK_KEY],
         serde_json::json!({"count": 0, "last_user_seq": 4})
+    );
+}
+
+fn wire_request(
+    model_id: &str,
+    messages: Vec<ProviderMessage>,
+    tools: Vec<ToolDescriptor>,
+) -> LlmRequest {
+    LlmRequest {
+        fingerprint: CachePrefixFingerprint {
+            model_id: model_id.into(),
+            manifest: EpochManifest {
+                harness_config_hash: "c".repeat(64),
+                tool_manifest_hash: "t".repeat(64),
+            },
+        },
+        system_blocks: vec!["shared system prefix".into()],
+        messages,
+        tools,
+        max_output_tokens: Some(1024),
+        temperature: None,
+        provider_options: BTreeMap::from([("reasoning_effort".into(), serde_json::json!("high"))]),
+        immutable_prefix_messages: None,
+    }
+}
+
+fn fork_request(mut req: LlmRequest, tail: &str) -> LlmRequest {
+    let prefix_len = req.messages.len();
+    req.messages.push(user(tail));
+    req.immutable_prefix_messages = Some(prefix_len);
+    req
+}
+
+#[test]
+fn normalizer_can_preserve_adjacent_user_boundary_without_merging_tail() {
+    let messages = vec![user("first"), user("second")];
+    let merged = normalize_messages_for_dialect(&messages, ProviderDialect::OpenAiResponses);
+    assert_eq!(merged.len(), 1);
+    let preserved = normalize_messages_for_dialect_with_prefix(
+        &messages,
+        ProviderDialect::OpenAiResponses,
+        Some(1),
+    );
+    assert_eq!(preserved.len(), 2);
+    assert!(matches!(&preserved[0], ProviderMessage::User { content, .. } if content == "first"));
+    assert!(matches!(&preserved[1], ProviderMessage::User { content, .. } if content == "second"));
+}
+
+#[test]
+fn openai_wire_prefix_stays_identical_when_tail_is_appended() {
+    let tools = vec![make_tool_desc("read")];
+    let messages = vec![
+        user("first user request"),
+        assistant(vec![tool_call(
+            "tc_read",
+            "read",
+            "{\"path\":\"src/lib.rs\"}",
+        )]),
+        tool_result("tc_read", "read", "file body"),
+        user("last user request"),
+    ];
+    let base = wire_request("gpt-5.4", messages.clone(), tools.clone());
+    let fork = fork_request(base.clone(), "compaction instruction");
+    let base_wire = serde_json::to_value(build_create_response(&base)).unwrap();
+    let fork_wire = serde_json::to_value(build_create_response(&fork)).unwrap();
+
+    let base_input = base_wire["input"].as_array().expect("base input items");
+    let fork_input = fork_wire["input"].as_array().expect("fork input items");
+    assert!(fork_input.len() > base_input.len());
+    assert_eq!(&fork_input[..base_input.len()], &base_input[..]);
+    for field in [
+        "instructions",
+        "tools",
+        "prompt_cache_key",
+        "reasoning",
+        "model",
+    ] {
+        assert_eq!(
+            fork_wire.get(field),
+            base_wire.get(field),
+            "OpenAI wire field `{field}` must stay identical"
+        );
+    }
+    assert_eq!(fork.messages.len(), base.messages.len() + 1);
+    assert!(matches!(
+        fork.messages.last().unwrap(),
+        ProviderMessage::User { .. }
+    ));
+    assert_eq!(fork.immutable_prefix_messages, Some(base.messages.len()));
+}
+
+#[test]
+fn openai_wire_prefix_does_not_merge_adjacent_user_prefix_and_tail() {
+    let messages = vec![user("first"), user("second")];
+    let base = wire_request("gpt-5.4", messages.clone(), vec![]);
+    let fork = fork_request(base.clone(), "compaction instruction");
+    let base_wire = serde_json::to_value(build_create_response(&base)).unwrap();
+    let fork_wire = serde_json::to_value(build_create_response(&fork)).unwrap();
+    let base_input = base_wire["input"].as_array().unwrap();
+    let fork_input = fork_wire["input"].as_array().unwrap();
+    assert_eq!(base_input.len(), 1);
+    assert_eq!(fork_input.len(), 2);
+    assert_eq!(fork_input[0], base_input[0]);
+    assert!(fork_input[1].to_string().contains("compaction instruction"));
+}
+
+#[test]
+fn anthropic_wire_prefix_keeps_original_cache_breakpoint_and_appends_only_tail_blocks() {
+    let tools = vec![make_tool_desc("read")];
+    let messages = vec![
+        user("first user request"),
+        assistant(vec![tool_call(
+            "tc_read",
+            "read",
+            "{\"path\":\"src/lib.rs\"}",
+        )]),
+        tool_result("tc_read", "read", "file body"),
+        user("last user request"),
+    ];
+    let base = wire_request("claude-opus", messages.clone(), tools.clone());
+    let fork = fork_request(base.clone(), "compaction instruction");
+    let base_wire = build_anthropic_wire_request(&base).to_json_value().unwrap();
+    let fork_wire = build_anthropic_wire_request(&fork).to_json_value().unwrap();
+
+    let base_messages = base_wire["messages"].as_array().unwrap();
+    let fork_messages = fork_wire["messages"].as_array().unwrap();
+    assert_eq!(base_messages.len(), 3);
+    assert_eq!(fork_messages.len(), 3);
+    assert_eq!(base_messages[0], fork_messages[0]);
+    assert_eq!(base_messages[1], fork_messages[1]);
+    assert!(
+        base_messages[1]["content"]
+            .to_string()
+            .contains("cache_control")
+    );
+    assert_eq!(base_messages[1], fork_messages[1]);
+    let base_blocks = base_messages[2]["content"].as_array().unwrap();
+    let fork_blocks = fork_messages[2]["content"].as_array().unwrap();
+    assert_eq!(fork_blocks.len(), base_blocks.len() + 1);
+    assert_eq!(&fork_blocks[..base_blocks.len()], &base_blocks[..]);
+    assert!(
+        fork_blocks
+            .last()
+            .unwrap()
+            .to_string()
+            .contains("compaction instruction")
+    );
+    for field in ["system", "tools", "model"] {
+        assert_eq!(
+            fork_wire.get(field),
+            base_wire.get(field),
+            "Anthropic wire field `{field}` must stay identical"
+        );
+    }
+    assert_eq!(fork.immutable_prefix_messages, Some(base.messages.len()));
+}
+
+#[test]
+fn anthropic_wire_with_assistant_tail_keeps_prefix_messages_verbatim_and_adds_new_user_group() {
+    let messages = vec![
+        user("first user request"),
+        ProviderMessage::Assistant {
+            content: "assistant closing".into(),
+            tool_calls: vec![],
+        },
+    ];
+    let base = wire_request("claude-opus", messages.clone(), vec![]);
+    let fork = fork_request(base.clone(), "compaction instruction");
+    let base_wire = build_anthropic_wire_request(&base).to_json_value().unwrap();
+    let fork_wire = build_anthropic_wire_request(&fork).to_json_value().unwrap();
+    let base_messages = base_wire["messages"].as_array().unwrap();
+    let fork_messages = fork_wire["messages"].as_array().unwrap();
+    assert_eq!(base_messages.len(), 2);
+    assert_eq!(fork_messages.len(), 3);
+    assert_eq!(&fork_messages[..2], &base_messages[..]);
+    assert_eq!(fork_messages[2]["role"], "user");
+    assert!(
+        fork_messages[2]
+            .to_string()
+            .contains("compaction instruction")
+    );
+}
+
+#[test]
+fn anthropic_wire_prefix_ending_in_user_appends_block_without_rewriting_existing_blocks() {
+    let messages = vec![user("first"), user("second")];
+    let base = wire_request("claude-opus", messages.clone(), vec![]);
+    let fork = fork_request(base.clone(), "compaction instruction");
+    let base_wire = build_anthropic_wire_request(&base).to_json_value().unwrap();
+    let fork_wire = build_anthropic_wire_request(&fork).to_json_value().unwrap();
+    let base_blocks = base_wire["messages"][0]["content"].as_array().unwrap();
+    let fork_blocks = fork_wire["messages"][0]["content"].as_array().unwrap();
+    assert_eq!(base_blocks.len(), 1);
+    assert_eq!(fork_blocks.len(), 2);
+    assert_eq!(fork_blocks[0], base_blocks[0]);
+    assert!(
+        fork_blocks[1]
+            .to_string()
+            .contains("compaction instruction")
     );
 }

@@ -2,11 +2,10 @@
 
 use crate::catalog::ModelCatalog;
 use crate::compaction::{
-    CompactionAudit, CompactionError, CompactionInput, DEFAULT_RETAINED_USER_TURNS,
-    DEFAULT_SUMMARY_MAX_OUTPUT_TOKENS, SharedCompactionPlugin, SummaryCompactionPlugin,
-    estimate_facts_tokens, extract_recent_user_turns, previous_summary_from_rollup,
-    render_fact_transcript,
+    CompactionAudit, CompactionError, CompactionInput, CompactionPolicyConfig, CompactionTrigger,
+    DEFAULT_SUMMARY_MAX_OUTPUT_TOKENS, extract_recent_user_turns, render_fact_transcript,
 };
+use crate::compaction_runtime::{CompactionRuntime, SharedCompactionRuntime};
 use crate::config::{
     configured_context_window, configured_max_output_tokens, configured_provider_options,
     configured_system_preamble, configured_window_policy,
@@ -508,6 +507,7 @@ impl ContextProjector for EpochProjector {
             }),
             temperature: None,
             provider_options: configured_provider_options(config),
+            immutable_prefix_messages: None,
         };
 
         // ~keep Stage A 廉价大输出清理（0 LLM 调用）：仅在 Guided/Neutral 超出 clear_ratio 时收缩旧工具输出。
@@ -770,16 +770,23 @@ fn render_context_delta_snapshot(snapshot: &serde_json::Value) -> String {
 /// OT2 可插拔窗口压力守卫（`Frontier` 仅守 90–95% 防爆底线，`Guided`/`Neutral` 在阈值触发极简摘要回水）。
 pub struct DefaultWindowGuard {
     catalog: Arc<ModelCatalog>,
-    compaction_plugin: SharedCompactionPlugin,
+    compaction_runtime: SharedCompactionRuntime,
 }
 
 impl DefaultWindowGuard {
     /// 构造默认窗口压力守卫。
     pub fn new(summarizer: Arc<dyn ModelProvider>, catalog: Arc<ModelCatalog>) -> Self {
-        let compaction_plugin = Arc::new(SummaryCompactionPlugin::new(summarizer));
+        Self::with_runtime(Arc::new(CompactionRuntime::new(summarizer)), catalog)
+    }
+
+    /// 使用宿主共享的压缩执行器构造窗口守卫。
+    pub fn with_runtime(
+        compaction_runtime: SharedCompactionRuntime,
+        catalog: Arc<ModelCatalog>,
+    ) -> Self {
         Self {
             catalog,
-            compaction_plugin,
+            compaction_runtime,
         }
     }
 
@@ -849,8 +856,19 @@ impl DefaultWindowGuard {
             }
         }
 
+        let policy_config = CompactionPolicyConfig::from_snapshot(config);
+        let plan = self
+            .compaction_runtime
+            .plan(
+                CompactionTrigger::AutoWindow,
+                &req.fingerprint.model_id,
+                effective_window,
+                &policy_config,
+            )
+            .await
+            .map_err(CompactionError::to_core_error)?;
         let transcript = render_fact_transcript(facts, epoch);
-        let recent_turns = extract_recent_user_turns(facts, epoch, DEFAULT_RETAINED_USER_TURNS);
+        let recent_turns = extract_recent_user_turns(facts, epoch, plan.retain_user_turns);
         let mut anchors = render_compaction_anchors(epoch, req);
         if !anchors.is_empty() {
             anchors.push('\n');
@@ -858,12 +876,9 @@ impl DefaultWindowGuard {
         if transcript.trim().is_empty() && recent_turns.is_empty() && anchors.trim().is_empty() {
             return Ok(None);
         }
-        let summary_max_output = configured_max_output_tokens(config)
-            .unwrap_or(DEFAULT_SUMMARY_MAX_OUTPUT_TOKENS)
-            .min(DEFAULT_SUMMARY_MAX_OUTPUT_TOKENS);
         let compaction_input = CompactionInput {
-            model_id: req.fingerprint.model_id.clone(),
-            manifest: req.fingerprint.manifest.clone(),
+            trigger: CompactionTrigger::AutoWindow,
+            prefix_request: req.clone(),
             source_thread_id: epoch.thread_id.to_string(),
             source_epoch_id: epoch.epoch_id.to_string(),
             source_seq_start: epoch.start_seq,
@@ -880,16 +895,12 @@ impl DefaultWindowGuard {
             }),
             instructions: None,
             anchors_markdown: anchors,
-            transcript,
             recent_turns,
-            previous_summary: previous_summary_from_rollup(&epoch.rollup),
-            tokens_before_estimate: estimate_facts_tokens(facts),
-            max_output_tokens: summary_max_output,
             context_window_tokens: effective_window,
         };
         let compaction = self
-            .compaction_plugin
-            .compact(compaction_input, cancel)
+            .compaction_runtime
+            .compact(compaction_input, &plan, cancel)
             .await
             .map_err(CompactionError::to_core_error)?;
         let handoff_text = compaction.handoff_text.clone();
@@ -904,7 +915,7 @@ impl DefaultWindowGuard {
                 serde_json::Value::Array(snapshot),
             );
         }
-        let tokens_after = (handoff_text.chars().count() as u64).div_ceil(3);
+        let tokens_after = compaction.tokens_after_estimate;
         if has_new_user_input && tokens_after >= threshold.saturating_mul(85) / 100 {
             // ~keep 压缩后仍逼近阈值时同样计入连续压缩，阻断「压缩 → 重读 → 再爆窗」自诱循环。
             streak_count = streak_count.saturating_add(1);

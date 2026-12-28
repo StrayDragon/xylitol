@@ -78,9 +78,37 @@ test("压缩事件行按真实元数据展示摘要与近似 token，并在 Insp
   expect(app.texts()).toContain("程序保障");
   expect(app.texts()).toContain("与 LLM API 的实际沟通（摘要助手）");
   expect(
-    app.texts().some((text) => text.includes("摘要请求不携带工具定义，摘要助手无法调用工具。")),
+    app
+      .texts()
+      .some((text) =>
+        text.includes("摘要分叉保留当前请求的 system、工具目录与消息前缀，只在尾部追加压缩指令。"),
+      ),
   ).toBe(true);
-  expect(app.texts().some((text) => text.includes("tools 0"))).toBe(true);
+  expect(app.texts().some((text) => text.includes("tools 1"))).toBe(true);
+  expect(app.texts().some((text) => text.includes("不可变前缀消息 1 条"))).toBe(true);
+  expect(
+    app
+      .texts()
+      .some((text) => text.includes("触发：手动 /compact · 工具门：拒绝全部工具 · 前缀：保留原请求前缀")),
+  ).toBe(true);
+  expect(app.texts()).toContain("工具门裁决");
+  expect(
+    app
+      .texts()
+      .some((text) => text.includes("工具调用：请求 1 · 拒绝 1 · 临时执行 0 · 工具轮次 1")),
+  ).toBe(true);
+  expect(
+    app
+      .texts()
+      .some((text) =>
+        text.includes("第 1 轮 · read · 压缩模式拒绝执行（compaction_mode_tool_unavailable）"),
+      ),
+  ).toBe(true);
+  expect(
+    app
+      .texts()
+      .some((text) => text.includes("摘要分叉共 2 轮 API 调用，合计用量（确定值）：输入 12,480")),
+  ).toBe(true);
 
   await app.keyboard.press("escape");
   await app.waitFor(byId(COMPOSER_IDS.input));

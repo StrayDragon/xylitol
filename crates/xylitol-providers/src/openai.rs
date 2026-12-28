@@ -3,7 +3,7 @@
 use crate::catalog::ModelCatalog;
 use crate::config::ProviderDialect;
 use crate::manifest::canonical_json_bytes;
-use crate::normalize::{normalize_messages_for_dialect, strip_foreign_provider_options};
+use crate::normalize::{normalize_request_messages, strip_foreign_provider_options};
 use async_openai::Client;
 use async_openai::config::OpenAIConfig;
 use async_openai::error::OpenAIError;
@@ -130,8 +130,8 @@ fn assemble_create_response(
     resolved: &HashMap<String, Vec<u8>>,
     catalog: &ModelCatalog,
 ) -> CreateResponse {
-    let normalized_messages =
-        normalize_messages_for_dialect(&req.messages, ProviderDialect::OpenAiResponses);
+    let (normalized_messages, _) =
+        normalize_request_messages(req, ProviderDialect::OpenAiResponses);
     let provider_options =
         strip_foreign_provider_options(&req.provider_options, ProviderDialect::OpenAiResponses);
     let instructions = if req.system_blocks.is_empty() {

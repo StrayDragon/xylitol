@@ -14,7 +14,7 @@ use uuid::Uuid;
 use xylitol_core::{CompactionDecision, ContextWindowGuard, CreateThreadRequest, ManualClock};
 use xylitol_host::*;
 use xylitol_providers::{
-    COMPACTION_SYSTEM_PROMPT, CONTEXT_DELTA_SNAPSHOT_KEY, DefaultWindowGuard, ModelCatalog,
+    COMPACTION_USER_INSTRUCTION, CONTEXT_DELTA_SNAPSHOT_KEY, DefaultWindowGuard, ModelCatalog,
     configured_profile_tools,
 };
 use xylitol_sdk::*;
@@ -223,10 +223,12 @@ impl ModelProvider for IntegrationProvider {
         _cancel: CancellationToken,
     ) -> Result<LlmResponse, ProviderError> {
         self.seen.lock().unwrap().push(req.clone());
-        if req
-            .system_blocks
-            .iter()
-            .any(|block| block == COMPACTION_SYSTEM_PROMPT)
+        if req.immutable_prefix_messages.is_some()
+            && matches!(
+                req.messages.last(),
+                Some(ProviderMessage::User { content, .. })
+                    if content.contains("CONTEXT CHECKPOINT COMPACTION")
+            )
         {
             return Ok(LlmResponse {
                 model_id: req.fingerprint.model_id.clone(),
@@ -932,7 +934,7 @@ async fn i2_compaction_persists_context_delta_snapshot_and_rehydrates_new_epoch(
     cfg.default_config.extensions.insert(
         "xylitol.providers".into(),
         serde_json::json!({
-            "context_window": 120,
+            "context_window": 4096,
             "window_policy": {
                 "clear_ratio": 0.4,
                 "compact_ratio": 0.0,
@@ -1008,11 +1010,22 @@ async fn i2_compaction_persists_context_delta_snapshot_and_rehydrates_new_epoch(
     );
     let seen = provider.seen_requests();
     assert_eq!(seen.len(), 2, "1 summary call + 1 compacted main call");
+    assert_eq!(
+        seen[0].immutable_prefix_messages,
+        Some(seen[0].messages.len() - 1),
+        "summary call keeps all prior messages as the immutable prefix"
+    );
+    assert!(matches!(
+        seen[0].messages.last(),
+        Some(ProviderMessage::User { content, .. })
+            if content.starts_with(COMPACTION_USER_INSTRUCTION)
+    ));
     assert!(
         seen[0]
             .system_blocks
             .iter()
-            .any(|block| block == COMPACTION_SYSTEM_PROMPT)
+            .any(|block| block.contains("stable preamble")),
+        "summary call preserves the original system prefix"
     );
     let main_system = seen[1].system_blocks.join("\n");
     assert!(main_system.contains("stable preamble"));

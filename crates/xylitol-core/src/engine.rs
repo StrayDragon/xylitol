@@ -221,6 +221,14 @@ pub trait ContextWindowGuard: Send + Sync {
     ) -> Result<Option<CompactionDecision>, CoreError>;
 }
 
+/// 不走事实账本与审批链的临时工具执行结果；仅压缩模式只读工具门可调用。
+#[derive(Debug, Clone)]
+pub struct EphemeralToolResult {
+    pub is_error: bool,
+    pub content: String,
+    pub exit_code: Option<i32>,
+}
+
 /// 事件驱动微内核主引擎。
 pub struct CoreEngine {
     store: Arc<dyn FactStore>,
@@ -467,6 +475,141 @@ impl CoreEngine {
         let guard = self.tools.read().expect("tools lock poisoned");
         let tools = guard.values().map(|t| t.descriptor().clone()).collect();
         ToolManifestSnapshot::canonical(1, tools)
+    }
+
+    /// 按当前线程配置、活动纪元与事实重建请求前缀；供手动 `/compact` 与模型切换交接使用。
+    pub async fn project_active_request(
+        &self,
+        thread_id: &ThreadId,
+    ) -> Result<LlmRequest, CoreError> {
+        let thread = self.load_thread(thread_id).await?;
+        let epoch = self
+            .store
+            .get_active_epoch(thread_id)
+            .await?
+            .ok_or_else(|| {
+                CoreError::InvalidOperation("thread has no active epoch to compact".into())
+            })?;
+        let facts = self
+            .read_decoded_thread_facts_from(thread_id, epoch.start_seq.saturating_sub(1))
+            .await?;
+        let config = self.effective_config(thread_id);
+        let manifest = self.build_tool_manifest_for(thread_id);
+        let active_est = estimate_active_context_tokens(&facts);
+        let meter = build_meter(&thread, &config, 0, Some(active_est));
+        self.projector
+            .project(&thread, &epoch, &facts, &config, &manifest, &meter)
+            .await
+    }
+
+    /// 在压缩分叉中临时执行单个只读工具：不写 `ToolCallPlanned` / `Completed` 等事实，
+    /// 不打开 `[[DecisionGate]]`，不向主线程总线发布增量；写工具在此边界直接拒绝。
+    pub async fn execute_ephemeral_tool(
+        &self,
+        thread_id: &ThreadId,
+        tool_call_id: &ToolCallId,
+        wire_name: &str,
+        arguments_json: &str,
+        cancel: CancellationToken,
+    ) -> Result<EphemeralToolResult, CoreError> {
+        let Some(tool) = self.resolve_tool_for(thread_id, wire_name) else {
+            return Ok(EphemeralToolResult {
+                is_error: true,
+                content: format!("tool `{wire_name}` is not registered"),
+                exit_code: None,
+            });
+        };
+        if tool.descriptor().side_effect != SideEffectClass::ReadOnly {
+            return Ok(EphemeralToolResult {
+                is_error: true,
+                content: format!(
+                    "tool `{wire_name}` is not read-only; ephemeral compaction execution only permits read-only tools"
+                ),
+                exit_code: None,
+            });
+        }
+        let arguments: serde_json::Value =
+            serde_json::from_str(arguments_json).map_err(|error| {
+                CoreError::InvalidOperation(format!("invalid tool arguments: {error}"))
+            })?;
+        let thread = self.load_thread(thread_id).await?;
+        let effective_root = self
+            .exec_driver
+            .resolve_project_root(thread_id, thread.effective_local_dir())
+            .await?;
+        let (delta_tx, mut delta_rx) = mpsc::channel::<EphemeralDelta>(64);
+        let drain = tokio::spawn(async move { while delta_rx.recv().await.is_some() {} });
+        let ctx = ToolExecContext {
+            thread_id: thread_id.clone(),
+            correlation_id: CorrelationId::from(format!("corr_compaction_{tool_call_id}")),
+            tool_call_id: tool_call_id.clone(),
+            exec_idempotency_key: IdempotencyKey::from(format!(
+                "compaction:{thread_id}:{tool_call_id}"
+            )),
+            effective_project_root: effective_root,
+            exec_driver: Arc::clone(&self.exec_driver),
+            cas: Arc::clone(&self.cas),
+            delta_tx,
+            cancel,
+        };
+        let outcome = tool.execute(ctx, arguments).await;
+        let _ = drain.await;
+        match outcome {
+            Ok(ToolExecOutput::Completed {
+                is_error,
+                output,
+                exit_code,
+            }) => {
+                let content = match output {
+                    PayloadOrCas::Inline { text } => text,
+                    PayloadOrCas::Cas(reference) => {
+                        match self.cas.get_bytes(&reference.blake3).await? {
+                            Some(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+                            None => format!(
+                                "[cas:{} {} bytes preview]\n{}",
+                                reference.blake3, reference.byte_len, reference.preview
+                            ),
+                        }
+                    }
+                };
+                Ok(EphemeralToolResult {
+                    is_error,
+                    content,
+                    exit_code,
+                })
+            }
+            Ok(ToolExecOutput::Aborted {
+                reason,
+                partial_output,
+            }) => {
+                let partial = partial_output
+                    .map(|payload| match payload {
+                        PayloadOrCas::Inline { text } => text,
+                        PayloadOrCas::Cas(reference) => format!(
+                            "[cas:{} {} bytes preview]\n{}",
+                            reference.blake3, reference.byte_len, reference.preview
+                        ),
+                    })
+                    .unwrap_or_default();
+                Ok(EphemeralToolResult {
+                    is_error: true,
+                    content: format!("tool `{wire_name}` aborted: {reason:?}\n{partial}"),
+                    exit_code: None,
+                })
+            }
+            Ok(ToolExecOutput::NeedsDecision(_)) => Ok(EphemeralToolResult {
+                is_error: true,
+                content: format!(
+                    "tool `{wire_name}` requires approval; compaction mode ephemeral tools cannot open a DecisionGate request"
+                ),
+                exit_code: None,
+            }),
+            Err(error) => Ok(EphemeralToolResult {
+                is_error: true,
+                content: error.to_string(),
+                exit_code: None,
+            }),
+        }
     }
 
     /// 启动两阶段无缝重连追赶任务（先订阅实时总线 -> 再拉积压 -> watermark 去重切换）。
