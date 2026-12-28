@@ -253,8 +253,8 @@ describe("XState v5 single-source MBT on app/src/navigation.ts", () => {
     expect(blockedSubmit.state.screen).toBe("S1_Start");
   });
 
-  test("分级 ESC 优先级：Overlay > Draft > Running > Inspect，Toast 不参与退栈", () => {
-    let state = createInitialNavigationState({ hasDraft: true, isRunning: true });
+  test("分级 ESC 优先级：Overlay > Running > Inspect，Toast 不参与退栈", () => {
+    let state = createInitialNavigationState({ isRunning: true });
     state = transitionNavigation(state, { type: "OPEN_INSPECT" }).state;
     state = transitionNavigation(state, { type: "PUSH_TOAST" }).state;
     state = transitionNavigation(state, { type: "OPEN_OVERLAY", kind: "helpSheet" }).state;
@@ -263,15 +263,15 @@ describe("XState v5 single-source MBT on app/src/navigation.ts", () => {
     expect(s1.state.overlay).toBe("none");
 
     const s2 = transitionNavigation(s1.state, { type: "ESC" });
-    expect(s2.effects).toEqual(["clear_draft"]);
-    expect(s2.state.context.hasDraft).toBe(false);
+    expect(s2.effects).toEqual(["cancel_turn_and_pause_queue"]);
+    expect(s2.state.context.isRunning).toBe(false);
 
     const s3 = transitionNavigation(s2.state, { type: "ESC" });
-    expect(s3.effects).toEqual(["cancel_turn_and_pause_queue"]);
-    expect(s3.state.context.isRunning).toBe(false);
+    expect(s3.state.screen).toBe("S2_Conversation");
 
     const s4 = transitionNavigation(s3.state, { type: "ESC" });
-    expect(s4.state.screen).toBe("S2_Conversation");
+    expect(s4.changed).toBe(false);
+    expect(s4.state.toast).toBe("visible");
 
     const s5 = transitionNavigation(s4.state, { type: "ESC" });
     expect(s5.state.toast).toBe("visible");

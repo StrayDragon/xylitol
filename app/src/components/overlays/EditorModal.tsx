@@ -1,5 +1,5 @@
 // ~keep
-// 全屏编辑弹层：Alt+E 经单真源 overlay 打开，Dialog + Editor 显式 flex-1/height 占行，不改 raw mode、不调用 $EDITOR。
+// 全屏编辑弹层：Ctrl+G 经单真源 overlay 打开，Dialog + Editor 显式 flex-1/height 占行，不改 raw mode、不调用 $EDITOR。
 
 import { platform, Text, View, windowSize } from "nsh";
 import type { AppStore } from "../../store";

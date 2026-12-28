@@ -229,7 +229,7 @@ export function CommandPalette(props: { store: AppStore }) {
                 />
               </View>
               <Text class="select-none text-xs text-muted-foreground">
-                {`共 ${ACTION_REGISTRY.length} 个动作；终端保留键 Ctrl+M 与 Ctrl+G 会被机械拒绝`}
+                {`共 ${ACTION_REGISTRY.length} 个动作；终端保留键 Ctrl+M 会被机械拒绝`}
               </Text>
             </View>
           )}

@@ -228,7 +228,13 @@ export function App(props: { store?: AppStore }) {
         handler();
       };
       try {
-        unbinds.push(keymap.bind(row.binding, safeHandler(guarded), { when: "always" }));
+        unbinds.push(
+          keymap.bind(row.binding, safeHandler(guarded), {
+            when: "always",
+            // ~keep TUI TextInput 会把 Ctrl+G 视为离场键；编辑器快捷键必须在聚焦输入框时先于它触发。
+            overFocused: row.actionId === ACTION_IDS.composerEditorModal,
+          }),
+        );
       } catch {
         // ~keep 保留键与非法键位在入库校验阶段已拒绝，此处仅防御原生绑定异常。
       }

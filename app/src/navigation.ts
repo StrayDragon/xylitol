@@ -62,7 +62,6 @@ export interface UiNavigationContext {
   docks: DocksState;
   inspectTab: InspectTab;
   isReadOnly: boolean;
-  hasDraft: boolean;
   isRunning: boolean;
   hasPendingDecision: boolean;
   isPinnedToBottom: boolean;
@@ -78,9 +77,7 @@ export interface UiNavigationState {
   context: UiNavigationContext;
 }
 
-export type UiNavigationEffect =
-  | "clear_draft"
-  | "cancel_turn_and_pause_queue";
+export type UiNavigationEffect = "cancel_turn_and_pause_queue";
 
 export type UiNavigationEvent =
   | { type: "SUBMIT_PROMPT" }
@@ -105,10 +102,9 @@ export type UiNavigationEvent =
   | { type: "RESIZE"; viewportClass: ViewportClass; cols?: number }
   | { type: "SWITCH_SURFACE"; surface: SurfaceKind }
   | {
-      type: "SYNC_FLAGS";
-      isReadOnly?: boolean;
-      hasDraft?: boolean;
-      isRunning?: boolean;
+    type: "SYNC_FLAGS";
+    isReadOnly?: boolean;
+    isRunning?: boolean;
       hasPendingDecision?: boolean;
     };
 
@@ -166,7 +162,6 @@ function buildInitialContext(
         },
     inspectTab: overrides?.inspectTab ?? "traceAndDiff",
     isReadOnly: overrides?.isReadOnly ?? false,
-    hasDraft: overrides?.hasDraft ?? false,
     isRunning: overrides?.isRunning ?? false,
     hasPendingDecision: overrides?.hasPendingDecision ?? false,
     isPinnedToBottom: overrides?.isPinnedToBottom ?? true,
@@ -234,7 +229,6 @@ export function createUiNavigationMachine(
     },
     guards: {
       canMutate: ({ context }) => !context.isReadOnly,
-      hasDraft: ({ context }) => context.hasDraft,
       isRunning: ({ context }) => context.isRunning,
       canShowDocks: ({ context }) => canShowDocks(context),
       dockFallbackLeft: ({ context, event }) =>
@@ -249,7 +243,6 @@ export function createUiNavigationMachine(
         event.type === "MOVE_DOCK_PAGE" && context.docks[event.fromEdge].open,
     },
     actions: {
-      clear_draft: () => {},
       cancel_turn_and_pause_queue: () => {},
     },
   }).createMachine({
@@ -259,11 +252,7 @@ export function createUiNavigationMachine(
     on: {
       ESC: [
         {
-          guard: and([stateIn({ overlay: "none" }), "hasDraft"]),
-          actions: [assign({ hasDraft: false }), "clear_draft"],
-        },
-        {
-          guard: and([stateIn({ overlay: "none" }), not("hasDraft"), "isRunning"]),
+          guard: and([stateIn({ overlay: "none" }), "isRunning"]),
           actions: [assign({ isRunning: false }), "cancel_turn_and_pause_queue"],
         },
       ],
@@ -376,7 +365,6 @@ export function createUiNavigationMachine(
           if (event.type !== "SYNC_FLAGS") return {};
           return {
             ...(event.isReadOnly !== undefined ? { isReadOnly: event.isReadOnly } : {}),
-            ...(event.hasDraft !== undefined ? { hasDraft: event.hasDraft } : {}),
             ...(event.isRunning !== undefined ? { isRunning: event.isRunning } : {}),
             ...(event.hasPendingDecision !== undefined
               ? { hasPendingDecision: event.hasPendingDecision }
@@ -394,7 +382,6 @@ export function createUiNavigationMachine(
               SUBMIT_PROMPT: {
                 guard: "canMutate",
                 target: "S2_Conversation",
-                actions: assign({ hasDraft: false }),
               },
               OPEN_THREAD: "S2_Conversation",
               OPEN_INSPECT: {
@@ -452,7 +439,7 @@ export function createUiNavigationMachine(
               },
               CLOSE_INSPECT: "S2_Conversation",
               ESC: {
-                guard: and([stateIn({ overlay: "none" }), not("hasDraft"), not("isRunning")]),
+                guard: and([stateIn({ overlay: "none" }), not("isRunning")]),
                 target: "S2_Conversation",
               },
             },
@@ -477,7 +464,7 @@ export function createUiNavigationMachine(
           visible: {
             on: {
               TOAST_TIMEOUT: "idle",
-              // ~keep 瞬态 Toast 只由超时或显式关闭退场，Esc 分级退栈不抢占取消与清草稿路径。
+              // ~keep Esc 分级退栈保留输入草稿，只负责关闭浮层、取消运行与 Inspect 返回；瞬态 Toast 仅由超时或显式关闭退场。
             },
           },
         },
@@ -522,7 +509,6 @@ export function isSameNavigationState(a: UiNavigationState, b: UiNavigationState
     ca.viewportCols === cb.viewportCols &&
     ca.inspectTab === cb.inspectTab &&
     ca.isReadOnly === cb.isReadOnly &&
-    ca.hasDraft === cb.hasDraft &&
     ca.isRunning === cb.isRunning &&
     ca.hasPendingDecision === cb.hasPendingDecision &&
     ca.isPinnedToBottom === cb.isPinnedToBottom &&
@@ -569,9 +555,7 @@ function hydrateSnapshotFromState(
 function extractNavEffects(actions: readonly ExecutableActionObject[]): UiNavigationEffect[] {
   const effects: UiNavigationEffect[] = [];
   for (const action of actions) {
-    if (action.type === "clear_draft" || action.type === "cancel_turn_and_pause_queue") {
-      effects.push(action.type);
-    }
+    if (action.type === "cancel_turn_and_pause_queue") effects.push(action.type);
   }
   return effects;
 }

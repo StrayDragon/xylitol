@@ -745,8 +745,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     const prevToast = nav().toast;
     const res = navMachine.dispatch(event);
     const effects = res.effects.filter(
-      (e): e is UiNavigationEffect =>
-        e === "clear_draft" || e === "cancel_turn_and_pause_queue",
+      (e): e is UiNavigationEffect => e === "cancel_turn_and_pause_queue",
     );
     if (res.changed) {
       batch(() => {
@@ -764,7 +763,6 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       toasts.set([]);
     }
     for (const effect of effects) {
-      if (effect === "clear_draft") clearComposerDraft();
       if (effect === "cancel_turn_and_pause_queue") cancel();
     }
     if (prevOverlay !== "none" && res.state.overlay === "none") {
@@ -775,7 +773,6 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
 
   const syncNavFlags = (patch: {
     isReadOnly?: boolean;
-    hasDraft?: boolean;
     isRunning?: boolean;
     hasPendingDecision?: boolean;
   }) => {
@@ -850,18 +847,8 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
 
   const isReadOnly = () => principal().role === "viewer";
 
-  const syncComposerFlags = () => {
-    syncNavFlags({
-      hasDraft:
-        composerDraft().trim().length > 0 ||
-        composerAttachments().length > 0 ||
-        composerPasteChips().length > 0,
-    });
-  };
-
   const setComposerDraft = (text: string) => {
     composerDraft.set(text);
-    syncComposerFlags();
   };
 
   const clearComposerDraft = () => {
@@ -872,7 +859,6 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       composerGeneration.update((n) => n + 1);
       localAttachmentCache.clear();
     });
-    syncComposerFlags();
   };
 
   const pushComposerHistory = (text: string) => {
@@ -890,7 +876,6 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       if (rows.some((item) => item.blake3 === ref.blake3)) return rows;
       return [...rows, ref];
     });
-    syncComposerFlags();
   };
   const addComposerAttachmentFor = (
     ref: CasRef,
@@ -910,7 +895,6 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
 
   const removeComposerAttachment = (blake3: string) => {
     composerAttachments.update((rows) => rows.filter((item) => item.blake3 !== blake3));
-    syncComposerFlags();
   };
 
   const addComposerPasteChip = (text: string) => {
@@ -922,7 +906,6 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       expanded: false,
     };
     composerPasteChips.update((rows) => [...rows, chip]);
-    syncComposerFlags();
   };
 
   const toggleComposerPasteChip = (id: string) => {
@@ -933,7 +916,6 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
 
   const removeComposerPasteChip = (id: string) => {
     composerPasteChips.update((rows) => rows.filter((chip) => chip.id !== id));
-    syncComposerFlags();
   };
 
   const putCasBlob = async (req: PutCasBlobRequest): Promise<CasRef | null> => {
@@ -1889,7 +1871,6 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       isRunning: attached.thread.status === "running",
       hasPendingDecision: (attached.pending_decisions ?? []).length > 0,
     });
-    if (resetConversation) syncComposerFlags();
   };
 
   const streamHandlers = (threadId: string): StreamHandlers => ({

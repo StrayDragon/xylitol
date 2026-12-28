@@ -26,7 +26,7 @@ const flush = async (): Promise<void> => {
   for (let index = 0; index < 12; index += 1) await Promise.resolve();
 };
 
-test("UI-001/002/003/004：S1 命令面板自动聚焦、过滤计数、居中限宽且 Esc 只清底层草稿", async () => {
+test("UI-001/002/003/004：S1 命令面板自动聚焦、过滤计数、居中限宽且 Esc 保留底层草稿", async () => {
   const app = await open("../../../App.tsx", { width: 1600, height: 900 });
   await app.type(byId(EMPTY_STATE_IDS.input), "保留草稿");
   await app.keyboard.press("mod+k");
@@ -47,7 +47,7 @@ test("UI-001/002/003/004：S1 命令面板自动聚焦、过滤计数、居中�
   expect(app.shows(byId(OVERLAY_IDS.commandPalette))).toBe(false);
   expect(app.value(byId(EMPTY_STATE_IDS.input))).toBe("保留草稿");
   await app.keyboard.press("escape");
-  expect(app.value(byId(EMPTY_STATE_IDS.input))).toBe("");
+  expect(app.value(byId(EMPTY_STATE_IDS.input))).toBe("保留草稿");
   app.dispose();
 });
 
@@ -86,7 +86,7 @@ test("UI-008：编辑器承接草稿、Tab 不改写文本且关闭不重复拼�
   await app.type(byId(EMPTY_STATE_IDS.input), "开始");
   await app.submit(byId(EMPTY_STATE_IDS.input));
   await app.type(byId(COMPOSER_IDS.input), "abc");
-  await app.keyboard.press("alt+e");
+  await app.keyboard.press("ctrl+g");
   await app.waitFor(byId(OVERLAY_IDS.editorModalEditor));
   expect(app.value(byId(OVERLAY_IDS.editorModalEditor))).toBe("abc");
 
@@ -101,7 +101,7 @@ test("UI-008：编辑器承接草稿、Tab 不改写文本且关闭不重复拼�
   expect(app.shows(byId(OVERLAY_IDS.editorModal))).toBe(false);
   expect(app.value(byId(COMPOSER_IDS.input))).toBe(edited);
 
-  await app.keyboard.press("alt+e");
+  await app.keyboard.press("ctrl+g");
   await app.waitFor(byId(OVERLAY_IDS.editorModalEditor));
   expect(app.value(byId(OVERLAY_IDS.editorModalEditor))).toBe(edited);
   await app.keyboard.press("escape");
@@ -168,8 +168,7 @@ test("UI-016/017/027：运行态可输入/Steer/排队，Esc 取消收到终态�
   expect(app.value(byId(COMPOSER_IDS.input))).toBe("临时草稿");
 
   await app.keyboard.press("escape");
-  expect(app.value(byId(COMPOSER_IDS.input))).toBe("");
-  await app.keyboard.press("escape");
+  expect(app.value(byId(COMPOSER_IDS.input))).toBe("临时草稿");
   await app.waitUntil(() => app.texts().some((text) => text.includes("轮次已取消：user_cancelled")));
   expect(app.texts(byId(FOOTER_IDS.status)).join("")).toContain("ready");
   expect(app.shows(byId(COMPOSER_IDS.followupPaused))).toBe(true);

@@ -65,7 +65,7 @@ class RacingTransport extends MemoryMockTransport {
   }
 }
 
-test("Composer 三色补全可采纳、Esc 分级清草稿、历史上下与长粘贴折叠", async () => {
+test("Composer 三色补全可采纳、Esc 保留草稿、历史上下与长粘贴折叠", async () => {
   const app = await open("../../../App.tsx", { width: 1600, height: 900 });
   await app.type(byId(EMPTY_STATE_IDS.input), "开始");
   await app.submit(byId(EMPTY_STATE_IDS.input));
@@ -97,7 +97,8 @@ test("Composer 三色补全可采纳、Esc 分级清草稿、历史上下与长�
   expect(app.shows(byId(COMPOSER_IDS.completion))).toBe(false);
   expect(app.value(byId(COMPOSER_IDS.input))).toBe("/");
   await app.keyboard.press("escape");
-  expect(app.value(byId(COMPOSER_IDS.input))).toBe("");
+  expect(app.value(byId(COMPOSER_IDS.input))).toBe("/");
+  await app.clear(byId(COMPOSER_IDS.input));
 
   await app.type(byId(COMPOSER_IDS.input), "第一条");
   await app.submit(byId(COMPOSER_IDS.input));
@@ -225,12 +226,12 @@ test("HelpSheet 消费动态键位与命令，CommandPalette 自定义后 Esc �
   expect(app.value(byId(COMPOSER_IDS.input))).toBe("z");
 });
 
-test("EditorModal 经 Alt+E 打开并显式占行，Esc 关闭归还输入焦点", async () => {
+test("EditorModal 经 Ctrl+G 打开并显式占行，Esc 关闭归还输入焦点", async () => {
   const app = await open("../../../App.tsx", { width: 1600, height: 900 });
   await app.type(byId(EMPTY_STATE_IDS.input), "开始");
   await app.submit(byId(EMPTY_STATE_IDS.input));
   await app.type(byId(COMPOSER_IDS.input), "编辑中的草稿");
-  await app.keyboard.press("alt+e");
+  await app.keyboard.press("ctrl+g");
   await app.waitFor(byId(OVERLAY_IDS.editorModal));
   expect(app.shows(byId(OVERLAY_IDS.editorModalEditor))).toBe(true);
   expect(
@@ -459,14 +460,14 @@ test("补全候选与模型预检按单调序号/查询键丢弃乱序旧结果"
   store.dispose();
 });
 
-test("快捷键入库机械拒绝保留键，MCP 五态归类完备", async () => {
+test("快捷键入库仅拒绝终端保留键 Ctrl+M，MCP 五态归类完备", async () => {
   const store = createAppStore(new MemoryMockTransport());
   await store.bootstrap();
   const rejected = store.setKeybinding(ACTION_IDS.composerEditorModal, "Ctrl+M");
   expect(rejected.valid).toBe(false);
   expect(rejected.reason ?? "").toContain("禁止绑定");
-  const rejectedG = store.setKeybinding(ACTION_IDS.composerEditorModal, "ctrl+g");
-  expect(rejectedG.valid).toBe(false);
+  const acceptedG = store.setKeybinding(ACTION_IDS.composerEditorModal, "ctrl+g");
+  expect(acceptedG.valid).toBe(true);
   const accepted = store.setKeybinding(ACTION_IDS.composerEditorModal, "ctrl+shift+p");
   expect(accepted.valid).toBe(true);
   expect(accepted.normalized).toBe("ctrl+shift+p");
@@ -518,7 +519,7 @@ test("EmptyState 直接响应 /model 命令，且模态弹窗不泄漏底层 Com
   await app.type(byId(EMPTY_STATE_IDS.input), "开始对话");
   await app.submit(byId(EMPTY_STATE_IDS.input));
   await app.type(byId(COMPOSER_IDS.input), "草稿内容");
-  await app.keyboard.press("alt+e");
+  await app.keyboard.press("ctrl+g");
   await app.waitFor(byId(OVERLAY_IDS.editorModal));
   expect(
     app.texts(byId(OVERLAY_IDS.editorModal)).some((text) => text.includes("折叠/展开代码块")),
@@ -556,7 +557,7 @@ test("EmptyState 输入 / 展示命令补全，采纳后仍可一次回车执行
   app.dispose();
 });
 
-test("Esc 四级同步：关闭 imageLightbox 不清草稿，Toast 只走显式关闭或超时", async () => {
+test("Esc 分级同步：关闭 imageLightbox 保留草稿，Toast 只走显式关闭或超时", async () => {
   const store = createAppStore(new MemoryMockTransport());
   await store.bootstrap();
   store.setComposerDraft("保留草稿");
@@ -568,7 +569,7 @@ test("Esc 四级同步：关闭 imageLightbox 不清草稿，Toast 只走显式�
   expect(store.composerDraft()).toBe("保留草稿");
 
   store.dispatchNav({ type: "ESC" });
-  expect(store.composerDraft()).toBe("");
+  expect(store.composerDraft()).toBe("保留草稿");
 
   const toastId = store.pushToast("提示", "info", 0);
   expect(store.nav().toast).toBe("visible");

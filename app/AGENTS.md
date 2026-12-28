@@ -13,7 +13,7 @@
 - **依赖单向**：Headless Core 零 UI 组件、零列宽与像素假设；Feature Views 禁止重做领域归约、禁止直调 `HostTransport`、禁止直接从 `nsh/base` 导入交互控件或手搓按钮。
 - **状态归属**：列表行展开态等 per-item 瞬态状态按稳定 id 存 Store，禁止在可复用行内新建局部 `signal()`。
 - **跨端分流**：端形态统一按 `platform.idiom === "terminal"` 区分，禁用 `platform.desktop`。
-- **不可破坏红线**：严禁绑定 `Ctrl+M` 与 `Ctrl+G`，严禁私改终端 raw mode，严禁使用 `<WebView>`，严禁在组件中硬编码 `#hex` 或散落裸符号/Emoji。
+- **不可破坏红线**：严禁绑定 `Ctrl+M`，严禁私改终端 raw mode，严禁使用 `<WebView>`，严禁在组件中硬编码 `#hex` 或散落裸符号/Emoji。
 - **测试隔离**：`nsh test` 独立挂载夹具统一命名为 `*Fixture.tsx` 并置于 `__tests__/`，其专属 `testID` 不得混入生产 `*_IDS`，禁用 `Harness`（与 `Agent Harness` 撞词）与 `Sandbox`（与外部沙箱撞词）。
 
 ## 信息索引（SSOT 指针）

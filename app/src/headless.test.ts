@@ -485,14 +485,14 @@ test("命令目录包含 V1.0 命令且 /clear 不是别名", () => {
   expect(findCommand("/inspect compare")?.id).toBe("inspect");
 });
 
-test("keymap 拒绝 Ctrl+M 与 Ctrl+G 并校验动作 ID 前缀", () => {
+test("keymap 仅拒绝终端保留键 Ctrl+M 并校验动作 ID 前缀", () => {
   expect(validateKeybinding("Ctrl+M").valid).toBe(false);
-  expect(validateKeybinding("ctrl+g").valid).toBe(false);
+  expect(validateKeybinding("ctrl+g").valid).toBe(true);
   expect(validateKeybinding("CTRL+M").valid).toBe(false);
   expect(isReservedKeybinding("Control+M")).toBe(true);
   expect(validateKeybinding("ctrl+shift+m").valid).toBe(true);
   expect(validateKeybinding("mod+k").valid).toBe(true);
-  expect(() => assertValidKeybinding("Ctrl+G")).toThrow();
+  expect(assertValidKeybinding("Ctrl+G")).toBe("ctrl+g");
   expect(validateActionId(ACTION_IDS.commandInspect)).toBe(true);
   expect(validateActionId("command.inspect")).toBe(false);
   expect(validateActionId("xylitol::does.not.exist")).toBe(false);
@@ -500,6 +500,7 @@ test("keymap 拒绝 Ctrl+M 与 Ctrl+G 并校验动作 ID 前缀", () => {
     expect(action.id.startsWith("xylitol::")).toBe(true);
   }
   expect(validateKeymapBindings(defaultKeymapBindings()).valid).toBe(true);
+  expect(getAction(ACTION_IDS.composerEditorModal)?.defaultBinding).toBe("ctrl+g");
   expect(
     defaultKeymapBindings()
       .filter((binding) => binding.actionId === ACTION_IDS.dockToggleLeft)

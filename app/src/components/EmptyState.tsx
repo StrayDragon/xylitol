@@ -1,7 +1,7 @@
 // ~keep
 // 独立非持久起始空态（S1_Start）：复用 Store 草稿/附件/历史与共享提交补全控制器，首条输入同帧退场且不写入历史流。
 
-import { effect, keymap, Text, View } from "nsh";
+import { effect, keymap, platform, signal, Text, View } from "nsh";
 import { findCommand } from "../commands";
 import { ACTION_IDS } from "../keymap";
 import type { AppStore } from "../store";
@@ -12,6 +12,7 @@ import {
   useComposerCompletion,
   useComposerHistory,
 } from "./composerShared";
+import { shortcutLabel } from "./shortcutLabel";
 
 export const EMPTY_STATE_IDS = {
   root: "empty-state",
@@ -27,6 +28,8 @@ export const EMPTY_STATE_IDS = {
 } as const;
 
 export function EmptyState(props: { store: AppStore }) {
+  const selectionStart = signal(0);
+  const selectionEnd = signal(0);
   const {
     completionRows,
     completionIndex,
@@ -35,6 +38,15 @@ export function EmptyState(props: { store: AppStore }) {
     setCompletionIndex,
   } = useComposerCompletion(props.store);
   const { navigateHistory, insertNewline, resetHistory } = useComposerHistory(props.store);
+  const inputEditingEnabled = () => {
+    const overlay = props.store.nav().overlay;
+    return overlay === "none" || overlay === "completion";
+  };
+  const hasComposerContent = () =>
+    props.store.composerDraft().length > 0 ||
+    props.store.composerAttachments().length > 0 ||
+    props.store.composerPasteChips().length > 0;
+  const hasSelection = () => selectionEnd() > selectionStart();
 
   const modelLabel = () => {
     const catalog = props.store.models();
@@ -119,6 +131,29 @@ export function EmptyState(props: { store: AppStore }) {
     return keymap.bind("tab", safeHandler(acceptSelection), { when: "always" });
   });
 
+  effect(() => {
+    if (platform.idiom !== "terminal") return;
+    if (!inputEditingEnabled()) return;
+    if (hasSelection()) return;
+    const content = hasComposerContent();
+    const running = props.store.nav().context.isRunning;
+    if (!content && !running) return;
+    return keymap.bind(
+      "ctrl+c",
+      safeHandler(() => {
+        if (hasSelection()) return;
+        if (hasComposerContent()) {
+          props.store.clearComposerDraft();
+          selectionStart.set(0);
+          selectionEnd.set(0);
+          return;
+        }
+        if (props.store.nav().context.isRunning) props.store.cancel();
+      }),
+      { when: "always", overFocused: true },
+    );
+  });
+
   return (
     <View testID={EMPTY_STATE_IDS.root} class="flex-1 items-center justify-center gap-3 px-4">
       <View class="items-center gap-1">
@@ -186,6 +221,10 @@ export function EmptyState(props: { store: AppStore }) {
               }}
               onSubmit={({ text }) => handleSubmit(text)}
               onFocus={() => props.store.setFocusZone("composer")}
+              onSelectionChange={({ start, end }) => {
+                selectionStart.set(start);
+                selectionEnd.set(end);
+              }}
             />
             <Button
               testID={EMPTY_STATE_IDS.send}
@@ -199,7 +238,7 @@ export function EmptyState(props: { store: AppStore }) {
       </View>
 
       <Text testID={EMPTY_STATE_IDS.shortcuts} class="select-none text-xs text-muted-foreground">
-        Enter 发送 · Shift+Enter / Ctrl+J 换行 · Esc 清草稿 · / 命令 · @ 文件 · $ 技能
+        {`Enter 发送 · Shift+Enter/Ctrl+J 换行 · ${shortcutLabel("ctrl+g")} 编辑 · / 命令 · @ 文件 · $ 技能`}
       </Text>
     </View>
   );

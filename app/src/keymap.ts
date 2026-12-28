@@ -1,5 +1,5 @@
 // ~keep
-// 动作 ID 注册表与键位校验：所有动作以 `xylitol::` 命名，并拒绝终端保留的 Ctrl+M / Ctrl+G。
+// 动作 ID 注册表与键位校验：所有动作以 `xylitol::` 命名，并拒绝终端保留的 Ctrl+M。
 
 export type KeymapDispatchChannel = "action" | "composer_always" | "submit_behavior";
 
@@ -89,7 +89,7 @@ export const ACTION_REGISTRY: readonly ActionDefinition[] = Object.freeze([
   {
     id: ACTION_IDS.composerEditorModal,
     title: "打开全屏编辑弹窗",
-    defaultBinding: "alt+e",
+    defaultBinding: "ctrl+g",
     dispatch: "composer_always",
   },
   {
@@ -188,7 +188,7 @@ export const ACTION_REGISTRY: readonly ActionDefinition[] = Object.freeze([
   { id: ACTION_IDS.dismiss, title: "关闭浮层", defaultBinding: "escape", dispatch: "action" },
 ]);
 
-export const RESERVED_KEYBINDINGS: readonly string[] = Object.freeze(["ctrl+m", "ctrl+g"]);
+export const RESERVED_KEYBINDINGS: readonly string[] = Object.freeze(["ctrl+m"]);
 
 export interface KeybindingValidation {
   valid: boolean;

@@ -1,7 +1,7 @@
 // ~keep
 // Composer：左侧恒定提示符、多行输入与历史、三色补全、粘贴折叠与多模态附件、Running 键位、Follow-up 队列气泡与统一 Esc 路由。
 
-import { computed, effect, keymap, signal, Text, View, type PasteEvent } from "nsh";
+import { computed, effect, keymap, platform, signal, Text, View, type PasteEvent } from "nsh";
 import { findCommand } from "../commands";
 import { ACTION_IDS } from "../keymap";
 import { DOCK_MIN_COLS } from "../navigation";
@@ -93,6 +93,14 @@ export function Composer(props: { store: AppStore }) {
   const queuePaused = computed(() => Boolean(props.store.followUpPaused()[threadId()]));
 
   const hasSelection = () => selectionEnd() > selectionStart();
+  const inputEditingEnabled = () => {
+    const overlay = props.store.nav().overlay;
+    return overlay === "none" || overlay === "completion";
+  };
+  const hasComposerContent = () =>
+    props.store.composerDraft().length > 0 ||
+    props.store.composerAttachments().length > 0 ||
+    props.store.composerPasteChips().length > 0;
 
   const navigateHistoryKey = (direction: -1 | 1) => {
     if (props.store.nav().overlay === "completion") {
@@ -255,13 +263,25 @@ export function Composer(props: { store: AppStore }) {
   });
 
   effect(() => {
+    if (platform.idiom !== "terminal") return;
+    if (!inputEditingEnabled()) return;
+    if (hasSelection()) return;
+    const content = hasComposerContent();
+    const running = props.store.nav().context.isRunning;
+    if (!content && !running) return;
     return keymap.bind(
       "ctrl+c",
       safeHandler(() => {
         if (hasSelection()) return;
+        if (hasComposerContent()) {
+          props.store.clearComposerDraft();
+          selectionStart.set(0);
+          selectionEnd.set(0);
+          return;
+        }
         if (props.store.nav().context.isRunning) props.store.cancel();
       }),
-      { when: "always", passThrough: true },
+      { when: "always", overFocused: true },
     );
   });
 
@@ -278,16 +298,16 @@ export function Composer(props: { store: AppStore }) {
   const hintPlan = () => {
     const altEnter = shortcutLabel("alt+enter");
     const newline = `${shortcutLabel("shift+enter")}/${shortcutLabel("ctrl+j")}`;
-    const altEdit = shortcutLabel("alt+e");
+    const editKey = shortcutLabel("ctrl+g");
     const escape = shortcutLabel("escape");
     const enter = isRunning() ? "Enter 插队" : "Enter 发送";
     const full = `${enter} · ${altEnter} ${
       isRunning() ? "排队" : "加入队列"
-    } · ${newline} 换行 · ${altEdit} 编辑`;
-    const compact = `${enter} · ${altEnter} 排队 · ${newline} 换行 · ${altEdit} 编辑`;
+    } · ${newline} 换行 · ${editKey} 编辑`;
+    const compact = `${enter} · ${altEnter} 排队 · ${newline} 换行 · ${editKey} 编辑`;
     const narrow = `${enter} · ${altEnter} 排队 · ${shortcutLabel("ctrl+j")} 换行`;
     const minimal = `${enter} · ${altEnter} 排队`;
-    const fullEsc = `${escape} 清草稿/取消`;
+    const fullEsc = `${escape} 取消`;
     const compactEsc = `${escape} 取消`;
     const candidates = [
       { left: full, right: fullEsc },
