@@ -7,9 +7,9 @@
 XYlitol 的界面哲学是**克制、高信噪比、拒绝「方框堆叠」**（零阴影、零嵌套四面边框、零复古 `[IDLE]`/`[ok]` 方括号、零虚假 IDE chrome）。层级仅靠四条规则表达：
 
 1. **开放画布（`surface`）**：Agent 正文直接落在 1px 左侧时间轴导轨上；用户消息使用 `surface-variant`（`card`）色带，思考、工具、执行、差异、上下文压缩/交接等常规步骤使用低对比 Surface 色带区分层级。
-2. **高关注语义竖条（`FacetSurface` 2px）**：错误、失败/中止、崩溃待确认、回退检查点 warning、审批门与交互卡、Composer 与队列气泡、开放式 btw 旁路槽、外部注入来源、Toast 与浮层容器、Mermaid 源码回退提示使用左侧 2px 语义竖条（TUI 用单列 `▎`，Web/GUI 用 `border-l-2`）；思考两态、常规步骤、工具/执行/差异块与上下文压缩/交接展开摘要只使用低对比色带，不叠加竖条。
+2. **高关注语义竖条（`FacetSurface` 2px）**：错误、失败/中止、崩溃待确认、回退检查点 warning、审批门与交互卡、Composer 与队列气泡、开放式 btw 旁路槽、外部注入来源、Toast 与浮层容器、Mermaid 源码回退提示使用左侧 2px 语义竖条（TUI 用单列 `▎`，Web/GUI 用 `border-l-2`）；所有已完成且无错误的工具调用块（`status === "completed" && !isError`）使用左侧 2px 霜绿 `success` 竖条，与 `error`/`warning` 对称。思考两态、常规步骤与上下文压缩/交接展开摘要只使用低对比色带，不叠加竖条。
 3. **介入态凝聚（`surface-variant` + 左侧 2px 语义竖条）**：需要人工决策或输入时（`SurfaceCard`、`DecisionCard`、`InlineBanner`、`Composer`），靠 Surface 色带分层与左侧语义竖条凝聚视线。
-4. **零抖动选中与可折叠区悬停纪律**：列表项、Picker 选项、补全项与 Tab 选中态统一使用**整行高亮色带 + 前景加粗**（绝不前置 `>` 造成横向抖动，也**不在列表项左侧叠竖条**；左侧 2px 语义竖条专留给 `FacetSurface` 容器）。**任意可折叠区在指针移入时背景微微提亮**（TUI 复用 `nsh` 悬停色带，Web 用 `hover:` 轻提亮），整行支持点击或 `Enter`/`Space` 切换，箭头方向严格统一 `▸`（收起）/ `▾`（展开）。
+4. **零抖动选中与可折叠区悬停纪律**：列表项、Picker 选项、补全项与 Tab 选中态统一使用**整行高亮色带 + 前景加粗**（绝不前置 `>` 造成横向抖动，也**不在列表项左侧叠竖条**；左侧 2px 语义竖条专留给 `FacetSurface` 容器）。**任意可折叠区在指针移入时背景微微提亮**（TUI 复用 `nsh` 悬停色带，Web 用 `hover:` 轻提亮），整行支持点击或 `Enter`/`Space` 切换，箭头方向严格统一 `▸`（收起）/ `▾`（展开）。Mermaid 源码回退及同类错误/回退提示把状态标题与失败原因合并到同一行，且只显示 1 个状态图标，展开体内不再重复 `alert` 图标行。
 
 ### 用户可见文案纪律（去抽象化）
 内部架构术语（`ContextEpoch` / 纪元、晶脉节点、棱面、PTC）只留存于工程文档；面向用户的界面文案一律使用直觉表述（如「上下文已压缩 / 已交接」「已完成 · 3 步 · 4.2s」「脚本执行」）。
@@ -75,14 +75,14 @@ XYlitol 的界面哲学是**克制、高信噪比、拒绝「方框堆叠」**�
 | --- | --- | --- | --- | --- |
 | `brand` | 品牌 / 上下文整理 | `nf-md-hexagon_outline` (`U+F02D9`) | `⬡` | `*` |
 | `check` | 工具成功 / 通过 | `nf-oct-check_circle` (`U+F49E`) | `✓` | `ok` |
-| `error` | 工具失败 / 报错 | `nf-oct-x_circle` (`U+F49F`) | `✕` | `err` |
+| `error` | 工具失败 / 报错 | `nf-oct-x_circle` (`U+F52F`) | `✕` | `err` |
 | `running` | 运行中 / 思考流 | `nf-md-loading` (`U+F0772`) | `◉` | `..` |
 | `file` | `@file` 文件引用 | `nf-oct-file_code` (`U+F40D`) | `@` | `@` |
-| `skill` | `$skill` 技能触发 | `nf-cod-sparkle` (`U+EB99`) | `✦` | `$` |
+| `skill` | `$skill` 技能触发 | `nf-cod-sparkle` (`U+EC10`) | `✦` | `$` |
 | `branch` | Fork 分叉 / 旁路 | `nf-oct-git_branch` (`U+F418`) | `⑂` | `fork` |
-| `alert` | 审批门禁 / 警示 | `nf-md-shield_alert` (`U+F0483`) | `◬` | `!` |
+| `alert` | 审批门禁 / 警示 | `nf-md-shield_alert` (`U+F0ECC`) | `◬` | `!` |
 | `mcp` | MCP 服务 / Inspect | `nf-md-power_plug` (`U+F06A5`) | `◈` | `mcp` |
-| `prompt` / `agent` | 输入提示符 | `nf-cod-chevron_right` (`U+EB70`) | `❯` | `>` |
+| `prompt` / `agent` | 输入提示符 | `nf-cod-chevron_right` (`U+EAB6`) | `❯` | `>` |
 
 ### 4.2 高频状态与操作微符号（纯文本 Unicode，跨端统一）
 
@@ -112,15 +112,17 @@ Dock 左右开关在 Tier 1 使用 Nerd Font `nf-md-dock_left`（`U+F10AA`）与
   - Diff 视图宽度 `>= 120` 列默认 `split`，`< 120` 列 `unified`；
   - Dock 采用 `Slot → PaneGroup → View` 三层布局，唯一真源为 Headless 状态层的纯 reducer `dockLayout`；导航状态机、Store、命令面板、快捷键与拖拽落点只产出统一的 `DockLayoutCommand`。Slot 持有 `openIntent`（用户意图）、`open`（仅由 `openIntent && canShowDocks` 派生的可见性）与 `widthRatio`；PaneGroup 持有 `views`（该栏独占的 View 列表，单一归属）、互异且属于 `views` 的 `primary`/`split` 与 `splitRatio`；View 仅引用注册表 id。默认归属左栏 `[threads, mcp, btw, files, outline, tasks, logs, diffs]`、右栏 `[inspect, surface]`。跨栏移动当前 View 时源栏保持打开并选相邻新主视图（分屏自动合并），源栏排空则关闭并清意图；目标栏插首位并激活；空栏重开按默认视图补齐，已被他栏拥有的 View 不重复接管，全部被占时保持空组并呈现空态；
   - Dock 头部为单行紧凑布局：当前 View 以胶囊呈现视图图标（TUI `≡`、GUI 三条线性 SVG）、名称与 `序号/总数`（无视图时显示无视图与 `0/0`），胶囊打开紧凑网格选单（2 列 × 2 行、每页四个 View，可翻页并显示页码，首尾页按钮禁用）；网格项直接切换当前面板视图，主面板项附带「+分屏」动作，已处于 `primary` 或 `split` 的 View 不能再次分屏；分屏/移动/关闭为带可访问名称的独立图标按钮。`Alt+V` 打开当前激活 Dock 的选单、`Alt+N` 循环切换主视图、`Alt+S` 分屏、`Alt+W` 合并、`Alt+M` 将当前视图移至对侧栏；命令 `/dock <view|split|merge|move|menu> [view]`、`/split [view]`、`/merge` 与命令面板走同一指令入口，不绑定 `Ctrl+M`；
-  - 栏内上下分屏由 PaneGroup 的 `primary`/`split` 与 `splitRatio` 描述，分屏候选必须是本栏已有且非当前主视图的 View；上下分隔条可聚焦，支持指针拖拽或 `↑`/`↓` 步进、`Home`/`End` 到上下界（GUI 为 1pt 高细分隔线，hover/focus/拖拽时高亮为主色；TUI 以 `─` 字符呈现）；下方分屏有独立标题胶囊（仅提供切换动作）与「收起」按钮，合并只清空 `split` 并保留主视图；`splitRatio` 钳制在 `[0.2, 0.8]`，上下两面板按比例分配剩余高度；
+  - 每个 Dock 栏最多支持 3 个纵向分屏（归一化比例与相邻横向分隔条）；分屏候选必须是本栏已有且非当前主视图的 View；横向分隔条可聚焦，支持指针拖拽或 `↑`/`↓` 步进、`Home`/`End` 到上下界（GUI 为 1pt 高细分隔线，hover/focus/拖拽时高亮为主色；TUI 以 `─` 字符呈现）；每个分屏/Tab 头部提供独立的 `×` 关闭动作（仅关闭该单个分屏 Tab）；每个打开的 Dock 头部包含独立的整栏折叠开关图标（`dockLeftOpen` / `dockRightOpen`），与 Footer 的 `Ctrl+B` / `Ctrl+\` 及 GUI TopTabs 开关一致；合并只保留主视图；分屏比例钳制在 `[0.2, 0.8]`，各分屏按比例分配剩余高度；
   - Dock 宽度同样只存 `widthRatio`，由视口列数纯函数解析为列数并按运行时可用空间钳制、护住主栏最小宽度；左右栏同时打开且超出可用空间时从较大者回退。Dock 内侧边框分隔条支持指针拖拽与 `←`/`→`、`Home`/`End`，hover/active/focus 有可见反馈；空间不足仅隐藏显示并完整保留 `openIntent` 与布局，宽屏恢复后自动恢复可见（窄屏命令面板打开 Dock 仍回落既有覆盖层/Inspect 入口，不渲染实体侧栏）；
   - 桌面指针拖拽与 TUI 指令共用同一套落点契约：胶囊携带 `DockDragPayload`；落入 Dock 时按头部/上半区/下半区分派 `tabStrip`/`upper`/`lower` 落点并显示虚线 Ghost 提示与插入区域，落入主舞台左右外缘 20% 带时显示舞台 Ghost 落点并自动开栏停靠；`resolveDockDropCommand` 将落点还原为同一 `MOVE_VIEW` 指令，同槽同位置不产生指令；TUI 无指针拖拽，布局动作由键盘与命令承担；
   - C5 Footer 的左右栏提示是可点击开关：Tier 1 Nerd 共用同一 Dock 字形，打开态由按钮 `selected` 与高亮表达；Tier 2/3 使用开/关两态字形；同时显示动态绑定的快捷键，激活态仅反映实际可见性，空间不足隐藏时不点亮；
   - Composer 在 Running 态锁定：`Enter = Steer`、`Shift+Enter`（Kitty/CSI-u）与 `Ctrl+J`（通用 0x0A）= 换行、`Alt+Enter` / `Ctrl+Enter` = Follow-up 排队、`mod+shift+enter` = 立即插队；`Ctrl+G` 打开内置编辑器；快捷键展示交由 `keymap.label` 自动适配 macOS 与 Linux；
-  - 选择型浮层（命令面板、模型选择、线程与 MCP、帮助速查）采用非遮蔽形态：TUI 把面板锚定在窗口底部（输入区之上）且不使用背景填色遮罩，Web/GUI 使用半透明 scrim 加浮动面板，底层对话保持可辨识；全屏编辑弹窗（`Ctrl+G`）保留全屏形态；
+  - 统一等宽输入区锚定浮层：命令面板（C7a）、`/model`（C7b）、线程与 MCP（C7c）、帮助速查（C7e）与 `/slash` / `@files` / `$skills` 补全浮层（`CompletionMenu`）统一锚定在输入区（含 Composer 顶部 1 行保留槽）正上方，与输入区严格等宽、清晰边框，浮在对话流之上且不挤压 `Transcript` 重排，绝不遮挡输入区与底栏；TUI 遵守 W8，由无填色外框承担清晰边框、内层独立填色 Surface 承担背景；Web/GUI 使用清晰边框浮动面板覆盖对话流上方，底层对话保持可辨识；补全浮层绝不抢输入焦点；全屏编辑弹窗（`Ctrl+G`）保留全屏模态形态；
+  - Composer 顶部固定保留 1 行高度独立槽位（TUI `16pt` = 1 Cell，Web/GUI `20–24pt`），使对话流底行永不紧贴输入框，并为输入区上方浮层提供稳定锚点；
+  - C8 通知槽分层：TUI 使用非聚焦右上角 `<Overlay>`（3 行内容 + 自动边框，`C1 TopTabs` 可见时下移 1 行；严禁使用 `ToastStack`），Web/GUI 使用 `ToastStack(topRight)`；常驻异常通知（`budget_exhausted` / `rate_limited` / `host_disconnected` / `needs_recovery` / `missing_api_key`）位于瞬态 Toast 之上，不自动超时，显示条数/标题摘要与点击动作入口（打开模型选择、立即重连、跳转 Inspect/人工裁决），对话流顶部不再占用整行 `InlineBanner`（零顶部行税）；瞬态 Toast 仍按 2.5s 自动退场；
   - 对话流中 Agent 主回复头部只显示品牌图标（TUI 品牌 glyph、Web/GUI 16×16 六边形 SVG，读屏名 `XYlitol`）与模型名/effort 合并摘要，不显示「XYlitol」文字；思考态只保留「思考中 / 已思考」两个标题，两态均可展开/收起并共用同一普通步骤背景块与折叠行结构（展开态无左侧 2px 竖条），展开后才显示推理正文；
   - 用户消息不使用「你」标签：图标与正文、插队标或外部来源文字处于同一内容行，时间戳位于首行最右且不随长文换行移位；长文本在弹性内容列内折行，时间戳顶部对齐、右边界与正文列右侧一致；附件位于正文行下方并与内容列左对齐；时间缺失时不保留占位；普通用户行统一使用 `surface-variant` 色带与一致的左右留白，外部注入来源保留 `skill` 语义竖条与来源文字；
-  - Mermaid 按单次围栏扫描生成的单一有序分段原位渲染，保持正文、图、后续正文的原始顺序；未闭合或渲染中的块默认折叠为单行稳定头（`mermaid · 生成中` / `mermaid · 渲染中`），不随 token 长高、不显示示例或假图，后续未闭合围栏不影响前面已闭合图；每个围栏闭合且渲染就绪后原位自动展开真实结果，用户可收起/展开并独立切换源码（源码视图与块展开态分开，按稳定 `sourceHash + ordinal` 存 Store，`live→final` 复用）；解析失败或超宽在原位回退源码并保留 warning 竖条；TUI 使用 merman Unicode/CJK 文本图并按主栏实际可用列宽（扣除可见 Dock 宽度与留白）重算，Web/GUI 使用宿主返回的 SVG 矢量图且键不含宽度；宽度变化期间保留旧 ready 图，直到新结果到达或回退；
+  - Mermaid 按单次围栏扫描生成的单一有序分段原位渲染，保持正文、图、后续正文的原始顺序；未闭合或渲染中的块默认折叠为单行稳定头（`mermaid · 生成中` / `mermaid · 渲染中`），不随 token 长高、不显示示例或假图，后续未闭合围栏不影响前面已闭合图；每个围栏闭合且渲染就绪后原位自动展开真实结果，用户可收起/展开并独立切换源码（源码视图与块展开态分开，按稳定 `sourceHash + ordinal` 存 Store，`live→final` 复用）；解析失败或超宽在原位回退源码并保留 warning 竖条，回退标题与失败原因合并为单行（`mermaid · 源码回退 · 解析失败或超出可用宽度`）且只显示 1 个状态图标，展开体内不出现重复的 `alert` 图标行；TUI 使用 merman Unicode/CJK 文本图并按主栏实际可用列宽（扣除可见 Dock 宽度与留白）重算，Web/GUI 使用宿主返回的 SVG 矢量图且键不含宽度；宽度变化期间保留旧 ready 图，直到新结果到达或回退；
   - 上下文压缩与交接按真实事件渲染单个虚线分隔行：行内显示事件名称、明确标注的近似 token 与展开/收起摘要；展开为普通步骤背景块（无左侧 2px 竖条，沿用折叠行结构），展示结构化摘要、压缩比、API 实际 usage、原始记录提示与 Inspect 入口；活动纪元摘要由 Inspect 与事件展开承接；Inspect 诚实展示压缩策略与触发、前缀保持与指纹、Harness 工具门裁决、程序保障与摘要助手和 LLM API 的实际请求、响应及每轮 usage；
   - TUI 输入框沿用终端行编辑习惯（`Ctrl+A` / `Ctrl+E` / `Ctrl+U` 等）；Web/GUI 输入框沿用平台原生编辑、选择、复制、粘贴与撤销习惯；`Ctrl+C` 在 TUI 中先清空当前输入内容（草稿、附件、粘贴芯片），输入为空且运行中时先取消运行，再次按下由宿主退出；存在文本选区时保留复制行为；
   - Esc 分级退栈顺序为关闭浮层 → 取消运行 → S3_Inspect 返回对话，输入草稿保留；瞬态 Toast（C8）仅由超时或显式关闭退场；

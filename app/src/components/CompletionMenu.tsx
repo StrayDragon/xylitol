@@ -6,9 +6,8 @@ import type { CompletionRow } from "./completion";
 import { completionWindow } from "./composerShared";
 import {
   Button,
-  FacetSurface,
+  FloatingOverlay,
   Icon,
-  MOTION_CLASSES,
   TONE_CLASSES,
 } from "../ui";
 import { completionIcon, completionKindLabel } from "./completion";
@@ -36,11 +35,11 @@ export function CompletionMenu(props: CompletionMenuProps) {
   );
 
   return (
-    <FacetSurface
+    <FloatingOverlay
+      open={true}
       testID={props.testID}
       tone="primary"
-      elevation="well"
-      class={`gap-0.5 ${MOTION_CLASSES.hoverSurface}`}
+      surface="code"
     >
       <View class="flex-row items-center justify-between gap-2 px-1">
         <Text class="select-none text-xs text-muted-foreground">
@@ -92,6 +91,6 @@ export function CompletionMenu(props: CompletionMenuProps) {
           );
         }}
       </Each>
-    </FacetSurface>
+    </FloatingOverlay>
   );
 }

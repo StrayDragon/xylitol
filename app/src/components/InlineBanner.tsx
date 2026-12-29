@@ -28,7 +28,7 @@ export const INLINE_BANNER_IDS = {
   exportCopy: "inline-banner-export-copy",
 } as const;
 
-const BANNER_ICON: Readonly<Record<InlineBannerKind, IconName>> = Object.freeze({
+export const BANNER_ICON: Readonly<Record<InlineBannerKind, IconName>> = Object.freeze({
   missing_api_key: "alert",
   host_disconnected: "error",
   rate_limited: "running",
@@ -36,7 +36,7 @@ const BANNER_ICON: Readonly<Record<InlineBannerKind, IconName>> = Object.freeze(
   needs_recovery: "rewind",
 });
 
-const BANNER_ACTION_LABEL: Readonly<Record<InlineBannerKind, string>> = Object.freeze({
+export const BANNER_ACTION_LABEL: Readonly<Record<InlineBannerKind, string>> = Object.freeze({
   missing_api_key: "/model",
   host_disconnected: "立即重连",
   rate_limited: "切换模型",
@@ -88,6 +88,32 @@ export function inlineBannerInputFromStore(store: AppStore): InlineBannerInput {
   };
 }
 
+export interface BannerActionHandlers {
+  onOpenModel?: () => void;
+  onOpenInspect?: () => void;
+  onReconnect?: () => void;
+  onReviewRecovery?: () => void;
+}
+
+export function runBannerAction(
+  current: InlineBannerKind,
+  handlers: BannerActionHandlers,
+): void {
+  if (current === "missing_api_key" || current === "rate_limited") {
+    handlers.onOpenModel?.();
+    return;
+  }
+  if (current === "host_disconnected") {
+    handlers.onReconnect?.();
+    return;
+  }
+  if (current === "budget_exhausted") {
+    handlers.onOpenInspect?.();
+    return;
+  }
+  handlers.onReviewRecovery?.();
+}
+
 export interface InlineBannerProps {
   input: InlineBannerInput;
   exportGuide?: string;
@@ -113,20 +139,12 @@ export function InlineBanner(props: InlineBannerProps) {
     props.onExportCopied?.();
   });
   const runAction = safeHandler(() => {
-    const current = kind();
-    if (current === "missing_api_key" || current === "rate_limited") {
-      props.onOpenModel?.();
-      return;
-    }
-    if (current === "host_disconnected") {
-      props.onReconnect?.();
-      return;
-    }
-    if (current === "budget_exhausted") {
-      props.onOpenInspect?.();
-      return;
-    }
-    props.onReviewRecovery?.();
+    runBannerAction(kind(), {
+      onOpenModel: props.onOpenModel,
+      onOpenInspect: props.onOpenInspect,
+      onReconnect: props.onReconnect,
+      onReviewRecovery: props.onReviewRecovery,
+    });
   });
 
   return (

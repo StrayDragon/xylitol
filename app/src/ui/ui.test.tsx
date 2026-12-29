@@ -41,10 +41,12 @@ test("三档符号表完备、对齐 G1 码位、无多余尾随空格且机械�
     }
   }
   expect(icon("check", "nerd")).toBe("\u{F49E}");
-  expect(icon("error", "nerd")).toBe("\u{F49F}");
+  expect(icon("error", "nerd")).toBe("\u{F52F}");
   expect(icon("running", "nerd")).toBe("\u{F0772}");
-  expect(icon("skill", "nerd")).toBe("\u{EB99}");
-  expect(icon("alert", "nerd")).toBe("\u{F0483}");
+  expect(icon("skill", "nerd")).toBe("\u{EC10}");
+  expect(icon("alert", "nerd")).toBe("\u{F0ECC}");
+  expect(icon("prompt", "nerd")).toBe("\u{EAB6}");
+  expect(icon("agent", "nerd")).toBe("\u{EAB6}");
   expect(icon("paused", "unicode")).toBe("‖");
   expect(icon("paused", "nerd")).toBe("‖");
   expect(icon("dockLeft", "nerd")).toBe("\u{F10AA}");

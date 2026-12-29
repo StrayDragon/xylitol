@@ -12,6 +12,7 @@ import { TOAST_IDS } from "../ui/ToastOverlay";
 import { STREAM_IDS } from "../components/stream/ids";
 import { EMPTY_STATE_IDS } from "../components/EmptyState";
 import { OVERLAY_IDS } from "../components/overlays/ids";
+import { INLINE_BANNER_IDS } from "../components/InlineBanner";
 import { DECISION_CARD_IDS } from "../components/DecisionCard";
 import { SURFACE_CARD_IDS } from "../components/SurfaceCard";
 import { createAppStore } from "../store";
@@ -549,6 +550,20 @@ test(
         expect(rowY).not.toBeNull();
         expect(rowText(pic, rowY!)).toContain(icon(item.iconName, "nerd"));
         expect(compact(rowText(pic, rowY!))).toContain("cache65%");
+        expect(app.shows(byId(INLINE_BANNER_IDS.root))).toBe(false);
+        expect(app.shows(byId(TOAST_IDS.noticeZone))).toBe(true);
+        expect(compact(app.texts(byId(TOAST_IDS.noticeZone)).join(""))).toContain(
+          "持久异常1条",
+        );
+        expect(app.shows(byId(TOAST_IDS.notice("host_disconnected")))).toBe(true);
+        const notice = app.layout(byId(TOAST_IDS.notice("host_disconnected")));
+        const noticeComposer = app.layout(byId(COMPOSER_IDS.root));
+        const noticeFooter = app.layout(byId(FOOTER_IDS.root));
+        expect(notice).not.toBeNull();
+        expect(noticeComposer).not.toBeNull();
+        expect(noticeFooter).not.toBeNull();
+        expect(rectsOverlap(notice!, noticeComposer!)).toBe(false);
+        expect(rectsOverlap(notice!, noticeFooter!)).toBe(false);
         assertMainRegions(app, VIEWPORTS[0]);
         assertNoEmoji(pic);
         app.dispose();
@@ -822,6 +837,18 @@ test("Mermaid 原位渲染：就绪、生成中与解析失败回退", async () 
 test("非遮蔽浮层与决策卡/Surface/Follow-up/压缩展开行综合场景", async () => {
   const app = await openScenario("cards-overlay", VIEWPORTS[2], "light");
   await app.waitFor(byId(OVERLAY_IDS.commandPalette));
+  const palette = app.layout(byId(OVERLAY_IDS.commandPalette));
+  const inputArea = app.layout(byId(COMPOSER_IDS.inputArea));
+  const composer = app.layout(byId(COMPOSER_IDS.root));
+  const footer = app.layout(byId(FOOTER_IDS.root));
+  expect(palette).not.toBeNull();
+  expect(inputArea).not.toBeNull();
+  expect(composer).not.toBeNull();
+  expect(footer).not.toBeNull();
+  expect(Math.abs(palette!.width - inputArea!.width)).toBeLessThan(1);
+  expect(palette!.y + palette!.height).toBeLessThanOrEqual(inputArea!.y + 1);
+  expect(rectsOverlap(palette!, composer!)).toBe(false);
+  expect(rectsOverlap(palette!, footer!)).toBe(false);
   expect(app.shows(byId(SURFACE_CARD_IDS.card("surf_vis")))).toBe(true);
   expect(app.shows(byId(DECISION_CARD_IDS.card("dec_vis")))).toBe(true);
   expect(app.shows(byId(COMPOSER_IDS.followupItem("follow_1")))).toBe(true);
@@ -834,8 +861,24 @@ test("非遮蔽浮层与决策卡/Surface/Follow-up/压缩展开行综合场景"
   if (pic) {
     const text = compact(allText(pic));
     expect(text).toContain("命令面板");
-    expect(text).toContain("上下文压缩摘要");
-    expect(text).toContain("目标完成视口视觉验收");
+    expect(text).toContain("队列中的追问");
+    expect(/[┌╭┏]/.test(allText(pic))).toBe(true);
+    expect(app.layout(byId(COMPOSER_IDS.reservedSlot))?.height).toBe(16);
   }
+  app.dispose();
+});
+
+test("TUI 已完成工具块带 success 左侧竖条且错误块保留语义竖条", async () => {
+  const app = await openScenario("conversation-docks", VIEWPORTS[2], "light");
+  const pic = await captureCells(app, "success-stripe-120-light");
+  if (!pic) {
+    app.dispose();
+    return;
+  }
+  const diffRow = app.layout(byId(STREAM_IDS.diffRow("tool:tc_diff")));
+  expect(diffRow).not.toBeNull();
+  const x = Math.floor(diffRow!.x / LAYOUT.cellWidthPt);
+  const y = Math.floor(diffRow!.y / LAYOUT.cellHeightPt);
+  expect(["▎", "│"].includes(pic.rows[y][x]?.symbol ?? "")).toBe(true);
   app.dispose();
 });

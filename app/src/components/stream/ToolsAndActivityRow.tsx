@@ -93,10 +93,11 @@ export function ToolsAndActivityRow(props: {
   const outputTone = computed(() =>
     props.item().isError ? "text-destructive" : "text-muted-foreground",
   );
-  // ~keep 错误/中止属于高关注步骤，保留 2px 语义竖条；其余常规工具行仅低对比色带。
+  // ~keep 错误/中止与成功完成属于高关注步骤，保留 2px 语义竖条；运行/排队等常规状态仅低对比色带。
   const attentionTone = computed<SemanticTone | null>(() => {
     if (props.item().status === "aborted") return "warning";
     if (props.item().isError) return "danger";
+    if (props.item().status === "completed") return "success";
     return null;
   });
 
@@ -187,9 +188,20 @@ export function ToolsActivityGroupRow(props: {
     return false;
   };
   const duration = computed(() => formatDuration(props.group().totalDurationMs));
+  const groupComplete = computed(
+    () =>
+      props.group().items.length > 0 &&
+      props.group().items.every(
+        (item) => item.status === "completed" && !item.isError,
+      ),
+  );
 
   return (
-    <StreamBand testID={STREAM_IDS.activityGroup(props.group().id)}>
+    <StreamBand
+      testID={STREAM_IDS.activityGroup(props.group().id)}
+      striped={groupComplete()}
+      tone="success"
+    >
       <CollapsibleRow
         testID={STREAM_IDS.toolGroup(props.group().id)}
         triggerTestID={STREAM_IDS.toolGroupTrigger(props.group().id)}

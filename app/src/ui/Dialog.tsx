@@ -5,6 +5,7 @@ import { platform, reduceMotion, Scroll, Text, View, windowSize, type JSX } from
 import { Dialog as BaseDialog, type DialogChangeReason } from "nsh/base";
 import { Button } from "./Button";
 import { FacetSurface } from "./FacetSurface";
+import { FloatingOverlay } from "./FloatingOverlay";
 import { Icon } from "./Icon";
 import { safeHandler, type HandlerErrorSink } from "./safe";
 import type { SemanticTone } from "./tokens";
@@ -62,6 +63,27 @@ export function Dialog(props: UiDialogProps) {
     </View>
   );
 
+  if (floating()) {
+    return (
+      <FloatingOverlay
+        open={props.open}
+        title={props.title}
+        tone={props.tone}
+        testID={props.testID}
+        class={props.class}
+        bodyMaxHeight={bodyMaxHeight()}
+        closeOnEscape={props.closeOnEscape ?? true}
+        onClose={
+          props.onOpenChange
+            ? () => handleOpenChange({ open: false, reason: "cancel" })
+            : undefined
+        }
+      >
+        {props.children}
+      </FloatingOverlay>
+    );
+  }
+
   return (
     <BaseDialog
       testID={props.testID}
@@ -70,30 +92,24 @@ export function Dialog(props: UiDialogProps) {
       accessibilityLabel={props.title}
       closeOnEscape={props.closeOnEscape ?? true}
       animation={reduceMotion() ? "none" : "fade"}
-      closeOnBackdropPress={props.closeOnBackdropPress ?? (!isTerminal && floating())}
-      backdropClass={isTerminal && floating() ? undefined : "bg-background/60"}
+      closeOnBackdropPress={props.closeOnBackdropPress ?? false}
+      backdropClass={isTerminal ? undefined : "bg-background/60"}
       class={
         isTerminal
           ? "flex-1"
-          : `w-full ${floating() ? "max-w-xl" : "max-w-4xl"} ${props.class ?? ""}`
+          : `w-full max-w-4xl ${props.class ?? ""}`
       }
       style={isTerminal ? undefined : { maxHeight: bodyMaxHeight() + 56 }}
       onOpenChange={handleOpenChange}
     >
       {isTerminal ? (
         <View
-          // ~keep floating 层保持透明并把面板锚到窗口底部（输入区之上），对话流保持可辨识。
-          class={
-            floating()
-              ? "flex-1 items-center justify-end p-2"
-              : "flex-1 items-center justify-center bg-background p-4"
-          }
+          class="flex-1 items-center justify-center bg-background p-4"
         >
           <FacetSurface
             tone={props.tone ?? "primary"}
             elevation="focus"
             class={`w-full max-w-4xl min-h-0 bg-card ${props.class ?? ""}`}
-            style={floating() ? { maxHeight: bodyMaxHeight() } : undefined}
           >
             {titleRow}
             <Scroll class="flex-1" style={{ maxHeight: bodyMaxHeight() }}>

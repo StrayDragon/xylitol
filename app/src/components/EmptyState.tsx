@@ -1,12 +1,19 @@
 // ~keep
 // 独立非持久起始空态（S1_Start）：复用 Store 草稿/附件/历史与共享提交补全控制器，首条输入同帧退场且不写入历史流。
 
-import { computed, effect, keymap, platform, signal, Text, View } from "nsh";
+import { computed, effect, keymap, platform, signal, Text, View, type ViewRef } from "nsh";
 import { findCommand } from "../commands";
 import { ACTION_IDS } from "../keymap";
 import type { AppStore } from "../store";
 import { MAX_CAS_BLOB_BYTES } from "../transport";
-import { Button, FacetSurface, Icon, Input, safeHandler } from "../ui";
+import {
+  Button,
+  FacetSurface,
+  Icon,
+  INPUT_ANCHOR_CONTEXT,
+  Input,
+  safeHandler,
+} from "../ui";
 import { CompletionMenu } from "./CompletionMenu";
 import {
   handleComposerPaste,
@@ -27,11 +34,13 @@ export const EMPTY_STATE_IDS = {
   shortcuts: "empty-shortcuts",
   completion: "empty-completion",
   completionItem: (key: string) => `empty-completion-item-${key}`,
+  inputArea: "empty-input-area",
 } as const;
 
 export function EmptyState(props: { store: AppStore }) {
   const selectionStart = signal(0);
   const selectionEnd = signal(0);
+  const inputAnchor = INPUT_ANCHOR_CONTEXT();
   const {
     completionRows,
     completionIndex,
@@ -209,7 +218,16 @@ export function EmptyState(props: { store: AppStore }) {
         )}
       </If>
 
-      <View class="mt-3 w-full max-w-xl">
+      <View
+        testID={EMPTY_STATE_IDS.inputArea}
+        class="mt-3 w-full max-w-xl"
+        ref={(node: ViewRef) => {
+          inputAnchor.node.set(node);
+        }}
+        onLayout={(event) => {
+          inputAnchor.width.set(event.bounds.size.width);
+        }}
+      >
         <If when={props.store.nav().overlay === "completion" && completionRows().length > 0}>
           {() => (
             <CompletionMenu

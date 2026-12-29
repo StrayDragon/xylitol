@@ -88,7 +88,7 @@ function MermaidDiagram(props: {
   const title = computed(() => {
     if (openFence()) return "mermaid · 生成中";
     const status = displayStatus();
-    if (status === "fallback") return "mermaid · 源码回退";
+    if (status === "fallback") return "mermaid · 源码回退 · 解析失败或超出可用宽度";
     if (status === "ready") {
       return isTerminal ? "mermaid · merman Unicode/CJK" : "mermaid · 矢量图";
     }
@@ -124,6 +124,10 @@ function MermaidDiagram(props: {
       triggerTestID={STREAM_IDS.mermaidTrigger(uiKey())}
       open={bodyOpen()}
       title={title()}
+      titleTestID={
+        displayStatus() === "fallback" ? STREAM_IDS.mermaidFallback(uiKey()) : undefined
+      }
+      statusIconTestID={STREAM_IDS.mermaidStatusIcon(uiKey())}
       statusIcon={
         openFence() || displayStatus() === "loading"
           ? "running"
@@ -158,23 +162,12 @@ function MermaidDiagram(props: {
 
         <If when={displayStatus() === "fallback"}>
           {() => (
-            <View class="gap-1.5">
-              <View class="flex-row items-center gap-1.5">
-                <Icon name="alert" tone="warning" size="xs" />
-                <Text
-                  testID={STREAM_IDS.mermaidFallback(uiKey())}
-                  class="select-none text-xs text-warning"
-                >
-                  解析失败或超出可用宽度
-                </Text>
-              </View>
-              <Text
-                testID={STREAM_IDS.mermaidSource(uiKey())}
-                class="select-text text-xs text-foreground"
-              >
-                {source()}
-              </Text>
-            </View>
+            <Text
+              testID={STREAM_IDS.mermaidSource(uiKey())}
+              class="select-text text-xs text-foreground"
+            >
+              {source()}
+            </Text>
           )}
         </If>
 

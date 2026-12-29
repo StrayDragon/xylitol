@@ -15,8 +15,10 @@ import { classifyMcpState } from "../mcpState";
 import { byId } from "../../ui";
 import { COMPOSER_IDS } from "../Composer";
 import { DOCK_IDS } from "../DockContainer";
+import { FOOTER_IDS } from "../Footer";
 import { EMPTY_STATE_IDS } from "../EmptyState";
 import { OVERLAY_IDS } from "../overlays/ids";
+import { TRANSCRIPT_IDS } from "../Transcript";
 import { RUNNING_FIXTURE_IDS } from "./RunningFixture";
 import { FORK_THREADS_FIXTURE_IDS } from "./ForkThreadsFixture";
 
@@ -631,4 +633,63 @@ test("ThreadsAndMcp 搜索框 Enter 打开高亮会话", async () => {
   await app.keyboard.press("enter");
   await app.waitUntil(() => !app.shows(byId(OVERLAY_IDS.threadsAndMcp)));
   app.dispose();
+});
+
+function framesOverlap(
+  a: { x: number; y: number; width: number; height: number },
+  b: { x: number; y: number; width: number; height: number },
+): boolean {
+  return (
+    a.x < b.x + b.width &&
+    a.x + a.width > b.x &&
+    a.y < b.y + b.height &&
+    a.y + a.height > b.y
+  );
+}
+
+test("输入区锚定浮层与 1 行保留槽：等宽清晰、不遮输入区/底栏、不挤占对话流且补全不抢焦", async () => {
+  const app = await open("../../../App.tsx", { width: 1600, height: 900 });
+  await app.type(byId(EMPTY_STATE_IDS.input), "开始");
+  await app.submit(byId(EMPTY_STATE_IDS.input));
+  await app.waitFor(byId(COMPOSER_IDS.inputArea));
+
+  const inputArea = app.layout(byId(COMPOSER_IDS.inputArea));
+  const slot = app.layout(byId(COMPOSER_IDS.reservedSlot));
+  const composer = app.layout(byId(COMPOSER_IDS.root));
+  const footer = app.layout(byId(FOOTER_IDS.root));
+  expect(inputArea).not.toBeNull();
+  expect(slot).not.toBeNull();
+  expect(composer).not.toBeNull();
+  expect(footer).not.toBeNull();
+  expect(slot!.height).toBeGreaterThanOrEqual(16);
+  expect(slot!.height).toBeLessThanOrEqual(24);
+  expect(slot!.y).toBe(inputArea!.y);
+
+  const transcriptBefore = app.layout(byId(TRANSCRIPT_IDS.root));
+  expect(transcriptBefore).not.toBeNull();
+  await app.keyboard.press("mod+k");
+  await app.waitFor(byId(OVERLAY_IDS.commandPalette));
+  const palette = app.layout(byId(OVERLAY_IDS.commandPalette));
+  expect(palette).not.toBeNull();
+  expect(Math.abs(palette!.width - inputArea!.width)).toBeLessThan(1);
+  expect(Math.abs(palette!.x - inputArea!.x)).toBeLessThan(1);
+  expect(palette!.y + palette!.height).toBeLessThanOrEqual(inputArea!.y + 1);
+  expect(framesOverlap(palette!, composer!)).toBe(false);
+  expect(framesOverlap(palette!, footer!)).toBe(false);
+  expect(app.layout(byId(TRANSCRIPT_IDS.root))).toEqual(transcriptBefore);
+
+  await app.keyboard.press("escape");
+  expect(app.shows(byId(OVERLAY_IDS.commandPalette))).toBe(false);
+
+  const transcriptBeforeCompletion = app.layout(byId(TRANSCRIPT_IDS.root));
+  await app.type(byId(COMPOSER_IDS.input), "/");
+  await app.waitFor(byId(COMPOSER_IDS.completion));
+  const completion = app.layout(byId(COMPOSER_IDS.completion));
+  expect(completion).not.toBeNull();
+  expect(Math.abs(completion!.width - inputArea!.width)).toBeLessThan(1);
+  expect(completion!.y + completion!.height).toBeLessThanOrEqual(inputArea!.y + 1);
+  expect(framesOverlap(completion!, composer!)).toBe(false);
+  expect(app.layout(byId(TRANSCRIPT_IDS.root))).toEqual(transcriptBeforeCompletion);
+  await app.keyboard.press("m");
+  expect(app.value(byId(COMPOSER_IDS.input))).toBe("/m");
 });

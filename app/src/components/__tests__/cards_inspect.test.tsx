@@ -9,8 +9,10 @@ import type {
   ReadCasBlobResponse,
 } from "../../protocol";
 import { byId } from "../../ui";
+import { TOAST_IDS } from "../../ui/ToastOverlay";
 import { COMPOSER_IDS } from "../Composer";
 import { EMPTY_STATE_IDS } from "../EmptyState";
+import { FOOTER_IDS } from "../Footer";
 import { DECISION_CARD_IDS } from "../DecisionCard";
 import { INLINE_BANNER_IDS } from "../InlineBanner";
 import { SURFACE_CARD_IDS } from "../SurfaceCard";
@@ -186,8 +188,24 @@ test("DecisionCard 通用字段高亮/倒计时与 Viewer 只读门控，且 Inl
     app.texts(byId(DECISION_CARD_IDS.countdown("dec_generic"))).join("").includes("剩余"),
   ).toBe(true);
 
-  expect(app.shows(byId(INLINE_BANNER_IDS.card("host_disconnected")))).toBe(true);
-  expect(app.shows(byId(INLINE_BANNER_IDS.icon("host_disconnected")))).toBe(true);
+  expect(app.shows(byId(TOAST_IDS.notice("host_disconnected")))).toBe(true);
+  expect(app.shows(byId(TOAST_IDS.noticeIcon("host_disconnected")))).toBe(true);
+  expect(app.shows(byId(INLINE_BANNER_IDS.root))).toBe(false);
+  expect(app.texts(byId(TOAST_IDS.noticeHeader)).join("")).toContain("持久异常 1 条");
+  expect(app.texts(byId(TOAST_IDS.noticeTitle("host_disconnected"))).join("")).toContain(
+    "重连",
+  );
+  expect(app.enabled(byId(TOAST_IDS.noticeAction("host_disconnected")))).toBe(true);
+  const notice = app.layout(byId(TOAST_IDS.notice("host_disconnected")));
+  const composer = app.layout(byId(COMPOSER_IDS.root));
+  const footer = app.layout(byId(FOOTER_IDS.root));
+  expect(notice).not.toBeNull();
+  expect(composer).not.toBeNull();
+  expect(footer).not.toBeNull();
+  expect(notice!.x + notice!.width <= composer!.x || notice!.y + notice!.height <= composer!.y).toBe(
+    true,
+  );
+  expect(notice!.y < footer!.y).toBe(true);
 
   const clock = app.clock;
   if (clock) {

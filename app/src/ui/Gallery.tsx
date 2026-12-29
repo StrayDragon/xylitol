@@ -1,13 +1,14 @@
 // ~keep
 // UI Foundation 活体榜样画廊：全部经 src/ui/ 出口组装，供 nsh run / nsh test 实时检验 6 色相带、跨端图标、Tabs、CollapsibleRow、异常隔离与右上角 Toast 避让。
 
-import { mount, signal, Text, View } from "nsh";
+import { mount, signal, Text, View, type ViewRef } from "nsh";
 import type { ToastItem } from "../store";
 import {
   Badge,
   Button,
   Checkbox,
   CollapsibleRow,
+  createInputAnchorHandle,
   Dialog,
   EditorView,
   FacetSurface,
@@ -15,6 +16,7 @@ import {
   ICON_TABLES,
   Icon,
   Input,
+  INPUT_ANCHOR_CONTEXT,
   Link,
   Menu,
   Radio,
@@ -116,8 +118,10 @@ export function UiGallery() {
   const toasts = signal<ToastItem[]>([
     { id: "gallery_1", message: "已复制", variant: "success", created_at_ms: 1 },
   ]);
+  const inputAnchor = createInputAnchorHandle();
 
   return (
+    <INPUT_ANCHOR_CONTEXT.Provider value={inputAnchor}>
     <View class="flex-1 bg-background">
       <View class="flex-1 gap-2 p-2">
         <Tabs
@@ -315,7 +319,15 @@ export function UiGallery() {
           onChange={(value) => editorText.set(value)}
         />
       </View>
-      <View class="px-2 py-1">
+      <View
+        class="px-2 py-1"
+        ref={(node: ViewRef) => {
+          inputAnchor.node.set(node);
+        }}
+        onLayout={(event) => {
+          inputAnchor.width.set(event.bounds.size.width);
+        }}
+      >
         <Text testID={GALLERY_IDS.draftEcho} class="text-xs text-muted-foreground">
           {draft()}
         </Text>
@@ -340,6 +352,7 @@ export function UiGallery() {
         <Text class="text-xs text-foreground">对话框内容标本</Text>
       </Dialog>
     </View>
+    </INPUT_ANCHOR_CONTEXT.Provider>
   );
 }
 

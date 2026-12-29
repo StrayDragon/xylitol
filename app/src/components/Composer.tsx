@@ -1,7 +1,7 @@
 // ~keep
 // Composer：左侧恒定提示符、多行输入与历史、三色补全、粘贴折叠与多模态附件、Running 键位、Follow-up 队列气泡与统一 Esc 路由。
 
-import { computed, effect, keymap, platform, signal, Text, View } from "nsh";
+import { computed, effect, keymap, platform, signal, Text, View, type ViewRef } from "nsh";
 import { findCommand } from "../commands";
 import { ACTION_IDS } from "../keymap";
 import { DOCK_MIN_COLS } from "../navigation";
@@ -11,7 +11,9 @@ import {
   Button,
   FacetSurface,
   Icon,
+  INPUT_ANCHOR_CONTEXT,
   Input,
+  LAYOUT,
   safeHandler,
 } from "../ui";
 import { CompletionMenu } from "./CompletionMenu";
@@ -40,6 +42,8 @@ export const COMPOSER_IDS = {
   attachmentRemove: (blake3: string) => `attachment-remove-${blake3}`,
   prompt: "composer-prompt",
   input: "composer-input",
+  reservedSlot: "composer-reserved-slot",
+  inputArea: "composer-input-area",
 } as const;
 
 function formatByteSize(bytes: number): string {
@@ -68,6 +72,7 @@ function textColumns(value: string): number {
 export function Composer(props: { store: AppStore }) {
   const selectionStart = signal(0);
   const selectionEnd = signal(0);
+  const inputAnchor = INPUT_ANCHOR_CONTEXT();
   const {
     completionRows,
     completionIndex,
@@ -302,6 +307,21 @@ export function Composer(props: { store: AppStore }) {
             platform.idiom === "terminal" ? "" : "w-full max-w-4xl mx-auto"
           }`}
         >
+          <View
+            testID={COMPOSER_IDS.inputArea}
+            class="gap-1"
+            ref={(node: ViewRef) => {
+              inputAnchor.node.set(node);
+            }}
+            onLayout={(event) => {
+              inputAnchor.width.set(event.bounds.size.width);
+            }}
+          >
+            <View
+              testID={COMPOSER_IDS.reservedSlot}
+              class="shrink-0"
+              style={{ height: platform.idiom === "terminal" ? LAYOUT.cellHeightPt : 20 }}
+            />
           <If when={queuePaused() && queue().length > 0}>
             {() => (
               <FacetSurface tone="warning" elevation="well" testID={COMPOSER_IDS.followupPaused}>
@@ -550,6 +570,7 @@ export function Composer(props: { store: AppStore }) {
               </If>
             </View>
           </FacetSurface>
+          </View>
         </View>
       )}
     </If>

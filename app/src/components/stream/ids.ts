@@ -28,6 +28,7 @@ export const STREAM_IDS = {
   mermaidToggle: (key: string) => `mermaid-toggle-${key}`,
   mermaidTrigger: (key: string) => `mermaid-trigger-${key}`,
   mermaidFallback: (key: string) => `mermaid-fallback-${key}`,
+  mermaidStatusIcon: (key: string) => `mermaid-status-icon-${key}`,
   assistantRow: (id: string) => `assistant-row-${id}`,
   reasoningLive: (id: string) => `reasoning-live-${id}`,
   reasoningLiveTrigger: (id: string) => `reasoning-live-trigger-${id}`,
@@ -49,6 +50,7 @@ export const STREAM_IDS = {
   diffView: (id: string) => `diff-view-${id}`,
 
   execRow: (id: string) => `exec-row-${id}`,
+  execBand: (id: string) => `exec-band-${id}`,
   execIndeterminate: (id: string) => `exec-indeterminate-${id}`,
   execCollapse: (id: string) => `exec-collapse-${id}`,
   execTrigger: (id: string) => `exec-trigger-${id}`,

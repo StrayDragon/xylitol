@@ -6,6 +6,7 @@ import { COMMANDS } from "./commands";
 import { headerModeFor, viewportClassFromCols } from "./navigation";
 import type { InspectTab } from "./navigation";
 import { ACTION_IDS } from "./keymap";
+import { classifyInlineBanner } from "./selectors";
 import { createAppStore, type AppStore } from "./store";
 import type { SurfaceBlock } from "./protocol";
 import { Composer } from "./components/Composer";
@@ -14,9 +15,10 @@ import { DockContainer, DockStageDropZone } from "./components/DockContainer";
 import { EmptyState } from "./components/EmptyState";
 import { Footer } from "./components/Footer";
 import {
-  InlineBanner,
-  exportGuideFromStore,
+  BANNER_ACTION_LABEL,
+  BANNER_ICON,
   inlineBannerInputFromStore,
+  runBannerAction,
 } from "./components/InlineBanner";
 import { SurfaceCard } from "./components/SurfaceCard";
 import { TopTabs } from "./components/TopTabs";
@@ -30,7 +32,9 @@ import { ModelPicker } from "./components/overlays/ModelPicker";
 import { ThreadsAndMcp } from "./components/overlays/ThreadsAndMcp";
 import {
   Button,
+  createInputAnchorHandle,
   Icon,
+  INPUT_ANCHOR_CONTEXT,
   ToastOverlay,
   colsFromPoints,
   safeHandler,
@@ -71,6 +75,7 @@ function errorMessage(error: unknown): string {
 export function App(props: { store?: AppStore }) {
   const ownsStore = !props.store;
   const store = props.store ?? createAppStore();
+  const inputAnchor = createInputAnchorHandle();
   if (ownsStore) {
     cleanup(() => store.dispose());
   }
@@ -112,6 +117,32 @@ export function App(props: { store?: AppStore }) {
     const threadId = store.thread().thread_id;
     const first = store.followUpsFor(threadId)[0];
     if (first) store.removeFollowUp(first.thread_id, first.id);
+  };
+
+  const bannerHandlers = {
+    onOpenModel: () => store.dispatchNav({ type: "OPEN_OVERLAY", kind: "modelPicker" }),
+    onOpenInspect: () =>
+      store.dispatchNav({ type: "OPEN_INSPECT", tab: "traceAndDiff" }),
+    onReconnect: () => {
+      void store.bootstrap();
+    },
+    onReviewRecovery: () =>
+      store.dispatchNav({ type: "OPEN_INSPECT", tab: "traceAndDiff" }),
+  };
+  const persistentNotices = () => {
+    const banner = classifyInlineBanner(inlineBannerInputFromStore(store));
+    if (!banner) return [];
+    return [
+      {
+        id: banner.kind,
+        tone: banner.tone,
+        icon: BANNER_ICON[banner.kind],
+        title: banner.title,
+        detail: banner.detail,
+        actionLabel: BANNER_ACTION_LABEL[banner.kind],
+        onAction: () => runBannerAction(banner.kind, bannerHandlers),
+      },
+    ];
   };
 
   // ~keep 快捷键作用于最近交互且当前可见的 Dock；都不可见时退回记录边，由命令自身做 no-op。
@@ -357,6 +388,7 @@ export function App(props: { store?: AppStore }) {
         </View>
       )}
     >
+      <INPUT_ANCHOR_CONTEXT.Provider value={inputAnchor}>
       <View testID={APP_IDS.shell} class="flex-1 min-w-0 min-h-0 bg-background" onLayout={onLayout}>
         <TopTabs store={store} />
         <View class="flex-1 min-w-0 min-h-0 flex-row">
@@ -409,12 +441,14 @@ export function App(props: { store?: AppStore }) {
         </If>
         <ToastOverlay
           toasts={store.toasts}
+          notices={persistentNotices}
           onDismiss={(id) => store.dismissToast(id)}
           headerVisible={() =>
             headerModeFor(store.nav().context.surface, store.nav().screen) !== "hidden"
           }
         />
       </View>
+      </INPUT_ANCHOR_CONTEXT.Provider>
     </ErrorBoundary>
   );
 }
@@ -422,25 +456,6 @@ export function App(props: { store?: AppStore }) {
 function Conversation(props: { store: AppStore }) {
   return (
     <View class="flex-1">
-      <InlineBanner
-        input={inlineBannerInputFromStore(props.store)}
-        exportGuide={exportGuideFromStore(props.store)}
-        onOpenModel={() =>
-          props.store.dispatchNav({ type: "OPEN_OVERLAY", kind: "modelPicker" })
-        }
-        onOpenInspect={() =>
-          props.store.dispatchNav({ type: "OPEN_INSPECT", tab: "traceAndDiff" })
-        }
-        onReconnect={() => {
-          void props.store.bootstrap();
-        }}
-        onReviewRecovery={() =>
-          props.store.dispatchNav({ type: "OPEN_INSPECT", tab: "traceAndDiff" })
-        }
-        onExportCopied={() => {
-          props.store.pushToast("已复制 export 提示", "success");
-        }}
-      />
       <Transcript store={props.store} />
       <If
         when={

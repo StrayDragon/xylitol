@@ -8,6 +8,13 @@ export { CollapsibleRow, type UiCollapsibleRowProps } from "./CollapsibleRow";
 export { DataTable, type UiDataTableProps } from "./DataTable";
 export { Dialog, type UiDialogProps } from "./Dialog";
 export {
+  createInputAnchorHandle,
+  FloatingOverlay,
+  INPUT_ANCHOR_CONTEXT,
+  type FloatingOverlayProps,
+  type InputAnchorHandle,
+} from "./FloatingOverlay";
+export {
   DiffCodeView,
   diffLayoutForCols,
   type UiDiffCodeViewProps,
@@ -42,7 +49,11 @@ export {
 } from "./SelectableList";
 export { Tabs, type UiTabItem, type UiTabsProps } from "./Tabs";
 export { byId, type TestId } from "./testIds";
-export { ToastOverlay, type ToastOverlayProps } from "./ToastOverlay";
+export {
+  ToastOverlay,
+  type PersistentNotice,
+  type ToastOverlayProps,
+} from "./ToastOverlay";
 export { TREE_IDS, TreeView, type TreeItem, type UiTreeProps } from "./TreeView";
 export {
   LAYOUT,

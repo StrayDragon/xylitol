@@ -101,10 +101,11 @@ export function DiffAndWriteRow(props: { store: AppStore; item: () => Transcript
       .join("\n"),
   );
 
-  // ~keep 错误/中止差异行保留 2px 语义竖条；常规差异行仅低对比色带。
+  // ~keep 错误/中止与成功完成差异行保留 2px 语义竖条；运行/排队等常规差异行仅低对比色带。
   const attentionTone = computed<SemanticTone | null>(() => {
     if (props.item().status === "aborted") return "warning";
     if (props.item().isError) return "danger";
+    if (props.item().status === "completed") return "success";
     return null;
   });
 

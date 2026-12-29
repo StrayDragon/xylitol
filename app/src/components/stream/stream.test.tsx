@@ -132,6 +132,27 @@ test("toolRenderers 按内置类型、mcp/$skill 与扩展注册表分发", () =
   });
 });
 
+test("已完成无错误的工具/执行/差异块带 frost-green success 左侧竖条，错误块保持 danger", async () => {
+  const view = await open("./__tests__/StreamFixture.tsx", { width: 1280, height: 4000 });
+  const successSelectors = [
+    STREAM_IDS.diffRow("tool:tc_edit"),
+    STREAM_IDS.toolRow("tool:tc_mcp"),
+  ];
+  const errorStyle = view.viewStyle(byId(STREAM_IDS.execBand("tool:tc_bash")));
+  expect(errorStyle).not.toBeNull();
+  expect(errorStyle!.borderWidths?.[3] ?? 0).toBeGreaterThan(0);
+  for (const selector of successSelectors) {
+    const style = view.viewStyle(byId(selector));
+    expect(style).not.toBeNull();
+    expect(style!.borderWidths?.[3] ?? 0).toBeGreaterThan(0);
+    expect(style!.borderColors?.[3] ?? "").not.toBe(errorStyle!.borderColors?.[3] ?? "");
+  }
+  const runCodeStyle = view.viewStyle(byId(STREAM_IDS.execBand("tool:tc_rc")));
+  expect(runCodeStyle).not.toBeNull();
+  expect(runCodeStyle!.borderWidths?.[3] ?? 0).toBeGreaterThan(0);
+  expect(runCodeStyle!.borderColors?.[3] ?? "").not.toBe(errorStyle!.borderColors?.[3] ?? "");
+});
+
 test("Mermaid 有序分段：原位 Markdown/Mermaid、逐块门控、长闭合围栏与四反引号嵌套", () => {
   const itemId = "item_1";
   const source = [
@@ -706,8 +727,9 @@ test("助手与系统模块：思考两态均可展开、Mermaid 有序原位与
   expect(view.accessibility(byId(STREAM_IDS.mermaidTrigger(keyFail)))?.expanded).toBe(true);
   expect(view.shows(byId(STREAM_IDS.mermaidFallback(keyFail)))).toBe(true);
   expect(view.texts(byId(STREAM_IDS.mermaidFallback(keyFail))).join("")).toContain(
-    "解析失败或超出可用宽度",
+    "mermaid · 源码回退 · 解析失败或超出可用宽度",
   );
+  expect(view.count(byId(STREAM_IDS.mermaidStatusIcon(keyFail)))).toBe(1);
   expect(view.texts(byId(STREAM_IDS.mermaidSource(keyFail))).join("\n")).toContain("FAIL");
   expect(view.shows(byId(STREAM_IDS.mermaidToggle(keyFail)))).toBe(false);
 

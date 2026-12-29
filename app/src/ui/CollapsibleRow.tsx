@@ -18,6 +18,8 @@ export interface UiCollapsibleRowProps {
   statusIcon?: IconName;
   statusTone?: SemanticTone;
   iconTier?: IconTier;
+  titleTestID?: string;
+  statusIconTestID?: string;
   testID?: string;
   triggerTestID?: string;
   accessibilityLabel?: string;
@@ -57,6 +59,7 @@ export function CollapsibleRow(props: UiCollapsibleRowProps) {
         <If when={Boolean(props.statusIcon)}>
           {() => (
             <Icon
+              testID={props.statusIconTestID}
               name={props.statusIcon ?? "collapsed"}
               tone={props.statusTone ?? "neutral"}
               size="xs"
@@ -64,7 +67,10 @@ export function CollapsibleRow(props: UiCollapsibleRowProps) {
             />
           )}
         </If>
-        <Text class={`select-none text-xs font-semibold ${tone().text}`}>
+        <Text
+          testID={props.titleTestID}
+          class={`select-none text-xs font-semibold ${tone().text}`}
+        >
           {props.title}
         </Text>
         <If when={Boolean(props.detail)}>

@@ -190,11 +190,12 @@ export function ExecAndCodeModeRow(props: { store: AppStore; item: () => Transcr
     return `CAS · 已载 ${loaded} / ${formatBytes(ref.byte_len)} · cas:${shortHash(ref.blake3)}`;
   });
 
-  // ~keep 失败/中止/待恢复属于高关注执行行，保留 2px 语义竖条；常规执行行仅低对比色带。
+  // ~keep 失败/中止/待恢复与成功完成属于高关注执行行，保留 2px 语义竖条；运行/排队等常规执行行仅低对比色带。
   const attentionTone = computed<SemanticTone | null>(() => {
     if (isIndeterminate()) return "warning";
     if (props.item().status === "aborted") return "warning";
     if (props.item().isError) return "danger";
+    if (props.item().status === "completed") return "success";
     return null;
   });
 
@@ -222,7 +223,11 @@ export function ExecAndCodeModeRow(props: { store: AppStore; item: () => Transcr
 
       <If when={!isIndeterminate()}>
         {() => (
-          <StreamBand striped={attentionTone() !== null} tone={attentionTone() ?? "neutral"}>
+          <StreamBand
+            testID={STREAM_IDS.execBand(props.item().id)}
+            striped={attentionTone() !== null}
+            tone={attentionTone() ?? "neutral"}
+          >
             <CollapsibleRow
               testID={STREAM_IDS.execCollapse(props.item().id)}
               triggerTestID={STREAM_IDS.execTrigger(props.item().id)}
