@@ -8,3 +8,5 @@ specs:
   # ~keep T0 真言是纯图大纲（@flow / @state / @decision_table / @nodes），不配 BDD runner，验收由代码测试承担。
   anchors:
     enabled: true
+modules:
+  changes: false

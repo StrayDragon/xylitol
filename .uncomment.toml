@@ -44,6 +44,7 @@ exclude = [
   "app/src/vendor/**",
   # 理由：SVG 等静态视觉资产中的图层备注属于设计素材元信息，不属于代码注释。
   "assets/**",
+  "llmanspec/**",
 ]
 use_default_ignores = false
 respect_gitignore = true

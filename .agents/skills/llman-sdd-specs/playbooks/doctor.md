@@ -11,8 +11,7 @@
 
 ## 第二步：正向验证健康度
 
-- 运行 `llman-sdd validate --specs --check --strict` 取得 `specs.check_command` 真实 harness 结果。
-- 若未配置 `specs.check_command`，如实提示用户配置，不得臆造通过结论。
+- 按配置自判正向验收：先运行 `llman-sdd validate --specs --strict`；配置了非空 `specs.check_command` 或 `specs.check_dangling_bdd_command` 时再显式运行 `llman-sdd validate --specs --check --strict` 取得真实 harness 输出；两者均未配置时运行 `llman-sdd validate --all --strict`，启用 `specs.anchors.enabled` 时追加 `llman-sdd validate --anchors --strict`，并结合项目自身测试输出判断健康度，不得要求用户配置 `specs.check_command` 或臆造通过结论。
 
 ## 第三步：Features/Gherkin 反向胶水排查
 

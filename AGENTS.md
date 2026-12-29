@@ -1,3 +1,9 @@
+<!-- LLMANSPEC:START -->
+
+本项目以 `llmanspec/` 承载 llman-sdd 工作流；动手前先读 `llmanspec/AGENTS.md`（托管块，每会话仅加载一次）。
+已启用的可选模块配置：specs、glossary、theorems（见 `llmanspec/config.yaml` 的 `modules:` 段）。
+<!-- LLMANSPEC:END -->
+
 # 仓库级 Agent 指南
 
 XYlitol（命令 / crate：`xylitol`）是一个面向个人开发者的开箱即用 coding agent。Rust workspace，7 crate + `app/`。

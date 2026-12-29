@@ -18,5 +18,5 @@
 ## 常用命令
 
 - 定位与结构化编写：`llman-sdd list --specs`、`llman-sdd spec next-req-id`、`llman-sdd spec new <capability>`、`llman-sdd spec add-req`、`llman-sdd spec resolve-req <rN>`
-- 校验与验收：`llman-sdd validate --specs --strict`、`llman-sdd studio validate --specs`、`llman-sdd validate --specs --check --strict`
+- 校验与验收：`llman-sdd validate --specs --strict`、`llman-sdd studio validate --specs`；全量验收先读 `llmanspec/config.yaml` 的 `specs:` 段：配置了非空 `specs.check_command` 或 `specs.check_dangling_bdd_command` 时显式运行 `llman-sdd validate --specs --check --strict`；两者均未配置时运行 `llman-sdd validate --all --strict`，启用 `specs.anchors.enabled` 时再运行 `llman-sdd validate --anchors --strict`，并结合项目自身测试输出。
 <!-- LLMANSPEC:END -->

@@ -48,4 +48,4 @@
 
 ## 第三步：核验收尾
 
-处理完毕后，运行 `llman-sdd studio validate --specs` 与 `llman-sdd validate --check --strict` 确认零回归。
+处理完毕后，运行 `llman-sdd studio validate --specs`，并按配置自判验收门禁：配置了非空 `specs.check_command` 或 `specs.check_dangling_bdd_command` 时显式运行 `llman-sdd validate --all --check --strict` 并保留真实 harness 输出；两者均未配置时运行 `llman-sdd validate --all --strict`，启用 `specs.anchors.enabled` 时再运行 `llman-sdd validate --anchors --strict`，并结合项目自身测试输出确认零回归。
