@@ -68,7 +68,6 @@ export function removeFollowUpFromQueues(
 export function isBlockedThreadStatus(status: ThreadStatus): boolean {
   return (
     status === "waiting_decision" ||
-    status === "budget_exhausted" ||
     status === "needs_recovery" ||
     status === "archived"
   );
@@ -78,8 +77,6 @@ export function blockedThreadMessage(status: ThreadStatus): string {
   switch (status) {
     case "waiting_decision":
       return "当前线程等待审批决策，请先处理待决策项";
-    case "budget_exhausted":
-      return "当前线程已触发预算/重试熔断，无法继续提交";
     case "needs_recovery":
       return "当前线程有待恢复的异常任务，请先处理恢复项";
     case "archived":

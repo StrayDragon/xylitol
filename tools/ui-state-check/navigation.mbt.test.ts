@@ -609,19 +609,30 @@ describe("XState v5 single-source MBT on app/src/navigation.ts", () => {
 
     const s2 = transitionNavigation(s1.state, { type: "ESC" });
     expect(s2.effects).toEqual(["cancel_turn_and_pause_queue"]);
-    expect(s2.state.context.isRunning).toBe(false);
+    expect(s2.state.context.isRunning).toBe(true);
+    expect(s2.state.context.cancelling).toBe(true);
 
+    // ~keep 取消尚未落盘前再次 Esc 必须幂等重发 cancelTurn，不得吞键或提前退出 Inspect。
     const s3 = transitionNavigation(s2.state, { type: "ESC" });
-    expect(s3.state.screen).toBe("S1_Start");
+    expect(s3.effects).toEqual(["cancel_turn_and_pause_queue"]);
+    expect(s3.state.screen).toBe("S3_Inspect");
+    const cleared = transitionNavigation(s3.state, {
+      type: "SYNC_FLAGS",
+      isRunning: false,
+      cancelling: false,
+    }).state;
 
-    const s4 = transitionNavigation(s3.state, { type: "ESC" });
-    expect(s4.changed).toBe(false);
-    expect(s4.state.toast).toBe("visible");
+    const s4 = transitionNavigation(cleared, { type: "ESC" });
+    expect(s4.state.screen).toBe("S1_Start");
 
     const s5 = transitionNavigation(s4.state, { type: "ESC" });
+    expect(s5.changed).toBe(false);
     expect(s5.state.toast).toBe("visible");
 
-    const timeout = transitionNavigation(s5.state, { type: "TOAST_TIMEOUT" });
+    const s6 = transitionNavigation(s5.state, { type: "ESC" });
+    expect(s6.state.toast).toBe("visible");
+
+    const timeout = transitionNavigation(s6.state, { type: "TOAST_TIMEOUT" });
     expect(timeout.state.toast).toBe("idle");
   });
 
@@ -689,7 +700,8 @@ describe("XState v5 single-source MBT on app/src/navigation.ts", () => {
       { type: "ESC" },
     );
     expect(running.effects).toEqual(["cancel_turn_and_pause_queue"]);
-    expect(running.state.context.isRunning).toBe(false);
+    expect(running.state.context.isRunning).toBe(true);
+    expect(running.state.context.cancelling).toBe(true);
 
     const detached = transitionNavigation(createInitialNavigationState(), {
       type: "SCROLL_DETACH",

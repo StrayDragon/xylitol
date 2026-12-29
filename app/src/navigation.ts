@@ -100,6 +100,7 @@ export interface UiNavigationContext {
   returnScreen: ScreenState;
   isReadOnly: boolean;
   isRunning: boolean;
+  cancelling: boolean;
   hasPendingDecision: boolean;
   isPinnedToBottom: boolean;
   unreadStreamCount: number;
@@ -144,6 +145,7 @@ export type UiNavigationEvent =
     type: "SYNC_FLAGS";
     isReadOnly?: boolean;
     isRunning?: boolean;
+    cancelling?: boolean;
       hasPendingDecision?: boolean;
     };
 
@@ -200,6 +202,7 @@ function buildInitialContext(
     returnScreen: overrides?.returnScreen ?? "S2_Conversation",
     isReadOnly: overrides?.isReadOnly ?? false,
     isRunning: overrides?.isRunning ?? false,
+    cancelling: overrides?.cancelling ?? false,
     hasPendingDecision: overrides?.hasPendingDecision ?? false,
     isPinnedToBottom: overrides?.isPinnedToBottom ?? true,
     unreadStreamCount: overrides?.unreadStreamCount ?? 0,
@@ -267,6 +270,7 @@ export function createUiNavigationMachine(
     guards: {
       canMutate: ({ context }) => !context.isReadOnly,
       isRunning: ({ context }) => context.isRunning,
+      cancelling: ({ context }) => context.cancelling,
       hasDockViewMenu: ({ context }) => context.dockViewMenu !== null,
       returnToStart: ({ context }) => context.returnScreen === "S1_Start",
       canShowDocks: ({ context }) => canShowDocks(context),
@@ -313,8 +317,12 @@ export function createUiNavigationMachine(
           actions: assign({ dockViewMenu: null as DockViewMenuState | null }),
         },
         {
-          guard: and([stateIn({ overlay: "none" }), not("hasDockViewMenu"), "isRunning"]),
-          actions: [assign({ isRunning: false }), "cancel_turn_and_pause_queue"],
+          guard: and([
+            stateIn({ overlay: "none" }),
+            not("hasDockViewMenu"),
+            "isRunning",
+          ]),
+          actions: [assign({ cancelling: true }), "cancel_turn_and_pause_queue"],
         },
       ],
       SWITCH_INSPECT_TAB: {
@@ -411,6 +419,7 @@ export function createUiNavigationMachine(
           return {
             ...(event.isReadOnly !== undefined ? { isReadOnly: event.isReadOnly } : {}),
             ...(event.isRunning !== undefined ? { isRunning: event.isRunning } : {}),
+            ...(event.cancelling !== undefined ? { cancelling: event.cancelling } : {}),
             ...(event.hasPendingDecision !== undefined
               ? { hasPendingDecision: event.hasPendingDecision }
               : {}),
@@ -502,6 +511,7 @@ export function createUiNavigationMachine(
                     stateIn({ overlay: "none" }),
                     not("hasDockViewMenu"),
                     not("isRunning"),
+                    not("cancelling"),
                     "returnToStart",
                   ]),
                   target: "S1_Start",
@@ -511,6 +521,7 @@ export function createUiNavigationMachine(
                     stateIn({ overlay: "none" }),
                     not("hasDockViewMenu"),
                     not("isRunning"),
+                    not("cancelling"),
                   ]),
                   target: "S2_Conversation",
                 },
@@ -605,6 +616,7 @@ export function isSameNavigationState(a: UiNavigationState, b: UiNavigationState
     ca.inspectTab === cb.inspectTab &&
     ca.isReadOnly === cb.isReadOnly &&
     ca.isRunning === cb.isRunning &&
+    ca.cancelling === cb.cancelling &&
     ca.hasPendingDecision === cb.hasPendingDecision &&
     ca.isPinnedToBottom === cb.isPinnedToBottom &&
     ca.unreadStreamCount === cb.unreadStreamCount &&

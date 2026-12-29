@@ -5,6 +5,12 @@ import { computed, Text, View } from "nsh";
 import { summarizeToolCall } from "../../selectors";
 import type { AppStore, TranscriptItem } from "../../store";
 import {
+  boundOutputStreamChunks,
+  boundToolOutputWindow,
+  TOOL_PREVIEW_MAX_CHARS,
+  TOOL_PREVIEW_MAX_LINES,
+} from "../../store";
+import {
   Button,
   CollapsibleRow,
   Icon,
@@ -72,20 +78,34 @@ export function ExecAndCodeModeRow(props: { store: AppStore; item: () => Transcr
       stringField(args(), ["code", "script"]),
   );
   const outputChunks = computed(() => props.item().outputChunks ?? []);
+  const visibleChunks = computed(() =>
+    boundOutputStreamChunks(
+      outputChunks(),
+      TOOL_PREVIEW_MAX_CHARS,
+      TOOL_PREVIEW_MAX_LINES,
+    ),
+  );
   const outputText = computed(
     () => props.item().outputText ?? props.item().text ?? "",
   );
   const fullOutput = computed(() => {
-    const chunks = outputChunks()
+    const chunks = visibleChunks()
       .map((chunk) => chunk.text)
       .join("");
     const full = outputText();
-    return full.length >= chunks.length ? full : chunks;
+    const combined = full.length >= chunks.length ? full : chunks;
+    return boundToolOutputWindow(
+      combined,
+      TOOL_PREVIEW_MAX_CHARS,
+      TOOL_PREVIEW_MAX_LINES,
+    );
   });
   const shownOutput = computed(() =>
-    props.item().casRef || props.item().loadedTail
-      ? outputText()
-      : truncateOutput(outputText(), 4000),
+    boundToolOutputWindow(
+      outputText(),
+      TOOL_PREVIEW_MAX_CHARS,
+      TOOL_PREVIEW_MAX_LINES,
+    ),
   );
   const preview = computed(() => {
     return firstLine(fullOutput());
@@ -340,7 +360,7 @@ export function ExecAndCodeModeRow(props: { store: AppStore; item: () => Transcr
                       {() => (
                         <View class="gap-0.5">
                           <Each
-                            of={outputChunks()}
+                            of={visibleChunks()}
                             key={(chunk, index) => `${chunk.stream}-${index}`}
                           >
                             {(chunk, index) => {

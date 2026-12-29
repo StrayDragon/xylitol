@@ -11,7 +11,11 @@ import {
   resolveToolRenderer,
 } from "../../registry";
 import { formatFooterMetrics } from "../../selectors";
-import { createAppStore } from "../../store";
+import {
+  createAppStore,
+  TOOL_PREVIEW_MAX_CHARS,
+  TOOL_PREVIEW_MAX_LINES,
+} from "../../store";
 import { MemoryMockTransport } from "../../transport";
 import type { FactEnvelope, FactPayload } from "../../protocol";
 import {
@@ -39,6 +43,8 @@ import {
   MERMAID_WIDTH_FIXTURE_IDS,
   MERMAID_WIDTH_FIXTURE_UI_KEY,
 } from "./__tests__/MermaidWidthFixture";
+import { LARGE_OUTPUT_FIXTURE_IDS } from "./__tests__/LargeOutputStreamFixture";
+import { LARGE_STATIC_OUTPUT_FIXTURE_IDS } from "./__tests__/LargeStaticOutputFixture";
 
 function envelope(seq: number, payload: FactPayload): FactEnvelope {
   return {
@@ -848,10 +854,11 @@ test("工具/执行模块：只读活动组、MCP、DiffView classic、write 预
   expect(view.shows(byId(STREAM_IDS.writePreview("tool:tc_write")))).toBe(true);
   expect(view.texts(byId(STREAM_IDS.writePreview("tool:tc_write")))[0]).toMatch(/1 \| 第一行/);
 
-  expect(view.shows(byId(STREAM_IDS.execStdout("tool:tc_bash", 0)))).toBe(true);
-  expect(view.shows(byId(STREAM_IDS.execStderr("tool:tc_bash", 1)))).toBe(true);
-  expect(view.texts(byId(STREAM_IDS.execStdout("tool:tc_bash", 0)))[0]).toContain("ok");
-  expect(view.texts(byId(STREAM_IDS.execStderr("tool:tc_bash", 1)))[0]).toContain("warn");
+  // ~keep 完成事实会清空流式 chunks，完成态统一落入静态输出分支。
+  expect(view.shows(byId(STREAM_IDS.execStdout("tool:tc_bash", 0)))).toBe(false);
+  expect(view.shows(byId(STREAM_IDS.execOutput("tool:tc_bash")))).toBe(true);
+  expect(view.texts(byId(STREAM_IDS.execOutput("tool:tc_bash"))).join("")).toContain("ok");
+  expect(view.texts(byId(STREAM_IDS.execOutput("tool:tc_bash"))).join("")).toContain("warn");
   expect(view.texts().some((text) => text.includes("已中止"))).toBe(true);
   expect(view.texts().some((text) => text.includes("崩溃恢复状态待人工确认"))).toBe(true);
 
@@ -867,6 +874,36 @@ test("工具/执行模块：只读活动组、MCP、DiffView classic、write 预
   expect(view.shows(byId(STREAM_IDS.execCasMore("tool:tc_cas")))).toBe(true);
   await view.press(byId(STREAM_IDS.execCasTail("tool:tc_cas")));
   expect(view.texts().some((text) => text.includes("TAIL_MARKER"))).toBe(true);
+});
+
+test("大输出渲染：流式 chunk 与静态输出分支共用预览字符/行数上限", async () => {
+  const view = await open("./__tests__/LargeOutputStreamFixture.tsx", {
+    width: 1280,
+    height: 1600,
+  });
+  expect(view.shows(byId(LARGE_OUTPUT_FIXTURE_IDS.root))).toBe(true);
+  const chunkText = view.texts(byId(STREAM_IDS.execStdout("tool:tc_large", 0))).join("");
+  expect(chunkText).toContain("chunk-100999");
+  expect(chunkText.length <= TOOL_PREVIEW_MAX_CHARS).toBe(true);
+  expect(chunkText.split("\n").length <= TOOL_PREVIEW_MAX_LINES).toBe(true);
+  view.dispose();
+
+  const staticView = await open("./__tests__/LargeStaticOutputFixture.tsx", {
+    width: 1280,
+    height: 1600,
+  });
+  expect(staticView.shows(byId(LARGE_STATIC_OUTPUT_FIXTURE_IDS.root))).toBe(true);
+  await staticView.press(byId(STREAM_IDS.execTrigger("tool:tc_static")));
+  await staticView.waitUntil(() =>
+    staticView.shows(byId(STREAM_IDS.execOutput("tool:tc_static"))),
+  );
+  const staticText = staticView
+    .texts(byId(STREAM_IDS.execOutput("tool:tc_static")))
+    .join("");
+  expect(staticText).toContain("static-100999");
+  expect(staticText.length <= TOOL_PREVIEW_MAX_CHARS).toBe(true);
+  expect(staticText.split("\n").length <= TOOL_PREVIEW_MAX_LINES).toBe(true);
+  staticView.dispose();
 });
 
 test("脱底后显示非抢焦回到最新胶囊，点击后恢复粘底并清除未读", async () => {

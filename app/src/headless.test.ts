@@ -3,13 +3,17 @@
 
 import { expect, test } from "nsh/test";
 import {
+  TOOL_OUTPUT_WINDOW_MAX_BYTES,
+  TOOL_OUTPUT_WINDOW_MAX_LINES,
   createAppStore,
   preflightModelSwitch,
+  unwrapToolOutput,
   validateReasoningEffort,
 } from "./store";
 import type {
   AttachThreadResponse,
   CasRef,
+  CompactEpochResponse,
   DecisionOutcome,
   FactEnvelope,
   FactPayload,
@@ -28,6 +32,7 @@ import {
   summarizeToolCall,
 } from "./selectors";
 import { COMMANDS, findCommand } from "./commands";
+import { runCommand } from "./components/commandRunner";
 import {
   ACTION_IDS,
   ACTION_REGISTRY,
@@ -1205,4 +1210,393 @@ test("主动提交的新消息不因乐观 running 误标为插队，运行中�
   const steered = store.transcript().filter((row) => row.role === "user").at(-1);
   expect(steered?.isSteer).toBe(true);
   store.dispose();
+});
+
+test("Esc/取消立即阻断在途 chunk 且二次取消幂等重发 cancelTurn", async () => {
+  class PendingCancelTransport extends IsolatedTransport {
+    cancelCalls: string[] = [];
+    async cancelTurn(threadId: string): Promise<void> {
+      this.cancelCalls.push(threadId);
+    }
+  }
+  const transport = new PendingCancelTransport();
+  const store = createAppStore(transport);
+  await store.bootstrap();
+  transport.emitFact(envelope(12001, { kind: "turn_started" }, "th_local_1"));
+  transport.emitFact(
+    envelope(
+      12002,
+      {
+        kind: "tool_call_planned",
+        tool_call_id: "tc_escape",
+        wire_name: "bash",
+        arguments: { storage: "inline", text: JSON.stringify({ command: "echo hi" }) },
+      },
+      "th_local_1",
+    ),
+  );
+  transport.emitDelta({
+    kind: "tool_output_chunk",
+    thread_id: "th_local_1",
+    tool_call_id: "tc_escape",
+    stream: "stdout",
+    chunk: "first\n",
+  });
+  transport.emitDelta({
+    kind: "reasoning_delta",
+    thread_id: "th_local_1",
+    correlation_id: "c_escape",
+    step_index: 0,
+    delta: "thinking",
+  });
+  expect(store.reasoningText()).toBe("thinking");
+
+  store.cancel();
+  expect(store.nav().context.isRunning).toBe(true);
+  expect(store.nav().context.cancelling).toBe(true);
+  expect(transport.cancelCalls.length).toBe(1);
+  expect(store.streamingText()).toBe("");
+  expect(store.reasoningText()).toBe("");
+  const before = store.transcript().find((row) => row.toolCallId === "tc_escape")!;
+
+  transport.emitDelta({
+    kind: "tool_output_chunk",
+    thread_id: "th_local_1",
+    tool_call_id: "tc_escape",
+    stream: "stdout",
+    chunk: "late-chunk\n",
+  });
+  transport.emitDelta({
+    kind: "assistant_text_delta",
+    thread_id: "th_local_1",
+    correlation_id: "c_escape",
+    step_index: 0,
+    delta: "late-text",
+  });
+  transport.emitDelta({
+    kind: "reasoning_delta",
+    thread_id: "th_local_1",
+    correlation_id: "c_escape",
+    step_index: 0,
+    delta: "late-reasoning",
+  });
+  const after = store.transcript().find((row) => row.toolCallId === "tc_escape")!;
+  expect(after.outputText).toBe(before.outputText);
+  expect(after.outputChunks?.length).toBe(before.outputChunks?.length);
+  expect(store.streamingText()).toBe("");
+  expect(store.reasoningText()).toBe("");
+
+  store.cancel();
+  expect(transport.cancelCalls.length).toBe(2);
+  transport.emitFact(
+    envelope(12003, { kind: "turn_cancelled", reason: "user_cancelled" }, "th_local_1"),
+  );
+  expect(store.thread().status).toBe("idle");
+  expect(store.nav().context.isRunning).toBe(false);
+  expect(store.nav().context.cancelling).toBe(false);
+
+  transport.emitDelta({
+    kind: "tool_output_chunk",
+    thread_id: "th_local_1",
+    tool_call_id: "tc_escape",
+    stream: "stdout",
+    chunk: "post-cancel\n",
+  });
+  expect(store.transcript().find((row) => row.toolCallId === "tc_escape")!.outputText).toBe(
+    before.outputText,
+  );
+  transport.emitFact(
+    envelope(
+      12004,
+      { kind: "tool_call_aborted", tool_call_id: "tc_escape", wire_name: "bash", reason: "user_cancelled" },
+      "th_local_1",
+    ),
+  );
+  expect(store.transcript().find((row) => row.toolCallId === "tc_escape")!.status).toBe(
+    "aborted",
+  );
+  transport.emitDelta({
+    kind: "tool_output_chunk",
+    thread_id: "th_local_1",
+    tool_call_id: "tc_escape",
+    stream: "stdout",
+    chunk: "still-dropped\n",
+  });
+  expect(store.transcript().find((row) => row.toolCallId === "tc_escape")!.status).toBe(
+    "aborted",
+  );
+
+  transport.emitFact(envelope(12005, { kind: "turn_started" }, "th_local_1"));
+  transport.emitFact(
+    envelope(
+      12006,
+      {
+        kind: "tool_call_planned",
+        tool_call_id: "tc_next",
+        wire_name: "bash",
+        arguments: { storage: "inline", text: JSON.stringify({ command: "echo next" }) },
+      },
+      "th_local_1",
+    ),
+  );
+  transport.emitDelta({
+    kind: "tool_output_chunk",
+    thread_id: "th_local_1",
+    tool_call_id: "tc_next",
+    stream: "stdout",
+    chunk: "fresh\n",
+  });
+  expect(store.transcript().find((row) => row.toolCallId === "tc_next")?.outputText).toContain(
+    "fresh",
+  );
+  store.dispose();
+});
+
+test("工具输出 10 万行滚动窗口、内联 bash CAS 解包与完成/中止清空 chunks", async () => {
+  const transport = new IsolatedTransport();
+  const store = createAppStore(transport);
+  await store.bootstrap();
+  transport.emitFact(
+    envelope(
+      13001,
+      {
+        kind: "tool_call_planned",
+        tool_call_id: "tc_huge",
+        wire_name: "bash",
+        arguments: { storage: "inline", text: JSON.stringify({ command: "seq 1 101000" }) },
+      },
+      "th_local_1",
+    ),
+  );
+  for (let batch = 0; batch < 1000; batch += 1) {
+    let chunk = "";
+    for (let line = 0; line < 101; line += 1) {
+      chunk += `line-${batch * 101 + line}\n`;
+    }
+    transport.emitDelta({
+      kind: "tool_output_chunk",
+      thread_id: "th_local_1",
+      tool_call_id: "tc_huge",
+      stream: "stdout",
+      chunk,
+    });
+  }
+  const huge = store.transcript().find((row) => row.toolCallId === "tc_huge")!;
+  expect(huge.outputText).toContain("line-100999");
+  expect(huge.outputText!.length <= TOOL_OUTPUT_WINDOW_MAX_BYTES).toBe(true);
+  expect(huge.outputText!.split("\n").length <= TOOL_OUTPUT_WINDOW_MAX_LINES).toBe(true);
+  const joinedChunks = (huge.outputChunks ?? []).map((chunk) => chunk.text).join("");
+  expect(joinedChunks).toContain("line-100999");
+  expect(joinedChunks.length <= TOOL_OUTPUT_WINDOW_MAX_BYTES).toBe(true);
+  expect(joinedChunks.split("\n").length <= TOOL_OUTPUT_WINDOW_MAX_LINES).toBe(true);
+
+  transport.emitFact(
+    envelope(
+      13002,
+      {
+        kind: "tool_call_completed",
+        tool_call_id: "tc_huge",
+        wire_name: "bash",
+        is_error: false,
+        output: { storage: "inline", text: "done" },
+        exit_code: 0,
+      },
+      "th_local_1",
+    ),
+  );
+  expect(store.transcript().find((row) => row.toolCallId === "tc_huge")!.outputChunks).toEqual(
+    [],
+  );
+
+  transport.emitFact(
+    envelope(
+      13003,
+      {
+        kind: "tool_call_planned",
+        tool_call_id: "tc_abort_clear",
+        wire_name: "bash",
+        arguments: { storage: "inline", text: JSON.stringify({ command: "sleep 10" }) },
+      },
+      "th_local_1",
+    ),
+  );
+  transport.emitDelta({
+    kind: "tool_output_chunk",
+    thread_id: "th_local_1",
+    tool_call_id: "tc_abort_clear",
+    stream: "stdout",
+    chunk: "partial\n",
+  });
+  transport.emitFact(
+    envelope(
+      13004,
+      {
+        kind: "tool_call_aborted",
+        tool_call_id: "tc_abort_clear",
+        wire_name: "bash",
+        reason: "timeout",
+        partial_output: { storage: "inline", text: "partial\n" },
+      },
+      "th_local_1",
+    ),
+  );
+  expect(
+    store.transcript().find((row) => row.toolCallId === "tc_abort_clear")!.outputChunks,
+  ).toEqual([]);
+
+  const cas = {
+    blake3: "e".repeat(64),
+    byte_len: 120_000,
+    preview: "preview\n",
+    content_type: "text/plain",
+    truncated: true,
+  };
+  const envelopeText = JSON.stringify({
+    exit_code: 0,
+    output: "preview\n",
+    cas_ref: cas,
+    truncated: true,
+    duration_ms: 5,
+  });
+  transport.emitFact(
+    envelope(
+      13005,
+      {
+        kind: "tool_call_completed",
+        tool_call_id: "tc_inline_cas",
+        wire_name: "bash",
+        is_error: false,
+        output: { storage: "inline", text: envelopeText },
+        exit_code: 0,
+      },
+      "th_local_1",
+    ),
+  );
+  const inlineItem = store.transcript().find((row) => row.toolCallId === "tc_inline_cas")!;
+  expect(inlineItem.outputText).toBe("preview\n");
+  expect(inlineItem.casRef?.blake3).toBe(cas.blake3);
+  expect(inlineItem.casRef?.byte_len).toBe(cas.byte_len);
+  const unwrapped = unwrapToolOutput(envelopeText);
+  expect(unwrapped.casRef?.blake3).toBe(cas.blake3);
+  expect(unwrapped.exitCode).toBe(0);
+  store.dispose();
+});
+
+test("熔断态 /compact 提示与失败 toast、显式提交与 context_epoch 复位", async () => {
+  class RejectCompactTransport extends IsolatedTransport {
+    async compactEpoch(): Promise<CompactEpochResponse> {
+      throw new Error("mock compact failure");
+    }
+  }
+  const failTransport = new RejectCompactTransport();
+  const failStore = createAppStore(failTransport);
+  await failStore.bootstrap();
+  runCommand(failStore, findCommand("/compact")!);
+  expect(failStore.toasts().some((toast) => toast.message.includes("正在压缩上下文"))).toBe(true);
+  await flush();
+  expect(
+    failStore
+      .toasts()
+      .some((toast) => toast.variant === "error" && toast.message.includes("上下文压缩失败")),
+  ).toBe(true);
+  failStore.dispose();
+
+  const meter = {
+    total_input_tokens: 100,
+    total_output_tokens: 20,
+    total_cached_tokens: 0,
+    total_cost_micros: 0,
+    active_context_tokens_est: 120,
+    elapsed_ms: 10,
+  };
+
+  const submitTransport = new IsolatedTransport();
+  const submitStore = createAppStore(submitTransport);
+  await submitStore.bootstrap();
+  submitTransport.emitFact(
+    envelope(
+      14001,
+      { kind: "budget_exhausted", meter, reason: { kind: "max_retries_exceeded" } },
+      "th_local_1",
+    ),
+  );
+  expect(submitStore.thread().status).toBe("budget_exhausted");
+  expect(await submitStore.submit("显式恢复提交")).toBe(true);
+  expect(submitTransport.sent.some((item) => item.content === "显式恢复提交")).toBe(true);
+  submitStore.dispose();
+
+  const compactTransport = new IsolatedTransport();
+  const compactStore = createAppStore(compactTransport);
+  await compactStore.bootstrap();
+  compactTransport.emitFact(
+    envelope(
+      14002,
+      { kind: "budget_exhausted", meter, reason: { kind: "cost_ceiling" } },
+      "th_local_1",
+    ),
+  );
+  expect(compactStore.thread().status).toBe("budget_exhausted");
+  runCommand(compactStore, findCommand("/compact")!);
+  await flush();
+  expect(compactStore.thread().status).toBe("idle");
+  expect(
+    compactStore.toasts().some((toast) => toast.variant === "success" && toast.message.includes("上下文已压缩")),
+  ).toBe(true);
+  compactStore.dispose();
+
+  const resetTransport = new IsolatedTransport();
+  const resetStore = createAppStore(resetTransport);
+  await resetStore.bootstrap();
+  resetTransport.emitFact(
+    envelope(
+      14003,
+      { kind: "budget_exhausted", meter, reason: { kind: "max_retries_exceeded" } },
+      "th_local_1",
+    ),
+  );
+  resetTransport.emitFact(
+    envelope(
+      14004,
+      {
+        kind: "context_epoch_compacted",
+        closed_epoch_id: "ep_1",
+        end_seq: 14004,
+        strategy: "manual",
+        tokens_before: 1200,
+        tokens_after: 300,
+      },
+      "th_local_1",
+    ),
+  );
+  expect(resetStore.thread().status).toBe("idle");
+  resetTransport.emitFact(
+    envelope(
+      14005,
+      { kind: "budget_exhausted", meter, reason: { kind: "max_retries_exceeded" } },
+      "th_local_1",
+    ),
+  );
+  resetTransport.emitFact(
+    envelope(
+      14006,
+      {
+        kind: "context_epoch_opened",
+        epoch_id: "ep_2",
+        epoch_index: 2,
+        model_id: "neutral",
+        start_seq: 14006,
+        open_reason: "compacted",
+        rollup: {
+          goal: "恢复",
+          progress: [],
+          decisions: [],
+          verifications: [],
+          open_questions: [],
+        },
+      },
+      "th_local_1",
+    ),
+  );
+  expect(resetStore.thread().status).toBe("idle");
+  resetStore.dispose();
 });

@@ -63,8 +63,10 @@ export function runCommand(
       store.dispatchNav({ type: "OPEN_OVERLAY", kind: "modelPicker" });
       void store.refreshModels();
       return;
-    case "compact":
+    case "compact": {
+      const progressId = store.pushToast("正在压缩上下文…", "info", 0);
       void store.compactEpoch(argText || undefined).then((response) => {
+        store.dismissToast(progressId);
         if (!response) return;
         const approx = response.tokens_approximate ? "约 " : "";
         store.pushToast(
@@ -73,6 +75,7 @@ export function runCommand(
         );
       });
       return;
+    }
     case "mcp":
       store.dispatchNav({ type: "OPEN_OVERLAY", kind: "threadsAndMcp" });
       return;

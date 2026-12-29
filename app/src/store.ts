@@ -50,6 +50,8 @@ import {
   type StreamHandlers,
 } from "./transport";
 import {
+  appendBoundedOutputStreamChunk,
+  boundToolOutputWindow,
   classifySwitchResponse,
   preflightModelSwitch,
   unwrapToolOutput,
@@ -57,6 +59,7 @@ import {
   validateReasoningEffort,
   type ModelSwitchPreflightInput,
   type ModelSwitchState,
+  type OutputStreamChunk,
   type ReasoningEffortValidation,
   type UnwrappedToolOutput,
 } from "./store/factReducer";
@@ -137,8 +140,16 @@ export type {
   UiNavigationState,
 } from "./navigation";
 export {
+  appendBoundedOutputStreamChunk,
+  boundOutputStreamChunks,
+  boundToolOutputWindow,
   classifySwitchResponse,
   preflightModelSwitch,
+  TOOL_OUTPUT_WINDOW_MAX_BYTES,
+  TOOL_OUTPUT_WINDOW_MAX_CHUNKS,
+  TOOL_OUTPUT_WINDOW_MAX_LINES,
+  TOOL_PREVIEW_MAX_CHARS,
+  TOOL_PREVIEW_MAX_LINES,
   unwrapToolOutput,
   upsertSurface,
   validateReasoningEffort,
@@ -149,6 +160,7 @@ export type {
   ReasoningEffortValidation,
   UnwrappedToolOutput,
 } from "./store/factReducer";
+export type { OutputStreamChunk } from "./store/factReducer";
 export type { FollowUpItem } from "./store/followUp";
 export type { MermaidRenderState } from "./store/mediaAndMermaid";
 
@@ -210,12 +222,6 @@ export type TranscriptSystemKind =
   | "cancel"
   | "indeterminate"
   | "turn_summary";
-
-export interface OutputStreamChunk {
-  stream: string;
-  text: string;
-  offsetBytes?: number;
-}
 
 export interface TurnSummaryMetrics {
   steps: number;
@@ -687,6 +693,9 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   let turnUsageTokens = 0;
   const debugTraceByStep: Record<string, { effort: string | null; durationMs?: number }> = {};
   const casToolReadSeqByTool: Record<string, number> = {};
+  const cancellingThreads = new Set<string>();
+  const dropIncomingDeltasThreads = new Set<string>();
+  const cancelRequestSeqByThread: Record<string, number> = {};
 
   const notifyConnectionError = (message: string) => {
     if (connectionErrorShown) return;
@@ -794,6 +803,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   const syncNavFlags = (patch: {
     isReadOnly?: boolean;
     isRunning?: boolean;
+    cancelling?: boolean;
     hasPendingDecision?: boolean;
   }) => {
     dispatchNav({ type: "SYNC_FLAGS", ...patch });
@@ -811,6 +821,25 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     );
     if (thread().thread_id === threadId) {
       syncNavFlags({ isRunning: status === "running" });
+    }
+  };
+
+  const clearCancellingFlag = (threadId: string) => {
+    if (!threadId) return;
+    cancellingThreads.delete(threadId);
+    if (thread().thread_id === threadId) {
+      syncNavFlags({ cancelling: false });
+    }
+  };
+
+  const resetBudgetExhaustedStatus = (threadId: string) => {
+    if (!threadId) return;
+    const current =
+      threadStatusById[threadId] ??
+      (thread().thread_id === threadId ? thread().status : "idle");
+    if (current === "budget_exhausted") {
+      setThreadStatus(threadId, "idle");
+      clearCancellingFlag(threadId);
     }
   };
 
@@ -1271,6 +1300,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     switch (p.kind) {
       case "user_input_accepted": {
         started.set(true);
+        dropIncomingDeltasThreads.delete(env.thread_id);
         const curStatus =
           threadStatusById[env.thread_id] ??
           (thread().thread_id === env.thread_id ? thread().status : "idle");
@@ -1287,6 +1317,8 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
         break;
       }
       case "turn_started":
+        dropIncomingDeltasThreads.delete(env.thread_id);
+        clearCancellingFlag(env.thread_id);
         turnStartedAtMs = env.created_at_ms || Date.now();
         turnStartTokens = meter().total_input_tokens + meter().total_output_tokens;
         turnUsageTokens = 0;
@@ -1392,7 +1424,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       case "tool_call_completed":
         upsertToolItem(p.tool_call_id, (item) => {
           const output = unwrapToolOutput(payloadText(p.output));
-          const casRef: CasRef | null =
+          const explicitCasRef: CasRef | null =
             p.output.storage === "cas"
               ? {
                   blake3: p.output.blake3,
@@ -1402,6 +1434,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
                   truncated: p.output.truncated,
                 }
               : null;
+          const casRef: CasRef | null = explicitCasRef ?? output.casRef ?? null;
           const previewBytes = casRef ? utf8ByteLength(output.text) : 0;
           return {
             ...item,
@@ -1415,6 +1448,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
             status: "completed",
             expanded: p.is_error ? true : item.expanded,
             casRef,
+            outputChunks: [],
             loadedTail: casRef ? item.loadedTail ?? false : false,
             // ~keep 首次续读从 preview 之后继续，避免 offset=0 重复拼接预览片段。
             offset: casRef ? Math.max(item.offset ?? 0, previewBytes) : 0,
@@ -1433,6 +1467,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
             durationMs: p.duration_ms,
             isError: true,
             status: "aborted",
+            outputChunks: [],
             expanded: true,
           };
         });
@@ -1543,6 +1578,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
         turnStartedAtMs = null;
         turnUsageTokens = 0;
         clearPendingSelfInputs(env.thread_id);
+        clearCancellingFlag(env.thread_id);
         if (!isReplaying) {
           setThreadStatus(env.thread_id, "idle");
           void maybeDequeueFollowUp(env.thread_id);
@@ -1557,6 +1593,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
         turnUsageTokens = 0;
         taskHeartbeat.set(null);
         clearPendingSelfInputs(env.thread_id);
+        clearCancellingFlag(env.thread_id);
         if (!isReplaying) {
           followUpPaused.update((paused) => ({ ...paused, [env.thread_id]: true }));
           setThreadStatus(env.thread_id, "idle");
@@ -1596,6 +1633,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
         turnUsageTokens = 0;
         taskHeartbeat.set(null);
         clearPendingSelfInputs(env.thread_id);
+        clearCancellingFlag(env.thread_id);
         if (!isReplaying) setThreadStatus(env.thread_id, "budget_exhausted");
         meter.set(p.meter);
         const reasonObj = p.reason as Record<string, unknown> | undefined;
@@ -1618,6 +1656,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
         break;
       }
       case "context_epoch_opened":
+        resetBudgetExhaustedStatus(env.thread_id);
         activeEpoch.set({
           epoch_id: p.epoch_id,
           thread_id: env.thread_id,
@@ -1667,6 +1706,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
         }
         break;
       case "context_epoch_compacted":
+        resetBudgetExhaustedStatus(env.thread_id);
         activeEpoch.update((epoch) => (epoch ? { ...epoch, end_seq: p.end_seq } : epoch));
         pushItem({
           role: "epoch",
@@ -1773,6 +1813,15 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   const applyDelta = (delta: EphemeralDelta) => {
     const deltaThread = (delta as { thread_id?: string }).thread_id;
     if (!thread().thread_id || deltaThread !== thread().thread_id) return;
+    // ~keep 取消水位期间丢弃在途增量，防止已取消轮次继续灌入输出或把条目状态写回 running。
+    if (
+      dropIncomingDeltasThreads.has(thread().thread_id) &&
+      (delta.kind === "assistant_text_delta" ||
+        delta.kind === "reasoning_delta" ||
+        delta.kind === "tool_output_chunk")
+    ) {
+      return;
+    }
     if (delta.kind === "assistant_text_delta" && typeof delta.delta === "string") {
       streamingText.update((text) => text + delta.delta);
       return;
@@ -1784,6 +1833,9 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     }
     if (delta.kind === "tool_output_chunk" && typeof delta.tool_call_id === "string") {
       upsertToolItem(delta.tool_call_id, (item) => {
+        if (item.status === "aborted" || item.status === "completed") {
+          return item;
+        }
         const prevChunks = item.outputChunks ?? [];
         if (
           typeof delta.offset_bytes === "number" &&
@@ -1791,30 +1843,15 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
         ) {
           return item;
         }
-        const nextOutput = `${item.outputText ?? ""}${delta.chunk}`;
-        const last = prevChunks[prevChunks.length - 1];
-        const firstOffset =
-          typeof delta.offset_bytes === "number"
-            ? delta.offset_bytes
-            : last?.offsetBytes;
-        const nextChunks =
-          last && last.stream === delta.stream
-            ? [
-                ...prevChunks.slice(0, -1),
-                {
-                  stream: last.stream,
-                  text: last.text + delta.chunk,
-                  offsetBytes: last.offsetBytes ?? firstOffset,
-                },
-              ]
-            : [
-                ...prevChunks,
-                {
-                  stream: delta.stream,
-                  text: delta.chunk,
-                  offsetBytes: firstOffset,
-                },
-              ];
+        const nextOutput = boundToolOutputWindow(
+          `${item.outputText ?? ""}${delta.chunk}`,
+        );
+        const nextChunks = appendBoundedOutputStreamChunk(
+          prevChunks,
+          delta.stream,
+          delta.chunk,
+          typeof delta.offset_bytes === "number" ? delta.offset_bytes : undefined,
+        );
         return {
           ...item,
           outputText: nextOutput,
@@ -2181,11 +2218,27 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     const statusBefore =
       threadStatusById[tid] ?? (thread().thread_id === tid ? thread().status : "idle");
     const pausedBefore = Boolean(followUpPaused()[tid]);
+    const activeTurn = statusBefore === "running" || nav().context.isRunning;
+    if (activeTurn) {
+      cancellingThreads.add(tid);
+      dropIncomingDeltasThreads.add(tid);
+      streamingText.set("");
+      reasoningText.set("");
+      reasoningStartedAtMs = null;
+    }
     followUpPaused.update((paused) => ({ ...paused, [tid]: true }));
-    syncNavFlags({ isRunning: false });
+    const seq = (cancelRequestSeqByThread[tid] ?? 0) + 1;
+    cancelRequestSeqByThread[tid] = seq;
+    syncNavFlags({ isRunning: activeTurn, cancelling: activeTurn });
     void transport.cancelTurn(tid).catch((err) => {
+      if (cancelRequestSeqByThread[tid] !== seq) return;
+      cancellingThreads.delete(tid);
+      dropIncomingDeltasThreads.delete(tid);
       followUpPaused.update((paused) => ({ ...paused, [tid]: pausedBefore }));
-      if (statusBefore === "running") syncNavFlags({ isRunning: true });
+      syncNavFlags({
+        isRunning: statusBefore === "running",
+        cancelling: false,
+      });
       pushItem({
         role: "system",
         text: `取消失败：${errorMessage(err)}`,
@@ -2289,7 +2342,6 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
         threadStatusById[tid] ?? (thread().thread_id === tid ? thread().status : "idle");
       if (
         currentStatus === "waiting_decision" ||
-        currentStatus === "budget_exhausted" ||
         currentStatus === "needs_recovery" ||
         currentStatus === "archived"
       ) {
@@ -2529,6 +2581,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     try {
       return await transport.compactEpoch(tid, instructions);
     } catch (err) {
+      pushToast(`上下文压缩失败：${errorMessage(err)}`, "error");
       pushItem({
         role: "system",
         text: `上下文压缩失败：${errorMessage(err)}。当前上下文保持不变，可重新运行 /compact 重试。`,
@@ -2744,7 +2797,6 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       threadStatusById[threadId] ?? (thread().thread_id === threadId ? thread().status : "idle");
     if (
       currentStatus === "waiting_decision" ||
-      currentStatus === "budget_exhausted" ||
       currentStatus === "needs_recovery" ||
       currentStatus === "archived"
     ) {
