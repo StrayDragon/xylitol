@@ -1,7 +1,7 @@
 //! Mermaid 渲染边界：TUI 输出 merman Unicode/CJK 文本图，Web/GUI 输出可缩放 SVG。
 
 use serde::{Deserialize, Serialize};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::sync::Semaphore;
 
@@ -31,10 +31,10 @@ pub struct MermaidRender {
     pub svg: Option<String>,
 }
 
-fn mermaid_semaphore() -> &'static Semaphore {
-    static SEMAPHORE: OnceLock<Semaphore> = OnceLock::new();
+fn mermaid_semaphore() -> &'static Arc<Semaphore> {
+    static SEMAPHORE: OnceLock<Arc<Semaphore>> = OnceLock::new();
     // ~keep 限制并发 Mermaid 布局任务数，避免多图或连续调宽占满阻塞线程池。
-    SEMAPHORE.get_or_init(|| Semaphore::new(4))
+    SEMAPHORE.get_or_init(|| Arc::new(Semaphore::new(4)))
 }
 
 /// 渲染 Mermaid（同时产出文本图与 SVG）；非法源码或超宽返回空结构，由调用方决定回退源码。
@@ -78,12 +78,19 @@ pub async fn render_mermaid_async(
     if width == 0 && channel != MermaidChannel::Svg {
         return Ok(MermaidRender::default());
     }
-    let Ok(_permit) =
-        tokio::time::timeout(MERMAID_RENDER_TIMEOUT, mermaid_semaphore().acquire()).await
+    let Ok(Ok(permit)) = tokio::time::timeout(
+        MERMAID_RENDER_TIMEOUT,
+        Arc::clone(mermaid_semaphore()).acquire_owned(),
+    )
+    .await
     else {
         return Ok(MermaidRender::default());
     };
-    let join = tokio::task::spawn_blocking(move || render_mermaid_for(&source, width, channel));
+    let join = tokio::task::spawn_blocking(move || {
+        // ~keep 许可移入阻塞闭包内，确保即使外层超时返回也不会提前放行新任务突破并发上限。
+        let _permit = permit;
+        render_mermaid_for(&source, width, channel)
+    });
     match tokio::time::timeout(MERMAID_RENDER_TIMEOUT, join).await {
         Ok(Ok(result)) => result,
         Ok(Err(_)) | Err(_) => Ok(MermaidRender::default()),

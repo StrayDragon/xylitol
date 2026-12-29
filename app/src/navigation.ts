@@ -267,6 +267,7 @@ export function createUiNavigationMachine(
     guards: {
       canMutate: ({ context }) => !context.isReadOnly,
       isRunning: ({ context }) => context.isRunning,
+      hasDockViewMenu: ({ context }) => context.dockViewMenu !== null,
       returnToStart: ({ context }) => context.returnScreen === "S1_Start",
       canShowDocks: ({ context }) => canShowDocks(context),
       dockFallbackLeft: ({ context, event }) =>
@@ -308,7 +309,11 @@ export function createUiNavigationMachine(
       },
       ESC: [
         {
-          guard: and([stateIn({ overlay: "none" }), "isRunning"]),
+          guard: and([stateIn({ overlay: "none" }), "hasDockViewMenu"]),
+          actions: assign({ dockViewMenu: null as DockViewMenuState | null }),
+        },
+        {
+          guard: and([stateIn({ overlay: "none" }), not("hasDockViewMenu"), "isRunning"]),
           actions: [assign({ isRunning: false }), "cancel_turn_and_pause_queue"],
         },
       ],
@@ -495,13 +500,18 @@ export function createUiNavigationMachine(
                 {
                   guard: and([
                     stateIn({ overlay: "none" }),
+                    not("hasDockViewMenu"),
                     not("isRunning"),
                     "returnToStart",
                   ]),
                   target: "S1_Start",
                 },
                 {
-                  guard: and([stateIn({ overlay: "none" }), not("isRunning")]),
+                  guard: and([
+                    stateIn({ overlay: "none" }),
+                    not("hasDockViewMenu"),
+                    not("isRunning"),
+                  ]),
                   target: "S2_Conversation",
                 },
               ],

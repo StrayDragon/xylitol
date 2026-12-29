@@ -2,7 +2,7 @@
 // 可聚焦分隔条：指针拖拽（PanResponder）与键盘步进、Home/End 到边界、双击复位；
 // TUI 垂直绘制 │ 边界线、水平铺满 ─；Web/GUI 为 7pt 透明命中区 + 居中 1px 细线（hover/focus/drag 高亮主色）。
 
-import { PanResponder, platform, signal, Text, View, type ViewRef } from "nsh";
+import { PanResponder, platform, signal, Text, View, windowSize, type ViewRef } from "nsh";
 import { icon } from "./icons";
 import { safeHandler } from "./safe";
 import { LAYOUT } from "./tokens";
@@ -28,13 +28,37 @@ export interface UiResizeHandleProps {
   onReset?: () => void;
 }
 
-const TUI_RULE_LINE = icon("rule").repeat(96);
-const TUI_VERTICAL_LINE = Array.from({ length: 96 }, () => "│").join("\n");
+const TUI_FALLBACK_RULE_COLS = 28;
+const TUI_FALLBACK_VERTICAL_ROWS = 24;
 
 export function ResizeHandle(props: UiResizeHandleProps) {
   const isTerminal = platform.idiom === "terminal";
   const horizontal = () => props.orientation === "horizontal";
   const dragging = signal(false);
+  const measuredCols = signal(0);
+  const measuredRows = signal(0);
+  const horizontalRuleText = () => {
+    const cols = measuredCols() > 0 ? measuredCols() : TUI_FALLBACK_RULE_COLS;
+    return icon("rule").repeat(Math.max(1, cols));
+  };
+  const verticalRuleText = () => {
+    const rows =
+      measuredRows() > 0
+        ? measuredRows()
+        : Math.max(
+            1,
+            Math.floor(windowSize().height / LAYOUT.cellHeightPt) - 1 || TUI_FALLBACK_VERTICAL_ROWS,
+          );
+    return Array.from({ length: rows }, () => "│").join("\n");
+  };
+  const handleTerminalLayout = safeHandler(
+    (event: { bounds: { size: { width: number; height: number } } }) => {
+      const cols = Math.floor(event.bounds.size.width / LAYOUT.cellWidthPt);
+      const rows = Math.floor(event.bounds.size.height / LAYOUT.cellHeightPt);
+      if (cols > 0 && cols !== measuredCols()) measuredCols.set(cols);
+      if (rows > 0 && rows !== measuredRows()) measuredRows.set(rows);
+    },
+  );
   const stepPt = () =>
     props.stepPt ?? (horizontal() ? LAYOUT.cellHeightPt : LAYOUT.cellWidthPt * 2);
   const direction = () => props.direction ?? 1;
@@ -126,6 +150,7 @@ export function ResizeHandle(props: UiResizeHandleProps) {
         accessibilityLabel={props.accessibilityLabel}
         class="overflow-hidden justify-center"
         style={{ height: LAYOUT.cellHeightPt }}
+        onLayout={handleTerminalLayout}
         onPress={handlePress}
         onKeyDown={handleKeyDown}
       >
@@ -135,7 +160,7 @@ export function ResizeHandle(props: UiResizeHandleProps) {
           }`}
           style={{ numberOfLines: 1 }}
         >
-          {TUI_RULE_LINE}
+          {horizontalRuleText()}
         </Text>
       </View>
     );
@@ -154,7 +179,7 @@ export function ResizeHandle(props: UiResizeHandleProps) {
         role="adjustable"
         accessibilityLabel={props.accessibilityLabel}
         class="group self-stretch justify-center focus-visible:outline-1 focus-visible:outline-ring"
-        style={{ height: LAYOUT.resizeHandleHitPt }}
+        style={{ height: LAYOUT.resizeHandleHitPt, cursor: "row-resize" }}
         onPress={handlePress}
         onKeyDown={handleKeyDown}
       >
@@ -184,6 +209,7 @@ export function ResizeHandle(props: UiResizeHandleProps) {
         accessibilityLabel={props.accessibilityLabel}
         class="self-stretch overflow-hidden"
         style={{ width: LAYOUT.cellWidthPt }}
+        onLayout={handleTerminalLayout}
         onPress={handlePress}
         onKeyDown={handleKeyDown}
       >
@@ -192,7 +218,7 @@ export function ResizeHandle(props: UiResizeHandleProps) {
             dragging() ? "text-primary" : "text-muted-foreground hover:text-primary"
           }`}
         >
-          {TUI_VERTICAL_LINE}
+          {verticalRuleText()}
         </Text>
       </View>
     );
@@ -210,7 +236,7 @@ export function ResizeHandle(props: UiResizeHandleProps) {
       role="adjustable"
       accessibilityLabel={props.accessibilityLabel}
       class="group self-stretch items-center focus-visible:outline-1 focus-visible:outline-ring"
-      style={{ width: LAYOUT.resizeHandleHitPt }}
+      style={{ width: LAYOUT.resizeHandleHitPt, cursor: "col-resize" }}
       // ~keep onPress 让分隔条成为指针命中目标并聚焦自身；拖拽手势按 NSH 语义取消按压，不会误触发。
       onPress={handlePress}
       onKeyDown={handleKeyDown}

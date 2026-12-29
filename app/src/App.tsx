@@ -477,9 +477,9 @@ function Conversation(props: { store: AppStore }) {
                 <SurfaceCard
                   payload={surface()}
                   readOnly={props.store.isReadOnly()}
-                  onPatch={(surfaceId, patch, expectedRevision) => {
-                    void props.store.patchSurface(surfaceId, patch, expectedRevision);
-                  }}
+                  onPatch={(surfaceId, patch, expectedRevision) =>
+                    props.store.patchSurface(surfaceId, patch, expectedRevision)
+                  }
                   onAction={(current, action) =>
                     props.store.triggerSurfaceAction(current, action)
                   }

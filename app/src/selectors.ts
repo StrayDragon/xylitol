@@ -885,7 +885,7 @@ export function filterCompletions<T extends CompletionLike>(
   return scored.map((entry) => entry.item);
 }
 
-// ~keep 以下纯选择器为 Wave 1 展示层提供无头归约：连续只读活动组聚合、安全工具参数解析、Footer 指标与 5 类异常横幅。
+// ~keep 以下纯选择器为展示层提供无头归约：连续只读活动组聚合、安全工具参数解析、Footer 指标与 5 类异常横幅。
 
 export interface ToolSummaryInput {
   wireName?: string;

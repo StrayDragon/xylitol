@@ -19,13 +19,13 @@ export interface UiMarkdownViewProps {
 }
 
 export function MarkdownView(props: UiMarkdownViewProps) {
-  const options: MarkdownOptions | undefined =
+  const options = (): MarkdownOptions | undefined =>
     props.options ?? (props.streaming ? { streaming: true } : undefined);
   return (
     <BaseTextView
       testID={props.testID}
       markdown={props.markdown}
-      options={options}
+      options={options()}
       selectable={props.selectable ?? true}
       codeBlockActions={
         props.codeBlockActions === false ? [] : [{ id: "copy" }]

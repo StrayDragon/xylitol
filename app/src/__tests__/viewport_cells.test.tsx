@@ -342,6 +342,13 @@ test(
           expect(composer!.x).toBe(left!.width);
           expect(composer!.x + composer!.width).toBe(right!.x);
           expect(composer!.width).toBe(512);
+          const leftDividerX = Math.floor(left!.width / LAYOUT.cellWidthPt) - 1;
+          const rightDividerX = Math.floor(right!.x / LAYOUT.cellWidthPt);
+          for (const dividerX of [leftDividerX, rightDividerX]) {
+            const colSymbols = convoPic.rows.slice(0, -1).map((row) => row[dividerX]?.symbol);
+            expect(colSymbols.some((sym) => sym === "│")).toBe(true);
+            expect(colSymbols).not.toContain("…");
+          }
         }
 
         const oldPos = findText(convoPic, "let width = 80;");
@@ -383,6 +390,13 @@ test(
         expect(inspect.shows(byId(TOP_TABS_IDS.root))).toBe(true);
         expect(compact(rowText(inspectPic, 0))).toContain("Inspect");
         expect(compact(rowText(inspectPic, 0))).toContain("轨迹与变更");
+        if (viewport.cols === 80) {
+          const oldDiffY = findCompactRow(inspectPic, '"command"');
+          const newDiffY = findCompactRow(inspectPic, "bigoutput");
+          expect(oldDiffY).not.toBeNull();
+          expect(newDiffY).not.toBeNull();
+          expect(newDiffY).not.toBe(oldDiffY);
+        }
         assertFooterBasics(inspect);
         assertMainRegions(inspect, viewport);
         assertNoEmoji(inspectPic);

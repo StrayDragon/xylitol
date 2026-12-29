@@ -343,7 +343,31 @@ pub fn configure_host_channel_with_lock(
         })
     });
 
-    register_unary_handler(channel, "cas.put", &uds_path, &rt, decode_cas_put);
+    let cas_put_uds = uds_path.clone();
+    let cas_put_rt = rt.clone();
+    channel.handle("cas.put", move |call| {
+        let data = call.data().clone();
+        let uds = cas_put_uds.clone();
+        let handle = cas_put_rt.clone();
+        handle.spawn(async move {
+            // ~keep 本地媒体路径读取与 Base64 编码最大可达 16 MiB，移入阻塞池避免卡住 Tokio 异步工作线程。
+            let req = match tokio::task::spawn_blocking(move || decode_cas_put(&data)).await {
+                Ok(Ok(r)) => r,
+                Ok(Err(e)) => {
+                    call.reject(e);
+                    return;
+                }
+                Err(e) => {
+                    call.reject(format!("cas.put decode task failed: {e}"));
+                    return;
+                }
+            };
+            match send_uds_unary(&uds, req).await {
+                Ok(val) => call.resolve(val),
+                Err(e) => call.reject(e),
+            }
+        });
+    });
 
     register_unary_handler(channel, "mcp.status", &uds_path, &rt, |_data| {
         Ok(HostRequest::GetMcpStatus)
@@ -418,7 +442,10 @@ pub fn configure_host_channel_with_lock(
 
             let client = match tokio::select! {
                 biased;
-                _ = cancel.cancelled() => return,
+                _ = cancel.cancelled() => {
+                    call.reject("subscription replaced".to_owned());
+                    return;
+                }
                 res = UdsClient::connect(&uds) => res,
             } {
                 Ok(c) => c,
@@ -429,7 +456,10 @@ pub fn configure_host_channel_with_lock(
             };
             let (mut rx, ack_result) = match tokio::select! {
                 biased;
-                _ = cancel.cancelled() => return,
+                _ = cancel.cancelled() => {
+                    call.reject("subscription replaced".to_owned());
+                    return;
+                }
                 res = client.into_subscription_with_ack_cancellable(
                     from_global_seq,
                     thread_id,
@@ -444,6 +474,7 @@ pub fn configure_host_channel_with_lock(
                 }
             };
             if cancel.is_cancelled() {
+                call.reject("subscription replaced".to_owned());
                 return;
             }
             call.resolve(ack_result);
@@ -755,9 +786,9 @@ fn decode_cas_put(data: &Value) -> Result<HostRequest, String> {
                     "invalid content_type `{content_type}` for local_path `{local_path}`: expected `{expected_type}`"
                 ));
             }
-            let metadata = std::fs::metadata(&path)
+            let metadata = std::fs::symlink_metadata(&path)
                 .map_err(|err| format!("invalid local_path `{local_path}`: {err}"))?;
-            if !metadata.is_file() {
+            if metadata.file_type().is_symlink() || !metadata.is_file() {
                 return Err(format!(
                     "invalid local_path `{local_path}`: not a regular file"
                 ));
@@ -1140,6 +1171,21 @@ mod tests {
             let value = rendered.expect("malformed source still resolves");
             assert!(value.get("lines").is_some());
         }
+    }
+
+    #[test]
+    fn decode_cas_put_rejects_symlink_local_media() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let secret = dir.path().join("secret.txt");
+        std::fs::write(&secret, b"top-secret").expect("write secret");
+        let link = dir.path().join("fake.png");
+        std::os::unix::fs::symlink(&secret, &link).expect("create symlink");
+        let err = decode_cas_put(&json!({
+            "local_path": link.to_string_lossy(),
+            "content_type": "image/png",
+        }))
+        .expect_err("symlink must be rejected even with whitelisted extension");
+        assert!(err.contains("not a regular file"));
     }
 
     #[test]

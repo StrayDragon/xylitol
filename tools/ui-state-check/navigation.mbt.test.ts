@@ -659,6 +659,13 @@ describe("XState v5 single-source MBT on app/src/navigation.ts", () => {
       pane: "primary",
     }).state;
     expect(menuOpened.context.dockViewMenu).toEqual({ edge: "left", pane: "primary" });
+    const menuEscWhileRunning = transitionNavigation(
+      transitionNavigation(menuOpened, { type: "SYNC_FLAGS", isRunning: true }).state,
+      { type: "ESC" },
+    );
+    expect(menuEscWhileRunning.state.context.dockViewMenu).toBeNull();
+    expect(menuEscWhileRunning.state.context.isRunning).toBe(true);
+    expect(menuEscWhileRunning.effects).toEqual([]);
     const menuClosed = transitionNavigation(menuOpened, {
       type: "CLOSE_DOCK_VIEW_MENU",
     }).state;

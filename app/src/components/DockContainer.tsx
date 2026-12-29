@@ -504,7 +504,7 @@ function DockViewCapsule(props: {
       }`}
       accessibilityLabel={view() === null ? "无视图，打开视图选单" : `${title()}，打开视图选单`}
     >
-      <View class={`min-w-0 flex-1 flex-row items-center ${isTerminalIdiom ? "gap-0" : "gap-1"}`}>
+      <View class="min-w-0 flex-1 flex-row items-center gap-1">
         <Icon name="dockViews" tone="neutral" size="xs" />
         <Text
           class="min-w-0 flex-1 select-none text-xs font-semibold text-foreground"

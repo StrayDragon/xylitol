@@ -53,7 +53,7 @@ type PatchHandler = (
   surfaceId: string,
   patch: SurfacePatchInput,
   expectedRevision: number,
-) => void;
+) => void | Promise<SurfacePayload | null | void>;
 
 export interface SurfaceCardProps {
   payload: SurfacePayload;
@@ -86,14 +86,22 @@ function hasRichView(payload: SurfacePayload): boolean {
 export function SurfaceCard(props: SurfaceCardProps) {
   const hasRich = () => hasRichView(props.payload);
   const blocks = () => props.payload.blocks ?? [];
-  const inputCommits = new Map<string, () => void>();
-  const flushInputs = () => {
-    for (const commit of inputCommits.values()) commit();
+  const inputCommits = new Map<
+    string,
+    (revisionOverride?: number) => Promise<SurfacePayload | null | void> | void
+  >();
+  const flushInputs = async (): Promise<SurfacePayload | null> => {
+    let latest: SurfacePayload | null = null;
+    for (const commit of inputCommits.values()) {
+      const updated = await commit(latest?.revision);
+      if (updated) latest = updated;
+    }
+    return latest;
   };
-  const runAction = (action: SurfaceAction) => {
-    flushInputs();
-    props.onAction(props.payload, action);
-  };
+  const runAction = safeAsyncHandler(async (action: SurfaceAction) => {
+    const latest = await flushInputs();
+    props.onAction(latest ?? props.payload, action);
+  });
   const actionVariant = (
     style: string | null | undefined,
   ): "primary" | "secondary" | "danger" | "ghost" => {
@@ -331,7 +339,10 @@ function BlockView(props: {
   revision: number;
   readOnly: boolean;
   onPatch: PatchHandler;
-  registerInputCommit?: (blockId: string, commit: () => void) => void;
+  registerInputCommit?: (
+    blockId: string,
+    commit: (revisionOverride?: number) => Promise<SurfacePayload | null | void> | void,
+  ) => void;
   unregisterInputCommit?: (blockId: string) => void;
 }) {
   const draft = signal(props.block.type === "input" ? props.block.value : "");
@@ -348,22 +359,27 @@ function BlockView(props: {
     }
   });
 
-  const commitInput = (value: string) => {
+  const commitInput = (
+    value: string,
+    revisionOverride?: number,
+  ): Promise<SurfacePayload | null | void> | void => {
     if (props.block.type !== "input") return;
     if (props.readOnly) return;
     if (value === lastCommittedValue) return;
     lastCommittedValue = value;
-    props.onPatch(
+    return props.onPatch(
       props.surfaceId,
       { type: "set_input", block_id: props.block.id, value },
-      props.revision,
+      revisionOverride ?? props.revision,
     );
   };
 
   effect(() => {
     if (props.block.type !== "input" || !props.registerInputCommit) return;
     const blockId = props.block.id;
-    props.registerInputCommit(blockId, () => commitInput(draft()));
+    props.registerInputCommit(blockId, (revisionOverride) =>
+      commitInput(draft(), revisionOverride),
+    );
     return () => props.unregisterInputCommit?.(blockId);
   });
 

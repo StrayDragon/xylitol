@@ -24,7 +24,7 @@ export function diffLayoutForCols(cols: number): "split" | "unified" {
 }
 
 export function DiffCodeView(props: UiDiffCodeViewProps) {
-  const layout =
+  const layout = () =>
     props.layout ??
     diffLayoutForCols(props.availableCols ?? LAYOUT.wideSplitCols);
   return (
@@ -33,7 +33,7 @@ export function DiffCodeView(props: UiDiffCodeViewProps) {
       oldValue={props.oldValue}
       newValue={props.newValue}
       language={props.language ?? null}
-      layout={layout}
+      layout={layout()}
       indicators="classic"
       contextLines={props.contextLines ?? 3}
       expandAll={props.expandAll}
