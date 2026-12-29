@@ -36,12 +36,20 @@ import { TOP_TABS_IDS } from "../TopTabs";
 import { TRANSCRIPT_IDS } from "../Transcript";
 import { STREAM_IDS } from "./ids";
 import {
+  injectPeleTheme,
+  peleThemeVars,
+  renderMermaidRaw,
+  sliceMermaidStreamSource,
+} from "../../mermaid";
+import {
   STREAM_FIXTURE_IDS,
   STREAM_FIXTURE_ITEM_IDS,
 } from "./__tests__/StreamFixture";
 import {
   MERMAID_WIDTH_FIXTURE_IDS,
   MERMAID_WIDTH_FIXTURE_UI_KEY,
+  MERMAID_STREAM_FIXTURE_UI_KEY,
+  MERMAID_STREAM_FIXTURE_SOURCE,
 } from "./__tests__/MermaidWidthFixture";
 import { LARGE_OUTPUT_FIXTURE_IDS } from "./__tests__/LargeOutputStreamFixture";
 import { LARGE_STATIC_OUTPUT_FIXTURE_IDS } from "./__tests__/LargeStaticOutputFixture";
@@ -62,41 +70,6 @@ function envelope(seq: number, payload: FactPayload): FactEnvelope {
 
 function onlyMermaid(segments: AssistantSegment[]): MermaidSegment[] {
   return segments.filter((segment): segment is MermaidSegment => segment.kind === "mermaid");
-}
-
-class CountingMermaidTransport extends MemoryMockTransport {
-  calls: Array<{ source: string; width: number }> = [];
-  pending: Array<() => void> = [];
-  hold = false;
-
-  async renderMermaid(
-    source: string,
-    width: number,
-  ): Promise<{ lines: string[] | null; svg?: string | null } | null> {
-    this.calls.push({ source, width });
-    let result: { lines: string[] | null; svg?: string | null } | null;
-    if (source.includes("FAIL")) {
-      result = null;
-    } else if (source.includes("SVG_ONLY")) {
-      result = { lines: null, svg: '<svg xmlns="http://www.w3.org/2000/svg"></svg>' };
-    } else if (source.includes("LINES_ONLY")) {
-      result = { lines: ["only-lines"], svg: null };
-    } else {
-      result = {
-        lines: [`ascii:${width}`],
-        svg: `<svg xmlns="http://www.w3.org/2000/svg" data-width="${width}"></svg>`,
-      };
-    }
-    if (result !== null && this.hold) {
-      await new Promise<void>((resolve) => this.pending.push(resolve));
-    }
-    return result;
-  }
-
-  release(): void {
-    const resolve = this.pending.shift();
-    resolve?.();
-  }
 }
 
 test("toolRenderers 按内置类型、mcp/$skill 与扩展注册表分发", () => {
@@ -409,8 +382,8 @@ test("SCROLL_DETACH / STREAM_APPEND / JUMP_TO_BOTTOM 与 Footer 窄屏警示归�
   expect(metrics.statusTone).toBe("warning");
 });
 
-test("store CAS 尾读/续读、Mermaid 分通道缓存与宽度保留、灯箱缩放", async () => {
-  const transport = new CountingMermaidTransport();
+test("store CAS 尾读/续读、Mermaid 本地同步双引擎缓存与宽度保留、灯箱缩放", async () => {
+  const transport = new MemoryMockTransport();
   const store = createAppStore(transport);
   await store.bootstrap();
 
@@ -445,67 +418,64 @@ test("store CAS 尾读/续读、Mermaid 分通道缓存与宽度保留、灯箱�
   const source = "flowchart LR\nA-->B";
   const base = mermaidBaseKey(source, "ascii");
   const ascii60 = mermaidRenderKey(source, 60, "ascii");
-  const first = await store.renderMermaid(source, 60, "ascii");
+  const first = store.renderMermaid(source, 60, "ascii");
   expect(first?.status).toBe("ready");
-  expect(first?.lines).toEqual(["ascii:60"]);
+  expect(first?.lines?.join("\n")).toContain("A");
+  expect(first?.lines?.join("\n")).toContain("B");
   expect(first?.svg).toBeNull();
   expect(store.mermaidBlocks()[ascii60].status).toBe("ready");
   expect(store.mermaidLatestReady()[base]).toBe(ascii60);
-  expect(transport.calls.length).toBe(1);
 
-  const cached = await store.renderMermaid(source, 60, "ascii");
+  const cached = store.renderMermaid(source, 60, "ascii");
   expect(cached?.status).toBe("ready");
-  expect(transport.calls.length).toBe(1);
+  expect(cached).toBe(first);
 
-  transport.hold = true;
   const ascii80 = mermaidRenderKey(source, 80, "ascii");
-  const pending = store.renderMermaid(source, 80, "ascii");
-  const pendingAgain = store.renderMermaid(source, 80, "ascii");
-  expect(store.mermaidBlocks()[ascii80].status).toBe("loading");
-  expect(store.mermaidBlocks()[ascii60].status).toBe("ready");
-  expect(store.mermaidLatestReady()[base]).toBe(ascii60);
-  expect(transport.calls.length).toBe(2);
-  expect(transport.pending.length).toBe(1);
-  transport.release();
-  const latest = await pending;
-  const same = await pendingAgain;
-  expect(latest?.status).toBe("ready");
-  expect(latest?.lines).toEqual(["ascii:80"]);
-  expect(same).toBe(latest);
+  const wider = store.renderMermaid(source, 80, "ascii");
+  expect(wider?.status).toBe("ready");
   expect(store.mermaidBlocks()[ascii80].status).toBe("ready");
   expect(store.mermaidBlocks()[ascii60].status).toBe("ready");
   expect(store.mermaidLatestReady()[base]).toBe(ascii80);
-  expect(transport.calls.length).toBe(2);
 
-  transport.hold = false;
   const svgKey = mermaidRenderKey(source, 60, "svg");
-  const svg = await store.renderMermaid(source, 60, "svg");
+  const svg = store.renderMermaid(source, 60, "svg");
   expect(svg?.status).toBe("ready");
   expect(svg?.lines).toBeNull();
   expect(svg?.svg).toContain("<svg");
+  expect(svg?.svg).toContain("--pele-");
   expect(store.mermaidBlocks()[svgKey].svg).toContain("<svg");
   expect(store.mermaidLatestReady()[mermaidBaseKey(source, "svg")]).toBe(svgKey);
-  const svgWide = await store.renderMermaid(source, 160, "svg");
+  const svgWide = store.renderMermaid(source, 160, "svg");
   expect(svgWide?.status).toBe("ready");
   expect(mermaidRenderKey(source, 160, "svg")).toBe(svgKey);
-  expect(transport.calls.length).toBe(3);
 
-  // ~keep 通道隔离与回退缓存：ASCII 只接受 lines，SVG 只接受 svg，失败或通道不符均落在 fallback。
-  const asciiFallback = await store.renderMermaid("SVG_ONLY", 60, "ascii");
+  // ~keep 通道隔离、流式键与回退缓存：未闭合键独立于闭合键，解析失败均落在 fallback。
+  const openKey = mermaidRenderKey(source, 60, "svg", true);
+  expect(openKey).not.toBe(svgKey);
+  const streamingSvg = store.renderMermaid(
+    "flowchart LR\nA-->B\nC-->",
+    60,
+    "svg",
+    true,
+  );
+  expect(streamingSvg?.status).toBe("ready");
+  expect(streamingSvg?.svg).toContain("<svg");
+  const openSvgKey = mermaidRenderKey("flowchart LR\nA-->B\nC-->", 60, "svg", true);
+  expect(store.mermaidBlocks()[openSvgKey].status).toBe("ready");
+
+  const asciiFallback = store.renderMermaid("NOT A DIAGRAM", 60, "ascii");
   expect(asciiFallback?.status).toBe("fallback");
   expect(asciiFallback?.lines).toBeNull();
   expect(asciiFallback?.svg).toBeNull();
-  const fallbackCalls = transport.calls.length;
-  const fallbackAgain = await store.renderMermaid("SVG_ONLY", 60, "ascii");
+  const fallbackAgain = store.renderMermaid("NOT A DIAGRAM", 60, "ascii");
   expect(fallbackAgain?.status).toBe("fallback");
-  expect(transport.calls.length).toBe(fallbackCalls);
-  const svgFallback = await store.renderMermaid("LINES_ONLY", 60, "svg");
+  expect(fallbackAgain).toBe(asciiFallback);
+  const svgFallback = store.renderMermaid("NOT A DIAGRAM", 60, "svg");
   expect(svgFallback?.status).toBe("fallback");
   expect(svgFallback?.svg).toBeNull();
   expect(svgFallback?.lines).toBeNull();
-  const failed = await store.renderMermaid("FAIL", 60, "ascii");
+  const failed = store.renderMermaid("FAIL", 60, "ascii");
   expect(failed?.status).toBe("fallback");
-  expect(transport.calls.length).toBe(fallbackCalls + 2);
 
   store.openLightbox("item_1:0", "cas://blake3", "图像预览");
   expect(store.lightbox()?.zoom).toBe(1);
@@ -653,7 +623,7 @@ test("助手与系统模块：思考两态均可展开、Mermaid 有序原位与
       view.shows(byId(STREAM_IDS.mermaidSvg(keyA))),
   );
   const isTerminal = view.shows(byId(STREAM_IDS.mermaidAscii(keyA)));
-  const readyTitle = isTerminal ? "mermaid · merman Unicode/CJK" : "mermaid · 矢量图";
+  const readyTitle = isTerminal ? "mermaid · lovely-mermaid Unicode/CJK" : "mermaid · pele 矢量图";
   const renderedId = (key: string) =>
     STREAM_IDS[isTerminal ? "mermaidAscii" : "mermaidSvg"](key);
   expect(view.texts()).toContain("claude-sonnet-4");
@@ -700,7 +670,8 @@ test("助手与系统模块：思考两态均可展开、Mermaid 有序原位与
     view.shows(byId(STREAM_IDS[isTerminal ? "mermaidSvg" : "mermaidAscii"](keyA))),
   ).toBe(false);
   if (isTerminal) {
-    expect(view.texts(byId(STREAM_IDS.mermaidAscii(keyA))).join("\n")).toContain("[A]──▶[B]");
+    expect(view.texts(byId(STREAM_IDS.mermaidAscii(keyA))).join("\n")).toContain("A");
+    expect(view.texts(byId(STREAM_IDS.mermaidAscii(keyA))).join("\n")).toContain("B");
   }
   expect(view.shows(byId(STREAM_IDS.mermaidToggle(keyA)))).toBe(true);
   expect(view.shows(byId(STREAM_IDS.mermaidSource(keyA)))).toBe(false);
@@ -733,30 +704,32 @@ test("助手与系统模块：思考两态均可展开、Mermaid 有序原位与
   expect(view.texts(byId(STREAM_IDS.mermaidSource(keyFail))).join("\n")).toContain("FAIL");
   expect(view.shows(byId(STREAM_IDS.mermaidToggle(keyFail)))).toBe(false);
 
-  // ~keep 同一消息后续未闭合围栏不影响前面已闭合图；未闭合块默认折叠、单行生成中、不显示源码/假图。
+  // ~keep 同一消息后续未闭合围栏不影响前面已闭合图；未闭合块单行生成中并可流式预览，切源码展示原始源码。
   const unclosedId = STREAM_FIXTURE_ITEM_IDS.unclosedAssistant;
   const closedRS = "flowchart LR\n  R --> S";
   const keyRS = mermaidUiKey(closedRS, 0);
   const keyOpen = mermaidOpenKey(unclosedId, 1);
+  const openRenderedId = STREAM_IDS[isTerminal ? "mermaidAscii" : "mermaidSvg"](keyOpen);
   expect(view.shows(byId(STREAM_IDS.mermaid(keyRS)))).toBe(true);
   expect(view.shows(byId(renderedId(keyRS)))).toBe(true);
   expect(view.shows(byId(STREAM_IDS.mermaid(keyOpen)))).toBe(true);
   expect(view.texts(byId(STREAM_IDS.mermaid(keyOpen))).join("|")).toContain("mermaid · 生成中");
-  expect(view.accessibility(byId(STREAM_IDS.mermaidTrigger(keyOpen)))?.expanded).toBe(false);
-  expect(view.shows(byId(STREAM_IDS.mermaidSource(keyOpen)))).toBe(false);
-  expect(view.shows(byId(renderedId(keyOpen)))).toBe(false);
-  expect(view.shows(byId(STREAM_IDS.mermaidToggle(keyOpen)))).toBe(false);
-  expect(view.texts().some((text) => text.includes("P --> Q"))).toBe(false);
-  await view.press(byId(STREAM_IDS.mermaidTrigger(keyOpen)));
+  await view.waitUntil(() => view.shows(byId(openRenderedId)));
   expect(view.accessibility(byId(STREAM_IDS.mermaidTrigger(keyOpen)))?.expanded).toBe(true);
+  expect(view.shows(byId(STREAM_IDS.mermaidSource(keyOpen)))).toBe(false);
+  expect(view.shows(byId(STREAM_IDS.mermaidToggle(keyOpen)))).toBe(true);
+  expect(view.texts().some((text) => text.includes("P --> Q"))).toBe(false);
+  await view.press(byId(STREAM_IDS.mermaidToggle(keyOpen)));
   expect(view.shows(byId(STREAM_IDS.mermaidSource(keyOpen)))).toBe(true);
   expect(view.texts(byId(STREAM_IDS.mermaidSource(keyOpen))).join("\n")).toContain(
     "flowchart TD\n  P --> Q",
   );
-  expect(view.shows(byId(renderedId(keyOpen)))).toBe(false);
-  expect(view.shows(byId(STREAM_IDS.mermaidToggle(keyOpen)))).toBe(false);
+  await view.press(byId(STREAM_IDS.mermaidToggle(keyOpen)));
+  expect(view.shows(byId(openRenderedId))).toBe(true);
   await view.press(byId(STREAM_IDS.mermaidTrigger(keyOpen)));
-  expect(view.shows(byId(STREAM_IDS.mermaidSource(keyOpen)))).toBe(false);
+  expect(view.accessibility(byId(STREAM_IDS.mermaidTrigger(keyOpen)))?.expanded).toBe(false);
+  await view.press(byId(STREAM_IDS.mermaidTrigger(keyOpen)));
+  expect(view.accessibility(byId(STREAM_IDS.mermaidTrigger(keyOpen)))?.expanded).toBe(true);
 
   expect(view.shows(byId(STREAM_IDS.truncationTail("item_3")))).toBe(true);
   expect(view.texts()).toContain("输出已达上限，回复可能不完整");
@@ -782,7 +755,68 @@ test("助手与系统模块：思考两态均可展开、Mermaid 有序原位与
   expect(view.texts()).toContain("重试本步");
 });
 
-test("Mermaid 宽度与缓存：渲染中默认折叠、旧图保留、TUI 按列宽重算与 GUI SVG 免重算", async () => {
+test("Mermaid 本地双引擎：CJK/mindmap/pie、流式切片、超宽回退与明暗主题注入", () => {
+  const flowchart = renderMermaidRaw("flowchart LR\n A[开始] --> B[结束]", 120, "ascii");
+  expect(flowchart.lines?.join("\n")).toContain("开始");
+  expect(flowchart.lines?.join("\n")).toContain("结束");
+  const sequence = renderMermaidRaw(
+    "sequenceDiagram\n Alice->>Bob: 你好\n Bob-->>Alice: 收到",
+    120,
+    "ascii",
+  );
+  expect(sequence.lines?.join("\n")).toContain("你好");
+  const mindmap = renderMermaidRaw(
+    "mindmap\n  root((中心))\n    分支一\n    分支二",
+    120,
+    "ascii",
+  );
+  expect(mindmap.lines?.join("\n")).toContain("分支一");
+  const pie = renderMermaidRaw('pie title 占比\n "甲" : 60\n "乙" : 40', 120, "ascii");
+  expect(pie.lines?.join("\n")).toContain("甲");
+
+  const svgFlow = renderMermaidRaw("flowchart LR\n A[开始] --> B[结束]", 120, "svg");
+  expect(svgFlow.svg).toContain("<svg");
+  expect(svgFlow.svg).toContain("开始");
+  for (const source of [
+    "sequenceDiagram\n Alice->>Bob: 你好",
+    "mindmap\n  root((中心))\n    分支一",
+    'pie title 占比\n "甲" : 60',
+  ]) {
+    const rendered = renderMermaidRaw(source, 120, "svg");
+    expect(rendered.svg).toContain("<svg");
+  }
+
+  // ~keep 未闭合围栏：TUI 保留流式前缀渲染；Web 先裁去末尾不完整行再交给 pele。
+  const partial = "flowchart TD\n  A[开始] --> B[结束]\n  B --> C[";
+  expect(renderMermaidRaw(partial, 120, "ascii", true).lines?.join("\n")).toContain("开始");
+  expect(sliceMermaidStreamSource(partial, "svg", true)).toBe(
+    "flowchart TD\n  A[开始] --> B[结束]",
+  );
+  expect(sliceMermaidStreamSource(partial, "svg", false)).toBe(partial);
+  expect(renderMermaidRaw(partial, 120, "svg", true).svg).toContain("<svg");
+
+  // ~keep 超宽与非法源码返回空走单行单图标源码回退。
+  expect(
+    renderMermaidRaw("flowchart LR\n  很宽的节点名称 --> 另一侧很宽的节点名称", 8, "ascii")
+      .lines,
+  ).toBeNull();
+  expect(renderMermaidRaw("NOT A DIAGRAM", 80, "ascii").lines).toBeNull();
+  expect(renderMermaidRaw("NOT A DIAGRAM", 80, "svg").svg).toBeNull();
+
+  // ~keep 主题变量内联注入根 <svg style>，light/dark 值可区分且不依赖页面 CSS 继承。
+  const svg = svgFlow.svg!;
+  const light = injectPeleTheme(svg, "--pele-bg:#F4F2ED;--pele-fg:#1F2B37;");
+  const dark = injectPeleTheme(svg, "--pele-bg:#121821;--pele-fg:#ECE8E1;");
+  expect(light).toContain(' style="--pele-bg:#F4F2ED;--pele-fg:#1F2B37;');
+  expect(dark).toContain(' style="--pele-bg:#121821;--pele-fg:#ECE8E1;');
+  expect(light).not.toBe(dark);
+  const vars = peleThemeVars();
+  expect(vars).toContain("--pele-bg:");
+  expect(vars).toContain("--pele-fg:");
+  expect(vars).toContain("--pele-series-8:");
+});
+
+test("Mermaid 宽度、流式节流防抖与明暗主题联动：TUI 按列宽重算、GUI SVG 免重算、峰值只增不减闭合收敛", async () => {
   const view = await open("./__tests__/MermaidWidthFixture.tsx", {
     width: 1280,
     height: 900,
@@ -794,73 +828,84 @@ test("Mermaid 宽度与缓存：渲染中默认折叠、旧图保留、TUI 按�
   const asciiId = STREAM_IDS.mermaidAscii(uiKey);
   const svgId = STREAM_IDS.mermaidSvg(uiKey);
   const renderedId = isTerminal ? asciiId : svgId;
-  const readyTitle = isTerminal ? "mermaid · merman Unicode/CJK" : "mermaid · 矢量图";
+  const readyTitle = isTerminal ? "mermaid · lovely-mermaid Unicode/CJK" : "mermaid · pele 矢量图";
   const callsText = () => view.texts(byId(MERMAID_WIDTH_FIXTURE_IDS.calls)).join("");
+  const blockCount = () => Number(/blocks:(\d+)/.exec(callsText())?.[1] ?? 0);
   const mermaidText = () => view.texts(byId(STREAM_IDS.mermaid(uiKey))).join("|");
 
-  await view.waitUntil(() => callsText().includes("calls:1"));
-  expect(mermaidText()).toContain("mermaid · 渲染中");
-  expect(view.accessibility(byId(trigger))?.expanded).toBe(false);
-  expect(view.shows(byId(asciiId))).toBe(false);
-  expect(view.shows(byId(svgId))).toBe(false);
-  expect(view.shows(byId(STREAM_IDS.mermaidSource(uiKey)))).toBe(false);
-  expect(view.shows(byId(STREAM_IDS.mermaidToggle(uiKey)))).toBe(false);
-  expect(callsText()).toContain("done:0");
-
-  // ~keep 渲染 ready 后自动展开真实结果（不是假图/示例）；用户可随后收起。
-  await view.press(byId(MERMAID_WIDTH_FIXTURE_IDS.release));
-  await view.waitUntil(() => callsText().includes("done:1"));
+  // ~keep 闭合图本地同步渲染 ready 后自动展开真实结果（不是假图/示例）。
   await view.waitUntil(() => view.shows(byId(renderedId)));
   expect(mermaidText()).toContain(readyTitle);
   expect(view.accessibility(byId(trigger))?.expanded).toBe(true);
   expect(view.shows(byId(STREAM_IDS.mermaidToggle(uiKey)))).toBe(true);
-  if (isTerminal) {
-    expect(view.texts(byId(asciiId)).join("\n")).toContain("列宽 116");
-  } else {
-    expect(view.shows(byId(svgId))).toBe(true);
-  }
+  expect(view.shows(byId(STREAM_IDS.mermaidSource(uiKey)))).toBe(false);
 
+  const blocksBeforeResize = blockCount();
   await view.press(byId(MERMAID_WIDTH_FIXTURE_IDS.resize));
   if (isTerminal) {
-    await view.waitUntil(() => callsText().includes("calls:2"));
-    // ~keep 新宽度请求挂起时保留旧 ready，不塌回加载态；正文与折叠状态不跳动。
-    expect(callsText()).toContain("done:1");
+    // ~keep TUI 宽度重算生成新键并保持折叠覆盖态不跳动。
+    await view.waitUntil(() => blockCount() > blocksBeforeResize);
     expect(view.shows(byId(asciiId))).toBe(true);
-    expect(view.texts(byId(asciiId)).join("\n")).toContain("列宽 116");
-    expect(view.texts(byId(asciiId)).join("\n")).not.toContain("列宽 96");
     expect(mermaidText()).toContain(readyTitle);
     expect(view.accessibility(byId(trigger))?.expanded).toBe(true);
-    await view.press(byId(MERMAID_WIDTH_FIXTURE_IDS.release));
-    await view.waitUntil(() => callsText().includes("done:2"));
-    await view.waitUntil(() => view.texts(byId(asciiId)).join("\n").includes("列宽 96"));
-    expect(view.texts(byId(asciiId)).join("\n")).not.toContain("列宽 116");
-
-    // ~keep 用户收起后，宽度重算不得重置折叠覆盖态；新宽度完成后仍保持收起，再展开见新结果。
     await view.press(byId(trigger));
     expect(view.shows(byId(asciiId))).toBe(false);
-    await view.press(byId(MERMAID_WIDTH_FIXTURE_IDS.resize));
-    await view.waitUntil(() => callsText().includes("calls:3"));
-    expect(mermaidText()).toContain(readyTitle);
-    expect(view.accessibility(byId(trigger))?.expanded).toBe(false);
-    expect(view.shows(byId(asciiId))).toBe(false);
-    await view.press(byId(MERMAID_WIDTH_FIXTURE_IDS.release));
-    await view.waitUntil(() => callsText().includes("done:3"));
-    expect(view.accessibility(byId(trigger))?.expanded).toBe(false);
-    expect(view.shows(byId(asciiId))).toBe(false);
     await view.press(byId(trigger));
-    await view.waitUntil(() => view.texts(byId(asciiId)).join("\n").includes("列宽 76"));
-    expect(view.texts(byId(asciiId)).join("\n")).not.toContain("列宽 96");
+    expect(view.accessibility(byId(trigger))?.expanded).toBe(true);
   } else {
-    // ~keep GUI SVG 通道键不含宽度：视口列宽变化不重新请求，正常显示就绪图。
-    await view.waitUntil(() => callsText().includes("calls:1"));
-    expect(callsText()).toContain("done:1");
-    await view.press(byId(MERMAID_WIDTH_FIXTURE_IDS.resize));
-    expect(callsText()).toContain("calls:1");
-    expect(callsText()).toContain("done:1");
+    // ~keep GUI SVG 通道键不含宽度：视口列宽变化不新增缓存键，正常显示就绪图。
+    expect(blockCount()).toBe(blocksBeforeResize);
     expect(view.shows(byId(svgId))).toBe(true);
     expect(mermaidText()).toContain(readyTitle);
     expect(view.accessibility(byId(trigger))?.expanded).toBe(true);
   }
+
+  // ~keep 未闭合围栏流式预览：标题保持生成中，追加 token 后高度只增不减，闭合后收敛到精确 ready 高度。
+  const streamKey = MERMAID_STREAM_FIXTURE_UI_KEY;
+  const streamRendered = (key: string) =>
+    STREAM_IDS[isTerminal ? "mermaidAscii" : "mermaidSvg"](key);
+  await view.waitUntil(() => view.shows(byId(streamRendered(streamKey))));
+  expect(view.texts(byId(STREAM_IDS.mermaid(streamKey))).join("|")).toContain(
+    "mermaid · 生成中",
+  );
+  let previousHeight = view.layout(byId(STREAM_IDS.mermaid(streamKey)))?.height ?? 0;
+  expect(previousHeight).toBeGreaterThan(0);
+  const appended: string[] = [];
+  for (const chunk of ["\n  C --> D[收尾]", "\n  D --> E[汇总]"]) {
+    await view.press(byId(MERMAID_WIDTH_FIXTURE_IDS.release));
+    appended.push(chunk);
+    await new Promise<void>((resolve) => setTimeout(resolve, 150));
+    await view.waitUntil(() => view.shows(byId(streamRendered(streamKey))));
+    const nextHeight = view.layout(byId(STREAM_IDS.mermaid(streamKey)))?.height ?? 0;
+    expect(nextHeight).toBeGreaterThanOrEqual(previousHeight);
+    previousHeight = nextHeight;
+  }
+  const finalSource = `${MERMAID_STREAM_FIXTURE_SOURCE}${appended.join("")}`;
+  const finalKey = mermaidUiKey(finalSource, 0);
+  await view.press(byId(MERMAID_WIDTH_FIXTURE_IDS.close));
+  await view.waitUntil(() => view.shows(byId(STREAM_IDS.mermaid(finalKey))));
+  await view.waitUntil(() =>
+    view.texts(byId(STREAM_IDS.mermaid(finalKey))).join("|").includes(readyTitle),
+  );
+  expect(view.shows(byId(streamRendered(finalKey)))).toBe(true);
+  expect(view.texts(byId(STREAM_IDS.mermaid(finalKey))).join("|")).not.toContain("生成中");
+  await view.press(byId(STREAM_IDS.mermaidToggle(finalKey)));
+  expect(view.texts(byId(STREAM_IDS.mermaidSource(finalKey))).join("\n")).toContain(
+    "收尾",
+  );
+  await view.press(byId(STREAM_IDS.mermaidToggle(finalKey)));
+
+  // ~keep 明暗主题联动：切换主题后 --pele-* 内联变量随之变化。
+  const varsBefore = view.texts(byId(MERMAID_WIDTH_FIXTURE_IDS.themeVars)).join("");
+  expect(varsBefore).toContain("--pele-bg:");
+  const platformBefore = view.texts(byId(MERMAID_WIDTH_FIXTURE_IDS.platform)).join("");
+  await view.press(byId(MERMAID_WIDTH_FIXTURE_IDS.theme));
+  await view.waitUntil(
+    () => view.texts(byId(MERMAID_WIDTH_FIXTURE_IDS.platform)).join("") !== platformBefore,
+  );
+  const varsAfter = view.texts(byId(MERMAID_WIDTH_FIXTURE_IDS.themeVars)).join("");
+  expect(varsAfter).toContain("--pele-bg:");
+  expect(varsAfter).not.toBe(varsBefore);
 });
 
 test("工具/执行模块：只读活动组、MCP、DiffView classic、write 预览、bash 分流、Aborted、run_code 三段与 CAS 尾读", async () => {

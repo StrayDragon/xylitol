@@ -15,6 +15,26 @@ export interface MermaidRenderState {
 
 export const MERMAID_CACHE_LIMIT = 64;
 
+export interface MermaidStreamPeak {
+  peakLines: number;
+  peakHeightPt: number;
+}
+
+// ~keep 流式期间最小保留高度只增不减，闭合后由调用方直接采用精确高度收敛。
+export function advanceMermaidPeak(
+  current: MermaidStreamPeak,
+  lines: number,
+  heightPt: number,
+): MermaidStreamPeak {
+  return {
+    peakLines: Math.max(current.peakLines, Number.isFinite(lines) ? lines : 0),
+    peakHeightPt: Math.max(
+      current.peakHeightPt,
+      Number.isFinite(heightPt) ? heightPt : 0,
+    ),
+  };
+}
+
 export function pruneMermaidBlocks<T>(
   blocks: Readonly<Record<string, T>>,
   protectedKeys: Iterable<string>,

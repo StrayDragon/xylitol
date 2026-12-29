@@ -98,6 +98,7 @@ import {
   mermaidSourceHash,
   type MermaidChannel,
 } from "./mermaidDocument";
+import { renderMermaidRaw } from "./mermaid";
 import {
   createUiNavigationMachine,
   isSameNavigationState,
@@ -383,7 +384,8 @@ export interface AppStore {
     source: string,
     width: number,
     channel?: MermaidChannel,
-  ): Promise<MermaidRenderState | null>;
+    open?: boolean,
+  ): MermaidRenderState | null;
   openLightbox(id: string, src: string, label: string): void;
   closeLightbox(): void;
   setLightboxZoom(zoom: number): void;
@@ -639,8 +641,6 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   const mermaidBlocks = signal<Record<string, MermaidRenderState>>({});
   // ~keep 最近一次就绪的渲染键：宽度变化时保留旧图，直到新宽度结果到达，避免对话流塌陷与跳动。
   const mermaidLatestReady = signal<Record<string, string>>({});
-  let mermaidGeneration = 0;
-  const mermaidInFlight = new Map<string, Promise<MermaidRenderState | null>>();
   const composerDraft = signal("");
   const composerAttachments = signal<CasRef[]>([]);
   const composerPasteChips = signal<PasteChip[]>([]);
@@ -1964,8 +1964,6 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
         compactionAudit.set(null);
         compactionAuditRef.set(null);
         compactionAuditError.set(null);
-        mermaidGeneration += 1;
-        mermaidInFlight.clear();
         mermaidBlocks.set({});
         mermaidLatestReady.set({});
         composerDraft.set("");
@@ -2965,10 +2963,11 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     source: string,
     width: number,
     channel: MermaidChannel = "ascii",
-  ): Promise<MermaidRenderState | null> => {
+    open = false,
+  ): MermaidRenderState | null => {
     const sourceHash = mermaidSourceHash(source);
-    const key = mermaidRenderKey(source, width, channel);
-    const baseKey = mermaidBaseKey(source, channel);
+    const key = mermaidRenderKey(source, width, channel, open);
+    const baseKey = mermaidBaseKey(source, channel, open);
     const cached = mermaidBlocks()[key];
     if (
       cached &&
@@ -2976,78 +2975,35 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       cached.sourceHash === sourceHash &&
       cached.channel === channel
     ) {
-      return Promise.resolve(cached);
+      return cached;
     }
-    const pending = mermaidInFlight.get(key);
-    if (pending) return pending;
 
-    const requestGeneration = mermaidGeneration;
-    mermaidBlocks.update((blocks) => ({
-      ...blocks,
-      [key]: {
-        source,
-        sourceHash,
-        width,
-        channel,
-        status: "loading",
-        lines: null,
-        svg: null,
-      },
-    }));
-    const request = (async (): Promise<MermaidRenderState | null> => {
-      let rendered: { lines?: string[] | null; svg?: string | null } | null = null;
-      try {
-        rendered = await transport.renderMermaid(source, width);
-      } catch {
-        rendered = null;
-      }
-      if (requestGeneration !== mermaidGeneration) return null;
-      const lines =
-        channel === "ascii" && Array.isArray(rendered?.lines) && rendered.lines.length > 0
-          ? rendered.lines
-          : null;
-      const svg =
-        channel === "svg" &&
-        typeof rendered?.svg === "string" &&
-        rendered.svg.length > 0
-          ? rendered.svg
-          : null;
-      const next: MermaidRenderState = {
-        source,
-        sourceHash,
-        width,
-        channel,
-        status: lines || svg ? "ready" : "fallback",
-        lines,
-        svg,
-      };
-      const protectedKeys = [
-        ...Object.values(mermaidLatestReady()),
-        ...Array.from(mermaidInFlight.keys()),
-        key,
-      ];
-      mermaidBlocks.update((blocks) =>
-        pruneMermaidBlocks(
-          { ...blocks, [key]: next },
-          protectedKeys,
-          MERMAID_CACHE_LIMIT,
-        ),
-      );
-      if (next.status === "ready") {
-        mermaidLatestReady.update((latest) => ({ ...latest, [baseKey]: key }));
-      }
-      return next;
-    })();
-    mermaidInFlight.set(key, request);
-    void request.then(
-      () => {
-        if (mermaidInFlight.get(key) === request) mermaidInFlight.delete(key);
-      },
-      () => {
-        if (mermaidInFlight.get(key) === request) mermaidInFlight.delete(key);
-      },
+    const rendered = renderMermaidRaw(source, width, channel, open);
+    const lines =
+      channel === "ascii" && Array.isArray(rendered.lines) && rendered.lines.length > 0
+        ? rendered.lines
+        : null;
+    const svg =
+      channel === "svg" && typeof rendered.svg === "string" && rendered.svg.length > 0
+        ? rendered.svg
+        : null;
+    const next: MermaidRenderState = {
+      source,
+      sourceHash,
+      width,
+      channel,
+      status: lines || svg ? "ready" : "fallback",
+      lines,
+      svg,
+    };
+    const protectedKeys = [...Object.values(mermaidLatestReady()), key];
+    mermaidBlocks.update((blocks) =>
+      pruneMermaidBlocks({ ...blocks, [key]: next }, protectedKeys, MERMAID_CACHE_LIMIT),
     );
-    return request;
+    if (next.status === "ready") {
+      mermaidLatestReady.update((latest) => ({ ...latest, [baseKey]: key }));
+    }
+    return next;
   };
 
   const openLightbox = (id: string, src: string, label: string) => {
@@ -3274,8 +3230,6 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
 
   const dispose = () => {
     disposed = true;
-    mermaidGeneration += 1;
-    mermaidInFlight.clear();
     clearConnectionRetry();
     unsubscribe?.();
     unsubscribe = null;

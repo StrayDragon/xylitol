@@ -3,6 +3,10 @@
 
 export type MermaidChannel = "ascii" | "svg";
 
+// ~keep 流式渲染节流与 TUI 列宽防抖标尺：落在 80–120ms 区间内，避免 token 级重排抖动。
+export const MERMAID_STREAM_THROTTLE_MS = 100;
+export const MERMAID_WIDTH_DEBOUNCE_MS = 120;
+
 export interface MarkdownSegment {
   kind: "markdown";
   id: string;
@@ -219,18 +223,23 @@ export function mermaidBlockUiKey(segment: MermaidSegment, itemId: string): stri
     : mermaidUiKey(segment.source, segment.mermaidOrdinal);
 }
 
-export function mermaidBaseKey(source: string, channel: MermaidChannel): string {
-  return `${mermaidSourceHash(source)}:${channel}`;
+export function mermaidBaseKey(
+  source: string,
+  channel: MermaidChannel,
+  open = false,
+): string {
+  return `${mermaidSourceHash(source)}:${channel}${open ? ":open" : ""}`;
 }
 
 export function mermaidRenderKey(
   source: string,
   width: number,
   channel: MermaidChannel,
+  open = false,
 ): string {
   const hash = mermaidSourceHash(source);
-  if (channel === "svg") return `${hash}:svg`;
-  return `${hash}:ascii:${Math.max(1, Math.floor(width))}`;
+  if (channel === "svg") return `${hash}:svg${open ? ":open" : ""}`;
+  return `${hash}:ascii:${Math.max(1, Math.floor(width))}${open ? ":open" : ""}`;
 }
 
 export function mermaidAvailableCols(input: MermaidLayoutInput): number {

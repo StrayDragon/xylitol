@@ -1,9 +1,22 @@
 // ~keep
 // C2b 助手消息原子行：流式 TextView markdown、思考两态折叠（思考中/已思考均可展开）与心跳、按有序分段原位渲染的 Mermaid 块、截断尾标与单步错误。
 
-import { computed, effect, Image, platform, signal, Text, View, windowSize } from "nsh";
+import {
+  batch,
+  cleanup,
+  computed,
+  effect,
+  Image,
+  platform,
+  signal,
+  Text,
+  View,
+  windowSize,
+} from "nsh";
 import { canShowDocks } from "../../navigation";
 import {
+  MERMAID_STREAM_THROTTLE_MS,
+  MERMAID_WIDTH_DEBOUNCE_MS,
   mermaidAvailableCols,
   mermaidBaseKey,
   mermaidBlockUiKey,
@@ -14,7 +27,9 @@ import {
   type MermaidChannel,
   type MermaidSegment,
 } from "../../mermaidDocument";
+import { injectPeleTheme, peleThemeVars } from "../../mermaid";
 import type { AppStore, MermaidRenderState, TranscriptItem } from "../../store";
+import { advanceMermaidPeak } from "../../store/mediaAndMermaid";
 import { Button, CollapsibleRow, Icon, MarkdownView } from "../../ui";
 import { StreamBand } from "./StreamBand";
 import { finishReasonOf, formatDuration, formatElapsed } from "./helpers";
@@ -22,8 +37,28 @@ import { STREAM_IDS } from "./ids";
 
 const isTerminal = platform.idiom === "terminal";
 
+export const MERMAID_SVG_MIN_HEIGHT_PT = 80;
+export const MERMAID_SVG_MAX_HEIGHT_PT = 480;
+const MERMAID_SVG_MIN_WIDTH_PT = 240;
+const MERMAID_SVG_MAX_WIDTH_PT = 900;
+const MERMAID_SVG_WIDTH_RATIO = 0.6;
+const MERMAID_SVG_DEFAULT_HEIGHT_PT = 240;
+
 function svgDataUri(svg: string): string {
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+function svgHeightFor(svg: string, widthBudget: number): number {
+  const match = /viewBox="[^"]*\s([0-9.]+)\s+([0-9.]+)"/.exec(svg);
+  const vbWidth = Number(match?.[1]);
+  const vbHeight = Number(match?.[2]);
+  if (!Number.isFinite(vbWidth) || !Number.isFinite(vbHeight) || vbWidth <= 0) {
+    return MERMAID_SVG_DEFAULT_HEIGHT_PT;
+  }
+  return Math.min(
+    MERMAID_SVG_MAX_HEIGHT_PT,
+    Math.max(MERMAID_SVG_MIN_HEIGHT_PT, Math.round((widthBudget * vbHeight) / vbWidth)),
+  );
 }
 
 function MermaidDiagram(props: {
@@ -55,15 +90,29 @@ function MermaidDiagram(props: {
       width.set(next);
       return;
     }
-    const handle = setTimeout(() => width.set(next), 120);
+    const handle = setTimeout(() => width.set(next), MERMAID_WIDTH_DEBOUNCE_MS);
     return () => clearTimeout(handle);
   });
-  const renderKey = computed(() => mermaidRenderKey(source(), width(), channel()));
+  const renderKey = computed(() =>
+    mermaidRenderKey(source(), width(), channel(), openFence()),
+  );
   const currentState = computed(() => props.store.mermaidBlocks()[renderKey()]);
-  // ~keep 宽度重算期间优先展示当前键，缺失或加载中则沿用最近就绪的旧图；新结果失败时当前 fallback 覆盖旧图。
+  const lastGood = signal<MermaidRenderState | undefined>(undefined);
+  const peakLines = signal(0);
+  const peakHeightPt = signal(0);
+  const svgWidthBudget = computed(() =>
+    Math.min(
+      MERMAID_SVG_MAX_WIDTH_PT,
+      Math.max(MERMAID_SVG_MIN_WIDTH_PT, windowSize().width * MERMAID_SVG_WIDTH_RATIO),
+    ),
+  );
+  // ~keep 流式期间保留上一有效帧：当前帧缺失或解析失败时回退到最近一次 ready，避免预览闪烁塌陷。
   const displayState = computed<MermaidRenderState | undefined>(() => {
-    if (openFence()) return undefined;
     const current = currentState();
+    if (openFence()) {
+      if (current?.status === "ready") return current;
+      return lastGood();
+    }
     if (current && (current.status === "ready" || current.status === "fallback")) {
       return current;
     }
@@ -73,24 +122,64 @@ function MermaidDiagram(props: {
     if (latest && latest.status === "ready") return latest;
     return current;
   });
-  const displayStatus = computed(() => displayState()?.status ?? "loading");
-  const svgHeight = computed(() => {
-    const svg = displayState()?.svg ?? "";
-    const match = /viewBox="[^"]*\s([0-9.]+)\s+([0-9.]+)"/.exec(svg);
-    const vbWidth = Number(match?.[1]);
-    const vbHeight = Number(match?.[2]);
-    if (!Number.isFinite(vbWidth) || !Number.isFinite(vbHeight) || vbWidth <= 0) {
-      return 240;
-    }
-    const available = Math.min(900, Math.max(240, windowSize().width * 0.6));
-    return Math.min(480, Math.max(80, Math.round((available * vbHeight) / vbWidth)));
+  type DisplayStatus = "loading" | "streaming" | "ready" | "fallback";
+  const displayStatus = computed<DisplayStatus>(() => {
+    const current = displayState();
+    if (openFence()) return current?.status === "ready" ? "streaming" : "loading";
+    if (current?.status === "ready") return "ready";
+    if (current?.status === "fallback") return "fallback";
+    return "loading";
   });
+  const hasRender = computed(
+    () => displayStatus() === "ready" || displayStatus() === "streaming",
+  );
+  effect(() => {
+    const current = currentState();
+    if (current?.status !== "ready") return;
+    lastGood.set(current);
+  });
+  // ~keep 流式期间峰高只增不减；闭合后重置并直接收敛到精确高度，消除列表抖动。
+  effect(() => {
+    if (!openFence()) {
+      batch(() => {
+        peakLines.set(0);
+        peakHeightPt.set(0);
+      });
+      return;
+    }
+    const ready = currentState()?.status === "ready" ? currentState() : undefined;
+    if (!ready) return;
+    const next = advanceMermaidPeak(
+      { peakLines: peakLines(), peakHeightPt: peakHeightPt() },
+      ready.channel === "ascii" ? (ready.lines?.length ?? 0) : 0,
+      ready.channel === "svg" ? svgHeightFor(ready.svg ?? "", svgWidthBudget()) : 0,
+    );
+    batch(() => {
+      peakLines.set(next.peakLines);
+      peakHeightPt.set(next.peakHeightPt);
+    });
+  });
+  const visibleLines = computed(() => {
+    const lines = displayState()?.lines ?? [];
+    if (!openFence() || lines.length === 0) return lines;
+    const padding = Math.max(0, peakLines() - lines.length);
+    if (padding === 0) return lines;
+    return [...lines, ...Array.from({ length: padding }, () => "")];
+  });
+  const svgHeight = computed(() => {
+    const exact = svgHeightFor(displayState()?.svg ?? "", svgWidthBudget());
+    if (!openFence()) return exact;
+    return Math.max(exact, peakHeightPt());
+  });
+  const themedSvg = computed(() =>
+    injectPeleTheme(displayState()?.svg ?? "", peleThemeVars()),
+  );
   const title = computed(() => {
     if (openFence()) return "mermaid · 生成中";
     const status = displayStatus();
     if (status === "fallback") return "mermaid · 源码回退 · 解析失败或超出可用宽度";
     if (status === "ready") {
-      return isTerminal ? "mermaid · merman Unicode/CJK" : "mermaid · 矢量图";
+      return isTerminal ? "mermaid · lovely-mermaid Unicode/CJK" : "mermaid · pele 矢量图";
     }
     return "mermaid · 渲染中";
   });
@@ -100,23 +189,60 @@ function MermaidDiagram(props: {
   const bodyOpen = computed(() => {
     const override = bodyOverride();
     if (override !== undefined) return override;
-    return displayStatus() === "ready" || displayStatus() === "fallback";
+    const status = displayStatus();
+    return status === "ready" || status === "streaming" || status === "fallback";
   });
   // ~keep 源码视图独立于块展开态，按 sourceHash + ordinal 持久化；live→final 的同一闭合图共享该键。
   const showSource = computed(() => props.store.isItemExpanded(sourceKey()));
   const toggleSource = () => props.store.setItemExpanded(sourceKey(), !showSource());
   const toggleBody = () => props.store.setItemExpanded(bodyKey(), !bodyOpen());
 
+  let lastStreamRenderAt = 0;
+  let streamTimer: ReturnType<typeof setTimeout> | null = null;
+  cleanup(() => {
+    if (streamTimer !== null) {
+      clearTimeout(streamTimer);
+      streamTimer = null;
+    }
+  });
+  const renderNow = (
+    targetSource: string,
+    targetWidth: number,
+    targetChannel: MermaidChannel,
+    open: boolean,
+  ) => {
+    if (targetSource.trim().length === 0) return;
+    props.store.renderMermaid(targetSource, targetWidth, targetChannel, open);
+  };
+  // ~keep 流式 token 按 100ms 节流（前沿立即渲染 + 尾沿补最新帧），围栏闭合后立即同步渲染精确终态。
   effect(() => {
-    if (openFence()) return;
     const targetSource = source();
     const targetWidth = width();
     const targetChannel = channel();
-    const key = mermaidRenderKey(targetSource, targetWidth, targetChannel);
-    if (props.store.mermaidBlocks()[key]) return;
-    void props.store
-      .renderMermaid(targetSource, targetWidth, targetChannel)
-      .catch(() => undefined);
+    const open = openFence();
+    if (!open) {
+      if (streamTimer !== null) {
+        clearTimeout(streamTimer);
+        streamTimer = null;
+      }
+      lastStreamRenderAt = 0;
+      renderNow(targetSource, targetWidth, targetChannel, false);
+      return;
+    }
+    const now = Date.now();
+    const elapsed = now - lastStreamRenderAt;
+    if (elapsed >= MERMAID_STREAM_THROTTLE_MS) {
+      lastStreamRenderAt = now;
+      renderNow(targetSource, targetWidth, targetChannel, true);
+      return;
+    }
+    if (streamTimer === null) {
+      streamTimer = setTimeout(() => {
+        streamTimer = null;
+        lastStreamRenderAt = Date.now();
+        renderNow(source(), width(), channel(), true);
+      }, MERMAID_STREAM_THROTTLE_MS - elapsed);
+    }
   });
 
   const content = () => (
@@ -146,7 +272,7 @@ function MermaidDiagram(props: {
       onToggle={toggleBody}
     >
       <View class="gap-1.5">
-        <If when={displayStatus() === "ready"}>
+        <If when={hasRender()}>
           {() => (
             <View class="flex-row items-center justify-end">
               <Button
@@ -171,7 +297,7 @@ function MermaidDiagram(props: {
           )}
         </If>
 
-        <If when={displayStatus() === "ready"}>
+        <If when={hasRender()}>
           {() => (
             <View class="gap-1.5">
               <If when={showSource()}>
@@ -188,7 +314,7 @@ function MermaidDiagram(props: {
                 {() => (
                   <Image
                     testID={STREAM_IDS.mermaidSvg(uiKey())}
-                    src={svgDataUri(displayState()?.svg ?? "")}
+                    src={svgDataUri(themedSvg())}
                     accessibilityLabel="Mermaid 图"
                     style={{ width: "100%", height: svgHeight(), objectFit: "contain" }}
                   />
@@ -200,7 +326,7 @@ function MermaidDiagram(props: {
                     testID={STREAM_IDS.mermaidAscii(uiKey())}
                     class="select-text text-xs text-foreground"
                   >
-                    {(displayState()?.lines ?? []).join("\n")}
+                    {visibleLines().join("\n")}
                   </Text>
                 )}
               </If>

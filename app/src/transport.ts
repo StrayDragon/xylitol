@@ -3,7 +3,6 @@
 // 无头 nsh test 注入 MemoryMockTransport 保持确定性。
 
 import { Storage, host } from "nsh";
-import { renderMermaidAscii } from "./mermaid";
 import type { CompactionAudit } from "./compaction";
 import {
   normalizeSurfacePayload,
@@ -20,7 +19,6 @@ import {
   type ListModelsResponse,
   type ListProjectFilesRequest,
   type McpServerStatus,
-  type MermaidRenderResult,
   type ModelCatalogView,
   type PresenceEntry,
   type Principal,
@@ -91,7 +89,6 @@ export interface HostTransport {
   ): Promise<ReadCasBlobResponse>;
   putCasBlob(req: PutCasBlobRequest): Promise<PutCasBlobResponse>;
   requestFrameTicket(threadId: string, surfaceId: string): Promise<FrameTicketResponse>;
-  renderMermaid(source: string, width: number): Promise<MermaidRenderResult | null>;
   subscribe(fromGlobalSeq: number, threadId: string, handlers: StreamHandlers): Promise<() => void>;
   close?(): void;
 }
@@ -472,18 +469,6 @@ class NshHostTransport implements HostTransport {
       thread_id: threadId,
       surface_id: surfaceId,
     })) as unknown as FrameTicketResponse;
-  }
-
-  async renderMermaid(
-    source: string,
-    width: number,
-  ): Promise<MermaidRenderResult | null> {
-    const result = (await host.call("markdown.mermaid", {
-      source,
-      width,
-      channel: "ascii",
-    })) as unknown as MermaidRenderResult;
-    return result ?? null;
   }
 
   async subscribe(
@@ -1043,18 +1028,6 @@ class WebSocketTransport implements HostTransport {
     );
     if (!resp.ok) throw new Error(`frame ticket failed: ${resp.status}`);
     return (await resp.json()) as FrameTicketResponse;
-  }
-
-  async renderMermaid(
-    source: string,
-    width: number,
-  ): Promise<MermaidRenderResult | null> {
-    return this.rpc<MermaidRenderResult>({
-      method: "markdown_mermaid",
-      source,
-      width,
-      channel: "svg",
-    });
   }
 
   async subscribe(
@@ -1767,13 +1740,6 @@ export class MemoryMockTransport implements HostTransport {
     return {
       frame_url: `mock://surface/${encodeURIComponent(threadId)}/${encodeURIComponent(surfaceId)}`,
     };
-  }
-
-  async renderMermaid(
-    source: string,
-    width: number,
-  ): Promise<MermaidRenderResult | null> {
-    return { lines: renderMermaidAscii(source, width), svg: null };
   }
 
   async subscribe(

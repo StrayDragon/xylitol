@@ -1,8 +1,12 @@
 // ~keep
-// Mermaid 宽度与缓存夹具：可控挂起渲染，验证流式/渲染中稳定折叠、旧图保留、宽度重算与 GUI SVG 免重算。
+// Mermaid 宽度、流式增量与明暗主题夹具：本地同步双引擎真实渲染，验证旧图保留、峰值防抖、闭合收敛与 --pele-* 主题联动。
 
-import { mount, platform, signal, Text, View } from "nsh";
-import { mermaidUiKey } from "../../../mermaidDocument";
+import { colorScheme, mount, platform, Text, View } from "nsh";
+import {
+  mermaidOpenKey,
+  mermaidUiKey,
+} from "../../../mermaidDocument";
+import { peleThemeVars } from "../../../mermaid";
 import type { FactEnvelope } from "../../../protocol";
 import { createAppStore } from "../../../store";
 import { MemoryMockTransport } from "../../../transport";
@@ -15,6 +19,9 @@ export const MERMAID_WIDTH_FIXTURE_IDS = {
   release: "mermaid-width-fixture-release",
   calls: "mermaid-width-fixture-calls",
   platform: "mermaid-width-fixture-platform",
+  close: "mermaid-width-fixture-close",
+  theme: "mermaid-width-fixture-theme",
+  themeVars: "mermaid-width-fixture-theme-vars",
 } as const;
 
 export const MERMAID_WIDTH_FIXTURE_SOURCE = "flowchart LR\n  W --> X";
@@ -22,38 +29,17 @@ export const MERMAID_WIDTH_FIXTURE_UI_KEY = mermaidUiKey(
   MERMAID_WIDTH_FIXTURE_SOURCE,
   0,
 );
-
+export const MERMAID_STREAM_FIXTURE_UI_KEY = mermaidOpenKey("stream:live", 0);
+export const MERMAID_STREAM_FIXTURE_SOURCE = [
+  "flowchart LR",
+  "  A[开始] --> B[处理]",
+  "  B --> C[完成]",
+].join("\n");
 const FIXTURE_THREAD = "th_mermaid_width";
 const BASE_TIME = 1_700_000_000_000;
 const VIEWPORT_COLS = [120, 100, 80] as const;
-const callCount = signal(0);
-const doneCount = signal(0);
 let viewportStep = 0;
-const pendingReleases: Array<() => void> = [];
-
-function releasePending() {
-  for (const release of pendingReleases.splice(0)) release();
-}
-
-class ControlledMermaidTransport extends MemoryMockTransport {
-  async renderMermaid(
-    source: string,
-    width: number,
-  ): Promise<{ lines: string[] | null; svg?: string | null } | null> {
-    if (source.includes("FAIL")) return null;
-    callCount.update((count) => count + 1);
-    const result = {
-      lines: ["[W]──▶X", `列宽 ${width}`],
-      svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="240"></svg>`,
-    };
-    await new Promise<void>((resolve) => {
-      pendingReleases.push(resolve);
-    });
-    doneCount.update((count) => count + 1);
-    return result;
-  }
-}
-
+let streamStep = 0;
 function envelope(seq: number, payload: FactEnvelope["payload"]): FactEnvelope {
   return {
     global_seq: seq,
@@ -68,7 +54,7 @@ function envelope(seq: number, payload: FactEnvelope["payload"]): FactEnvelope {
   };
 }
 
-const store = createAppStore(new ControlledMermaidTransport());
+const store = createAppStore(new MemoryMockTransport());
 store.thread.update((current) => ({ ...current, thread_id: FIXTURE_THREAD }));
 store.applyFact(
   envelope(1, {
@@ -97,6 +83,13 @@ store.applyFact(
     },
   }),
 );
+store.applyDelta({
+  kind: "assistant_text_delta",
+  thread_id: FIXTURE_THREAD,
+  correlation_id: "corr_mermaid_fixture",
+  step_index: 1,
+  delta: ["```mermaid", MERMAID_STREAM_FIXTURE_SOURCE].join("\n"),
+});
 store.dispatchNav({ type: "OPEN_THREAD" });
 
 function resizeViewport() {
@@ -106,6 +99,35 @@ function resizeViewport() {
     viewportClass: "wide",
     cols: VIEWPORT_COLS[viewportStep],
   });
+}
+
+const STREAM_STEPS = ["\n  C --> D[收尾]", "\n  D --> E[汇总]", "\n  E --> F[结束]"];
+
+function appendStreamStep() {
+  const chunk = STREAM_STEPS[streamStep % STREAM_STEPS.length];
+  streamStep += 1;
+  store.applyDelta({
+    kind: "assistant_text_delta",
+    thread_id: FIXTURE_THREAD,
+    correlation_id: "corr_mermaid_fixture",
+    step_index: 1,
+    delta: chunk,
+  });
+}
+
+function closeStreamFence() {
+  store.applyDelta({
+    kind: "assistant_text_delta",
+    thread_id: FIXTURE_THREAD,
+    correlation_id: "corr_mermaid_fixture",
+    step_index: 1,
+    delta: "\n```",
+  });
+}
+
+function toggleFixtureTheme() {
+  const next = colorScheme() === "dark" ? "light" : "dark";
+  store.setThemeMode(next);
 }
 
 mount(() => (
@@ -120,22 +142,42 @@ mount(() => (
       />
       <Button
         testID={MERMAID_WIDTH_FIXTURE_IDS.release}
-        label="释放渲染"
+        label="追加流式"
         variant="secondary"
         size="sm"
-        onPress={releasePending}
+        onPress={appendStreamStep}
+      />
+      <Button
+        testID={MERMAID_WIDTH_FIXTURE_IDS.close}
+        label="闭合围栏"
+        variant="secondary"
+        size="sm"
+        onPress={closeStreamFence}
+      />
+      <Button
+        testID={MERMAID_WIDTH_FIXTURE_IDS.theme}
+        label="切换主题"
+        variant="secondary"
+        size="sm"
+        onPress={toggleFixtureTheme}
       />
       <Text
         testID={MERMAID_WIDTH_FIXTURE_IDS.calls}
         class="select-none text-xs text-muted-foreground"
       >
-        {`calls:${callCount()} done:${doneCount()}`}
+        {`blocks:${Object.keys(store.mermaidBlocks()).length} latest:${Object.keys(store.mermaidLatestReady()).length}`}
       </Text>
       <Text
         testID={MERMAID_WIDTH_FIXTURE_IDS.platform}
         class="select-none text-xs text-muted-foreground"
       >
-        {platform.idiom}
+        {`${platform.idiom} scheme:${colorScheme()}`}
+      </Text>
+      <Text
+        testID={MERMAID_WIDTH_FIXTURE_IDS.themeVars}
+        class="select-none text-xs text-muted-foreground"
+      >
+        {peleThemeVars()}
       </Text>
     </View>
     <Transcript store={store} />

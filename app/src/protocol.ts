@@ -629,11 +629,6 @@ export interface FrameTicketResponse {
   frame_url: string;
 }
 
-export interface MermaidRenderResult {
-  lines: string[] | null;
-  svg?: string | null;
-}
-
 export interface HostRequestEnvelope {
   request_id: string;
   request: Record<string, unknown>;

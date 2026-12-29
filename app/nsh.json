@@ -23,7 +23,6 @@
       "session.get",
       "stream.subscribe",
       "mcp.status",
-      "markdown.mermaid",
       "frame.ticket"
     ]
   }

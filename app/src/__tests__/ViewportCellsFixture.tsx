@@ -104,14 +104,6 @@ class ViewportTransport extends MemoryMockTransport {
     };
   }
 
-  async renderMermaid(source: string): Promise<{ lines: string[] | null; svg?: string | null } | null> {
-    if (source.includes("FAIL")) return { lines: null, svg: null };
-    return {
-      lines: ["[A]──▶[B]"],
-      svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 40"><rect width="120" height="40" fill="none"/></svg>',
-    };
-  }
-
   async submitInput(
     threadId: string,
     content: string,

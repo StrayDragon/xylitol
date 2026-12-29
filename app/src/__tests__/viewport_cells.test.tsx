@@ -811,7 +811,9 @@ test("Mermaid 原位渲染：就绪、生成中与解析失败回退", async () 
     return (
       text.includes("mermaid · 生成中") &&
       text.includes("mermaid · 源码回退") &&
-      text.includes(isTerminal ? "mermaid · merman Unicode/CJK" : "mermaid · 矢量图")
+      text.includes(
+        isTerminal ? "mermaid · lovely-mermaid Unicode/CJK" : "mermaid · pele 矢量图",
+      )
     );
   });
   expect(app.texts().some((text) => text.includes("解析失败或超出可用宽度"))).toBe(true);
@@ -821,7 +823,8 @@ test("Mermaid 原位渲染：就绪、生成中与解析失败回退", async () 
     expect(text).toContain("解析失败或超出可用宽度");
     expect(text).toContain("mermaid·源码回退");
     expect(text).toContain("mermaid·生成中");
-    expect(text).toContain("[A]──▶[B]");
+    expect(text).toMatch(/A/);
+    expect(text).toMatch(/B/);
     const fallbackRow = pic.rows.find((row) =>
       row.some((cell) => cell.symbol.includes("解")),
     );

@@ -84,16 +84,6 @@ class StreamFixtureTransport extends MemoryMockTransport {
     return super.readCasBlob(blake3, offset, maxBytes, tailBytes);
   }
 
-  async renderMermaid(
-    source: string,
-    width: number,
-  ): Promise<{ lines: string[] | null; svg?: string | null } | null> {
-    if (source.includes("FAIL")) return null;
-    return {
-      lines: ["[A]──▶[B]"],
-      svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="240"></svg>`,
-    };
-  }
 }
 
 function seedStream(store: ReturnType<typeof createAppStore>) {

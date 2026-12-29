@@ -366,7 +366,7 @@ test("辅助边界：全角标点补全触发、补全窗口裁剪、Web Mermaid
 
   const mermaid = renderMermaidAscii("flowchart LR\nA[开始] -->|是| B[结束]", 80);
   expect(mermaid).not.toBeNull();
-  expect(mermaid!.join("\n")).toContain("[开始]");
+  expect(mermaid!.join("\n")).toContain("开始");
   expect(mermaid!.join("\n")).toContain("是");
   expect(renderMermaidAscii("NOT A DIAGRAM", 80)).toBeNull();
   const unwrapped = unwrapToolOutput(
