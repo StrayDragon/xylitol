@@ -1,7 +1,7 @@
 // ~keep
 // 应用外壳：ErrorBoundary 保护 + S1/S2/S3 单真源路由 + 按 headerMode 渲染顶栏/Footer/ToastOverlay + onLayout 视口档位同步。
 
-import { effect, ErrorBoundary, keymap, Text, View } from "nsh";
+import { cleanup, effect, ErrorBoundary, keymap, Scroll, Text, View, windowSize } from "nsh";
 import { COMMANDS } from "./commands";
 import { headerModeFor, viewportClassFromCols } from "./navigation";
 import type { InspectTab } from "./navigation";
@@ -69,7 +69,11 @@ function errorMessage(error: unknown): string {
 }
 
 export function App(props: { store?: AppStore }) {
+  const ownsStore = !props.store;
   const store = props.store ?? createAppStore();
+  if (ownsStore) {
+    cleanup(() => store.dispose());
+  }
   void store.bootstrap();
 
   const screen = () => store.nav().screen;
@@ -132,6 +136,23 @@ export function App(props: { store?: AppStore }) {
 
   const globalHandlers: Record<string, () => void> = {
     [ACTION_IDS.composerCancel]: () => {
+      if (store.lightbox() !== null) {
+        store.closeLightbox();
+        return;
+      }
+      if (store.dockViewMenu() !== null) {
+        store.closeDockViewMenu();
+        return;
+      }
+      if (
+        store.nav().overlay === "none" &&
+        !store.nav().context.isRunning &&
+        screen() !== "S3_Inspect" &&
+        store.focusZone() === "transcript"
+      ) {
+        store.requestComposerFocus();
+        return;
+      }
       store.dispatchNav({ type: "ESC" });
     },
     [ACTION_IDS.commandPalette]: () => {
@@ -159,7 +180,7 @@ export function App(props: { store?: AppStore }) {
       store.toggleLatestToolFold();
     },
     [ACTION_IDS.focusCards]: () => {
-      if (screen() === "S1_Start" || store.focusZone() === "transcript") {
+      if (store.focusZone() === "transcript") {
         store.requestComposerFocus();
       } else {
         store.requestTranscriptFocus();
@@ -289,9 +310,11 @@ export function App(props: { store?: AppStore }) {
     };
   });
 
-  // ~keep 默认聚焦输入框时消费 Tab/Shift+Tab；F6 选择模式交由原生焦点遍历。
+  // ~keep 默认聚焦输入框时消费 Tab/Shift+Tab；S3_Inspect、浮层、视图选单或 F6 选择模式交由原生焦点遍历。
   effect(() => {
+    if (store.nav().screen === "S3_Inspect") return;
     if (store.nav().overlay !== "none") return;
+    if (store.dockViewMenu() !== null) return;
     if (store.focusZone() !== "composer") return;
     const consume = safeHandler(() => store.requestComposerFocus());
     const unbinds = [
@@ -332,12 +355,12 @@ export function App(props: { store?: AppStore }) {
         </View>
       )}
     >
-      <View testID={APP_IDS.shell} class="flex-1 bg-background" onLayout={onLayout}>
+      <View testID={APP_IDS.shell} class="flex-1 min-w-0 min-h-0 bg-background" onLayout={onLayout}>
         <TopTabs store={store} />
-        <View class="flex-1 flex-row">
+        <View class="flex-1 min-w-0 min-h-0 flex-row">
           <DockContainer store={store} edge="left" />
           <DockStageDropZone store={store}>
-          <View class="flex-1">
+          <View class="flex-1 min-w-0 min-h-0">
             <If when={screen() === "S1_Start" && !store.isReadOnly()}>
               {() => <EmptyState store={store} />}
             </If>
@@ -423,7 +446,11 @@ function Conversation(props: { store: AppStore }) {
         }
       >
         {() => (
-          <View class="gap-4 px-3 pb-4">
+          <Scroll
+            class="px-3 pb-2"
+            style={{ maxHeight: Math.max(120, Math.floor(windowSize().height * 0.45)) }}
+          >
+          <View class="gap-4 pb-2">
             <Each of={props.store.pendingDecisions()} key={(d) => d.decision_token}>
               {(decision) => (
                 <DecisionCard
@@ -466,6 +493,7 @@ function Conversation(props: { store: AppStore }) {
               )}
             </Each>
           </View>
+          </Scroll>
         )}
       </If>
       <If when={!props.store.isReadOnly()}>

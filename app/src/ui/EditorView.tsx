@@ -1,6 +1,7 @@
 // ~keep
 // 受控编辑器原语薄壳：包裹 nsh/base Editor，显式高度 + flex-1 占行（nsh 0.11 无显式高度时不占行），统一 safeHandler。
 
+import { platform } from "nsh";
 import { Editor as BaseEditor, type EditorSearch } from "nsh/base";
 import { safeHandler, type HandlerErrorSink } from "./safe";
 
@@ -22,6 +23,7 @@ export interface UiEditorProps {
 }
 
 export function EditorView(props: UiEditorProps) {
+  const isTerminal = platform.idiom === "terminal";
   const handleChange = safeHandler((event: { value: string }) => {
     props.onChange?.(event.value);
   }, props.onError);
@@ -39,7 +41,13 @@ export function EditorView(props: UiEditorProps) {
       softWrap
       lineNumbers
       class={`flex-1 ${props.class ?? ""}`}
-      style={{ height: props.height ?? 240 }}
+      style={
+        props.height !== undefined
+          ? { height: props.height }
+          : isTerminal
+            ? undefined
+            : { minHeight: 240 }
+      }
       onChange={handleChange}
     />
   );

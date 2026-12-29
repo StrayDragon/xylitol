@@ -2,7 +2,7 @@
 // Dock 单行快切 + 栏内上下分屏回归：三层布局语义经无头状态机单源消费，覆盖胶囊网格分页、分屏/合并、跨栏移动、空间门控与 GUI 拖拽落点。
 
 import { expect, open, test, type App } from "nsh/test";
-import { byId, icon, LAYOUT } from "../../ui";
+import { byId, chromeBarHeightPt, icon, LAYOUT } from "../../ui";
 import { COMPOSER_IDS } from "../Composer";
 import { DOCK_IDS, DOCK_STAGE_IDS } from "../DockContainer";
 import { EMPTY_STATE_IDS } from "../EmptyState";
@@ -40,7 +40,7 @@ test("Dock 单行头部：胶囊显示当前 View 名称与序号/总数，分�
 
   const header = app.layout(byId(DOCK_IDS.header("left")));
   expect(header).not.toBeNull();
-  expect(header!.height).toBe(LAYOUT.topTabsHeightPt);
+  expect(header!.height).toBe(chromeBarHeightPt(isTerminal(app)));
   expect(capsuleText(app, "left", "primary")).toContain("Threads");
   expect(capsuleText(app, "left", "primary")).toContain("1/8");
   expect(app.texts(byId(DOCK_IDS.header("left"))).join(" ")).not.toContain("更多(");
@@ -143,7 +143,7 @@ test("栏内上下分屏：+分屏拆出下方 View，下栏标题可切换/收�
     expect(app.texts(byId(DOCK_IDS.resizeSplit("left"))).join("")).toContain(icon("rule"));
     expect(divider!.height).toBe(LAYOUT.cellHeightPt);
   } else {
-    expect(divider!.height).toBe(1);
+    expect(divider!.height).toBe(LAYOUT.resizeHandleHitPt);
   }
 
   // ~keep 下栏标题胶囊切换下方 View；下方选单只提供切换动作，不出现第三个分屏。

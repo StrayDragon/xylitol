@@ -107,6 +107,17 @@ export function DiffAndWriteRow(props: { store: AppStore; item: () => Transcript
         accessibilityLabel={`${displayName()} 差异`}
         onToggle={() => props.store.setItemExpanded(rowKey(), !isOpen())}
       >
+        <If when={props.item().isError && (props.item().outputText ?? "").trim().length > 0}>
+          {() => (
+            <View class="bg-surface-code px-2 py-1">
+              <Text
+                class="select-text text-xs font-mono text-destructive"
+              >
+                {(props.item().outputText ?? "").trim()}
+              </Text>
+            </View>
+          )}
+        </If>
         <If when={isWrite()}>
           {() => (
             <View class="bg-surface-code px-2 py-1">

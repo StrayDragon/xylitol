@@ -211,12 +211,14 @@ export function DecisionCard(props: {
                     testID={DECISION_CARD_IDS.approve(props.decision.decision_token)}
                     label="批准"
                     variant="primary"
+                    disabled={expired()}
                     onPress={props.onApprove}
                   />
                   <Button
                     testID={DECISION_CARD_IDS.deny(props.decision.decision_token)}
                     label="拒绝"
                     variant="secondary"
+                    disabled={expired()}
                     onPress={props.onDeny}
                   />
                 </View>
@@ -258,6 +260,7 @@ export function DecisionCard(props: {
                             variant={
                               action() === "mark_completed" ? "primary" : "secondary"
                             }
+                            disabled={expired()}
                             onPress={() => {
                               const selected = action();
                               if (selected === "mark_completed") {

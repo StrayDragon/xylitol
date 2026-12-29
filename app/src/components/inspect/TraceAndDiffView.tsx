@@ -144,8 +144,8 @@ export function TraceAndDiffView(props: { store: AppStore }) {
       class="flex-1 flex-col gap-2 p-2"
     >
       <CompactionInspect store={props.store} />
-      <View class="flex-1 flex-row gap-2">
-      <View class="flex-1 gap-1">
+      <View class="flex-1 min-h-0 flex-row gap-2">
+      <View class="min-w-0 min-h-0 flex-col gap-1" style={{ flexGrow: 1, flexBasis: 0 }}>
         <Input
           testID={INSPECT_IDS.traceFilter}
           value={filter()}
@@ -170,7 +170,10 @@ export function TraceAndDiffView(props: { store: AppStore }) {
           onExpandedChange={(ids) => expanded.set(ids)}
         />
       </View>
-      <View class="flex-1 gap-1">
+      <View
+        class="min-w-0 min-h-0 flex-col gap-1 border-l border-border pl-2"
+        style={{ flexGrow: 2, flexBasis: 0 }}
+      >
         <If
           when={detail() !== null}
           else={

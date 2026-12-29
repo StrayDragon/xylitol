@@ -331,6 +331,7 @@ async fn render_mermaid_rpc_returns_unicode_lines_and_svg() {
             HostRequest::RenderMermaid {
                 source: "flowchart LR\n  A[请求入口] --> B[模型路由]".into(),
                 width: 80,
+                channel: None,
             },
         )
         .await,

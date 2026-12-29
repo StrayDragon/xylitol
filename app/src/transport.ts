@@ -93,6 +93,7 @@ export interface HostTransport {
   requestFrameTicket(threadId: string, surfaceId: string): Promise<FrameTicketResponse>;
   renderMermaid(source: string, width: number): Promise<MermaidRenderResult | null>;
   subscribe(fromGlobalSeq: number, threadId: string, handlers: StreamHandlers): Promise<() => void>;
+  close?(): void;
 }
 
 export const MAX_CAS_BLOB_BYTES = 16 * 1024 * 1024;
@@ -480,6 +481,7 @@ class NshHostTransport implements HostTransport {
     const result = (await host.call("markdown.mermaid", {
       source,
       width,
+      channel: "ascii",
     })) as unknown as MermaidRenderResult;
     return result ?? null;
   }
@@ -540,11 +542,20 @@ class WebSocketTransport implements HostTransport {
   readonly mode = "web-ws" as const;
   readonly projectRoot = ".";
   private ws: WebSocket | null = null;
+  private connectingWs: WebSocket | null = null;
+  private disposed = false;
   private nextReq = 1;
   private principal: Principal = DEFAULT_ADMIN_PRINCIPAL;
   private inviteToken: string | null = null;
   private bearerToken: string | null = null;
-  private pending = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+  private pending = new Map<
+    string,
+    {
+      resolve: (v: unknown) => void;
+      reject: (e: Error) => void;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  >();
   private readyPromise: Promise<void> | null = null;
   private subscription: {
     threadId: string;
@@ -558,20 +569,55 @@ class WebSocketTransport implements HostTransport {
 
   private resetConnection(reason: string): void {
     this.ws = null;
+    this.connectingWs = null;
     this.readyPromise = null;
     const err = new Error(reason);
     for (const waiter of this.pending.values()) {
+      clearTimeout(waiter.timer);
       waiter.reject(err);
     }
     this.pending.clear();
-    if (this.subscription) {
+    if (!this.disposed && this.subscription) {
       this.subscription.handlers.onConnectionState?.("reconnecting");
       this.scheduleReconnect();
     }
   }
 
+  close(): void {
+    this.disposed = true;
+    this.subscription = null;
+    this.subscriptionGeneration += 1;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    const openWs = this.ws;
+    const pendingWs = this.connectingWs;
+    this.ws = null;
+    this.connectingWs = null;
+    this.readyPromise = null;
+    const err = new Error("transport closed");
+    for (const waiter of this.pending.values()) {
+      clearTimeout(waiter.timer);
+      waiter.reject(err);
+    }
+    this.pending.clear();
+    try {
+      openWs?.close();
+    } catch {
+      // ~keep 旧连接已失效时关闭异常无需处理，避免中断清理流程。
+    }
+    if (pendingWs && pendingWs !== openWs) {
+      try {
+        pendingWs.close();
+      } catch {
+        // ~keep 旧连接已失效时关闭异常无需处理，避免中断清理流程。
+      }
+    }
+  }
+
   private scheduleReconnect(): void {
-    if (this.reconnectTimer || !this.subscription) return;
+    if (this.disposed || this.reconnectTimer || !this.subscription) return;
     const delay = Math.min(5_000, 250 * 2 ** Math.min(this.reconnectAttempt, 4));
     this.reconnectAttempt += 1;
     this.reconnectTimer = setTimeout(() => {
@@ -582,8 +628,8 @@ class WebSocketTransport implements HostTransport {
 
   private async resubscribe(): Promise<void> {
     const subscription = this.subscription;
-    if (!subscription) return;
-    await this.rpc({
+    if (!subscription || this.disposed) return;
+    const result = await this.rpc<{ subscribed: boolean; active_presences?: PresenceEntry[] }>({
       method: "subscribe_facts",
       from_global_seq: this.lastSeenSeq,
       thread_id: subscription.threadId,
@@ -591,21 +637,29 @@ class WebSocketTransport implements HostTransport {
     });
     if (this.subscription?.generation !== subscription.generation) return;
     this.reconnectAttempt = 0;
+    if (result?.active_presences) {
+      subscription.handlers.onPresenceSnapshot?.(result.active_presences);
+    }
     subscription.handlers.onConnectionState?.("connected");
   }
 
   private async reconnect(): Promise<void> {
-    if (!this.subscription) return;
+    if (this.disposed || !this.subscription) return;
     try {
       await this.ensureConnected();
       await this.resubscribe();
     } catch {
-      this.subscription?.handlers.onConnectionState?.("reconnecting");
-      this.scheduleReconnect();
+      if (!this.disposed) {
+        this.subscription?.handlers.onConnectionState?.("reconnecting");
+        this.scheduleReconnect();
+      }
     }
   }
 
   private ensureConnected(): Promise<void> {
+    if (this.disposed) {
+      return Promise.reject(new Error("transport closed"));
+    }
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       return Promise.resolve();
     }
@@ -652,12 +706,17 @@ class WebSocketTransport implements HostTransport {
           this.bearerToken = boot.token;
           wsUrl = `${boot.ws_url}?token=${encodeURIComponent(boot.token)}`;
         }
+        if (this.disposed) throw new Error("transport closed");
         await new Promise<void>((resolve, reject) => {
           const ws = new WebSocket(wsUrl);
+          this.connectingWs = ws;
           let settled = false;
           let authRequestId: string | null = null;
+          const isCurrent = () => this.ws === ws || this.connectingWs === ws;
           const fail = (message: string) => {
-            this.resetConnection(message);
+            if (isCurrent()) {
+              this.resetConnection(message);
+            }
             if (!settled) {
               settled = true;
               reject(new Error(message));
@@ -665,7 +724,18 @@ class WebSocketTransport implements HostTransport {
           };
           const finishOpen = () => {
             if (settled) return;
+            if (this.disposed || this.connectingWs !== ws) {
+              settled = true;
+              try {
+                ws.close();
+              } catch {
+                // ~keep 被新连接取代的旧 socket 关闭异常无需处理，继续拒绝旧握手。
+              }
+              reject(new Error("websocket superseded"));
+              return;
+            }
             settled = true;
+            this.connectingWs = null;
             this.ws = ws;
             resolve();
           };
@@ -690,7 +760,7 @@ class WebSocketTransport implements HostTransport {
               fail("websocket authentication failed");
               return;
             }
-            if (this.ws === ws || this.ws === null) {
+            if (isCurrent()) {
               this.resetConnection("websocket closed");
             }
             if (!settled) {
@@ -699,7 +769,13 @@ class WebSocketTransport implements HostTransport {
             }
           };
           ws.onmessage = (ev) => {
-            const frame = JSON.parse(String(ev.data)) as HostFrame;
+            if (this.ws !== ws && this.connectingWs !== ws) return;
+            let frame: HostFrame;
+            try {
+              frame = JSON.parse(String(ev.data)) as HostFrame;
+            } catch {
+              return;
+            }
             if (frame.frame === "response") {
               if (authRequestId && frame.request_id === authRequestId) {
                 if (!frame.ok) {
@@ -714,6 +790,7 @@ class WebSocketTransport implements HostTransport {
               const waiter = this.pending.get(frame.request_id);
               if (!waiter) return;
               this.pending.delete(frame.request_id);
+              clearTimeout(waiter.timer);
               if (frame.ok) {
                 waiter.resolve(frame.result);
               } else {
@@ -735,7 +812,9 @@ class WebSocketTransport implements HostTransport {
           };
         });
       } catch (err) {
-        this.resetConnection(err instanceof Error ? err.message : "websocket bootstrap failed");
+        if (!this.disposed) {
+          this.resetConnection(err instanceof Error ? err.message : "websocket bootstrap failed");
+        }
         throw err;
       }
     })();
@@ -744,13 +823,28 @@ class WebSocketTransport implements HostTransport {
 
   private async rpc<T>(request: Record<string, unknown>): Promise<T> {
     await this.ensureConnected();
+    const ws = this.ws;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      throw new Error("websocket not open");
+    }
     const request_id = `web_${this.nextReq++}`;
     return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (!this.pending.delete(request_id)) return;
+        reject(new Error("host rpc timed out"));
+      }, 30_000);
       this.pending.set(request_id, {
         resolve: (v) => resolve(v as T),
         reject,
+        timer,
       });
-      this.ws?.send(JSON.stringify({ request_id, request }));
+      try {
+        ws.send(JSON.stringify({ request_id, request }));
+      } catch (err) {
+        this.pending.delete(request_id);
+        clearTimeout(timer);
+        reject(err instanceof Error ? err : new Error(String(err)));
+      }
     });
   }
 
@@ -959,6 +1053,7 @@ class WebSocketTransport implements HostTransport {
       method: "markdown_mermaid",
       source,
       width,
+      channel: "svg",
     });
   }
 

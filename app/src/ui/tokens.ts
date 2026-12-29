@@ -71,24 +71,30 @@ export const TONE_CLASSES: Readonly<Record<SemanticTone, ToneClasses>> = Object.
 
 // ~keep 公共表面样式（1A：列表选中行仅使用整行高亮色带 + 加粗，不在列表项左侧叠竖条；左侧 2px 竖条专留 FacetSurface）。
 export const SURFACE_CLASSES = Object.freeze({
-  popup: "rounded-(--radius) bg-popover p-1",
+  popup: "rounded-(--radius) border border-border bg-popover p-1",
   listRow:
     "rounded-(--radius) px-2 py-1 hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring",
   listRowSelected:
     "rounded-(--radius) bg-accent px-2 py-1 font-semibold text-foreground focus-visible:outline-2 focus-visible:outline-ring",
 });
 
-// ~keep 终端默认 1 Cell = 8x16 pt；缩略图下限 32pt 规避 nsh <=20pt 图标省略规则；Web/GUI 对话流渐隐边 12pt。
+// ~keep 终端默认 1 Cell = 8x16 pt；Web/GUI 顶底栏与 Dock 头部用 32pt 桌面紧凑标尺；缩略图下限 32pt 规避 nsh <=20pt 省略规则。
 export const LAYOUT = Object.freeze({
   cellWidthPt: 8,
   cellHeightPt: 16,
   topTabsHeightPt: 16,
+  desktopChromeBarPt: 32,
+  resizeHandleHitPt: 8,
   narrowCols: 80,
   dockMinCols: 86,
   wideSplitCols: 120,
   imageThumbPt: 32,
   streamFadingEdgePt: 12,
 });
+
+export function chromeBarHeightPt(isTerminal: boolean): number {
+  return isTerminal ? LAYOUT.cellHeightPt : LAYOUT.desktopChromeBarPt;
+}
 
 export function colsFromPoints(widthPt: number): number {
   if (!Number.isFinite(widthPt) || widthPt <= 0) return LAYOUT.narrowCols;

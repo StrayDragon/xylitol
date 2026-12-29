@@ -587,3 +587,48 @@ test("Esc 分级同步：关闭 imageLightbox 保留草稿，Toast 只走显式�
   expect(store.toasts().length).toBe(0);
   store.dispose();
 });
+
+test("CommandPalette 上下键移动高亮且 Enter 执行高亮命令", async () => {
+  const app = await open("../../../App.tsx", { width: 1600, height: 900 });
+  await app.type(byId(EMPTY_STATE_IDS.input), "开始");
+  await app.submit(byId(EMPTY_STATE_IDS.input));
+  await app.keyboard.press("mod+k");
+  await app.waitFor(byId(OVERLAY_IDS.commandPalette));
+  await app.keyboard.press("down");
+  await app.keyboard.press("enter");
+  await app.waitFor(byId(OVERLAY_IDS.threadsAndMcp));
+  expect(app.shows(byId(OVERLAY_IDS.commandPalette))).toBe(false);
+  app.dispose();
+});
+
+test("ModelPicker 经上下键选择模型并由 Enter 触发预检确认", async () => {
+  const app = await open("../../../App.tsx", { width: 1600, height: 900 });
+  await app.type(byId(EMPTY_STATE_IDS.input), "开始");
+  await app.submit(byId(EMPTY_STATE_IDS.input));
+  await app.waitFor(byId(COMPOSER_IDS.input));
+  await app.type(byId(COMPOSER_IDS.input), "/model ");
+  await app.submit(byId(COMPOSER_IDS.input));
+  await app.waitFor(byId(OVERLAY_IDS.modelPicker));
+  await app.waitFor(byId(OVERLAY_IDS.modelConfirmInplace));
+  await app.keyboard.press("down");
+  await app.waitFor(byId(OVERLAY_IDS.modelConfirmHandoff));
+  expect(app.accessibility(byId(OVERLAY_IDS.modelSelect("alt-model")))?.selected).toBe(true);
+  await app.keyboard.press("enter");
+  await app.waitUntil(() => !app.shows(byId(OVERLAY_IDS.modelPicker)));
+  expect(app.texts().some((text) => text.includes("已切换模型"))).toBe(true);
+  app.dispose();
+});
+
+test("ThreadsAndMcp 搜索框 Enter 打开高亮会话", async () => {
+  const app = await open("./ForkThreadsFixture.tsx", { width: 1600, height: 900 });
+  expect(app.shows(byId(FORK_THREADS_FIXTURE_IDS.root))).toBe(true);
+  await app.type(byId(EMPTY_STATE_IDS.input), "开始");
+  await app.submit(byId(EMPTY_STATE_IDS.input));
+  await app.type(byId(COMPOSER_IDS.input), "/threads ");
+  await app.submit(byId(COMPOSER_IDS.input));
+  await app.waitFor(byId(OVERLAY_IDS.threadsAndMcp));
+  await app.type(byId(OVERLAY_IDS.threadsSearch), "分叉");
+  await app.keyboard.press("enter");
+  await app.waitUntil(() => !app.shows(byId(OVERLAY_IDS.threadsAndMcp)));
+  app.dispose();
+});

@@ -214,7 +214,7 @@ export function PayloadViewer(props: { store: AppStore }) {
             </Text>
           )}
         </If>
-        <View class="flex-1">
+        <View class="flex-1 min-h-0">
           <EditorView
             testID={INSPECT_IDS.payloadEditor}
             value={displayContent()}
@@ -223,7 +223,6 @@ export function PayloadViewer(props: { store: AppStore }) {
             folding
             search={search()}
             class="flex-1"
-            height={240}
           />
         </View>
         <View class="flex-row items-center justify-between gap-2">

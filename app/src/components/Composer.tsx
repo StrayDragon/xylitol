@@ -6,6 +6,7 @@ import { findCommand } from "../commands";
 import { ACTION_IDS } from "../keymap";
 import { DOCK_MIN_COLS } from "../navigation";
 import type { AppStore, FollowUpItem } from "../store";
+import { MAX_CAS_BLOB_BYTES } from "../transport";
 import {
   Button,
   FacetSurface,
@@ -180,6 +181,13 @@ export function Composer(props: { store: AppStore }) {
     const capturedThread = threadId();
     const capturedGeneration = props.store.composerGeneration();
     for (const file of files) {
+      if (file.size > MAX_CAS_BLOB_BYTES) {
+        props.store.pushToast(
+          `粘贴文件过大：${file.name || "未命名文件"}`,
+          "error",
+        );
+        continue;
+      }
       try {
         const buffer = await file.arrayBuffer();
         const data = uint8ToBase64(new Uint8Array(buffer));
@@ -547,6 +555,7 @@ export function Composer(props: { store: AppStore }) {
                 value={props.store.composerDraft()}
                 submitBehavior="submit"
                 pasteBehavior="report"
+                pasteMaxSize={MAX_CAS_BLOB_BYTES}
                 focusRequest={props.store.composerFocusRequest}
                 onChange={({ value }) => {
                   resetHistory();

@@ -1,10 +1,18 @@
 // ~keep
 // 模型选择弹层：极简 2+3 布局（模型行内展示思考档位 + 底部 3 项详情），切换前走 store 预检并带乱序防护。
 
-import { batch, Clipboard, computed, effect, signal, Text, View } from "nsh";
+import { batch, Clipboard, computed, effect, keymap, signal, Text, View } from "nsh";
 import type { ModelCatalogView } from "../../protocol";
 import type { AppStore } from "../../store";
-import { Button, Dialog, FacetSurface, Icon, Input, type SemanticTone } from "../../ui";
+import {
+  Button,
+  Dialog,
+  FacetSurface,
+  Icon,
+  Input,
+  safeHandler,
+  type SemanticTone,
+} from "../../ui";
 import { OVERLAY_IDS } from "./ids";
 
 function formatTokens(value?: number | null): string {
@@ -54,6 +62,7 @@ export function ModelPicker(props: { store: AppStore }) {
   const catalog = () => props.store.models();
   const allModels = computed<ModelCatalogView[]>(() => catalog()?.models ?? []);
   const searchQuery = signal("");
+  const searchFocused = signal(false);
   const models = computed<ModelCatalogView[]>(() => {
     const needle = searchQuery().trim().toLowerCase();
     const rows = allModels();
@@ -157,6 +166,46 @@ export function ModelPicker(props: { store: AppStore }) {
       });
   };
 
+  const moveModelSelection = (delta: number) => {
+    const rows = models();
+    if (rows.length === 0) return;
+    const current = rows.findIndex((model) => model.model_id === selectedModelId());
+    const nextIndex =
+      current < 0
+        ? delta > 0
+          ? 0
+          : rows.length - 1
+        : (current + delta + rows.length) % rows.length;
+    const next = rows[nextIndex];
+    if (next) selectModel(next);
+  };
+
+  const activateSelectedModel = () => {
+    const state = preflightState();
+    if (state === "in_place") applySwitch("in_place");
+    else if (state === "handoff") applySwitch("handoff");
+    else if (state === "queued") applySwitch("auto");
+  };
+
+  // ~keep 搜索框聚焦期间以 forFocus 接管上下键，TUI 才不会被输入框原生方向键吞掉；Enter 走搜索框 onSubmit。
+  effect(() => {
+    if (!searchFocused()) return;
+    const up = keymap.bind(
+      "up",
+      safeHandler(() => moveModelSelection(-1)),
+      { when: "always", forFocus: true, repeat: true },
+    );
+    const down = keymap.bind(
+      "down",
+      safeHandler(() => moveModelSelection(1)),
+      { when: "always", forFocus: true, repeat: true },
+    );
+    return () => {
+      up();
+      down();
+    };
+  });
+
   const forkThread = () => {
     if (props.store.isReadOnly()) return;
     const model = selectedModel();
@@ -201,7 +250,6 @@ export function ModelPicker(props: { store: AppStore }) {
       tone="primary"
       variant="floating"
       closeOnEscape={false}
-      closeOnBackdropPress={false}
       testID={OVERLAY_IDS.modelPicker}
       onOpenChange={(event) => {
         if (!event.open) props.store.dispatchNav({ type: "CLOSE_OVERLAY" });
@@ -215,7 +263,11 @@ export function ModelPicker(props: { store: AppStore }) {
         testID={OVERLAY_IDS.modelSearch}
         value={searchQuery()}
         placeholder="搜索模型 / provider…"
+        autoFocus
         onChange={({ value }) => searchQuery.set(value)}
+        onFocus={() => searchFocused.set(true)}
+        onBlur={() => searchFocused.set(false)}
+        onSubmit={() => activateSelectedModel()}
       />
 
       <View testID={OVERLAY_IDS.modelList} class="gap-1">

@@ -16,6 +16,7 @@ import {
   Dialog,
   Icon,
   Input,
+  SelectableList,
   TONE_CLASSES,
 } from "../../ui";
 import { runCommand } from "../commandRunner";
@@ -69,6 +70,13 @@ export function CommandPalette(props: { store: AppStore }) {
   const shortcutOpen = signal(false);
 
   const matches = computed(() => filterCompletions("command", query(), COMMANDS));
+  const selectedIndex = signal(0);
+  const searchFocused = signal(false);
+  const safeIndex = () => {
+    const rows = matches();
+    if (rows.length === 0) return 0;
+    return Math.min(Math.max(selectedIndex(), 0), rows.length - 1);
+  };
   const actionTitle = () => getAction(selectedAction())?.title ?? selectedAction();
   const selectedBindings = () => bindingsFor(props.store.keybindings(), selectedAction());
 
@@ -82,8 +90,8 @@ export function CommandPalette(props: { store: AppStore }) {
   };
 
   const submitSearch = (): void => {
-    const first = matches()[0];
-    if (first) runSelectedCommand(first.id);
+    const target = matches()[safeIndex()];
+    if (target) runSelectedCommand(target.id);
   };
 
   const saveShortcut = (): void => {
@@ -111,7 +119,6 @@ export function CommandPalette(props: { store: AppStore }) {
       tone="primary"
       variant="floating"
       closeOnEscape={false}
-      closeOnBackdropPress={false}
       testID={OVERLAY_IDS.commandPalette}
       onOpenChange={(event) => {
         if (!event.open) props.store.dispatchNav({ type: "CLOSE_OVERLAY" });
@@ -122,7 +129,12 @@ export function CommandPalette(props: { store: AppStore }) {
         value={query()}
         placeholder="搜索命令…"
         autoFocus
-        onChange={({ value }) => query.set(value)}
+        onChange={({ value }) => {
+          query.set(value);
+          selectedIndex.set(0);
+        }}
+        onFocus={() => searchFocused.set(true)}
+        onBlur={() => searchFocused.set(false)}
         onSubmit={() => submitSearch()}
       />
 
@@ -130,31 +142,34 @@ export function CommandPalette(props: { store: AppStore }) {
         <Text class="select-none text-xs text-muted-foreground">
           {`命令（共 ${matches().length} 个）`}
         </Text>
-        <Each of={matches()} key={(command) => command.id}>
-          {(command) => (
-            <Button
-              testID={OVERLAY_IDS.paletteCommand(command().id)}
-              variant="ghost"
-              size="sm"
-              class="w-full flex-row items-center justify-between rounded-(--radius) px-2 py-1 hover:bg-accent"
-              accessibilityLabel={`执行 ${command().name}`}
-              onPress={() => runSelectedCommand(command().id)}
-            >
+        <SelectableList
+          items={() => matches()}
+          keyOf={(command) => command.id}
+          selectedIndex={() => safeIndex()}
+          onSelectedIndexChange={(index) => selectedIndex.set(index)}
+          keyboardActive={() => searchFocused()}
+          onActivate={(command) => runSelectedCommand(command.id)}
+          itemTestID={(command) => OVERLAY_IDS.paletteCommand(command.id)}
+          itemAccessibilityLabel={(command) => `执行 ${command.name}`}
+          empty={
+            <Text class="select-none text-xs text-muted-foreground">暂无匹配命令</Text>
+          }
+          renderItem={(command) => (
+            <View class="w-full flex-row items-center justify-between gap-2">
               <View class="flex-row items-center gap-1.5">
-                <Icon name="prompt" tone="primary" size="xs" />
                 <Text class={`select-none text-xs font-semibold ${TONE_CLASSES.primary.text}`}>
-                  {command().name}
+                  {command.name}
                 </Text>
                 <Text class="select-none text-xs text-muted-foreground">
-                  {command().description}
+                  {command.description}
                 </Text>
               </View>
               <Text class="select-none text-xs text-muted-foreground">
-                {command().category}
+                {command.category}
               </Text>
-            </Button>
+            </View>
           )}
-        </Each>
+        />
       </View>
 
       <View testID={OVERLAY_IDS.paletteDockWidgets} class="gap-0.5">

@@ -389,6 +389,8 @@ pub enum HostRequest {
     RenderMermaid {
         source: String,
         width: u64,
+        #[serde(default)]
+        channel: Option<crate::mermaid::MermaidChannel>,
     },
     ListProjectFiles {
         #[serde(default)]

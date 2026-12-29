@@ -1,9 +1,17 @@
 // ~keep
 // C2a 用户消息原子行：时间戳、插队轻标、>10 行粘贴折叠、4 模态附件芯片与 32x32 缩略图 Dialog 灯箱。
 
-import { computed, Image, platform, Text, View } from "nsh";
+import { computed, effect, Image, keymap, platform, Text, View } from "nsh";
 import type { AppStore, TranscriptItem } from "../../store";
-import { Badge, Button, CollapsibleRow, Dialog, Icon, LAYOUT } from "../../ui";
+import {
+  Badge,
+  Button,
+  CollapsibleRow,
+  Dialog,
+  Icon,
+  LAYOUT,
+  safeHandler,
+} from "../../ui";
 import { StreamBand } from "./StreamBand";
 import {
   attachmentSrc,
@@ -195,6 +203,16 @@ export function ImageLightboxDialog(props: { store: AppStore }) {
   const lightbox = computed(() => props.store.lightbox());
   const lightboxOpen = computed(() => Boolean(lightbox()));
 
+  // ~keep 灯箱打开时以组件级 Esc 绑定优先关闭自身，避免与底层 Composer 的取消运行同键双触发。
+  effect(() => {
+    if (!lightboxOpen()) return;
+    return keymap.bind(
+      "escape",
+      safeHandler(() => props.store.closeLightbox()),
+      { when: "always", overFocused: true },
+    );
+  });
+
   return (
     <Dialog
       testID={STREAM_IDS.lightbox}
@@ -202,6 +220,7 @@ export function ImageLightboxDialog(props: { store: AppStore }) {
       title={
         lightbox()?.label ? `图像预览 · ${lightbox()?.label}` : "图像预览"
       }
+      closeOnEscape={false}
       onOpenChange={(event) => {
         if (!event.open) props.store.closeLightbox();
       }}

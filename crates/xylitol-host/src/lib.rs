@@ -46,7 +46,10 @@ pub use js_runtime::{
 };
 pub use js_tools::{JsToolAdapter, JsToolRegistry, manifest as js_tool_manifest};
 pub use lockfile::HostLockInfo;
-pub use mermaid::{MERMAID_MAX_SOURCE_BYTES, MermaidRender, render_mermaid};
+pub use mermaid::{
+    MERMAID_MAX_SOURCE_BYTES, MERMAID_MAX_WIDTH, MERMAID_RENDER_TIMEOUT, MermaidChannel,
+    MermaidRender, render_mermaid, render_mermaid_async, render_mermaid_for,
+};
 pub use plugin_mount::{
     ControlPlane, EffectivePluginState, FiberSummary, MountDirective, MountScope,
     PluginCapabilityKind, PluginListSnapshot, PluginListTool, PluginMountDescriptor,

@@ -3,7 +3,7 @@
 
 import { computed, effect, signal, Text, View } from "nsh";
 import { THREAD_STATUS_LABEL, type AppStore } from "../../store";
-import { Badge, Button, Dialog, Icon, Input } from "../../ui";
+import { Badge, Button, Dialog, Icon, Input, SelectableList } from "../../ui";
 import {
   classifyMcpState,
   MCP_PANEL_LABEL,
@@ -15,6 +15,8 @@ import { OVERLAY_IDS } from "./ids";
 export function ThreadsAndMcp(props: { store: AppStore }) {
   const searchVisible = signal(true);
   const query = signal("");
+  const highlightedIndex = signal(-1);
+  const searchFocused = signal(false);
 
   effect(() => {
     void props.store.refreshThreads();
@@ -34,6 +36,16 @@ export function ThreadsAndMcp(props: { store: AppStore }) {
     });
   });
 
+  const selectedIndex = () => {
+    const rows = threads();
+    if (rows.length === 0) return 0;
+    const highlighted = highlightedIndex();
+    if (highlighted >= 0 && highlighted < rows.length) return highlighted;
+    const active = props.store.thread().thread_id;
+    const index = rows.findIndex((thread) => thread.thread_id === active);
+    return index >= 0 ? index : 0;
+  };
+
   const openThread = (threadId: string) => {
     void props.store.switchThread(threadId).then((attached) => {
       if (!attached) return;
@@ -49,7 +61,6 @@ export function ThreadsAndMcp(props: { store: AppStore }) {
       tone="primary"
       variant="floating"
       closeOnEscape={false}
-      closeOnBackdropPress={false}
       testID={OVERLAY_IDS.threadsAndMcp}
       onOpenChange={(event) => {
         if (!event.open) props.store.dispatchNav({ type: "CLOSE_OVERLAY" });
@@ -73,30 +84,34 @@ export function ThreadsAndMcp(props: { store: AppStore }) {
               testID={OVERLAY_IDS.threadsSearch}
               value={query()}
               placeholder="搜索标题 / 线程 ID / Fork 来源"
-              onChange={({ value }) => query.set(value)}
+              autoFocus
+              onChange={({ value }) => {
+                query.set(value);
+                highlightedIndex.set(-1);
+              }}
+              onFocus={() => searchFocused.set(true)}
+              onBlur={() => searchFocused.set(false)}
+              onSubmit={() => {
+                const target = threads()[selectedIndex()];
+                if (target) openThread(target.thread_id);
+              }}
             />
           )}
         </If>
-        <If when={threads().length === 0}>
-          {() => (
-            <Text class="select-none text-xs text-muted-foreground">暂无匹配会话</Text>
-          )}
-        </If>
-        <Each of={threads()} key={(thread) => thread.thread_id}>
-          {(thread) => {
-            const current = () => props.store.thread().thread_id === thread().thread_id;
+        <SelectableList
+          items={() => threads()}
+          keyOf={(thread) => thread.thread_id}
+          selectedIndex={() => selectedIndex()}
+          onSelectedIndexChange={(index) => highlightedIndex.set(index)}
+          keyboardActive={() => searchFocused()}
+          onActivate={(thread) => openThread(thread.thread_id)}
+          itemTestID={(thread) => OVERLAY_IDS.threadRow(thread.thread_id)}
+          itemAccessibilityLabel={(thread) => `切换会话 ${thread.title || thread.thread_id}`}
+          empty={<Text class="select-none text-xs text-muted-foreground">暂无匹配会话</Text>}
+          renderItem={(thread, { selected }) => {
+            const current = () => props.store.thread().thread_id === thread.thread_id;
             return (
-              <Button
-                testID={OVERLAY_IDS.threadRow(thread().thread_id)}
-                variant="ghost"
-                size="sm"
-                selected={current()}
-                class={`w-full flex-row items-center justify-between rounded-(--radius) px-2 py-1 ${
-                  current() ? "bg-accent font-semibold" : ""
-                }`}
-                accessibilityLabel={`切换会话 ${thread().title || thread().thread_id}`}
-                onPress={() => openThread(thread().thread_id)}
-              >
+              <View class="w-full flex-row items-center justify-between gap-2">
                 <View class="flex-row items-center gap-1.5">
                   <Icon
                     name={current() ? "ready" : "pending"}
@@ -105,32 +120,32 @@ export function ThreadsAndMcp(props: { store: AppStore }) {
                   />
                   <Text
                     class={`select-none text-xs text-foreground ${
-                      current() ? "font-semibold" : ""
+                      current() || selected ? "font-semibold" : ""
                     }`}
                   >
-                    {thread().title || thread().thread_id}
+                    {thread.title || thread.thread_id}
                   </Text>
-                  <If when={Boolean(thread().parent_thread_id)}>
+                  <If when={Boolean(thread.parent_thread_id)}>
                     {() => (
                       <View
-                        testID={OVERLAY_IDS.threadForkSource(thread().thread_id)}
+                        testID={OVERLAY_IDS.threadForkSource(thread.thread_id)}
                         class="flex-row items-center gap-1"
                       >
                         <Icon name="branch" tone="skill" size="xs" />
                         <Text class="select-none text-xs text-skill">
-                          {`Fork 自 ${thread().parent_thread_id}`}
+                          {`Fork 自 ${thread.parent_thread_id}`}
                         </Text>
                       </View>
                     )}
                   </If>
                 </View>
                 <Text class="select-none text-xs text-muted-foreground">
-                  {THREAD_STATUS_LABEL[thread().status]}
+                  {THREAD_STATUS_LABEL[thread.status]}
                 </Text>
-              </Button>
+              </View>
             );
           }}
-        </Each>
+        />
       </View>
 
       <View testID={OVERLAY_IDS.mcpSection} class="gap-1">

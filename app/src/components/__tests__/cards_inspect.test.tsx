@@ -200,8 +200,10 @@ test("DecisionCard 通用字段高亮/倒计时与 Viewer 只读门控，且 Inl
     );
   }
 
-  await app.press(byId(DECISION_CARD_IDS.approve("dec_generic")));
-  await app.waitUntil(() => !app.shows(byId(DECISION_CARD_IDS.card("dec_generic"))));
+  // ~keep 过期后决策按钮必须禁用且不得再提交，只读围观路径独立验证。
+  expect(app.accessibility(byId(DECISION_CARD_IDS.approve("dec_generic")))?.disabled).toBe(true);
+  expect(app.accessibility(byId(DECISION_CARD_IDS.deny("dec_generic")))?.disabled).toBe(true);
+  expect(app.shows(byId(DECISION_CARD_IDS.card("dec_generic")))).toBe(true);
 
   const viewer = await open("../../../App.tsx", {
     storage: {

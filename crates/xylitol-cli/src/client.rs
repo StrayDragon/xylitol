@@ -289,10 +289,27 @@ impl UdsClient {
 
     /// 与 `into_subscription` 相同，但同时返回服务端确认回执（含 `active_presences`）供桥接层原样转发。
     pub async fn into_subscription_with_ack(
+        self,
+        from_global_seq: u64,
+        thread_id: Option<xylitol_sdk::ThreadId>,
+        include_ephemeral: bool,
+    ) -> Result<(mpsc::Receiver<HostFrame>, serde_json::Value), String> {
+        self.into_subscription_with_ack_cancellable(
+            from_global_seq,
+            thread_id,
+            include_ephemeral,
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+    }
+
+    /// 可取消的流式订阅连接：取消令牌触发或接收端关闭时立刻退出读循环并关闭底层 UDS 连接。
+    pub async fn into_subscription_with_ack_cancellable(
         mut self,
         from_global_seq: u64,
         thread_id: Option<xylitol_sdk::ThreadId>,
         include_ephemeral: bool,
+        cancel: tokio_util::sync::CancellationToken,
     ) -> Result<(mpsc::Receiver<HostFrame>, serde_json::Value), String> {
         let ack = self
             .rpc(HostRequest::SubscribeFacts {
@@ -319,7 +336,13 @@ impl UdsClient {
             let mut buf = String::new();
             loop {
                 buf.clear();
-                let Ok(n) = reader.read_line(&mut buf).await else {
+                let read_res = tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => break,
+                    _ = tx.closed() => break,
+                    res = reader.read_line(&mut buf) => res,
+                };
+                let Ok(n) = read_res else {
                     break;
                 };
                 if n == 0 {
@@ -328,8 +351,14 @@ impl UdsClient {
                 let Ok(frame) = serde_json::from_str::<HostFrame>(&buf) else {
                     continue;
                 };
-                if tx.send(frame).await.is_err() {
-                    break;
+                tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => break,
+                    send_res = tx.send(frame) => {
+                        if send_res.is_err() {
+                            break;
+                        }
+                    }
                 }
             }
         });
@@ -340,8 +369,40 @@ impl UdsClient {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use std::time::Duration;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::net::UnixListener;
+    use tokio_util::sync::CancellationToken;
+
+    async fn spawn_subscription_server()
+    -> (tempfile::TempDir, PathBuf, tokio::task::JoinHandle<usize>) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let socket_path = dir.path().join("host.sock");
+        let listener = UnixListener::bind(&socket_path).expect("bind");
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.expect("accept");
+            let (read_half, mut write_half) = stream.into_split();
+            let mut reader = BufReader::new(read_half);
+            let mut line = String::new();
+            reader.read_line(&mut line).await.expect("read request");
+            let envelope: HostRequestEnvelope =
+                serde_json::from_str(&line).expect("parse envelope");
+            let response = HostFrame::ok(
+                envelope.request_id,
+                serde_json::json!({ "subscribed": true }),
+            );
+            let mut payload = serde_json::to_string(&response).expect("serialize");
+            payload.push('\n');
+            write_half
+                .write_all(payload.as_bytes())
+                .await
+                .expect("write ack");
+            // ~keep 服务端继续等待对端关闭；读到 EOF 即证明客户端订阅已释放 UDS 连接。
+            let mut rest = String::new();
+            reader.read_line(&mut rest).await.unwrap_or(0)
+        });
+        (dir, socket_path, server)
+    }
 
     #[tokio::test]
     async fn bridge_subscription_ack_forwards_active_presences() {
@@ -388,5 +449,41 @@ mod tests {
         assert_eq!(ack["subscribed"], true);
         assert_eq!(ack["active_presences"][0]["client_id"], "cli-1");
         assert_eq!(ack["active_presences"][0]["status"], "attached");
+    }
+
+    #[tokio::test]
+    async fn cancelling_subscription_closes_uds_connection() {
+        let (_dir, socket_path, server) = spawn_subscription_server().await;
+        let client = UdsClient::connect(&socket_path).await.expect("connect");
+        let cancel = CancellationToken::new();
+        let (_rx, _ack) = client
+            .into_subscription_with_ack_cancellable(0, None, false, cancel.clone())
+            .await
+            .expect("subscribe");
+        cancel.cancel();
+        let closed = tokio::time::timeout(Duration::from_secs(2), server)
+            .await
+            .expect("server timed out waiting for UDS close")
+            .expect("server join");
+        assert_eq!(
+            closed, 0,
+            "cancelled subscription must close the UDS connection"
+        );
+    }
+
+    #[tokio::test]
+    async fn dropping_subscription_receiver_closes_uds_connection() {
+        let (_dir, socket_path, server) = spawn_subscription_server().await;
+        let client = UdsClient::connect(&socket_path).await.expect("connect");
+        let (rx, _ack) = client
+            .into_subscription_with_ack_cancellable(0, None, false, CancellationToken::new())
+            .await
+            .expect("subscribe");
+        drop(rx);
+        let closed = tokio::time::timeout(Duration::from_secs(2), server)
+            .await
+            .expect("server timed out waiting for UDS close")
+            .expect("server join");
+        assert_eq!(closed, 0, "dropped receiver must close the UDS connection");
     }
 }

@@ -951,9 +951,19 @@ impl HostDispatcher {
                     Err(err) => HostFrame::err(req_id, err),
                 }
             }
-            HostRequest::RenderMermaid { source, width } => {
+            HostRequest::RenderMermaid {
+                source,
+                width,
+                channel,
+            } => {
                 let width = usize::try_from(width).unwrap_or(usize::MAX);
-                match crate::mermaid::render_mermaid(&source, width) {
+                match crate::mermaid::render_mermaid_async(
+                    source,
+                    width,
+                    channel.unwrap_or_default(),
+                )
+                .await
+                {
                     Ok(rendered) => HostFrame::ok(req_id, rendered),
                     Err(err) => HostFrame::err(req_id, err),
                 }

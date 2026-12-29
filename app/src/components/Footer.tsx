@@ -9,8 +9,8 @@ import type { AppStore } from "../store";
 import { shortcutLabel } from "./shortcutLabel";
 import {
   Button,
+  chromeBarHeightPt,
   Icon,
-  LAYOUT,
   TONE_CLASSES,
   type IconName,
   type SemanticTone,
@@ -72,21 +72,31 @@ export function Footer(props: {
       connectionState: props.store.connectionState(),
     }),
   );
+  const isTerminal = platform.idiom === "terminal";
   const narrow = computed(
     () => props.store.nav().context.viewportClass === "narrow",
   );
+  const cols = computed(() => props.store.nav().context.viewportCols);
+  const compactStandard = computed(() => !narrow() && cols() < 105);
+  // ~keep 仅当终端且具备 Dock 显示能力（>=86 列且非 S3_Inspect）时显示可点击开关，避免 80 列误显被截断。
   const showDockHints = computed(
-    () => platform.idiom === "terminal" && !narrow(),
+    () =>
+      isTerminal &&
+      props.store.nav().screen !== "S3_Inspect" &&
+      canShowDocks(props.store.nav().context),
   );
   const dockHint = (actionId: string, edgeLabel: string): string => {
     const primary = props.store
       .keybindings()
       .find((row) => row.actionId === actionId)?.binding;
+    if (compactStandard()) return edgeLabel;
     return primary ? `${shortcutLabel(primary)} ${edgeLabel}` : edgeLabel;
   };
   // ~keep 激活态仅反映实际可见性：空间不足隐藏时不点亮开关。
   const dockVisible = (edge: "left" | "right"): boolean =>
-    props.store.docks()[edge].open && canShowDocks(props.store.nav().context);
+    props.store.nav().screen !== "S3_Inspect" &&
+    props.store.docks()[edge].open &&
+    canShowDocks(props.store.nav().context);
   const dockToggle = (edge: "left" | "right", actionId: string) => {
     const edgeLabel = edge === "left" ? "左栏" : "右栏";
     const selected = dockVisible(edge);
@@ -104,13 +114,25 @@ export function Footer(props: {
         variant="ghost"
         size="xs"
         selected={selected}
-        class={selected ? "bg-accent font-semibold" : undefined}
+        // ~keep 终端选中态避开 reversed+dim 刺眼色块，使用低饱和 primary/20 + 高对比前景。
+        class={
+          selected
+            ? isTerminal
+              ? "bg-primary/20 font-semibold"
+              : "bg-accent font-semibold"
+            : undefined
+        }
         accessibilityLabel={`切换${edgeLabel}`}
         onPress={() => props.store.toggleDock(edge)}
       >
         <View class="flex-row items-center gap-0.5">
-          <Icon name={iconName} tone="primary" size="xs" />
-          <Text class="select-none text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
+          <Icon name={iconName} tone={selected ? "primary" : "neutral"} size="xs" />
+          <Text
+            class={`select-none text-xs ${
+              selected ? "font-semibold text-foreground" : "text-muted-foreground"
+            }`}
+            style={{ numberOfLines: 1 }}
+          >
             {dockHint(actionId, edgeLabel)}
           </Text>
         </View>
@@ -138,8 +160,10 @@ export function Footer(props: {
   return (
     <View
       testID={FOOTER_IDS.root}
-      class="flex-row items-center gap-2 bg-background"
-      style={{ height: LAYOUT.cellHeightPt, paddingHorizontal: 8 }}
+      class={`flex-row items-center gap-2 ${
+        isTerminal ? "bg-background" : "border-t border-border bg-surface-code"
+      }`}
+      style={{ height: chromeBarHeightPt(isTerminal), paddingHorizontal: isTerminal ? 8 : 12 }}
     >
       <View class="flex-row items-center gap-1">
         <Icon
@@ -228,7 +252,7 @@ export function Footer(props: {
         {cacheText()}
       </Text>
 
-      <If when={!narrow()}>
+      <If when={!narrow() && !compactStandard()}>
         {() => (
           <Text
             testID={FOOTER_IDS.cost}

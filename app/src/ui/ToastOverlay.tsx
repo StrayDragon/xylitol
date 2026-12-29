@@ -6,7 +6,7 @@ import { Toast, ToastStack } from "nsh/base";
 import type { ToastItem, ToastVariant } from "../store";
 import { Icon } from "./Icon";
 import type { IconName, IconTier } from "./icons";
-import { LAYOUT, TONE_CLASSES, type SemanticTone } from "./tokens";
+import { chromeBarHeightPt, LAYOUT, TONE_CLASSES, type SemanticTone } from "./tokens";
 
 export const TOAST_IDS = {
   overlay: "toast-overlay",
@@ -43,7 +43,7 @@ export function ToastOverlay(props: ToastOverlayProps) {
   };
   const topOffset = () => {
     const visible = props.headerVisible ? props.headerVisible() : false;
-    return visible ? LAYOUT.topTabsHeightPt : 0;
+    return visible ? chromeBarHeightPt(isTerminal) : 0;
   };
 
   if (isTerminal) {
@@ -121,7 +121,7 @@ export function ToastOverlay(props: ToastOverlayProps) {
                   >
                     <View
                       testID={TOAST_IDS.item(item().id)}
-                      class={`flex-row items-center gap-2 rounded-(--radius) bg-popover px-3 py-1.5 ${tone().stripeBorder}`}
+                      class={`flex-row items-center gap-2 rounded-(--radius) border-t border-r border-b border-border bg-popover px-3 py-1.5 ${tone().stripeBorder}`}
                     >
                       <Icon name={iconName()} tone={toneKey()} size="xs" iconTier={props.iconTier} />
                       <Text

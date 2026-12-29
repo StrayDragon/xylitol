@@ -351,10 +351,12 @@ pub fn configure_host_channel_with_lock(
     channel.handle("markdown.mermaid", move |call| {
         let data = call.data().clone();
         let handle = mermaid_rt.clone();
-        // ~keep Mermaid 布局是同步 CPU 密集工作，放进 spawn_blocking 避免阻塞 Tokio 异步池。
-        handle.spawn_blocking(move || match render_mermaid_host_value(&data) {
-            Ok(value) => call.resolve(value),
-            Err(error) => call.reject(error),
+        // ~keep Mermaid 布局是同步 CPU 密集工作，经 render_mermaid_async 放进阻塞池并附并发信号量与 2s 超时保护。
+        handle.spawn(async move {
+            match render_mermaid_host_value_async(&data).await {
+                Ok(value) => call.resolve(value),
+                Err(error) => call.reject(error),
+            }
         });
     });
 
@@ -377,13 +379,25 @@ pub fn configure_host_channel_with_lock(
         });
     });
 
-    // ~keep 订阅转发必须使用 HostCall::sender()，确保 TSX 热重载替换引擎时旧 UDS 转发协程自动关闭不泄漏。
+    // ~keep 订阅转发必须单活可取消并使用 HostCall::sender()，确保切线程/重连/热重载时旧 UDS 连接与任务立刻释放且不再污染 term_status。
+    let active_sub_cancel: std::sync::Arc<
+        std::sync::Mutex<Option<tokio_util::sync::CancellationToken>>,
+    > = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let active_sub_gen = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
     let sub_uds = uds_path;
     let sub_rt = rt;
     channel.handle("stream.subscribe", move |call| {
         let data = call.data().clone();
         let sender = call.sender();
         let uds = sub_uds.clone();
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let my_gen = active_sub_gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        let gen_counter = std::sync::Arc::clone(&active_sub_gen);
+        if let Ok(mut guard) = active_sub_cancel.lock()
+            && let Some(prev) = guard.replace(cancel.clone())
+        {
+            prev.cancel();
+        }
         sub_rt.spawn(async move {
             let from_global_seq = data
                 .get("from_global_seq")
@@ -400,23 +414,36 @@ pub fn configure_host_channel_with_lock(
                 .unwrap_or(true);
             let connection_thread_id = thread_id.clone();
 
-            let client = match UdsClient::connect(&uds).await {
+            let client = match tokio::select! {
+                biased;
+                _ = cancel.cancelled() => return,
+                res = UdsClient::connect(&uds) => res,
+            } {
                 Ok(c) => c,
                 Err(e) => {
                     call.reject(e);
                     return;
                 }
             };
-            let (mut rx, ack_result) = match client
-                .into_subscription_with_ack(from_global_seq, thread_id, include_ephemeral)
-                .await
-            {
+            let (mut rx, ack_result) = match tokio::select! {
+                biased;
+                _ = cancel.cancelled() => return,
+                res = client.into_subscription_with_ack_cancellable(
+                    from_global_seq,
+                    thread_id,
+                    include_ephemeral,
+                    cancel.clone(),
+                ) => res,
+            } {
                 Ok(result) => result,
                 Err(e) => {
                     call.reject(e);
                     return;
                 }
             };
+            if cancel.is_cancelled() {
+                return;
+            }
             call.resolve(ack_result);
             let _ = sender.send(
                 "host.connection",
@@ -426,8 +453,16 @@ pub fn configure_host_channel_with_lock(
                 }),
             );
 
-            while let Some(frame) = rx.recv().await {
-                if sender.is_closed() {
+            loop {
+                let maybe_frame = tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => break,
+                    frame = rx.recv() => frame,
+                };
+                let Some(frame) = maybe_frame else {
+                    break;
+                };
+                if sender.is_closed() || cancel.is_cancelled() {
                     break;
                 }
                 match frame {
@@ -453,20 +488,33 @@ pub fn configure_host_channel_with_lock(
                     HostFrame::Response { .. } => {}
                 }
             }
-            // ~keep 流通道结束即通知 UI 断连并触发重连/追赶，避免投影永久冻结在旧水位。
-            let _ = sender.send(
-                "host.connection",
-                serde_json::json!({
-                    "state": "disconnected",
-                    "thread_id": connection_thread_id.as_ref().map(|id| id.as_str()),
-                }),
-            );
+            cancel.cancel();
+            let replaced = gen_counter.load(std::sync::atomic::Ordering::SeqCst) != my_gen;
+            // ~keep 仅非替换断连才通知 UI 触发重连，避免切线程时旧订阅误发 disconnected 干扰新流。
+            if !sender.is_closed() && !replaced {
+                let _ = sender.send(
+                    "host.connection",
+                    serde_json::json!({
+                        "state": "disconnected",
+                        "thread_id": connection_thread_id.as_ref().map(|id| id.as_str()),
+                    }),
+                );
+            }
         });
     });
 }
 
-/// 把 `markdown.mermaid` 请求转换为宿主应答：超限源码直接拒绝，渲染失败统一返回空结构由前端回退源码。
 #[cfg(unix)]
+fn parse_mermaid_channel(data: &Value) -> xylitol_host::MermaidChannel {
+    match data.get("channel").and_then(Value::as_str) {
+        Some("ascii") => xylitol_host::MermaidChannel::Ascii,
+        Some("svg") => xylitol_host::MermaidChannel::Svg,
+        _ => xylitol_host::MermaidChannel::Both,
+    }
+}
+
+/// 把 `markdown.mermaid` 请求转换为宿主应答：超限源码直接拒绝，渲染失败统一返回空结构由前端回退源码。
+#[cfg(all(test, unix))]
 fn render_mermaid_host_value(data: &Value) -> Result<Value, String> {
     let source = data
         .get("source")
@@ -477,7 +525,24 @@ fn render_mermaid_host_value(data: &Value) -> Result<Value, String> {
         .and_then(Value::as_u64)
         .ok_or_else(|| "missing width".to_owned())?;
     let width = usize::try_from(width).unwrap_or(usize::MAX);
-    let rendered = xylitol_host::render_mermaid(source, width)?;
+    let rendered = xylitol_host::render_mermaid_for(source, width, parse_mermaid_channel(data))?;
+    serde_json::to_value(rendered).map_err(|err| format!("serialize mermaid: {err}"))
+}
+
+#[cfg(unix)]
+async fn render_mermaid_host_value_async(data: &Value) -> Result<Value, String> {
+    let source = data
+        .get("source")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "missing source".to_owned())?
+        .to_owned();
+    let width = data
+        .get("width")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| "missing width".to_owned())?;
+    let width = usize::try_from(width).unwrap_or(usize::MAX);
+    let rendered =
+        xylitol_host::render_mermaid_async(source, width, parse_mermaid_channel(data)).await?;
     serde_json::to_value(rendered).map_err(|err| format!("serialize mermaid: {err}"))
 }
 

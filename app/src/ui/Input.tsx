@@ -1,7 +1,7 @@
 // ~keep
 // 受控输入壳：包裹 nsh/base Input，收口语义色与 safeHandler 异常护栏，并支持选区追踪与浮层关闭后的焦点归还。
 
-import { effect, type InputRef, signal } from "nsh";
+import { effect, platform, type InputRef, signal } from "nsh";
 import type { PasteBehavior, PasteEvent, SubmitBehavior } from "nsh";
 import { Input as BaseInput } from "nsh/base";
 import { safeHandler, type HandlerErrorSink } from "./safe";
@@ -85,7 +85,9 @@ export function Input(props: UiInputProps) {
       } ${
         props.borderless
           ? "border-0 bg-transparent shadow-none focus-visible:outline-none focus-visible:ring-0"
-          : "focus-visible:outline-2 focus-visible:outline-ring"
+          : platform.idiom === "terminal"
+            ? "focus-visible:outline-none"
+            : "rounded-(--radius) border border-border bg-surface-code px-2 py-1 focus-visible:outline-2 focus-visible:outline-ring"
       } ${props.class ?? ""}`}
       onChange={handleChange}
       onSubmit={handleSubmit}

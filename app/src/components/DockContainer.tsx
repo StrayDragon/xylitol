@@ -105,17 +105,21 @@ const isTerminalIdiom = platform.idiom === "terminal";
 
 // ~keep GUI 头部行含上下内边距的总落点高度；TUI 无鼠标拖拽，不需要落点提示。
 function dockHeaderBandPt(): number {
-  return isTerminalIdiom ? LAYOUT.topTabsHeightPt : 24;
+  return isTerminalIdiom ? LAYOUT.cellHeightPt : LAYOUT.desktopChromeBarPt;
 }
 
 function splitHandleHeightPt(): number {
-  return isTerminalIdiom ? LAYOUT.cellHeightPt : 1;
+  return isTerminalIdiom ? LAYOUT.cellHeightPt : LAYOUT.resizeHandleHitPt;
 }
 
 export function DockContainer(props: { store: AppStore; edge: DockEdge }) {
   const slot = () => props.store.docks()[props.edge];
   const group = () => slot().group;
-  const visible = () => slot().open && canShowDocks(props.store.nav().context);
+  // ~keep S3_Inspect 独占全宽双栏工作台，自动让位隐藏左右 Dock（保留 openIntent 退出时恢复）。
+  const visible = () =>
+    props.store.nav().screen !== "S3_Inspect" &&
+    slot().open &&
+    canShowDocks(props.store.nav().context);
   const primaryView = (): DockViewId | null => group().primary?.id ?? null;
   const hasSplit = (): boolean => group().split !== null;
   const splitRatio = (): number => group().splitRatio;
@@ -165,9 +169,16 @@ export function DockContainer(props: { store: AppStore; edge: DockEdge }) {
 
   const handleDragOver = safeHandler(
     (event: { value: unknown; x: number; y: number; width: number; height: number }) => {
-      if (!parseDockDragPayload(event.value)) return;
+      const payload = parseDockDragPayload(event.value);
+      if (!payload) {
+        dropZone.set(null);
+        return;
+      }
       const zone = resolveDockDropZone(event.y, event.height, dockHeaderBandPt());
-      dropZone.set(zone);
+      const command = zone
+        ? resolveDockDropCommand(props.store.docks(), payload, { zone, edge: props.edge })
+        : null;
+      dropZone.set(command ? zone : null);
       dropHeightPt.set(event.height);
     },
   );
@@ -234,14 +245,16 @@ export function DockContainer(props: { store: AppStore; edge: DockEdge }) {
           </If>
           {/* ~keep 外框保持无填色以保留 TUI 边栏分割线，内层单独填充 sidebar Surface。 */}
           <View
-            class={`flex-1 flex-col bg-sidebar px-2 ${
+            class={`flex-1 min-w-0 min-h-0 flex-col overflow-hidden bg-sidebar px-2 ${
               isTerminalIdiom ? "gap-4" : "gap-1 py-1"
             }`}
           >
             <View
               testID={DOCK_IDS.header(props.edge)}
-              class="flex-row shrink-0 items-center gap-1"
-              style={{ height: LAYOUT.topTabsHeightPt }}
+              class={`flex-row shrink-0 items-center gap-1 ${
+                isTerminalIdiom ? "" : "border-b border-border pb-1"
+              }`}
+              style={{ height: dockHeaderBandPt() }}
             >
               <DockViewCapsule
                 store={props.store}
@@ -287,14 +300,14 @@ export function DockContainer(props: { store: AppStore; edge: DockEdge }) {
 
             <View
               testID={DOCK_IDS.paneGroup(props.edge)}
-              class="flex-1 flex-col"
+              class="flex-1 min-w-0 min-h-0 flex-col"
               onLayout={(event: { bounds: { size: { height: number } } }) => {
                 groupHeightPt.set(event.bounds.size.height);
               }}
             >
               <View
                 testID={DOCK_IDS.pane(props.edge, "primary")}
-                class="flex-col"
+                class="min-w-0 min-h-0 flex-col overflow-hidden"
                 style={{
                   flexGrow: hasSplit() ? splitRatio() : 1,
                   flexShrink: 1,
@@ -323,7 +336,7 @@ export function DockContainer(props: { store: AppStore; edge: DockEdge }) {
                 {() => (
                   <View
                     testID={DOCK_IDS.pane(props.edge, "split")}
-                    class="flex-col"
+                    class="min-w-0 min-h-0 flex-col overflow-hidden"
                     style={{
                       flexGrow: 1 - splitRatio(),
                       flexShrink: 1,
@@ -933,12 +946,15 @@ export function DockStageDropZone(props: {
   const stageWidthPt = signal(0);
   const handleStageOver = safeHandler(
     (event: { value: unknown; x: number; y: number; width: number; height: number }) => {
-      if (!parseDockDragPayload(event.value)) {
+      const payload = parseDockDragPayload(event.value);
+      if (!payload) {
         stageZone.set(null);
         return;
       }
       stageWidthPt.set(event.width);
-      stageZone.set(resolveStageDropZone(event.x, event.width));
+      const zone = resolveStageDropZone(event.x, event.width);
+      const command = zone ? resolveDockDropCommand(props.store.docks(), payload, { zone }) : null;
+      stageZone.set(command ? zone : null);
     },
   );
   const handleStageLeave = safeHandler(() => {

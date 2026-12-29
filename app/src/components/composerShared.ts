@@ -137,10 +137,19 @@ export function submitComposerDraft(store: AppStore, raw: string): void {
     return;
   }
   const attachments = store.composerAttachments();
-  store.submit(content, attachments.length > 0 ? attachments : undefined);
-  store.pushComposerHistory(content);
-  store.clearComposerDraft();
-  store.dispatchNav({ type: "SUBMIT_PROMPT" });
+  const capturedGeneration = store.composerGeneration();
+  const capturedThreadId = store.thread().thread_id;
+  void store.submit(content, attachments.length > 0 ? attachments : undefined).then((ok) => {
+    if (!ok) return;
+    store.pushComposerHistory(content);
+    if (
+      store.thread().thread_id === capturedThreadId &&
+      store.composerGeneration() === capturedGeneration
+    ) {
+      store.clearComposerDraft();
+    }
+    store.dispatchNav({ type: "SUBMIT_PROMPT" });
+  });
 }
 
 export function useComposerHistory(store: AppStore) {

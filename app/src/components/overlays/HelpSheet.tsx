@@ -36,7 +36,6 @@ export function HelpSheet(props: { store: AppStore }) {
       tone="primary"
       variant="floating"
       closeOnEscape={false}
-      closeOnBackdropPress={false}
       testID={OVERLAY_IDS.helpSheet}
       onOpenChange={(event) => {
         if (!event.open) props.store.dispatchNav({ type: "CLOSE_OVERLAY" });

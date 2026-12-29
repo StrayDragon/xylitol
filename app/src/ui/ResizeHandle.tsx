@@ -1,8 +1,8 @@
 // ~keep
-// 可聚焦分隔条：指针拖拽（PanResponder）与键盘步进、Home/End 到边界；hover/active/focus 高亮，值域由调用方按运行时可用空间给出。
-// 垂直用于 Dock 内侧宽度，水平用于栏内上下分屏（TUI 以 ─ 字符分隔，GUI 为 1px 线）。
+// 可聚焦分隔条：指针拖拽（PanResponder）与键盘步进、Home/End 到边界、双击复位；
+// TUI 垂直绘制 │ 边界线、水平铺满 ─；Web/GUI 为 7pt 透明命中区 + 居中 1px 细线（hover/focus/drag 高亮主色）。
 
-import { PanResponder, platform, Text, View, type ViewRef } from "nsh";
+import { PanResponder, platform, signal, Text, View, type ViewRef } from "nsh";
 import { icon } from "./icons";
 import { safeHandler } from "./safe";
 import { LAYOUT } from "./tokens";
@@ -25,11 +25,16 @@ export interface UiResizeHandleProps {
   accessibilityLabel: string;
   testID?: string;
   onChange: (valuePt: number) => void;
+  onReset?: () => void;
 }
+
+const TUI_RULE_LINE = icon("rule").repeat(96);
+const TUI_VERTICAL_LINE = Array.from({ length: 96 }, () => "│").join("\n");
 
 export function ResizeHandle(props: UiResizeHandleProps) {
   const isTerminal = platform.idiom === "terminal";
   const horizontal = () => props.orientation === "horizontal";
+  const dragging = signal(false);
   const stepPt = () =>
     props.stepPt ?? (horizontal() ? LAYOUT.cellHeightPt : LAYOUT.cellWidthPt * 2);
   const direction = () => props.direction ?? 1;
@@ -41,12 +46,26 @@ export function ResizeHandle(props: UiResizeHandleProps) {
   let nodeRef: ViewRef | null = null;
   // ~keep 拖拽基准在手势授权时锁定，移动只按累计位移换算，避免尺寸回写后再次叠加位移。
   let basePt = 0;
+  let lastPressAt = 0;
+  const handlePress = safeHandler(() => {
+    nodeRef?.focus();
+    if (!props.onReset) return;
+    const now = Date.now();
+    if (now - lastPressAt <= 320) {
+      lastPressAt = 0;
+      props.onReset();
+    } else {
+      lastPressAt = now;
+    }
+  });
+
   const responder = PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
     onPanResponderGrant: (_event, gestureState) => {
       // ~keep 手势授权即聚焦：点按会被 responder 捕获而不走 onPress，键盘步进必须先拿到焦点。
       nodeRef?.focus();
+      dragging.set(true);
       basePt = props.valuePt;
       const delta = horizontal() ? (gestureState.dy ?? 0) : (gestureState.dx ?? 0);
       emit(basePt + delta * direction());
@@ -54,6 +73,12 @@ export function ResizeHandle(props: UiResizeHandleProps) {
     onPanResponderMove: (_event, gestureState) => {
       const delta = horizontal() ? (gestureState.dy ?? 0) : (gestureState.dx ?? 0);
       emit(basePt + delta * direction());
+    },
+    onPanResponderRelease: () => {
+      dragging.set(false);
+    },
+    onPanResponderTerminate: () => {
+      dragging.set(false);
     },
     onShouldBlockNativeResponder: () => true,
   });
@@ -99,12 +124,19 @@ export function ResizeHandle(props: UiResizeHandleProps) {
         captureKeys={["arrowup", "arrowdown", "home", "end"]}
         role="adjustable"
         accessibilityLabel={props.accessibilityLabel}
-        class="items-center justify-center text-muted-foreground hover:text-primary focus-visible:text-primary active:text-primary"
+        class="overflow-hidden justify-center"
         style={{ height: LAYOUT.cellHeightPt }}
-        onPress={() => nodeRef?.focus()}
+        onPress={handlePress}
         onKeyDown={handleKeyDown}
       >
-        <Text class="select-none text-xs">{icon("rule")}</Text>
+        <Text
+          class={`select-none text-xs ${
+            dragging() ? "text-primary" : "text-muted-foreground hover:text-primary"
+          }`}
+          style={{ numberOfLines: 1 }}
+        >
+          {TUI_RULE_LINE}
+        </Text>
       </View>
     );
   }
@@ -121,11 +153,48 @@ export function ResizeHandle(props: UiResizeHandleProps) {
         captureKeys={["arrowup", "arrowdown", "home", "end"]}
         role="adjustable"
         accessibilityLabel={props.accessibilityLabel}
-        class="self-stretch bg-border hover:bg-primary focus-visible:bg-primary focus-visible:outline-1 focus-visible:outline-ring active:bg-primary"
-        style={{ height: 1 }}
-        onPress={() => nodeRef?.focus()}
+        class="group self-stretch justify-center focus-visible:outline-1 focus-visible:outline-ring"
+        style={{ height: LAYOUT.resizeHandleHitPt }}
+        onPress={handlePress}
         onKeyDown={handleKeyDown}
-      />
+      >
+        <View
+          class={`self-stretch ${
+            dragging()
+              ? "bg-primary"
+              : "bg-border group-hover:bg-primary group-focus-visible:bg-primary"
+          }`}
+          style={{ height: 1 }}
+        />
+      </View>
+    );
+  }
+
+  if (isTerminal) {
+    return (
+      <View
+        {...responder.panHandlers}
+        testID={props.testID}
+        ref={(node: ViewRef) => {
+          nodeRef = node;
+        }}
+        focusable
+        captureKeys={["arrowleft", "arrowright", "home", "end"]}
+        role="adjustable"
+        accessibilityLabel={props.accessibilityLabel}
+        class="self-stretch overflow-hidden"
+        style={{ width: LAYOUT.cellWidthPt }}
+        onPress={handlePress}
+        onKeyDown={handleKeyDown}
+      >
+        <Text
+          class={`select-none text-xs ${
+            dragging() ? "text-primary" : "text-muted-foreground hover:text-primary"
+          }`}
+        >
+          {TUI_VERTICAL_LINE}
+        </Text>
+      </View>
     );
   }
 
@@ -140,11 +209,20 @@ export function ResizeHandle(props: UiResizeHandleProps) {
       captureKeys={["arrowleft", "arrowright", "home", "end"]}
       role="adjustable"
       accessibilityLabel={props.accessibilityLabel}
-      class="self-stretch bg-border hover:bg-primary/60 focus-visible:bg-primary active:bg-primary"
-      style={{ width: isTerminal ? LAYOUT.cellWidthPt : 6 }}
+      class="group self-stretch items-center focus-visible:outline-1 focus-visible:outline-ring"
+      style={{ width: LAYOUT.resizeHandleHitPt }}
       // ~keep onPress 让分隔条成为指针命中目标并聚焦自身；拖拽手势按 NSH 语义取消按压，不会误触发。
-      onPress={() => nodeRef?.focus()}
+      onPress={handlePress}
       onKeyDown={handleKeyDown}
-    />
+    >
+      <View
+        class={`flex-1 ${
+          dragging()
+            ? "bg-primary"
+            : "bg-border group-hover:bg-primary group-focus-visible:bg-primary"
+        }`}
+        style={{ width: 1 }}
+      />
+    </View>
   );
 }
