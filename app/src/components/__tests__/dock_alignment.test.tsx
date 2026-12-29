@@ -28,7 +28,7 @@ function isTerminal(app: App): boolean {
   return !app.shows(byId(TOP_TABS_IDS.minimal));
 }
 
-function capsuleText(app: App, edge: "left" | "right", pane: "primary" | "split"): string {
+function capsuleText(app: App, edge: "left" | "right", pane: string): string {
   return app.texts(byId(DOCK_IDS.capsule(edge, pane))).join("");
 }
 
@@ -51,8 +51,10 @@ test("Dock 单行头部：胶囊显示当前 View 名称与序号/总数，分�
   expect(split?.disabled ?? false).toBe(false);
   const move = app.accessibility(byId(DOCK_IDS.move("left")));
   expect(move?.label).toBe("移至右栏");
-  const close = app.accessibility(byId(DOCK_IDS.close("left")));
-  expect(close?.label).toBe("关闭左栏");
+  const paneClose = app.accessibility(byId(DOCK_IDS.paneClose("left", "primary")));
+  expect(paneClose?.label).toBe("关闭分屏：Threads");
+  const collapse = app.accessibility(byId(DOCK_IDS.collapse("left")));
+  expect(collapse?.label).toBe("收起左栏");
   app.dispose();
 });
 
@@ -117,7 +119,7 @@ test("快切胶囊网格：所有视图可按页直接点选，首/尾页翻页�
   app.dispose();
 });
 
-test("栏内上下分屏：+分屏拆出下方 View，下栏标题可切换/收起，分隔条用 ─ 或 1px 线", async () => {
+test("栏内上下分屏：+分屏拆出下方 View，每个分屏独立 × 关闭，分隔条用 ─ 或 1px 线", async () => {
   const app = await open("../../../App.tsx", { width: 1600, height: 900 });
   await enterConversation(app);
   await openDockViaPalette(app, "threads");
@@ -132,8 +134,12 @@ test("栏内上下分屏：+分屏拆出下方 View，下栏标题可切换/收�
   expect(capsuleText(app, "left", "split")).toContain("Files");
   expect(capsuleText(app, "left", "split")).toContain("4/8");
   expect(app.shows(byId(DOCK_IDS.files("left")))).toBe(true);
-  // ~keep 已有下方分屏时 Alt+S 不静默替换下栏；替换需经网格显式 +分屏 选择。
+  // ~keep Alt+S 继续追加分屏至最多 3 屏；第三分屏可独立关闭且不影响下方分屏。
   await app.keyboard.press("alt+s");
+  await app.waitFor(byId(DOCK_IDS.pane("left", "tertiary")));
+  expect(capsuleText(app, "left", "tertiary")).toContain("MCP & Skills");
+  await app.press(byId(DOCK_IDS.paneClose("left", "tertiary")));
+  await app.waitUntil(() => !app.shows(byId(DOCK_IDS.pane("left", "tertiary"))));
   expect(capsuleText(app, "left", "split")).toContain("Files");
 
   const divider = app.layout(byId(DOCK_IDS.resizeSplit("left")));
@@ -161,7 +167,10 @@ test("栏内上下分屏：+分屏拆出下方 View，下栏标题可切换/收�
   expect(capsuleText(app, "left", "primary")).toContain("Threads");
   expect(app.shows(byId(DOCK_IDS.logs("left")))).toBe(true);
 
-  await app.press(byId(DOCK_IDS.collapse("left")));
+  expect(app.accessibility(byId(DOCK_IDS.paneClose("left", "split")))?.label).toBe(
+    "关闭分屏：Logs",
+  );
+  await app.press(byId(DOCK_IDS.paneClose("left", "split")));
   await app.waitUntil(() => !app.shows(byId(DOCK_IDS.pane("left", "split"))));
   expect(app.shows(byId(DOCK_IDS.resizeSplit("left")))).toBe(false);
   const group = app.layout(byId(DOCK_IDS.paneGroup("left")));
@@ -276,7 +285,7 @@ test("跨栏移动适配分屏：移动当前 View 后源栏自动合并，排�
   expect(capsuleText(app, "right", "primary")).toContain("0/0");
   expect(app.accessibility(byId(DOCK_IDS.split("right")))?.disabled).toBe(true);
   expect(app.accessibility(byId(DOCK_IDS.move("right")))?.disabled).toBe(true);
-  await app.press(byId(DOCK_IDS.close("right")));
+  await app.press(byId(DOCK_IDS.collapse("right")));
   await app.waitUntil(() => !app.shows(byId(DOCK_IDS.root("right"))));
   app.dispose();
 });
@@ -291,7 +300,7 @@ test("命令面板打开 Dock View 走同一 OPEN_VIEW 指令：接管关闭栏�
   await app.press(byId(DOCK_IDS.move("right")));
   await app.waitUntil(() => capsuleText(app, "left", "primary").includes("Inspect 摘要"));
   await app.waitUntil(() => capsuleText(app, "right", "primary").includes("活跃卡片"));
-  await app.press(byId(DOCK_IDS.close("left")));
+  await app.press(byId(DOCK_IDS.collapse("left")));
   await app.waitUntil(() => !app.shows(byId(DOCK_IDS.root("left"))));
 
   await openDockViaPalette(app, "inspect");
@@ -304,6 +313,92 @@ test("命令面板打开 Dock View 走同一 OPEN_VIEW 指令：接管关闭栏�
   await app.waitFor(byId(DOCK_IDS.viewMenu("right", "primary")));
   await app.keyboard.press("escape");
   await app.waitUntil(() => !app.shows(byId(DOCK_IDS.viewMenu("right", "primary"))));
+  app.dispose();
+});
+
+test("整栏收起开关与单分屏 × 语义分离：收起保留布局，关闭末视图才收起该栏", async () => {
+  const app = await open("../../../App.tsx", { width: 1600, height: 900 });
+  await enterConversation(app);
+  await openDockViaPalette(app, "threads");
+  await app.waitFor(byId(DOCK_IDS.root("left")));
+  await app.press(byId(DOCK_IDS.split("left")));
+  await app.waitFor(byId(DOCK_IDS.pane("left", "split")));
+
+  expect(app.accessibility(byId(DOCK_IDS.collapse("left")))?.label).toBe("收起左栏");
+  await app.press(byId(DOCK_IDS.collapse("left")));
+  await app.waitUntil(() => !app.shows(byId(DOCK_IDS.root("left"))));
+
+  const openLeft = isTerminal(app)
+    ? byId(FOOTER_IDS.dockLeftToggle)
+    : byId(TOP_TABS_IDS.dockLeft);
+  await app.press(openLeft);
+  await app.waitFor(byId(DOCK_IDS.root("left")));
+  await app.waitFor(byId(DOCK_IDS.pane("left", "split")));
+  expect(capsuleText(app, "left", "split")).toContain("MCP & Skills");
+
+  await openDockViaPalette(app, "inspect");
+  await app.waitFor(byId(DOCK_IDS.root("right")));
+  await app.press(byId(DOCK_IDS.paneClose("right", "primary")));
+  await app.waitUntil(() => capsuleText(app, "right", "primary").includes("活跃卡片"));
+  expect(app.shows(byId(DOCK_IDS.root("right")))).toBe(true);
+  await app.press(byId(DOCK_IDS.paneClose("right", "primary")));
+  await app.waitUntil(() => !app.shows(byId(DOCK_IDS.root("right"))));
+  app.dispose();
+});
+
+test("三分屏：相邻水平分隔条可拖拽/步进调比，关闭中间分屏后剩余分屏重排归一", async () => {
+  const app = await open("../../../App.tsx", { width: 1600, height: 900 });
+  await enterConversation(app);
+  await openDockViaPalette(app, "threads");
+  await app.waitFor(byId(DOCK_IDS.root("left")));
+  await app.press(byId(DOCK_IDS.split("left")));
+  await app.waitFor(byId(DOCK_IDS.pane("left", "split")));
+  await app.press(byId(DOCK_IDS.split("left")));
+  await app.waitFor(byId(DOCK_IDS.pane("left", "tertiary")));
+  expect(capsuleText(app, "left", "primary")).toContain("Threads");
+  expect(capsuleText(app, "left", "split")).toContain("MCP & Skills");
+  expect(capsuleText(app, "left", "tertiary")).toContain("btw");
+  expect(app.shows(byId(DOCK_IDS.resizeSplit("left")))).toBe(true);
+  expect(app.shows(byId(DOCK_IDS.resizeSplit("left", 1)))).toBe(true);
+  expect(app.accessibility(byId(DOCK_IDS.resizeSplit("left", 1)))?.label).toBe(
+    "调整第二个分屏比例",
+  );
+  expect(app.accessibility(byId(DOCK_IDS.split("left")))?.disabled).toBe(true);
+
+  const middleHeight = (): number =>
+    app.layout(byId(DOCK_IDS.pane("left", "split")))?.height ?? 0;
+  if (isTerminal(app)) {
+    const before = middleHeight();
+    await app.press(byId(DOCK_IDS.resizeSplit("left", 1)));
+    await app.keyboard.press("Home");
+    expect(middleHeight()).toBeLessThan(before);
+  } else {
+    const before = middleHeight();
+    await app.drag(byId(DOCK_IDS.resizeSplit("left", 1)), { x: 0, y: 48 });
+    expect(middleHeight()).toBeGreaterThan(before);
+  }
+
+  await app.press(byId(DOCK_IDS.paneClose("left", "split")));
+  await app.waitUntil(() => capsuleText(app, "left", "split").includes("btw"));
+  expect(app.shows(byId(DOCK_IDS.pane("left", "tertiary")))).toBe(false);
+  expect(app.shows(byId(DOCK_IDS.resizeSplit("left", 1)))).toBe(false);
+  expect(app.shows(byId(DOCK_IDS.resizeSplit("left")))).toBe(true);
+  expect(capsuleText(app, "left", "primary")).toContain("Threads");
+  app.dispose();
+});
+
+test("b4：MCP & Skills 树受控选中，点击 Skills 高亮落在 skills 不回弹 MCP", async () => {
+  const app = await open("../../../App.tsx", { width: 1600, height: 900 });
+  await enterConversation(app);
+  await openDockViaPalette(app, "mcp");
+  await app.waitFor(byId(DOCK_IDS.mcp("left")));
+  await app.waitFor("role:treeitem[Skills]");
+  await app.press("role:treeitem[Skills]");
+  await app.waitUntil(
+    () => app.accessibility("role:treeitem[Skills]")?.selected === true,
+  );
+  expect(app.accessibility("role:treeitem[Skills]")?.selected).toBe(true);
+  expect(app.accessibility("role:treeitem[MCP]")?.selected ?? false).toBe(false);
   app.dispose();
 });
 

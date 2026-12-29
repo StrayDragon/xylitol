@@ -8,6 +8,7 @@ import {
   DOCK_MIN_WIDTH_COLS,
   DOCK_SPLIT_RATIO_MAX,
   DOCK_SPLIT_RATIO_MIN,
+  MAX_DOCK_PANES,
   clampDockWidthCols,
   createInitialDocks,
   docksEqual,
@@ -53,6 +54,14 @@ function split(docks: DocksState, edge: "left" | "right"): DockViewId | null {
   return docks[edge].group.split?.id ?? null;
 }
 
+function panes(docks: DocksState, edge: "left" | "right"): string[] {
+  return docks[edge].group.panes.map((view) => view.id);
+}
+
+function ratios(docks: DocksState, edge: "left" | "right"): number[] {
+  return [...docks[edge].group.paneRatios];
+}
+
 function ids(docks: DocksState, edge: "left" | "right"): string[] {
   return docks[edge].group.views.map((view) => view.id);
 }
@@ -83,7 +92,8 @@ test("默认三层模型：左右栏 View 单一归属、primary 存在且不变
     "diffs",
   ]);
   expect(ids(docks, "right")).toEqual(["inspect", "surface"]);
-  expect(docks.left.group.splitRatio).toBeGreaterThanOrEqual(DOCK_SPLIT_RATIO_MIN);
+  expect(panes(docks, "left")).toEqual(["threads"]);
+  expect(ratios(docks, "left")).toEqual([1]);
   expect(docks.left.widthRatio).toBeGreaterThan(0);
 });
 
@@ -126,11 +136,12 @@ test("打开/关闭：openIntent 是意图，close 清除意图；空栏重开�
   expect(primary(reopened, "left")).toBe(primary(openedBoth, "left"));
 });
 
-test("分屏/合并：SPLIT_PANE 仅接受本栏非当前 View，MERGE_PANE 回单栏且比例钳制", () => {
+test("分屏/合并：SPLIT_PANE 追加至最多三分屏，MERGE_PANE 回单屏且比例钳制归一", () => {
   let docks = opened();
   docks = apply(docks, { type: "SPLIT_PANE", edge: "left", view: "files" }).docks;
   expect(primary(docks, "left")).toBe("threads");
   expect(split(docks, "left")).toBe("files");
+  expect(panes(docks, "left")).toEqual(["threads", "files"]);
   expect(validateDockLayout(docks)).toEqual([]);
 
   // ~keep 同 View 不能上下重复显示；他栏 View 也不能直接分屏进来。
@@ -139,22 +150,49 @@ test("分屏/合并：SPLIT_PANE 仅接受本栏非当前 View，MERGE_PANE 回�
   const foreign = apply(docks, { type: "SPLIT_PANE", edge: "left", view: "inspect" });
   expect(foreign.changed).toBe(false);
 
-  const replaced = apply(docks, { type: "SPLIT_PANE", edge: "left", view: "logs" }).docks;
-  expect(split(replaced, "left")).toBe("logs");
-  expect(primary(replaced, "left")).toBe("threads");
+  const three = apply(docks, { type: "SPLIT_PANE", edge: "left", view: "logs" }).docks;
+  expect(panes(three, "left")).toEqual(["threads", "files", "logs"]);
+  expect(ratios(three, "left").length).toBe(3);
+  expect(ratios(three, "left").reduce((sum, value) => sum + value, 0)).toBeCloseTo(1, 9);
+  for (const ratio of ratios(three, "left")) {
+    expect(ratio).toBeGreaterThanOrEqual(DOCK_SPLIT_RATIO_MIN);
+    expect(ratio).toBeLessThanOrEqual(DOCK_SPLIT_RATIO_MAX);
+  }
+  expect(validateDockLayout(three)).toEqual([]);
 
-  const merged = apply(replaced, { type: "MERGE_PANE", edge: "left" }).docks;
+  // ~keep 最多 3 个竖向分屏：达到上限后继续 SPLIT_PANE 无操作。
+  expect(panes(three, "left")).toHaveLength(MAX_DOCK_PANES);
+  expect(apply(three, { type: "SPLIT_PANE", edge: "left", view: "outline" }).changed).toBe(false);
+
+  const merged = apply(three, { type: "MERGE_PANE", edge: "left" }).docks;
   expect(split(merged, "left")).toBeNull();
   expect(primary(merged, "left")).toBe("threads");
+  expect(panes(merged, "left")).toEqual(["threads"]);
+  expect(ratios(merged, "left")).toEqual([1]);
   expect(apply(merged, { type: "MERGE_PANE", edge: "left" }).changed).toBe(false);
 
   const low = apply(docks, { type: "SET_SPLIT_RATIO", edge: "left", ratio: 0.01 }).docks;
-  expect(low.left.group.splitRatio).toBe(DOCK_SPLIT_RATIO_MIN);
+  expect(ratios(low, "left")[0]).toBeCloseTo(DOCK_SPLIT_RATIO_MIN, 9);
+  expect(ratios(low, "left")[1]).toBeCloseTo(1 - DOCK_SPLIT_RATIO_MIN, 9);
   const high = apply(docks, { type: "SET_SPLIT_RATIO", edge: "left", ratio: 0.99 }).docks;
-  expect(high.left.group.splitRatio).toBe(DOCK_SPLIT_RATIO_MAX);
+  expect(ratios(high, "left")[0]).toBeCloseTo(DOCK_SPLIT_RATIO_MAX, 9);
+  expect(ratios(high, "left")[1]).toBeCloseTo(1 - DOCK_SPLIT_RATIO_MAX, 9);
   expect(validateDockLayout(high)).toEqual([]);
   const nan = apply(docks, { type: "SET_SPLIT_RATIO", edge: "left", ratio: Number.NaN }).docks;
-  expect(nan.left.group.splitRatio).toBe(0.5);
+  expect(ratios(nan, "left")[0]).toBeCloseTo(0.5, 9);
+
+  // ~keep SET_PANE_RATIOS 对 3 分屏做最小比例钳制与归一化。
+  const clamped = apply(three, {
+    type: "SET_PANE_RATIOS",
+    edge: "left",
+    ratios: [0.1, 0.1, 0.8],
+  }).docks;
+  expect(ratios(clamped, "left")[0]).toBeCloseTo(DOCK_SPLIT_RATIO_MIN, 9);
+  expect(ratios(clamped, "left")[1]).toBeCloseTo(DOCK_SPLIT_RATIO_MIN, 9);
+  expect(ratios(clamped, "left")[2]).toBeCloseTo(1 - DOCK_SPLIT_RATIO_MIN * 2, 9);
+  expect(ratios(clamped, "left").reduce((sum, value) => sum + value, 0)).toBeCloseTo(1, 9);
+  expect(validateDockLayout(clamped)).toEqual([]);
+  expect(apply(clamped, { type: "SET_PANE_RATIOS", edge: "left", ratios: [1] }).changed).toBe(false);
 });
 
 test("切换 View：本栏网格直点切换；选中另一面板视图时交换上下，避免同一 View 双占", () => {
@@ -211,12 +249,12 @@ test("跨栏 MOVE_VIEW：插入目标首位并激活；源栏选相邻或分屏�
   expect(validateDockLayout(moved)).toEqual([]);
 
   // ~keep 移走下方视图：上方保持不变，分屏收起。
-  docks = apply(docks, { type: "SPLIT_PANE", edge: "left", view: "logs" }).docks;
-  moved = apply(docks, { type: "MOVE_VIEW", view: "logs", from: "left", to: "right" }).docks;
+  docks = apply(opened(), { type: "SPLIT_PANE", edge: "left", view: "files" }).docks;
+  moved = apply(docks, { type: "MOVE_VIEW", view: "files", from: "left", to: "right" }).docks;
   expect(primary(moved, "left")).toBe("threads");
   expect(split(moved, "left")).toBeNull();
-  expect(primary(moved, "right")).toBe("logs");
-  expect(ids(moved, "right")[0]).toBe("logs");
+  expect(primary(moved, "right")).toBe("files");
+  expect(ids(moved, "right")[0]).toBe("files");
 
   // ~keep 目标栏原本分屏：tabStrip 移动只替换上方并保留下方分屏。
   let targetSplit = apply(docks, { type: "SPLIT_PANE", edge: "right", view: "surface" }).docks;
@@ -253,14 +291,14 @@ test("跨栏 MOVE_VIEW：插入目标首位并激活；源栏选相邻或分屏�
 
 test("同槽拖拽落点：tabStrip 合并为单栏当前视图，upper 交换上下，lower 交换或拆出候选", () => {
   let docks = apply(opened(), { type: "SPLIT_PANE", edge: "left", view: "files" }).docks;
-  const payload = (view: DockViewId, pane: "primary" | "split") => ({
+  const payload = (view: DockViewId, paneIndex: number) => ({
     kind: "dock-view" as const,
     view,
     from: "left" as const,
-    pane,
+    paneIndex,
   });
   // ~keep 下方视图拖回顶部胶囊区：合并回单栏并设为当前。
-  let command = resolveDockDropCommand(docks, payload("files", "split"), {
+  let command = resolveDockDropCommand(docks, payload("files", 1), {
     zone: "tabStrip",
     edge: "left",
   });
@@ -277,19 +315,19 @@ test("同槽拖拽落点：tabStrip 合并为单栏当前视图，upper 交换�
 
   // ~keep 已处于顶部的视图再落 tabStrip 无指令。
   expect(
-    resolveDockDropCommand(docks, payload("files", "primary"), { zone: "tabStrip", edge: "left" }),
+    resolveDockDropCommand(docks, payload("files", 0), { zone: "tabStrip", edge: "left" }),
   ).toBeNull();
 
   // ~keep 分屏状态下把下方视图拖到上半区 = 交换上下。
   docks = apply(docks, { type: "SPLIT_PANE", edge: "left", view: "logs" }).docks;
-  command = resolveDockDropCommand(docks, payload("logs", "split"), { zone: "upper", edge: "left" });
+  command = resolveDockDropCommand(docks, payload("logs", 1), { zone: "upper", edge: "left" });
   let swapped = apply(docks, command!).docks;
   expect(primary(swapped, "left")).toBe("logs");
   expect(split(swapped, "left")).toBe("files");
   expect(validateDockLayout(swapped)).toEqual([]);
 
   // ~keep 单栏把当前视图拖到下半区：用本栏下一个候选填上半屏，拖动视图落在下方。
-  command = resolveDockDropCommand(swapped, payload("logs", "primary"), { zone: "lower", edge: "left" });
+  command = resolveDockDropCommand(swapped, payload("logs", 0), { zone: "lower", edge: "left" });
   swapped = apply(swapped, command!).docks;
   expect(primary(swapped, "left")).toBe("files");
   expect(split(swapped, "left")).toBe("logs");
@@ -324,6 +362,8 @@ test("OPEN_VIEW：命令面板/斜杠命令统一入口，未归属补入、本�
       group: {
         ...docks.left.group,
         views: [{ id: "threads" }],
+        panes: [{ id: "threads" }],
+        paneRatios: [1],
         primary: { id: "threads" },
         split: null,
       },
@@ -432,7 +472,7 @@ test("落点契约：tabStrip/upper/lower 与舞台两侧边缘解析为统一 M
   expect(resolveStageDropZone(1001, 1000)).toBeNull();
 
   const docks = opened();
-  const payload = { kind: "dock-view", view: "threads", from: "left", pane: "primary" } as const;
+  const payload = { kind: "dock-view", view: "threads", from: "left", paneIndex: 0 } as const;
   expect(parseDockDragPayload(payload)).toEqual(payload);
   expect(parseDockDragPayload({ ...payload, view: "nope" })).toBeNull();
   expect(parseDockDragPayload("bad")).toBeNull();
@@ -485,7 +525,7 @@ test("落点契约：tabStrip/upper/lower 与舞台两侧边缘解析为统一 M
   expect(resolveDockDropCommand(next, payload, { zone: "stageLeft" })).toBeNull();
 
   // ~keep 舞台落点从右栏到左缘：自动打开左槽并停靠。
-  const rightPayload = { kind: "dock-view", view: "inspect", from: "right", pane: "primary" } as const;
+  const rightPayload = { kind: "dock-view", view: "inspect", from: "right", paneIndex: 0 } as const;
   const stageLeft = resolveDockDropCommand(createInitialDocks(), rightPayload, { zone: "stageLeft" });
   next = apply(createInitialDocks(), stageLeft!).docks;
   expect(next.left.open).toBe(true);
@@ -556,13 +596,16 @@ test("损坏 Dock 快照单归属修复、有限宽度钳制与持久化安全�
     "mcp",
     "inspect",
   ]);
-  expect(normalized.left.group.primary?.id).toBe("inspect");
-  expect(normalized.left.group.split?.id).toBe("threads");
+  expect(normalized.left.group.panes.map((view) => view.id)).toEqual([
+    "inspect",
+    "threads",
+  ]);
+  expect(normalized.left.group.paneRatios[0]).toBeCloseTo(0.8, 9);
+  expect(normalized.left.group.paneRatios[1]).toBeCloseTo(0.2, 9);
   expect(Number.isFinite(normalized.left.widthRatio)).toBe(true);
   expect(normalized.right.group.views.map((view) => view.id)).toEqual(["surface"]);
-  expect(normalized.right.group.primary?.id).toBe("surface");
-  expect(normalized.right.group.split).toBeNull();
-  expect(Number.isFinite(normalized.right.group.splitRatio)).toBe(true);
+  expect(normalized.right.group.panes.map((view) => view.id)).toEqual(["surface"]);
+  expect(normalized.right.group.paneRatios).toEqual([1]);
 
   for (const value of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
     const clamped = clampDockWidthCols(value, 120);
@@ -583,9 +626,104 @@ test("损坏 Dock 快照单归属修复、有限宽度钳制与持久化安全�
   expect(validateDockLayout(restored!)).toEqual([]);
   expect(restored!.left.openIntent).toBe(true);
   expect(restored!.left.widthRatio).toBe(docks.left.widthRatio);
-  expect(restored!.left.group.splitRatio).toBe(docks.left.group.splitRatio);
-  expect(restored!.left.group.primary?.id).toBe(docks.left.group.primary?.id);
-  expect(restored!.left.group.split?.id).toBe(docks.left.group.split?.id);
+  expect(restored!.left.group.panes.map((view) => view.id)).toEqual(
+    docks.left.group.panes.map((view) => view.id),
+  );
+  expect(restored!.left.group.paneRatios).toEqual(docks.left.group.paneRatios);
+  expect(restored!.right.group.panes.map((view) => view.id)).toEqual(
+    docks.right.group.panes.map((view) => view.id),
+  );
   expect(deserializeDockLayout("not-json")).toBeNull();
   expect(deserializeDockLayout('{"version":2}')).toBeNull();
+});
+
+test("旧 2 分屏持久化 { primary, split, splitRatio } 无损迁移为 panes 与归一化 paneRatios", () => {
+  const legacy = JSON.stringify({
+    version: 1,
+    left: {
+      openIntent: true,
+      widthRatio: 0.4,
+      group: {
+        views: ["threads", "mcp", "files"],
+        primary: "threads",
+        split: "files",
+        splitRatio: 0.35,
+      },
+    },
+    right: {
+      openIntent: true,
+      widthRatio: 0.5,
+      group: {
+        views: ["inspect", "surface"],
+        primary: "inspect",
+        split: null,
+        splitRatio: 0.5,
+      },
+    },
+  });
+  const migrated = deserializeDockLayout(legacy);
+  expect(migrated).not.toBeNull();
+  expect(validateDockLayout(migrated!)).toEqual([]);
+  expect(migrated!.left.group.panes.map((view) => view.id)).toEqual([
+    "threads",
+    "files",
+  ]);
+  expect(migrated!.left.group.paneRatios[0]).toBeCloseTo(0.35, 9);
+  expect(migrated!.left.group.paneRatios[1]).toBeCloseTo(0.65, 9);
+  expect(migrated!.left.group.paneRatios.reduce((sum, value) => sum + value, 0)).toBeCloseTo(1, 9);
+  expect(migrated!.right.group.panes.map((view) => view.id)).toEqual(["inspect"]);
+  expect(migrated!.right.group.paneRatios).toEqual([1]);
+});
+
+test("CLOSE_PANE：三分屏关闭任意 paneIndex 比例归一化；单分屏关闭视图切相邻或清栏", () => {
+  let docks = opened();
+  docks = applyAll(docks, [
+    { type: "SPLIT_PANE", edge: "left", view: "files" },
+    { type: "SPLIT_PANE", edge: "left", view: "logs" },
+    { type: "SET_PANE_RATIOS", edge: "left", ratios: [0.2, 0.3, 0.5] },
+  ]);
+  expect(panes(docks, "left")).toEqual(["threads", "files", "logs"]);
+
+  const closeFirst = apply(docks, { type: "CLOSE_PANE", edge: "left", paneIndex: 0 }).docks;
+  expect(panes(closeFirst, "left")).toEqual(["files", "logs"]);
+  expect(ratios(closeFirst, "left")[0]).toBeCloseTo(0.3 / 0.8, 9);
+  expect(ratios(closeFirst, "left")[1]).toBeCloseTo(0.5 / 0.8, 9);
+  expect(ratios(closeFirst, "left").reduce((sum, value) => sum + value, 0)).toBeCloseTo(1, 9);
+  expect(validateDockLayout(closeFirst)).toEqual([]);
+
+  const closeMiddle = apply(docks, { type: "CLOSE_PANE", edge: "left", paneIndex: 1 }).docks;
+  expect(panes(closeMiddle, "left")).toEqual(["threads", "logs"]);
+  expect(ratios(closeMiddle, "left")[0]).toBeCloseTo(0.2 / 0.7, 9);
+  expect(ratios(closeMiddle, "left")[1]).toBeCloseTo(0.5 / 0.7, 9);
+  expect(validateDockLayout(closeMiddle)).toEqual([]);
+
+  const closeLast = apply(docks, { type: "CLOSE_PANE", edge: "left", paneIndex: 2 }).docks;
+  expect(panes(closeLast, "left")).toEqual(["threads", "files"]);
+  expect(ratios(closeLast, "left")[0]).toBeCloseTo(0.2 / 0.5, 9);
+  expect(ratios(closeLast, "left")[1]).toBeCloseTo(0.3 / 0.5, 9);
+  expect(validateDockLayout(closeLast)).toEqual([]);
+  expect(apply(docks, { type: "CLOSE_PANE", edge: "left", paneIndex: 3 }).changed).toBe(false);
+
+  // ~keep 仅剩 1 个分屏时关闭当前视图：切到栏内相邻视图，栏仍保持打开。
+  let single = apply(opened(), { type: "SET_ACTIVE_VIEW", edge: "left", view: "mcp" }).docks;
+  single = apply(single, { type: "CLOSE_PANE", edge: "left", paneIndex: 0 }).docks;
+  expect(single.left.open).toBe(true);
+  expect(single.left.openIntent).toBe(true);
+  expect(ids(single, "left")).not.toContain("mcp");
+  expect(panes(single, "left")).toEqual(["btw"]);
+  expect(validateDockLayout(single)).toEqual([]);
+
+  // ~keep 栏内无剩余视图时收起该栏；整栏收起开关 CLOSE_SLOT 保留视图归属，语义分离。
+  let last = opened();
+  last = apply(last, { type: "CLOSE_SLOT", edge: "right" }).docks;
+  for (const view of ["inspect", "surface"]) {
+    last = apply(last, { type: "CLOSE_PANE", edge: "right", paneIndex: 0 }).docks;
+  }
+  expect(ids(last, "right")).toEqual([]);
+  expect(last.right.open).toBe(false);
+  expect(last.right.openIntent).toBe(false);
+  expect(validateDockLayout(last)).toEqual([]);
+  const slotCollapsed = apply(opened(), { type: "CLOSE_SLOT", edge: "right" }).docks;
+  expect(slotCollapsed.right.openIntent).toBe(false);
+  expect(ids(slotCollapsed, "right")).toEqual(["inspect", "surface"]);
 });

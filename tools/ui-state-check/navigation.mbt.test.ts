@@ -138,6 +138,7 @@ describe("XState v5 single-source MBT on app/src/navigation.ts", () => {
 
   test("Dock 布局指令全可达状态图：跨栏移动、分屏合并与开栏重开始终满足单一归属和空间门控", () => {
     const machine = createUiNavigationMachine({ isReadOnly: false, viewportClass: "wide" });
+    // ~keep getShortestPaths 对并行状态机呈近似笛卡尔膨胀；保持该事件集有界，新增 Dock 指令用下方定向状态流转测试覆盖。
     const paths = getShortestPaths(machine as never, {
       events: [
         layout({ type: "SET_ACTIVE_VIEW", edge: "left", view: "mcp" }),
@@ -441,12 +442,12 @@ describe("XState v5 single-source MBT on app/src/navigation.ts", () => {
       type: "DOCK_LAYOUT",
       command: { type: "SET_SPLIT_RATIO", edge: "left", ratio: 0.01 },
     });
-    expect(result.state.context.docks.left.group.splitRatio).toBe(0.2);
+    expect(result.state.context.docks.left.group.paneRatios[0]).toBeCloseTo(0.2, 9);
     result = transitionNavigation(result.state, {
       type: "DOCK_LAYOUT",
       command: { type: "SET_SPLIT_RATIO", edge: "left", ratio: 0.99 },
     });
-    expect(result.state.context.docks.left.group.splitRatio).toBe(0.8);
+    expect(result.state.context.docks.left.group.paneRatios[0]).toBeCloseTo(0.8, 9);
     result = transitionNavigation(result.state, {
       type: "DOCK_LAYOUT",
       command: { type: "SET_WIDTH_RATIO", edge: "left", ratio: 99 },
@@ -492,6 +493,60 @@ describe("XState v5 single-source MBT on app/src/navigation.ts", () => {
     expect(primaryId(result.state, "right")).toBe("files");
     expect(splitId(result.state, "right")).toBe("inspect");
     expectLayoutInvariants(result.state);
+  });
+
+  test("三分屏 CLOSE_PANE 与 SET_PANE_RATIOS 经导航状态机归约后保持不变量", () => {
+    let state = createInitialNavigationState({ viewportClass: "wide", viewportCols: 120 });
+    state = transitionNavigation(state, { type: "TOGGLE_DOCK", edge: "left" }).state;
+    for (const view of ["files", "logs"]) {
+      state = transitionNavigation(state, {
+        type: "DOCK_LAYOUT",
+        command: { type: "SPLIT_PANE", edge: "left", view },
+      }).state;
+    }
+    expect(state.context.docks.left.group.panes.map((pane) => pane.id)).toEqual([
+      "threads",
+      "files",
+      "logs",
+    ]);
+    let result = transitionNavigation(state, {
+      type: "DOCK_LAYOUT",
+      command: { type: "SET_PANE_RATIOS", edge: "left", ratios: [0.2, 0.3, 0.5] },
+    });
+    expect(result.changed).toBe(true);
+    expect(result.state.context.docks.left.group.paneRatios[0]).toBeCloseTo(0.2, 9);
+    expect(result.state.context.docks.left.group.paneRatios[1]).toBeCloseTo(0.3, 9);
+    expect(result.state.context.docks.left.group.paneRatios[2]).toBeCloseTo(0.5, 9);
+    expectLayoutInvariants(result.state);
+
+    result = transitionNavigation(result.state, {
+      type: "DOCK_LAYOUT",
+      command: { type: "CLOSE_PANE", edge: "left", paneIndex: 1 },
+    });
+    expect(result.changed).toBe(true);
+    expect(result.state.context.docks.left.group.panes.map((pane) => pane.id)).toEqual([
+      "threads",
+      "logs",
+    ]);
+    expect(
+      result.state.context.docks.left.group.paneRatios.reduce(
+        (sum, value) => sum + value,
+        0,
+      ),
+    ).toBeCloseTo(1, 9);
+    expectLayoutInvariants(result.state);
+
+    // ~keep 单分屏关闭当前视图切相邻视图，栏保持打开。
+    let single = createInitialNavigationState({ viewportClass: "wide", viewportCols: 120 });
+    single = transitionNavigation(single, { type: "TOGGLE_DOCK", edge: "left" }).state;
+    const closed = transitionNavigation(single, {
+      type: "DOCK_LAYOUT",
+      command: { type: "CLOSE_PANE", edge: "left", paneIndex: 0 },
+    }).state;
+    expect(closed.context.docks.left.open).toBe(true);
+    expect(ownedIds(closed, "left")).not.toContain("threads");
+    expect(closed.context.docks.left.group.panes.map((pane) => pane.id)).toEqual(["mcp"]);
+    expectLayoutInvariants(closed);
   });
 
   test("TOGGLE_DOCK 空栏重开按默认视图补齐且不重复接管他栏 View；OPEN_VIEW 统一打开/移动", () => {
@@ -667,9 +722,9 @@ describe("XState v5 single-source MBT on app/src/navigation.ts", () => {
     const menuOpened = transitionNavigation(fromConversation, {
       type: "OPEN_DOCK_VIEW_MENU",
       edge: "left",
-      pane: "primary",
+      paneIndex: 0,
     }).state;
-    expect(menuOpened.context.dockViewMenu).toEqual({ edge: "left", pane: "primary" });
+    expect(menuOpened.context.dockViewMenu).toEqual({ edge: "left", paneIndex: 0 });
     const menuEscWhileRunning = transitionNavigation(
       transitionNavigation(menuOpened, { type: "SYNC_FLAGS", isRunning: true }).state,
       { type: "ESC" },
@@ -686,7 +741,7 @@ describe("XState v5 single-source MBT on app/src/navigation.ts", () => {
       transitionNavigation(fromConversation, {
         type: "OPEN_DOCK_VIEW_MENU",
         edge: "left",
-        pane: "primary",
+        paneIndex: 0,
       }).state,
       layout({ type: "TOGGLE_SLOT", edge: "left" }),
     ).state;

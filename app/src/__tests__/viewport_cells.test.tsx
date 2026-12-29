@@ -798,7 +798,6 @@ test("Dock 上下分屏与 2×2 视图选单场景", async () => {
     const text = compact(allText(pic));
     expect(text).toContain("Files");
     expect(text).toContain("1/2");
-    expect(text).toContain("收起");
     expect(text).toContain("─");
   }
   app.dispose();

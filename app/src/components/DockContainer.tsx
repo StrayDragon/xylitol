@@ -16,15 +16,16 @@ import {
 } from "nsh";
 import {
   canShowDocks,
+  DOCK_PANE_KEYS,
   DOCK_MAX_WIDTH_COLS,
   DOCK_MIN_WIDTH_COLS,
   DOCK_SPLIT_RATIO_MAX,
   DOCK_SPLIT_RATIO_MIN,
+  MAX_DOCK_PANES,
   clampDockWidthCols,
   type DockDragPayload,
   type DockDropZone,
   type DockEdge,
-  type DockPaneKey,
   type DockViewId,
 } from "../navigation";
 import {
@@ -73,12 +74,14 @@ export const DOCK_IDS = {
   split: (edge: string) => `dock-split-${edge}`,
   collapse: (edge: string) => `dock-collapse-${edge}`,
   move: (edge: string) => `dock-move-${edge}`,
-  close: (edge: string) => `dock-close-${edge}`,
+  paneClose: (edge: string, pane: string) => `dock-pane-close-${edge}-${pane}`,
   resize: (edge: string) => `dock-resize-${edge}`,
   paneGroup: (edge: string) => `dock-pane-group-${edge}`,
   pane: (edge: string, pane: string) => `dock-pane-${edge}-${pane}`,
   splitHeader: (edge: string) => `dock-split-header-${edge}`,
-  resizeSplit: (edge: string) => `dock-resize-split-${edge}`,
+  paneHeader: (edge: string, pane: string) => `dock-pane-header-${edge}-${pane}`,
+  resizeSplit: (edge: string, boundary: number = 0) =>
+    boundary === 0 ? `dock-resize-split-${edge}` : `dock-resize-split-${edge}-${boundary}`,
   dropHint: (edge: string) => `dock-drop-hint-${edge}`,
   empty: (edge: string) => `dock-empty-${edge}`,
   filter: (edge: string, pane: string) => `dock-filter-${edge}-${pane}`,
@@ -96,6 +99,10 @@ export const DOCK_IDS = {
   logs: (edge: string) => `dock-logs-${edge}`,
   diffs: (edge: string) => `dock-diffs-${edge}`,
 } as const;
+
+function paneKeyForIndex(index: number): string {
+  return DOCK_PANE_KEYS[index] ?? `pane-${index}`;
+}
 
 export const DOCK_STAGE_IDS = {
   root: "dock-stage-drop-zone",
@@ -121,9 +128,10 @@ export function DockContainer(props: { store: AppStore; edge: DockEdge }) {
     props.store.nav().screen !== "S3_Inspect" &&
     slot().open &&
     canShowDocks(props.store.nav().context);
-  const primaryView = (): DockViewId | null => group().primary?.id ?? null;
-  const hasSplit = (): boolean => group().split !== null;
-  const splitRatio = (): number => group().splitRatio;
+  const panes = () => group().panes;
+  const paneRatios = () => group().paneRatios;
+  const primaryView = (): DockViewId | null => panes()[0]?.id ?? null;
+  const paneCount = (): number => panes().length;
 
   const groupHeightPt = signal(0);
   const dropZone = signal<DockDropZone | null>(null);
@@ -148,14 +156,60 @@ export function DockContainer(props: { store: AppStore; edge: DockEdge }) {
     props.store.setDockWidth(props.edge, Math.round(nextPt / LAYOUT.cellWidthPt));
   };
 
-  const splitDisabled = (): boolean => hasSplit() || nextSplitCandidate(group()) === null;
+  const splitDisabled = (): boolean =>
+    paneCount() >= MAX_DOCK_PANES || nextSplitCandidate(group()) === null;
   const moveLabel = () => (props.edge === "left" ? "移至右栏" : "移至左栏");
   const moveIcon = () => (props.edge === "left" ? "moveRight" : "moveLeft");
-  const closeLabel = () => (props.edge === "left" ? "关闭左栏" : "关闭右栏");
+  const collapseLabel = () => (props.edge === "left" ? "收起左栏" : "收起右栏");
+  const paneTitle = (index: number): string => {
+    const id = panes()[index]?.id;
+    return id ? dockWidgetTitle(id) : "无视图";
+  };
+  const closePaneLabel = (index: number): string => `关闭分屏：${paneTitle(index)}`;
 
-  const splitAreaPt = () => Math.max(1, groupHeightPt() - splitHandleHeightPt());
+  const splitAreaPt = () =>
+    Math.max(
+      1,
+      groupHeightPt() - Math.max(0, paneCount() - 1) * splitHandleHeightPt(),
+    );
+  const paneRatio = (index: number): number => paneRatios()[index] ?? 1;
+  const boundaryValuePt = (boundary: number): number => {
+    const ratios = paneRatios();
+    const prefix = ratios.slice(0, boundary).reduce((sum, value) => sum + value, 0);
+    return (prefix + (ratios[boundary] ?? 0)) * splitAreaPt();
+  };
+  const boundaryMinPt = (boundary: number): number => {
+    const ratios = paneRatios();
+    const prefix = ratios.slice(0, boundary).reduce((sum, value) => sum + value, 0);
+    return (prefix + DOCK_SPLIT_RATIO_MIN) * splitAreaPt();
+  };
+  const boundaryMaxPt = (boundary: number): number => {
+    const ratios = paneRatios();
+    const prefix = ratios.slice(0, boundary).reduce((sum, value) => sum + value, 0);
+    const pairSum = (ratios[boundary] ?? 0) + (ratios[boundary + 1] ?? 0);
+    const upper = Math.min(DOCK_SPLIT_RATIO_MAX, pairSum - DOCK_SPLIT_RATIO_MIN);
+    return (prefix + Math.max(DOCK_SPLIT_RATIO_MIN, upper)) * splitAreaPt();
+  };
+  const applyBoundaryPt = (boundary: number, valuePt: number) => {
+    const ratios = [...paneRatios()];
+    const prefix = ratios.slice(0, boundary).reduce((sum, value) => sum + value, 0);
+    const pairSum = (ratios[boundary] ?? 0) + (ratios[boundary + 1] ?? 0);
+    const proposed = valuePt / splitAreaPt() - prefix;
+    const upper = Math.min(DOCK_SPLIT_RATIO_MAX, pairSum - DOCK_SPLIT_RATIO_MIN);
+    const nextBoundary = Math.min(
+      Math.max(DOCK_SPLIT_RATIO_MIN, proposed),
+      Math.max(DOCK_SPLIT_RATIO_MIN, upper),
+    );
+    ratios[boundary] = nextBoundary;
+    ratios[boundary + 1] = pairSum - nextBoundary;
+    props.store.dispatchDockCommand({
+      type: "SET_PANE_RATIOS",
+      edge: props.edge,
+      ratios,
+    });
+  };
 
-  // ~keep 菜单打开时若对应槽隐藏或下方分屏消失，立即关闭浮层，避免恢复可见后意外重开。
+  // ~keep 菜单打开时若对应槽隐藏或该分屏消失，立即关闭浮层，避免恢复可见后意外重开。
   effect(() => {
     const menu = props.store.dockViewMenu();
     if (!menu || menu.edge !== props.edge) return;
@@ -163,7 +217,7 @@ export function DockContainer(props: { store: AppStore; edge: DockEdge }) {
       props.store.closeDockViewMenu();
       return;
     }
-    if (menu.pane === "split" && !group().split) {
+    if (menu.paneIndex >= panes().length) {
       props.store.closeDockViewMenu();
     }
   });
@@ -246,13 +300,15 @@ export function DockContainer(props: { store: AppStore; edge: DockEdge }) {
           </If>
           {/* ~keep 外框保持无填色以保留 TUI 边栏分割线，内层单独填充 sidebar Surface。 */}
           <View
-            class={`flex-1 min-w-0 min-h-0 flex-col overflow-hidden bg-sidebar px-2 ${
-              isTerminalIdiom ? "gap-4" : "gap-1 py-1"
+            class={`flex-1 min-w-0 min-h-0 flex-col overflow-hidden bg-sidebar ${
+              isTerminalIdiom ? "gap-4 px-1" : "gap-1 px-2 py-1"
             }`}
           >
             <View
               testID={DOCK_IDS.header(props.edge)}
-              class={`flex-row shrink-0 items-center gap-1 ${
+              class={`flex-row shrink-0 items-center ${
+                isTerminalIdiom ? "gap-0" : "gap-1"
+              } ${
                 isTerminalIdiom ? "" : "border-b border-border pb-1"
               }`}
               style={{ height: dockHeaderBandPt() }}
@@ -260,10 +316,14 @@ export function DockContainer(props: { store: AppStore; edge: DockEdge }) {
               <DockViewCapsule
                 store={props.store}
                 edge={props.edge}
-                pane="primary"
+                paneIndex={0}
                 pageSignal={viewMenuPage}
               />
-              <View class="flex-row shrink-0 items-center gap-0.5">
+              <View
+                class={`flex-row shrink-0 items-center ${
+                  isTerminalIdiom ? "gap-0" : "gap-0.5"
+                }`}
+              >
                 <Button
                   testID={DOCK_IDS.split(props.edge)}
                   variant="ghost"
@@ -287,14 +347,35 @@ export function DockContainer(props: { store: AppStore; edge: DockEdge }) {
                   <Icon name={moveIcon()} tone="neutral" size="xs" />
                 </Button>
                 <Button
-                  testID={DOCK_IDS.close(props.edge)}
+                  testID={DOCK_IDS.paneClose(props.edge, paneKeyForIndex(0))}
                   variant="ghost"
                   size="xs"
                   class={isTerminalIdiom ? "px-0" : "px-1"}
-                  accessibilityLabel={closeLabel()}
-                  onPress={() => props.store.closeDock(props.edge)}
+                  disabled={primaryView() === null}
+                  accessibilityLabel={closePaneLabel(0)}
+                  onPress={() =>
+                    props.store.dispatchDockCommand({
+                      type: "CLOSE_PANE",
+                      edge: props.edge,
+                      paneIndex: 0,
+                    })
+                  }
                 >
                   <Icon name="close" tone="neutral" size="xs" />
+                </Button>
+                <Button
+                  testID={DOCK_IDS.collapse(props.edge)}
+                  variant="ghost"
+                  size="xs"
+                  class={isTerminalIdiom ? "px-0" : "px-1"}
+                  accessibilityLabel={collapseLabel()}
+                  onPress={() => props.store.toggleDock(props.edge)}
+                >
+                  <Icon
+                    name={props.edge === "left" ? "dockLeftOpen" : "dockRightOpen"}
+                    tone="primary"
+                    size="xs"
+                  />
                 </Button>
               </View>
             </View>
@@ -307,39 +388,39 @@ export function DockContainer(props: { store: AppStore; edge: DockEdge }) {
               }}
             >
               <View
-                testID={DOCK_IDS.pane(props.edge, "primary")}
+                testID={DOCK_IDS.pane(props.edge, paneKeyForIndex(0))}
                 class="min-w-0 min-h-0 flex-col overflow-hidden"
                 style={{
-                  flexGrow: hasSplit() ? splitRatio() : 1,
+                  flexGrow: paneCount() > 0 ? paneRatio(0) : 1,
                   flexShrink: 1,
                   flexBasis: 0,
                 }}
               >
-                <DockPaneBody store={props.store} edge={props.edge} pane="primary" />
+                <DockPaneBody store={props.store} edge={props.edge} paneIndex={0} />
               </View>
-              <If when={hasSplit()}>
+              <If when={paneCount() > 1}>
                 {() => (
                   <ResizeHandle
-                    testID={DOCK_IDS.resizeSplit(props.edge)}
+                    testID={DOCK_IDS.resizeSplit(props.edge, 0)}
                     accessibilityLabel="调整上下分屏比例"
                     orientation="horizontal"
-                    valuePt={splitRatio() * splitAreaPt()}
-                    minPt={DOCK_SPLIT_RATIO_MIN * splitAreaPt()}
-                    maxPt={DOCK_SPLIT_RATIO_MAX * splitAreaPt()}
+                    valuePt={boundaryValuePt(0)}
+                    minPt={boundaryMinPt(0)}
+                    maxPt={boundaryMaxPt(0)}
                     stepPt={LAYOUT.cellHeightPt}
                     onChange={(valuePt) => {
-                      props.store.setSplitRatio(props.edge, valuePt / splitAreaPt());
+                      applyBoundaryPt(0, valuePt);
                     }}
                   />
                 )}
               </If>
-              <If when={hasSplit()}>
+              <If when={paneCount() > 1}>
                 {() => (
                   <View
-                    testID={DOCK_IDS.pane(props.edge, "split")}
+                    testID={DOCK_IDS.pane(props.edge, paneKeyForIndex(1))}
                     class="min-w-0 min-h-0 flex-col overflow-hidden"
                     style={{
-                      flexGrow: 1 - splitRatio(),
+                      flexGrow: paneRatio(1),
                       flexShrink: 1,
                       flexBasis: 0,
                     }}
@@ -352,21 +433,86 @@ export function DockContainer(props: { store: AppStore; edge: DockEdge }) {
                       <DockViewCapsule
                         store={props.store}
                         edge={props.edge}
-                        pane="split"
+                        paneIndex={1}
                         pageSignal={viewMenuPage}
                       />
                       <Button
-                        testID={DOCK_IDS.collapse(props.edge)}
+                        testID={DOCK_IDS.paneClose(props.edge, paneKeyForIndex(1))}
                         variant="ghost"
                         size="xs"
                         class="shrink-0 px-1"
-                        accessibilityLabel="收起下方分屏"
-                        onPress={() => props.store.mergeDockPane(props.edge)}
+                        accessibilityLabel={closePaneLabel(1)}
+                        onPress={() =>
+                          props.store.dispatchDockCommand({
+                            type: "CLOSE_PANE",
+                            edge: props.edge,
+                            paneIndex: 1,
+                          })
+                        }
                       >
-                        <Text class="select-none text-xs text-muted-foreground">收起</Text>
+                        <Icon name="close" tone="neutral" size="xs" />
                       </Button>
                     </View>
-                    <DockPaneBody store={props.store} edge={props.edge} pane="split" />
+                    <DockPaneBody store={props.store} edge={props.edge} paneIndex={1} />
+                  </View>
+                )}
+              </If>
+              <If when={paneCount() > 2}>
+                {() => (
+                  <ResizeHandle
+                    testID={DOCK_IDS.resizeSplit(props.edge, 1)}
+                    accessibilityLabel="调整第二个分屏比例"
+                    orientation="horizontal"
+                    valuePt={boundaryValuePt(1)}
+                    minPt={boundaryMinPt(1)}
+                    maxPt={boundaryMaxPt(1)}
+                    stepPt={LAYOUT.cellHeightPt}
+                    onChange={(valuePt) => {
+                      applyBoundaryPt(1, valuePt);
+                    }}
+                  />
+                )}
+              </If>
+              <If when={paneCount() > 2}>
+                {() => (
+                  <View
+                    testID={DOCK_IDS.pane(props.edge, paneKeyForIndex(2))}
+                    class="min-w-0 min-h-0 flex-col overflow-hidden"
+                    style={{
+                      flexGrow: paneRatio(2),
+                      flexShrink: 1,
+                      flexBasis: 0,
+                    }}
+                  >
+                    <View
+                      testID={DOCK_IDS.paneHeader(props.edge, paneKeyForIndex(2))}
+                      class="flex-row shrink-0 items-center gap-1"
+                      style={{ height: LAYOUT.topTabsHeightPt }}
+                    >
+                      <DockViewCapsule
+                        store={props.store}
+                        edge={props.edge}
+                        paneIndex={2}
+                        pageSignal={viewMenuPage}
+                      />
+                      <Button
+                        testID={DOCK_IDS.paneClose(props.edge, paneKeyForIndex(2))}
+                        variant="ghost"
+                        size="xs"
+                        class="shrink-0 px-1"
+                        accessibilityLabel={closePaneLabel(2)}
+                        onPress={() =>
+                          props.store.dispatchDockCommand({
+                            type: "CLOSE_PANE",
+                            edge: props.edge,
+                            paneIndex: 2,
+                          })
+                        }
+                      >
+                        <Icon name="close" tone="neutral" size="xs" />
+                      </Button>
+                    </View>
+                    <DockPaneBody store={props.store} edge={props.edge} paneIndex={2} />
                   </View>
                 )}
               </If>
@@ -409,15 +555,15 @@ export function DockContainer(props: { store: AppStore; edge: DockEdge }) {
 function DockViewCapsule(props: {
   store: AppStore;
   edge: DockEdge;
-  pane: DockPaneKey;
+  paneIndex: number;
   pageSignal: Signal<number>;
 }) {
   let capsuleRef: ViewRef | null = null;
   const slot = () => props.store.docks()[props.edge];
   const group = () => slot().group;
+  const paneKey = () => paneKeyForIndex(props.paneIndex);
   const view = (): DockViewId | null => {
-    const g = group();
-    return (props.pane === "split" ? g.split : g.primary)?.id ?? null;
+    return group().panes[props.paneIndex]?.id ?? null;
   };
   const title = () => (view() ? dockWidgetTitle(view() as string) : "无视图");
   const viewIds = computed(() => group().views.map((item) => item.id));
@@ -429,7 +575,11 @@ function DockViewCapsule(props: {
   };
   const menuOpen = () => {
     const menu = props.store.dockViewMenu();
-    return menu !== null && menu.edge === props.edge && menu.pane === props.pane;
+    return (
+      menu !== null &&
+      menu.edge === props.edge &&
+      menu.paneIndex === props.paneIndex
+    );
   };
   const page = computed(() => paginateDockViews(viewIds(), props.pageSignal()));
   const initialPage = computed(() =>
@@ -437,26 +587,28 @@ function DockViewCapsule(props: {
   );
   const menuItems = (): UiGridViewMenuItem[] => {
     const current = view();
-    const primaryId = group().primary?.id ?? null;
-    const splitId = group().split?.id ?? null;
-    const canOfferSplit = props.pane === "primary";
+    const shownIds = new Set(group().panes.map((pane) => pane.id));
+    const canOfferSplit = props.paneIndex === 0;
+    const atPaneLimit = group().panes.length >= MAX_DOCK_PANES;
+    const paneKey = paneKeyForIndex(props.paneIndex);
     return page().items.map((meta) => ({
       id: meta.id,
       label: meta.title,
       accessibilityLabel: `切换到 ${meta.title}`,
       selected: meta.id === current,
-      testID: DOCK_IDS.gridView(props.edge, props.pane, meta.id),
+      testID: DOCK_IDS.gridView(props.edge, paneKey, meta.id),
       splitActionLabel: canOfferSplit ? "+分屏" : undefined,
       splitAccessibilityLabel: canOfferSplit ? `在下方分屏：${meta.title}` : undefined,
       splitDisabled:
-        !canOfferSplit || meta.id === primaryId || meta.id === splitId,
-      splitTestID: DOCK_IDS.gridSplit(props.edge, props.pane, meta.id),
+        !canOfferSplit || atPaneLimit || shownIds.has(meta.id),
+      splitTestID: DOCK_IDS.gridSplit(props.edge, paneKey, meta.id),
     }));
   };
   const menuHint = () => {
-    if (props.pane === "split") return "选择下方分屏显示的视图";
-    if (group().views.length <= 1) return "暂无可分屏的其他视图";
-    if (group().split) return "点击切换上方视图 · +分屏 可替换下方视图";
+    if (props.paneIndex > 0) return "选择此分屏显示的视图";
+    if (group().panes.length >= MAX_DOCK_PANES) return "已达最多 3 个分屏";
+    if (group().views.length <= group().panes.length) return "暂无可分屏的其他视图";
+    if (group().panes.length > 1) return "点击切换视图 · +分屏 可继续拆分至最多 3 屏";
     return "点击切换视图 · +分屏 在下方拆出第二个视图";
   };
   const handlePageChange = safeHandler((next: number) => {
@@ -464,16 +616,20 @@ function DockViewCapsule(props: {
   });
   const handleOpenChange = safeHandler((open: boolean) => {
     if (open) {
-      props.store.openDockViewMenu(props.edge, props.pane);
+      props.store.openDockViewMenu(props.edge, props.paneIndex);
       return;
     }
     const current = props.store.dockViewMenu();
-    if (current && current.edge === props.edge && current.pane === props.pane) {
+    if (
+      current &&
+      current.edge === props.edge &&
+      current.paneIndex === props.paneIndex
+    ) {
       props.store.closeDockViewMenu();
     }
   });
   const handleSelect = safeHandler((id: string) => {
-    props.store.switchDockView(props.edge, id, props.pane);
+    props.store.switchDockView(props.edge, id, props.paneIndex);
   });
   const handleSplit = safeHandler((id: string) => {
     props.store.splitDockPane(props.edge, id);
@@ -481,19 +637,26 @@ function DockViewCapsule(props: {
   const dragPayload = (): DockDragPayload | null => {
     const id = view();
     if (!id) return null;
-    return { kind: "dock-view", view: id, from: props.edge, pane: props.pane };
+    return {
+      kind: "dock-view",
+      view: id,
+      from: props.edge,
+      paneIndex: props.paneIndex,
+    };
   };
   const capsuleButton = () => (
     <Button
       ref={(node: ViewRef) => {
         capsuleRef = node;
       }}
-      testID={DOCK_IDS.capsule(props.edge, props.pane)}
+      testID={DOCK_IDS.capsule(props.edge, paneKey())}
       variant="ghost"
       size="xs"
       selected={menuOpen()}
       disabled={view() === null}
-      class={`min-w-0 flex-1 flex-row items-center justify-start px-1 ${
+      class={`min-w-0 flex-1 flex-row items-center justify-start ${
+        isTerminalIdiom ? "px-0" : "px-1"
+      } ${
         isTerminalIdiom ? "gap-0" : "gap-1"
       } ${
         isTerminalIdiom
@@ -552,10 +715,10 @@ function DockViewCapsule(props: {
         onSplit={handleSplit}
         onClosed={() => capsuleRef?.focus()}
         hint={menuHint()}
-        testID={DOCK_IDS.viewMenu(props.edge, props.pane)}
-        prevTestID={DOCK_IDS.gridPrev(props.edge, props.pane)}
-        nextTestID={DOCK_IDS.gridNext(props.edge, props.pane)}
-        pageTestID={DOCK_IDS.gridPage(props.edge, props.pane)}
+        testID={DOCK_IDS.viewMenu(props.edge, paneKey())}
+        prevTestID={DOCK_IDS.gridPrev(props.edge, paneKey())}
+        nextTestID={DOCK_IDS.gridNext(props.edge, paneKey())}
+        pageTestID={DOCK_IDS.gridPage(props.edge, paneKey())}
       />
     </View>
   );
@@ -608,14 +771,16 @@ function AuxRows(props: { rows: readonly AuxRow[]; empty: string; testID?: strin
 function DockPaneBody(props: {
   store: AppStore;
   edge: DockEdge;
-  pane: DockPaneKey;
+  paneIndex: number;
 }) {
+  const paneKey = () => paneKeyForIndex(props.paneIndex);
   const view = (): DockViewId | null => {
     const group = props.store.docks()[props.edge].group;
-    return (props.pane === "split" ? group.split : group.primary)?.id ?? null;
+    return group.panes[props.paneIndex]?.id ?? null;
   };
   const filter = signal("");
   const expanded = signal(["mcp", "skills"]);
+  const mcpSelected = signal("mcp");
 
   effect(() => {
     const id = view();
@@ -745,7 +910,7 @@ function DockPaneBody(props: {
         {() => (
           <View testID={DOCK_IDS.threads(props.edge)} class="flex-1 flex-col gap-1">
             <Input
-              testID={DOCK_IDS.filter(props.edge, props.pane)}
+              testID={DOCK_IDS.filter(props.edge, paneKey())}
               value={filter()}
               placeholder="筛选会话…"
               onChange={({ value }) => filter.set(value)}
@@ -769,7 +934,7 @@ function DockPaneBody(props: {
         {() => (
           <View testID={DOCK_IDS.mcp(props.edge)} class="flex-1 flex-col gap-1">
             <Input
-              testID={DOCK_IDS.filter(props.edge, props.pane)}
+              testID={DOCK_IDS.filter(props.edge, paneKey())}
               value={filter()}
               placeholder="筛选 MCP 与技能…"
               onChange={({ value }) => filter.set(value)}
@@ -778,8 +943,10 @@ function DockPaneBody(props: {
               testID={DOCK_IDS.mcpTree(props.edge)}
               items={mcpItems()}
               expanded={expanded()}
+              selected={mcpSelected()}
               accessibilityLabel="MCP 与技能"
               onExpandedChange={(ids) => expanded.set(ids)}
+              onSelectedChange={(id) => mcpSelected.set(id)}
               empty={<Text class="text-xs text-muted-foreground">暂无 MCP 或技能</Text>}
             />
           </View>

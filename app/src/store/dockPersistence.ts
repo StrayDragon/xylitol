@@ -22,9 +22,8 @@ function serializeSlot(slot: DockSlot) {
     widthRatio: slot.widthRatio,
     group: {
       views: slot.group.views.map((view) => view.id),
-      primary: slot.group.primary?.id ?? null,
-      split: slot.group.split?.id ?? null,
-      splitRatio: slot.group.splitRatio,
+      panes: slot.group.panes.map((view) => view.id),
+      paneRatios: [...slot.group.paneRatios],
     },
   };
 }

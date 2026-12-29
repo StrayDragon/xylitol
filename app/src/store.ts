@@ -120,6 +120,7 @@ import {
   isDockViewId,
   nextSplitCandidate,
   otherDockEdge,
+  paneIndexForKey,
   resolveDockWidths,
   type ResolvedDockWidths,
 } from "./dockLayout";
@@ -392,14 +393,14 @@ export interface AppStore {
   toggleDock(side: DockEdge): void;
   closeDock(side: DockEdge): void;
   openDockView(widgetId: string, edge: DockEdge): void;
-  switchDockView(edge: DockEdge, widget: string, pane?: DockPaneKey): void;
+  switchDockView(edge: DockEdge, widget: string, pane?: DockPaneKey | number): void;
   moveDockView(fromEdge: DockEdge, view?: string): void;
   splitDockPane(edge: DockEdge, view?: string): void;
   mergeDockPane(edge: DockEdge): void;
   setSplitRatio(edge: DockEdge, ratio: number): void;
   setDockWidth(side: DockEdge, cols: number): void;
   dispatchDockCommand(command: DockLayoutCommand): void;
-  openDockViewMenu(edge: DockEdge, pane?: DockPaneKey): void;
+  openDockViewMenu(edge: DockEdge, pane?: DockPaneKey | number): void;
   closeDockViewMenu(): void;
   pushToast(message: string, variant?: ToastVariant, durationMs?: number): string;
   dismissToast(id: string): void;
@@ -3172,10 +3173,12 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       case "CLOSE_SLOT":
       case "SET_WIDTH_RATIO":
       case "SET_SPLIT_RATIO":
+      case "SET_PANE_RATIOS":
       case "SET_ACTIVE_VIEW":
       case "OPEN_VIEW":
       case "SPLIT_PANE":
       case "MERGE_PANE":
+      case "CLOSE_PANE":
         activeDock.set(command.edge);
         break;
       default:
@@ -3205,14 +3208,23 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     }
   };
 
-  const switchDockView = (edge: DockEdge, widget: string, pane: DockPaneKey = "primary") => {
+  const switchDockView = (
+    edge: DockEdge,
+    widget: string,
+    pane: DockPaneKey | number = "primary",
+  ) => {
     if (!isDockViewId(widget)) return;
-    dispatchDockCommand({ type: "SET_ACTIVE_VIEW", edge, view: widget, pane });
+    dispatchDockCommand({
+      type: "SET_ACTIVE_VIEW",
+      edge,
+      view: widget,
+      paneIndex: paneIndexForKey(pane),
+    });
   };
 
   const moveDockView = (fromEdge: DockEdge, view?: string) => {
     const group = nav().context.docks[fromEdge].group;
-    const id = view ?? group.primary?.id ?? null;
+    const id = view ?? group.panes[0]?.id ?? null;
     if (!id || !isDockViewId(id)) return;
     dispatchDockCommand({
       type: "MOVE_VIEW",
@@ -3225,8 +3237,8 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
 
   const splitDockPane = (edge: DockEdge, view?: string) => {
     const group = nav().context.docks[edge].group;
-    // ~keep 自动分屏只在单栏时生效；已有下方分屏时仅显式指定 View 才替换，头部按钮与 Alt+S 保持一致。
-    if (!view && group.split) return;
+    // ~keep 每次分屏追加一个竖向分屏，最多 MAX_DOCK_PANES 个；无候选或已达上限时静默 no-op。
+    if (!view && nextSplitCandidate(group) === null) return;
     const target = view && isDockViewId(view) ? view : nextSplitCandidate(group);
     if (!target) return;
     dispatchDockCommand({ type: "SPLIT_PANE", edge, view: target });
@@ -3245,15 +3257,19 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     dispatchDockCommand({ type: "SET_WIDTH_RATIO", edge: side, ratio });
   };
 
-  const openDockViewMenu = (edge: DockEdge, pane: DockPaneKey = "primary") => {
+  const openDockViewMenu = (
+    edge: DockEdge,
+    pane: DockPaneKey | number = "primary",
+  ) => {
     const context = nav().context;
     const slot = context.docks[edge];
     if (!slot.open || !canShowDocks(context)) return;
     const group = slot.group;
-    const view = pane === "split" ? group.split : group.primary;
+    const paneIndex = paneIndexForKey(pane);
+    const view = group.panes[paneIndex] ?? null;
     if (!view) return;
     activeDock.set(edge);
-    dispatchNav({ type: "OPEN_DOCK_VIEW_MENU", edge, pane });
+    dispatchNav({ type: "OPEN_DOCK_VIEW_MENU", edge, paneIndex });
   };
 
   const dispose = () => {

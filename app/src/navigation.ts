@@ -20,9 +20,7 @@ import {
   syncDockLayout,
   type DockEdge,
   type DockLayoutCommand,
-  type DockPaneKey,
   type DockSlot,
-  type DockView,
   type DocksState,
   type PaneGroup,
 } from "./dockLayout";
@@ -42,6 +40,7 @@ export type {
 } from "./dockLayout";
 export {
   DEFAULT_DOCK_VIEW_IDS,
+  DOCK_PANE_KEYS,
   DOCK_DEFAULT_SPLIT_RATIO,
   DOCK_DEFAULT_WIDTH_COLS,
   DOCK_DEFAULT_WIDTH_RATIO,
@@ -52,12 +51,15 @@ export {
   DOCK_SPLIT_RATIO_MIN,
   DOCK_WIDTH_RATIO_MAX,
   DOCK_WIDTH_RATIO_MIN,
+  MAX_DOCK_PANES,
   clampDockSplitRatio,
   clampDockWidthCols,
   clampDockWidthRatio,
   createInitialDocks,
   dockWidthRatioForCols,
   isDockViewId,
+  normalizePaneRatios,
+  paneIndexForKey,
   resolveDockWidths,
   validateDockLayout,
 } from "./dockLayout";
@@ -87,7 +89,7 @@ export type DiffLayoutMode = "unified" | "split";
 
 export interface DockViewMenuState {
   readonly edge: DockEdge;
-  readonly pane: DockPaneKey;
+  readonly paneIndex: number;
 }
 
 export interface UiNavigationContext {
@@ -126,7 +128,7 @@ export type UiNavigationEvent =
   | { type: "SWITCH_INSPECT_TAB"; tab: InspectTab }
   | { type: "CLOSE_INSPECT" }
   | { type: "RESTORE_DOCKS"; docks: DocksState }
-  | { type: "OPEN_DOCK_VIEW_MENU"; edge: DockEdge; pane: DockPaneKey }
+  | { type: "OPEN_DOCK_VIEW_MENU"; edge: DockEdge; paneIndex: number }
   | { type: "CLOSE_DOCK_VIEW_MENU" }
   | { type: "OPEN_OVERLAY"; kind: Exclude<OverlayState, "none"> }
   | { type: "CLOSE_OVERLAY" }
@@ -304,7 +306,7 @@ export function createUiNavigationMachine(
         actions: assign({
           dockViewMenu: ({ event }) =>
             event.type === "OPEN_DOCK_VIEW_MENU"
-              ? { edge: event.edge, pane: event.pane }
+              ? { edge: event.edge, paneIndex: event.paneIndex }
               : null,
         }),
       },
@@ -559,16 +561,15 @@ export function createUiNavigationMachine(
 
 export const uiNavigationMachine = createUiNavigationMachine();
 
-function cloneDockView(view: DockView | null): DockView | null {
-  return view ? { id: view.id } : null;
-}
-
 function clonePaneGroup(group: PaneGroup): PaneGroup {
+  const panes = group.panes.map((view) => ({ id: view.id }));
+  const views = group.views.map((view) => ({ id: view.id }));
   return {
-    views: group.views.map((view) => ({ id: view.id })),
-    primary: cloneDockView(group.primary),
-    split: cloneDockView(group.split),
-    splitRatio: group.splitRatio,
+    views,
+    panes,
+    paneRatios: [...group.paneRatios],
+    primary: panes[0] ? { id: panes[0].id } : null,
+    split: panes[1] ? { id: panes[1].id } : null,
   };
 }
 
@@ -627,7 +628,7 @@ export function isSameNavigationState(a: UiNavigationState, b: UiNavigationState
       (ca.dockViewMenu !== null &&
         cb.dockViewMenu !== null &&
         ca.dockViewMenu.edge === cb.dockViewMenu.edge &&
-        ca.dockViewMenu.pane === cb.dockViewMenu.pane)) &&
+        ca.dockViewMenu.paneIndex === cb.dockViewMenu.paneIndex)) &&
     docksEqual(ca.docks, cb.docks)
   );
 }
