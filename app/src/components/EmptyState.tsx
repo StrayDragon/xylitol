@@ -5,9 +5,11 @@ import { effect, keymap, platform, signal, Text, View } from "nsh";
 import { findCommand } from "../commands";
 import { ACTION_IDS } from "../keymap";
 import type { AppStore } from "../store";
+import { MAX_CAS_BLOB_BYTES } from "../transport";
 import { Button, FacetSurface, Icon, Input, safeHandler } from "../ui";
 import { CompletionMenu } from "./CompletionMenu";
 import {
+  handleComposerPaste,
   submitComposerDraft,
   useComposerCompletion,
   useComposerHistory,
@@ -69,6 +71,22 @@ export function EmptyState(props: { store: AppStore }) {
       0,
     );
     return `MCP ${ready.length}/${statuses.length} 就绪 · ${readyTools} 个外部工具`;
+  };
+
+  const bindingLabel = (actionId: string, fallback: string) => {
+    const row = props.store.keybindings().find((item) => item.actionId === actionId);
+    return shortcutLabel(row?.binding ?? fallback);
+  };
+  const shortcutText = () => {
+    const editKey = bindingLabel(ACTION_IDS.composerEditorModal, "ctrl+g");
+    const newline =
+      platform.idiom === "terminal"
+        ? `${bindingLabel(ACTION_IDS.composerNewline, "shift+enter")}/${bindingLabel(
+            ACTION_IDS.composerNewlineFallback,
+            "ctrl+j",
+          )}`
+        : bindingLabel(ACTION_IDS.composerNewline, "shift+enter");
+    return `Enter 发送 · ${newline} 换行 · ${editKey} 编辑 · / 命令 · @ 文件 · $ 技能`;
   };
 
   const handleSubmit = (raw: string) => {
@@ -155,7 +173,7 @@ export function EmptyState(props: { store: AppStore }) {
   });
 
   return (
-    <View testID={EMPTY_STATE_IDS.root} class="flex-1 items-center justify-center gap-3 px-4">
+    <View testID={EMPTY_STATE_IDS.root} class="flex-1 items-center justify-center gap-4 px-4">
       <View class="items-center gap-1">
         <Text class="select-none text-xs text-muted-foreground">项目</Text>
         <Text testID={EMPTY_STATE_IDS.project} class="text-2xl font-semibold text-foreground">
@@ -204,6 +222,7 @@ export function EmptyState(props: { store: AppStore }) {
         </If>
         <FacetSurface tone="primary" elevation="well">
           <View class="flex-row items-start gap-2">
+            <Icon name="prompt" tone="primary" size="sm" />
             <Input
               testID={EMPTY_STATE_IDS.input}
               class="flex-1"
@@ -213,6 +232,8 @@ export function EmptyState(props: { store: AppStore }) {
               placeholder="说说这次要做什么…"
               value={props.store.composerDraft()}
               submitBehavior="submit"
+              pasteBehavior="report"
+              pasteMaxSize={MAX_CAS_BLOB_BYTES}
               autoFocus
               focusRequest={props.store.composerFocusRequest}
               onChange={({ value }) => {
@@ -220,6 +241,7 @@ export function EmptyState(props: { store: AppStore }) {
                 props.store.setComposerDraft(value);
               }}
               onSubmit={({ text }) => handleSubmit(text)}
+              onPaste={(event) => handleComposerPaste(props.store, event)}
               onFocus={() => props.store.setFocusZone("composer")}
               onSelectionChange={({ start, end }) => {
                 selectionStart.set(start);
@@ -238,7 +260,7 @@ export function EmptyState(props: { store: AppStore }) {
       </View>
 
       <Text testID={EMPTY_STATE_IDS.shortcuts} class="select-none text-xs text-muted-foreground">
-        {`Enter 发送 · Shift+Enter/Ctrl+J 换行 · ${shortcutLabel("ctrl+g")} 编辑 · / 命令 · @ 文件 · $ 技能`}
+        {shortcutText()}
       </Text>
     </View>
   );

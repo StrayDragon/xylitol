@@ -1,9 +1,10 @@
 // ~keep
 // Composer/EmptyState 共用的草稿补全、提交与历史控制器：统一消费 store 草稿与命令解析，避免 S1/S2 双实现漂移。
 
-import { computed, effect, signal } from "nsh";
+import { computed, effect, signal, type PasteEvent } from "nsh";
 import { commandArguments, findCommand } from "../commands";
 import { localMediaContentType } from "../protocol";
+import { MAX_CAS_BLOB_BYTES } from "../transport";
 import type { AppStore } from "../store";
 import {
   type CompletionRow,
@@ -150,6 +151,67 @@ export function submitComposerDraft(store: AppStore, raw: string): void {
     }
     store.dispatchNav({ type: "SUBMIT_PROMPT" });
   });
+}
+
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += chunk) {
+    const slice = bytes.subarray(offset, offset + chunk);
+    for (let index = 0; index < slice.length; index += 1) {
+      binary += String.fromCharCode(slice[index]);
+    }
+  }
+  return btoa(binary);
+}
+
+export async function uploadComposerFiles(store: AppStore, files: File[]): Promise<void> {
+  const capturedThread = store.thread().thread_id;
+  const capturedGeneration = store.composerGeneration();
+  for (const file of files) {
+    if (file.size > MAX_CAS_BLOB_BYTES) {
+      store.pushToast(`粘贴文件过大：${file.name || "未命名文件"}`, "error");
+      continue;
+    }
+    try {
+      const buffer = await file.arrayBuffer();
+      const data = uint8ToBase64(new Uint8Array(buffer));
+      const ref = await store.putCasBlob({
+        data_base64: data,
+        content_type: file.type || "application/octet-stream",
+        filename: file.name || null,
+      });
+      if (ref) {
+        store.addComposerAttachmentFor(ref, capturedThread, capturedGeneration);
+      }
+    } catch (err) {
+      store.pushToast(
+        `附件读取失败：${err instanceof Error ? err.message : String(err)}`,
+        "error",
+      );
+    }
+  }
+}
+
+export function handleComposerPaste(store: AppStore, event: PasteEvent): void {
+  if (store.isReadOnly()) return;
+  if (event.tooLarge.length > 0) {
+    store.pushToast(`粘贴文件过大：${event.tooLarge[0].name}`, "error");
+  }
+  if (event.files.length > 0) {
+    void uploadComposerFiles(store, event.files);
+  }
+  if (event.uris.length > 0 && event.files.length === 0 && event.text === "") {
+    store.pushToast("不支持本地文件路径粘贴", "error");
+  }
+  const text = event.text ?? "";
+  if (text.length === 0) return;
+  if (text.split("\n").length > 10) {
+    store.addComposerPasteChip(text);
+    return;
+  }
+  store.setComposerDraft(`${store.composerDraft()}${text}`);
 }
 
 export function useComposerHistory(store: AppStore) {

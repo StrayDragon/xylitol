@@ -1,8 +1,7 @@
 // ~keep
 // C2b 助手消息原子行：流式 TextView markdown、思考两态折叠（思考中/已思考均可展开）与心跳、按有序分段原位渲染的 Mermaid 块、截断尾标与单步错误。
 
-import { computed, effect, Image, platform, Text, View } from "nsh";
-import { TextView } from "nsh/base";
+import { computed, effect, Image, platform, signal, Text, View, windowSize } from "nsh";
 import { canShowDocks } from "../../navigation";
 import {
   mermaidAvailableCols,
@@ -16,7 +15,7 @@ import {
   type MermaidSegment,
 } from "../../mermaidDocument";
 import type { AppStore, MermaidRenderState, TranscriptItem } from "../../store";
-import { Button, CollapsibleRow, Icon } from "../../ui";
+import { Button, CollapsibleRow, Icon, MarkdownView } from "../../ui";
 import { StreamBand } from "./StreamBand";
 import { finishReasonOf, formatDuration, formatElapsed } from "./helpers";
 import { STREAM_IDS } from "./ids";
@@ -38,7 +37,7 @@ function MermaidDiagram(props: {
   const openFence = computed(() => block().open);
   const channel = computed<MermaidChannel>(() => (isTerminal ? "ascii" : "svg"));
   const navContext = computed(() => props.store.nav().context);
-  const width = computed(() =>
+  const availableWidth = computed(() =>
     mermaidAvailableCols({
       viewportCols: navContext().viewportCols,
       docksVisible: canShowDocks(navContext()),
@@ -48,6 +47,17 @@ function MermaidDiagram(props: {
       rightWidth: props.store.dockWidths().right,
     }),
   );
+  const width = signal(availableWidth());
+  // ~keep 终端宽度变化防抖，避免连续 resize 触发多次文本图重排；Web/GUI 的 SVG 不依赖列宽，直接跟随即可。
+  effect(() => {
+    const next = availableWidth();
+    if (!isTerminal) {
+      width.set(next);
+      return;
+    }
+    const handle = setTimeout(() => width.set(next), 120);
+    return () => clearTimeout(handle);
+  });
   const renderKey = computed(() => mermaidRenderKey(source(), width(), channel()));
   const currentState = computed(() => props.store.mermaidBlocks()[renderKey()]);
   // ~keep 宽度重算期间优先展示当前键，缺失或加载中则沿用最近就绪的旧图；新结果失败时当前 fallback 覆盖旧图。
@@ -64,6 +74,17 @@ function MermaidDiagram(props: {
     return current;
   });
   const displayStatus = computed(() => displayState()?.status ?? "loading");
+  const svgHeight = computed(() => {
+    const svg = displayState()?.svg ?? "";
+    const match = /viewBox="[^"]*\s([0-9.]+)\s+([0-9.]+)"/.exec(svg);
+    const vbWidth = Number(match?.[1]);
+    const vbHeight = Number(match?.[2]);
+    if (!Number.isFinite(vbWidth) || !Number.isFinite(vbHeight) || vbWidth <= 0) {
+      return 240;
+    }
+    const available = Math.min(900, Math.max(240, windowSize().width * 0.6));
+    return Math.min(480, Math.max(80, Math.round((available * vbHeight) / vbWidth)));
+  });
   const title = computed(() => {
     if (openFence()) return "mermaid · 生成中";
     const status = displayStatus();
@@ -183,7 +204,7 @@ function MermaidDiagram(props: {
                         testID={STREAM_IDS.mermaidSvg(uiKey())}
                         src={svgDataUri(displayState()?.svg ?? "")}
                         accessibilityLabel="Mermaid 图"
-                        style={{ width: "100%", height: 240, objectFit: "contain" }}
+                        style={{ width: "100%", height: svgHeight(), objectFit: "contain" }}
                       />
                     )}
                   </If>
@@ -236,15 +257,13 @@ function AssistantBlock(props: {
     >
       {() => (
         <View class="pl-3">
-          <TextView
+          <MarkdownView
             testID={STREAM_IDS.assistantMarkdown(props.itemId, markdown().ordinal)}
             markdown={markdown().text}
-            options={{ streaming: props.isLive() && markdown().atEnd }}
-            selectable
+            streaming={props.isLive() && markdown().atEnd}
             classes={{
               root: "text-sm text-foreground",
               code: "text-xs",
-              codeBlock: "bg-surface-code",
               codeBlockCode: "text-xs",
             }}
           />
@@ -258,6 +277,7 @@ export function AssistantAndMermaidRow(props: {
   store: AppStore;
   item: () => TranscriptItem;
 }) {
+  const isTerminal = platform.idiom === "terminal";
   const isLive = computed(() => props.item().id === "stream:live");
   const text = computed(() => props.item().text ?? "");
   const reasoning = computed(() => props.item().reasoningText ?? "");
@@ -288,7 +308,10 @@ export function AssistantAndMermaidRow(props: {
   const isError = computed(() => Boolean(props.item().isError));
 
   return (
-    <View testID={STREAM_IDS.assistantRow(props.item().id)} class="gap-1">
+    <View
+      testID={STREAM_IDS.assistantRow(props.item().id)}
+      class={`gap-1 ${isTerminal ? "" : "border-l border-border pl-3"}`}
+    >
       {/* ~keep 主回复头仅保留品牌图标与模型/effort；无障碍名保留品牌供读屏识别。 */}
       <View class="flex-row items-center gap-1.5">
         <Icon name="brand" tone="primary" size="md" accessibilityLabel="XYlitol" />

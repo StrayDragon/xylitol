@@ -23,6 +23,7 @@ import {
   truncateOutput,
   utf8ByteLength,
 } from "./helpers";
+import { shortcutLabel } from "../shortcutLabel";
 import { STREAM_IDS } from "./ids";
 
 const CAS_TAIL_THRESHOLD = 64 * 1024;
@@ -97,7 +98,7 @@ export function ExecAndCodeModeRow(props: { store: AppStore; item: () => Transcr
   });
   const previewMore = computed(() => {
     const total = outputLineTotal();
-    return total > 1 ? `还有 ${total - 1} 行 · Ctrl+O 展开` : "";
+    return total > 1 ? `还有 ${total - 1} 行 · ${shortcutLabel("ctrl+o")} 展开` : "";
   });
   const nestedCalls = computed(() => props.item().nestedCalls ?? []);
   const defaultOpen = computed(() => {
@@ -157,6 +158,11 @@ export function ExecAndCodeModeRow(props: { store: AppStore; item: () => Transcr
     const ref = casRef();
     return Boolean(ref && ref.byte_len > CAS_TAIL_THRESHOLD);
   });
+  const casAtEnd = computed(() => {
+    const ref = casRef();
+    const offset = props.item().offset;
+    return Boolean(ref && typeof offset === "number" && offset >= ref.byte_len);
+  });
   const casMeta = computed(() => {
     const ref = casRef();
     if (!ref) return "";
@@ -167,8 +173,8 @@ export function ExecAndCodeModeRow(props: { store: AppStore; item: () => Transcr
   // ~keep 失败/中止/待恢复属于高关注执行行，保留 2px 语义竖条；常规执行行仅低对比色带。
   const attentionTone = computed<SemanticTone | null>(() => {
     if (isIndeterminate()) return "warning";
-    if (props.item().isError) return "danger";
     if (props.item().status === "aborted") return "warning";
+    if (props.item().isError) return "danger";
     return null;
   });
 
@@ -335,20 +341,13 @@ export function ExecAndCodeModeRow(props: { store: AppStore; item: () => Transcr
                         <View class="gap-0.5">
                           <Each
                             of={outputChunks()}
-                            key={(chunk, index) =>
-                              `${chunk.stream}-${index}-${chunk.text.length}`
-                            }
+                            key={(chunk, index) => `${chunk.stream}-${index}`}
                           >
                             {(chunk, index) => {
                               const isStderr = () => chunk().stream === "stderr";
                               return (
                                 <View
                                   testID={STREAM_IDS.execChunk(props.item().id, index())}
-                                  class={
-                                    isStderr()
-                                      ? "border-l-2 border-warning pl-2"
-                                      : "border-l-2 border-border pl-2"
-                                  }
                                 >
                                   <Text
                                     testID={
@@ -401,6 +400,7 @@ export function ExecAndCodeModeRow(props: { store: AppStore; item: () => Transcr
                               testID={STREAM_IDS.execCasMore(props.item().id)}
                               label="加载更多"
                               variant="secondary"
+                              disabled={casAtEnd()}
                               onPress={() => {
                                 if (toolCallId()) void props.store.readCasMore(toolCallId(), 32768);
                               }}

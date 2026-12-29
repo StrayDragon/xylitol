@@ -4,6 +4,7 @@
 import type { CommandDefinition } from "../commands";
 import type { InspectTab } from "../navigation";
 import type { AppStore, ThemeMode } from "../store";
+import { formatCompactionRatio } from "../compaction";
 import { dockWidgetMeta, primaryEdgeForWidget } from "./dockWidgets";
 
 const INSPECT_TABS: readonly InspectTab[] = Object.freeze([
@@ -67,7 +68,7 @@ export function runCommand(
         if (!response) return;
         const approx = response.tokens_approximate ? "约 " : "";
         store.pushToast(
-          `上下文已压缩 ${approx}${Math.round(response.tokens_before)} → ${approx}${Math.round(response.tokens_after)} tokens（${Math.round(response.ratio * 100)}%）`,
+          `上下文已压缩 ${approx}${Math.round(response.tokens_before)} → ${approx}${Math.round(response.tokens_after)} tokens · ${formatCompactionRatio(response.ratio)}`,
           "success",
         );
       });

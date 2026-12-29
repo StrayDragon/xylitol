@@ -2,9 +2,8 @@
 // C2f 系统与上下文压缩/交接事件行：事件驱动展示摘要、模型切换/回退/审批/取消微行与轮次收束。
 
 import { computed, Text, View } from "nsh";
-import { TextView } from "nsh/base";
 import type { AppStore, TranscriptItem } from "../../store";
-import { Button, FacetSurface, Icon } from "../../ui";
+import { Button, FacetSurface, Icon, MarkdownView } from "../../ui";
 import {
   compactionMetadataFromRollup,
   compactionSummaryPreview,
@@ -46,10 +45,7 @@ function compactTokenLabel(value: number | undefined): string {
 
 function reductionLabel(ratio: number | undefined): string {
   if (typeof ratio !== "number" || !Number.isFinite(ratio)) return "";
-  if (ratio >= 0 && ratio <= 1) {
-    return `压缩比 ${Math.round((1 - ratio) * 100)}%`;
-  }
-  return `约为原上下文 ${Math.round(ratio * 100)}%`;
+  return formatCompactionRatio(ratio);
 }
 
 function epochHeadline(
@@ -213,12 +209,10 @@ export function SystemContextRow(props: {
                                   }
                                 >
                                   {() => (
-                                    <TextView
+                                    <MarkdownView
                                       markdown={compactionSummary()}
-                                      selectable
                                       classes={{
                                         root: "text-xs text-foreground",
-                                        codeBlock: "bg-surface-code",
                                         codeBlockCode: "text-xs",
                                       }}
                                     />
@@ -439,7 +433,7 @@ export function SystemContextRow(props: {
                       : "select-text text-xs text-muted-foreground"
                 }
               >
-                {`· ${props.item().text}`}
+                {`· ${props.item().text.replace(/^[·•]\s*/, "")}`}
               </Text>
             </View>
             <If when={createdAt().length > 0}>

@@ -302,8 +302,7 @@ test(
           expect(hintRow).toContain("Enter发送");
           expect(hintRow).toContain("排队");
           expect(hintRow).toContain("换行");
-          expect(hintRow).toContain("取消");
-          expect(findCompactRow(convoPic, "取消")).toBe(composerHintY);
+          expect(hintRow).not.toContain("取消");
         }
 
         if (viewport.cols === 120) {
@@ -325,11 +324,8 @@ test(
         const newPos = findText(convoPic, "let width = 120;");
         expect(oldPos).not.toBeNull();
         expect(newPos).not.toBeNull();
-        if (viewport.cols === 120) {
-          expect(newPos!.y).toBe(oldPos!.y);
-        } else {
-          expect(newPos!.y).not.toBe(oldPos!.y);
-        }
+        // ~keep 双 Dock 占去 56 列后主栏仅 64 列，按扣除 Dock 后的可用宽度落 unified 单行渲染。
+        expect(newPos!.y).not.toBe(oldPos!.y);
 
         assertFooterBasics(convo);
         expect(convo.count(byId(STREAM_IDS.taskHeartbeat))).toBe(1);

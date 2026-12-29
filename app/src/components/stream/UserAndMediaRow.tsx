@@ -1,7 +1,7 @@
 // ~keep
 // C2a 用户消息原子行：时间戳、插队轻标、>10 行粘贴折叠、4 模态附件芯片与 32x32 缩略图 Dialog 灯箱。
 
-import { computed, effect, Image, keymap, platform, Text, View } from "nsh";
+import { computed, effect, Image, keymap, platform, Text, View, windowSize } from "nsh";
 import type { AppStore, TranscriptItem } from "../../store";
 import {
   Badge,
@@ -65,7 +65,7 @@ export function UserAndMediaRow(props: { store: AppStore; item: () => Transcript
                   <Badge
                     testID={STREAM_IDS.steerBadge(props.item().id)}
                     label="插队"
-                    tone="primary"
+                    tone="warning"
                     subtle
                   />
                 )}
@@ -157,6 +157,7 @@ export function UserAndMediaRow(props: { store: AppStore; item: () => Transcript
                                   style={{
                                     width: LAYOUT.imageThumbPt,
                                     height: LAYOUT.imageThumbPt,
+                                    objectFit: "cover",
                                   }}
                                 />
                                 <View class="gap-0">
@@ -181,7 +182,9 @@ export function UserAndMediaRow(props: { store: AppStore; item: () => Transcript
                               <Text class="select-none text-xs font-semibold text-foreground">
                                 {MODALITY_LABEL[modality()]}
                               </Text>
-                              <Text class="select-none text-xs text-muted-foreground">{label()}</Text>
+                              <Text class="select-none text-xs text-muted-foreground">
+                                {formatBytes(attachment().byte_len)}
+                              </Text>
                             </View>
                           )}
                         </If>
@@ -265,9 +268,17 @@ export function ImageLightboxDialog(props: { store: AppStore }) {
                   }}
                 />
               </View>
-              <Text class="select-none text-xs text-muted-foreground">
-                {current()?.label ?? ""}
-              </Text>
+              <View class="flex-row items-center justify-between gap-2">
+                <Text class="select-none text-xs text-muted-foreground">
+                  {current()?.label ?? ""}
+                </Text>
+                <Button
+                  label="关闭"
+                  variant="secondary"
+                  size="sm"
+                  onPress={() => props.store.closeLightbox()}
+                />
+              </View>
             </View>
           );
         }}

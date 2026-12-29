@@ -407,6 +407,7 @@ export function App(props: { store?: AppStore }) {
         </If>
         <ToastOverlay
           toasts={store.toasts}
+          onDismiss={(id) => store.dismissToast(id)}
           headerVisible={() =>
             headerModeFor(store.nav().context.surface, store.nav().screen) !== "hidden"
           }
@@ -450,7 +451,7 @@ function Conversation(props: { store: AppStore }) {
             class="px-3 pb-2"
             style={{ maxHeight: Math.max(120, Math.floor(windowSize().height * 0.45)) }}
           >
-          <View class="gap-4 pb-2">
+          <View class="w-full max-w-4xl mx-auto gap-4 pb-2">
             <Each of={props.store.pendingDecisions()} key={(d) => d.decision_token}>
               {(decision) => (
                 <DecisionCard

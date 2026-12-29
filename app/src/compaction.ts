@@ -163,7 +163,8 @@ export function formatExactTokens(value: number | undefined): string {
 
 export function formatCompactionRatio(ratio: number | undefined): string {
   if (typeof ratio !== "number" || !Number.isFinite(ratio)) return "—";
-  return `约为原上下文 ${Math.round(ratio * 100)}%`;
+  const retained = Math.min(100, Math.max(0, Math.round(ratio * 100)));
+  return `已缩减 ${100 - retained}%（保留约 ${retained}%）`;
 }
 
 export function formatCompactionUsage(usage?: CompactionTokenUsage): string {

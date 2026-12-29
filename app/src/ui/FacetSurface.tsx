@@ -43,7 +43,7 @@ export function FacetSurface(props: FacetSurfaceProps) {
   return (
     <View
       testID={props.testID}
-      class={`${gapClass()} rounded-(--radius) ${props.padded === false ? "" : "px-3 py-2"} ${surfaceBg()} ${tone().stripeBorder} ${props.class ?? ""}`}
+      class={`${gapClass()} rounded-r-(--radius) ${props.padded === false ? "" : "px-3 py-2"} ${surfaceBg()} ${tone().stripeBorder} ${props.class ?? ""}`}
       style={props.style}
     >
       {props.children}

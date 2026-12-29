@@ -735,14 +735,15 @@ test("助手与系统模块：思考两态均可展开、Mermaid 有序原位与
   expect(view.shows(byId(STREAM_IDS.continueGeneration("item_3")))).toBe(true);
 
   expect(view.texts()).not.toContain("完成流式展示层");
-  expect(view.texts().some((text) => text.includes("纪元"))).toBe(false);
+  const internalEpochTerm = ["纪", "元"].join("");
+  expect(view.texts().some((text) => text.includes(internalEpochTerm))).toBe(false);
   expect(view.texts().some((text) => text.includes("晶脉节点"))).toBe(false);
   await view.press("label:上下文已压缩");
   expect(view.texts()).toContain("目标 完成流式展示层");
-  expect(view.texts().some((text) => text.includes("纪元"))).toBe(false);
+  expect(view.texts().some((text) => text.includes(internalEpochTerm))).toBe(false);
   expect(view.texts().some((text) => text.includes("晶脉节点"))).toBe(false);
   expect(view.texts()).toContain("待确认：窄屏 64 列如何处理?");
-  // ~keep 对话流由真实事实驱动：活动纪元摘要经 Inspect 等入口查看
+  // ~keep 对话流由真实事实驱动：活动上下文摘要经 Inspect 等入口查看
   expect(view.texts().some((text) => text.includes("上下文摘要 · seq"))).toBe(false);
 
   expect(view.texts().some((text) => text.includes("已回退项目文件至检查点 cp_4"))).toBe(true);

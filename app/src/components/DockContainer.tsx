@@ -87,6 +87,7 @@ export const DOCK_IDS = {
   mcp: (edge: string) => `dock-mcp-${edge}`,
   mcpTree: (edge: string) => `dock-mcp-tree-${edge}`,
   inspect: (edge: string) => `dock-inspect-${edge}`,
+  inspectOpen: "dock-inspect-open",
   surface: (edge: string) => `dock-surface-${edge}`,
   btw: (edge: string) => `dock-btw-${edge}`,
   files: (edge: string) => `dock-files-${edge}`,
@@ -272,7 +273,7 @@ export function DockContainer(props: { store: AppStore; edge: DockEdge }) {
                   accessibilityLabel="在下方分屏"
                   onPress={() => props.store.splitDockPane(props.edge)}
                 >
-                  <Icon name="rule" tone="neutral" size="xs" />
+                  <Icon name="splitPane" tone="neutral" size="xs" />
                 </Button>
                 <Button
                   testID={DOCK_IDS.move(props.edge)}
@@ -493,7 +494,11 @@ function DockViewCapsule(props: {
       selected={menuOpen()}
       disabled={view() === null}
       class={`min-w-0 flex-1 flex-row items-center justify-start gap-1 px-1 ${
-        menuOpen() ? "bg-accent font-semibold" : ""
+        isTerminalIdiom
+          ? ""
+          : menuOpen()
+            ? "bg-primary/10"
+            : "bg-primary/5"
       }`}
       accessibilityLabel={view() === null ? "无视图，打开视图选单" : `${title()}，打开视图选单`}
     >
@@ -532,6 +537,7 @@ function DockViewCapsule(props: {
         pageCount={page().pageCount}
         initialPage={initialPage()}
         columns={DOCK_VIEW_GRID_COLUMNS}
+        align={props.edge === "right" ? "end" : "start"}
         onPageChange={handlePageChange}
         onOpenChange={handleOpenChange}
         onSelect={handleSelect}
@@ -775,6 +781,18 @@ function DockPaneBody(props: {
       <If when={view() === "inspect"}>
         {() => (
           <View testID={DOCK_IDS.inspect(props.edge)} class="flex-1 flex-col gap-1">
+            <View class="flex-row items-center justify-between gap-2">
+              <Text class="select-none text-xs font-semibold text-foreground">Inspect 摘要</Text>
+              <Button
+                testID={DOCK_IDS.inspectOpen}
+                label="打开全屏 Inspect"
+                variant="ghost"
+                size="xs"
+                onPress={() =>
+                  props.store.dispatchNav({ type: "OPEN_INSPECT", tab: "traceAndDiff" })
+                }
+              />
+            </View>
             <InspectorRow label="状态" value={THREAD_STATUS_LABEL[props.store.thread().status]} />
             <InspectorRow
               label="模型"
@@ -812,20 +830,23 @@ function DockPaneBody(props: {
             </If>
             <Each of={props.store.surfaces()} key={(surface) => surface.surface_id}>
               {(surface) => (
-                <View class="gap-0.5 rounded-(--radius) bg-surface-code px-1.5 py-1">
-                  <Text
-                    class="select-none text-xs font-semibold text-foreground"
-                    style={{ numberOfLines: 1 }}
-                  >
-                    {surface().title || surface().kind}
-                  </Text>
+                <FacetSurface tone="primary" elevation="well" gap="compact">
+                  <View class="flex-row items-center gap-1.5">
+                    <Icon name="surface" tone="primary" size="xs" />
+                    <Text
+                      class="select-none text-xs font-semibold text-foreground"
+                      style={{ numberOfLines: 1 }}
+                    >
+                      {surface().title || surface().kind}
+                    </Text>
+                  </View>
                   <Text
                     class="select-text text-xs text-muted-foreground"
                     style={{ numberOfLines: 2 }}
                   >
                     {surface().state_text || surface().fallback_text}
                   </Text>
-                </View>
+                </FacetSurface>
               )}
             </Each>
           </View>

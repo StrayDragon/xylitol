@@ -204,6 +204,16 @@ export function PayloadViewer(props: { store: AppStore }) {
         >
           Ctrl+Shift+[ / ] 折叠/展开代码块
         </Text>
+        <If when={truncated()}>
+          {() => (
+            <Text
+              testID={INSPECT_IDS.payloadTruncated}
+              class="select-none text-xs text-warning"
+            >
+              载荷较大，当前仅格式化已加载分页；加载下一页可查看后续内容
+            </Text>
+          )}
+        </If>
         <If when={errorText().length > 0}>
           {() => (
             <Text

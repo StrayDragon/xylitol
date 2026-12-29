@@ -1,11 +1,10 @@
 // ~keep
 // Inspect · 并排对比：消费 compareTraceNodes 纯选择器展示双 Turn/Fork 的模型、effort、cache、费用、工具序列与 Diff 差异。
 
-import { computed, effect, signal, Text, View } from "nsh";
-import { DiffView } from "nsh/base";
+import { computed, effect, Scroll, signal, Text, View, windowSize } from "nsh";
 import { buildTraceTree, compareTraceNodes } from "../../selectors";
 import type { AppStore } from "../../store";
-import { LAYOUT, TreeView } from "../../ui";
+import { DiffCodeView, LAYOUT, TreeView } from "../../ui";
 import { INSPECT_IDS } from "./ids";
 import {
   cacheHitPercent,
@@ -134,7 +133,12 @@ export function CompareView(props: { store: AppStore }) {
 
   return (
     <View testID={INSPECT_IDS.view("compare")} class="flex-1 gap-2 p-2">
-      <View class="flex-row gap-2" style={{ height: 160 }}>
+      <View
+        class="flex-row gap-2"
+        style={{
+          height: Math.min(240, Math.max(120, Math.round(windowSize().height * 0.2))),
+        }}
+      >
         <View class="flex-1">
           <TreeView
             testID={INSPECT_IDS.compareLeft}
@@ -204,36 +208,37 @@ export function CompareView(props: { store: AppStore }) {
               {toolsText()}
             </Text>
             <View class="flex-1">
-              <DiffView
+              <DiffCodeView
                 testID={INSPECT_IDS.compareDiff}
                 oldValue={leftJson()}
                 newValue={rightJson()}
                 language="json"
                 layout={diffLayout()}
-                indicators="classic"
                 softWrap
                 class="flex-1"
               />
             </View>
             <If when={differenceCount() > 0}>
               {() => (
-                <View class="gap-0.5">
-                  <Each
-                    of={comparison()?.diff.differences ?? []}
-                    key="index"
-                  >
-                    {(difference, index) => (
-                      <Text
-                        testID={INSPECT_IDS.compareDifference(index())}
-                        class="select-text text-xs text-muted-foreground"
-                      >
-                        {`${difference().path}: ${formatValue(
-                          difference().left,
-                        )} → ${formatValue(difference().right)}`}
-                      </Text>
-                    )}
-                  </Each>
-                </View>
+                <Scroll style={{ maxHeight: 140 }}>
+                  <View class="gap-0.5">
+                    <Each
+                      of={comparison()?.diff.differences ?? []}
+                      key="index"
+                    >
+                      {(difference, index) => (
+                        <Text
+                          testID={INSPECT_IDS.compareDifference(index())}
+                          class="select-text text-xs text-muted-foreground"
+                        >
+                          {`${difference().path}: ${formatValue(
+                            difference().left,
+                          )} → ${formatValue(difference().right)}`}
+                        </Text>
+                      )}
+                    </Each>
+                  </View>
+                </Scroll>
               )}
             </If>
             <If when={differenceCount() === 0}>

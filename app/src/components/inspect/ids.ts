@@ -28,6 +28,7 @@ export const INSPECT_IDS = {
   payloadNode: (key: string) => `inspect-payload-node-${key}`,
   payloadHeader: "inspect-payload-header",
   payloadHint: "inspect-payload-hint",
+  payloadTruncated: "inspect-payload-truncated",
   payloadSearch: "inspect-payload-search",
   payloadCopy: "inspect-payload-copy",
   payloadEditor: "inspect-payload-editor",

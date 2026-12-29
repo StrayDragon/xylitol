@@ -67,7 +67,7 @@ export function CompactionInspect(props: { store: AppStore }) {
         : "";
     return [
       current.source_thread_id ? `线程 ${current.source_thread_id}` : "",
-      current.source_epoch_id ? `纪元 ${current.source_epoch_id}` : "",
+      current.source_epoch_id ? `上下文 ${current.source_epoch_id}` : "",
       range,
     ]
       .filter(Boolean)
@@ -225,9 +225,9 @@ export function CompactionInspect(props: { store: AppStore }) {
     return [
       "摘要分叉保留当前请求的 system、工具目录与消息前缀，只在尾部追加压缩指令。",
       "压缩模式工具调用由 Harness 工具门最终裁决；默认拒绝全部工具，不产生主线程工具事实或文件副作用。",
-      "旧纪元事实只做遮蔽，原始事实与交接正文写入账本与 CAS。",
-      "ContextEpochCompacted 与 ContextEpochOpened 在同一事务提交。",
-      "摘要调用失败时当前纪元保持不变，可安全重试。",
+      "旧的上下文事实只做遮蔽，原始事实与交接正文写入账本与 CAS。",
+      "上下文压缩与上下文开启在同一事务提交。",
+      "摘要调用失败时当前上下文保持不变，可安全重试。",
     ];
   });
   const planLine = computed(() => {
@@ -235,7 +235,7 @@ export function CompactionInspect(props: { store: AppStore }) {
     return [
       pluginLabel(),
       current?.source_seq_start !== undefined && current?.source_seq_end !== undefined
-        ? "原子切换旧纪元并开启新纪元"
+        ? "原子切换旧上下文并开启新上下文"
         : "",
     ]
       .filter(Boolean)

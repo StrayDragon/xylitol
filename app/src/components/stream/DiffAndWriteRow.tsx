@@ -2,10 +2,17 @@
 // C2d 读写 Diff 原子行：DiffView 强制 classic 指示符、>=120 列 split/<120 列 unified，以及 write 新建文件预览。
 
 import { computed, Text, View } from "nsh";
-import { DiffView } from "nsh/base";
+import { canShowDocks } from "../../navigation";
 import { summarizeToolCall } from "../../selectors";
 import type { AppStore, TranscriptItem } from "../../store";
-import { CollapsibleRow, type IconName, type SemanticTone } from "../../ui";
+import {
+  CollapsibleRow,
+  DiffCodeView,
+  diffLayoutForCols,
+  visibleMainCols,
+  type IconName,
+  type SemanticTone,
+} from "../../ui";
 import { StreamBand } from "./StreamBand";
 import {
   formatDuration,
@@ -70,7 +77,19 @@ export function DiffAndWriteRow(props: { store: AppStore; item: () => Transcript
     if (duration) parts.push(duration);
     return parts.join(" · ");
   });
-  const layout = computed(() => props.store.nav().context.diffLayout);
+  const layout = computed(() => {
+    const context = props.store.nav().context;
+    const docks = props.store.docks();
+    const canShow = canShowDocks(context);
+    return diffLayoutForCols(
+      visibleMainCols(
+        context.viewportCols,
+        props.store.dockWidths(),
+        canShow && docks.left.open,
+        canShow && docks.right.open,
+      ),
+    );
+  });
   const diffHeight = computed(() => {
     const maxLines = Math.max(lineCount(oldText()), lineCount(newText()), 1);
     return Math.min(400, Math.max(60, (maxLines + 1) * 20));
@@ -84,8 +103,8 @@ export function DiffAndWriteRow(props: { store: AppStore; item: () => Transcript
 
   // ~keep 错误/中止差异行保留 2px 语义竖条；常规差异行仅低对比色带。
   const attentionTone = computed<SemanticTone | null>(() => {
-    if (props.item().isError) return "danger";
     if (props.item().status === "aborted") return "warning";
+    if (props.item().isError) return "danger";
     return null;
   });
 
@@ -143,9 +162,8 @@ export function DiffAndWriteRow(props: { store: AppStore; item: () => Transcript
         </If>
         <If when={!isWrite() && hasDiff()}>
           {() => (
-            <DiffView
+            <DiffCodeView
               testID={STREAM_IDS.diffView(props.item().id)}
-              indicators="classic"
               layout={layout()}
               oldValue={oldText()}
               newValue={newText()}

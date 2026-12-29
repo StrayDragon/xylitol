@@ -54,6 +54,59 @@ function statusIcon(status: string, connectionState: string): IconName {
   }
 }
 
+function DockToggleButton(props: {
+  store: AppStore;
+  edge: "left" | "right";
+  actionId: string;
+}) {
+  const isTerminal = platform.idiom === "terminal";
+  const edgeLabel = props.edge === "left" ? "左栏" : "右栏";
+  const selected = () =>
+    props.store.nav().screen !== "S3_Inspect" &&
+    props.store.docks()[props.edge].open &&
+    canShowDocks(props.store.nav().context);
+  const compact = () => {
+    const context = props.store.nav().context;
+    return context.viewportClass !== "narrow" && context.viewportCols < 105;
+  };
+  const iconName = (): IconName => {
+    const open = selected();
+    if (props.edge === "left") return open ? "dockLeftOpen" : "dockLeft";
+    return open ? "dockRightOpen" : "dockRight";
+  };
+  const hint = () => {
+    const primary = props.store
+      .keybindings()
+      .find((row) => row.actionId === props.actionId)?.binding;
+    if (compact()) return edgeLabel;
+    return primary ? `${shortcutLabel(primary)} ${edgeLabel}` : edgeLabel;
+  };
+  return (
+    <Button
+      testID={props.edge === "left" ? FOOTER_IDS.dockLeftToggle : FOOTER_IDS.dockRightToggle}
+      variant="ghost"
+      size="xs"
+      selected={selected()}
+      accessibilityLabel={`切换${edgeLabel}`}
+      onPress={() => props.store.toggleDock(props.edge)}
+    >
+      <View class="flex-row items-center gap-0.5">
+        <Icon name={iconName()} tone={selected() ? "primary" : "neutral"} size="xs" />
+        <Text
+          class={`select-none text-xs ${
+            selected()
+              ? "font-semibold text-foreground"
+              : "text-muted-foreground"
+          }`}
+          style={{ numberOfLines: 1 }}
+        >
+          {hint()}
+        </Text>
+      </View>
+    </Button>
+  );
+}
+
 export function Footer(props: {
   store: AppStore;
   pluginSlot?: () => JSX.Element;
@@ -85,60 +138,6 @@ export function Footer(props: {
       props.store.nav().screen !== "S3_Inspect" &&
       canShowDocks(props.store.nav().context),
   );
-  const dockHint = (actionId: string, edgeLabel: string): string => {
-    const primary = props.store
-      .keybindings()
-      .find((row) => row.actionId === actionId)?.binding;
-    if (compactStandard()) return edgeLabel;
-    return primary ? `${shortcutLabel(primary)} ${edgeLabel}` : edgeLabel;
-  };
-  // ~keep 激活态仅反映实际可见性：空间不足隐藏时不点亮开关。
-  const dockVisible = (edge: "left" | "right"): boolean =>
-    props.store.nav().screen !== "S3_Inspect" &&
-    props.store.docks()[edge].open &&
-    canShowDocks(props.store.nav().context);
-  const dockToggle = (edge: "left" | "right", actionId: string) => {
-    const edgeLabel = edge === "left" ? "左栏" : "右栏";
-    const selected = dockVisible(edge);
-    const iconName =
-      edge === "left"
-        ? selected
-          ? "dockLeftOpen"
-          : "dockLeft"
-        : selected
-          ? "dockRightOpen"
-          : "dockRight";
-    return (
-      <Button
-        testID={edge === "left" ? FOOTER_IDS.dockLeftToggle : FOOTER_IDS.dockRightToggle}
-        variant="ghost"
-        size="xs"
-        selected={selected}
-        // ~keep 终端选中态避开 reversed+dim 刺眼色块，使用低饱和 primary/20 + 高对比前景。
-        class={
-          selected
-            ? isTerminal
-              ? "bg-primary/20 font-semibold"
-              : "bg-accent font-semibold"
-            : undefined
-        }
-        accessibilityLabel={`切换${edgeLabel}`}
-        onPress={() => props.store.toggleDock(edge)}
-      >
-        <View class="flex-row items-center gap-0.5">
-          <Icon name={iconName} tone={selected ? "primary" : "neutral"} size="xs" />
-          <Text
-            class={`select-none text-xs ${
-              selected ? "font-semibold text-foreground" : "text-muted-foreground"
-            }`}
-            style={{ numberOfLines: 1 }}
-          >
-            {dockHint(actionId, edgeLabel)}
-          </Text>
-        </View>
-      </Button>
-    );
-  };
   const toneClass = () => TONE_CLASSES[metrics().statusTone as SemanticTone];
   const alertTone = () =>
     metrics().statusTone === "danger" ? "text-destructive" : "text-warning";
@@ -148,8 +147,8 @@ export function Footer(props: {
   };
   const cacheClass = () =>
     metrics().cachePercent === null
-      ? "select-none text-xs text-muted-foreground"
-      : "select-none text-xs font-semibold text-warning";
+      ? "select-none text-xs font-mono tabular-nums text-muted-foreground"
+      : "select-none text-xs font-mono tabular-nums font-semibold text-warning";
   const contextText = () => {
     const percent = metrics().contextPercent;
     return percent === null
@@ -165,7 +164,11 @@ export function Footer(props: {
       }`}
       style={{ height: chromeBarHeightPt(isTerminal), paddingHorizontal: isTerminal ? 8 : 12 }}
     >
-      <View class="flex-row items-center gap-1">
+      <View
+        class={`flex-row items-center gap-1 ${
+          isTerminal ? "" : `rounded-(--radius) px-1.5 py-0.5 ${toneClass().softBg}`
+        }`}
+      >
         <Icon
           testID={FOOTER_IDS.statusIcon}
           name={statusIcon(props.store.thread().status, props.store.connectionState())}
@@ -226,22 +229,53 @@ export function Footer(props: {
       <If when={showDockHints()}>
         {() => (
           <View testID={FOOTER_IDS.dockHints} class="flex-row items-center gap-0.5">
-            {dockToggle("left", ACTION_IDS.dockToggleLeft)}
-            {dockToggle("right", ACTION_IDS.dockToggleRight)}
+            <DockToggleButton store={props.store} edge="left" actionId={ACTION_IDS.dockToggleLeft} />
+            <DockToggleButton store={props.store} edge="right" actionId={ACTION_IDS.dockToggleRight} />
           </View>
         )}
       </If>
 
       <If when={!narrow()}>
-        {() => (
-          <Text
-            testID={FOOTER_IDS.ctx}
-            class="select-none text-xs text-muted-foreground"
-            style={{ numberOfLines: 1 }}
-          >
-            {contextText()}
-          </Text>
-        )}
+        {() =>
+          isTerminal ? (
+            <Text
+              testID={FOOTER_IDS.ctx}
+              class="select-none text-xs font-mono tabular-nums text-muted-foreground"
+              style={{ numberOfLines: 1, fontVariant: "tabular-nums" }}
+            >
+              {contextText()}
+            </Text>
+          ) : (
+            <View testID={FOOTER_IDS.ctx} class="flex-row items-center gap-1.5">
+              <Text class="select-none text-xs text-muted-foreground">ctx</Text>
+              <View
+                class="overflow-hidden rounded-full bg-border"
+                style={{ width: 44, height: 4 }}
+              >
+                <View
+                  class="rounded-full bg-primary"
+                  style={{
+                    width:
+                      metrics().contextPercent === null
+                        ? 0
+                        : Math.max(
+                            2,
+                            Math.round((44 * metrics().contextPercent!) / 100),
+                          ),
+                    height: 4,
+                  }}
+                />
+              </View>
+              <Text
+                class="select-none text-xs font-mono tabular-nums text-muted-foreground"
+                style={{ numberOfLines: 1, fontVariant: "tabular-nums" }}
+              >
+                {metrics().contextPercent === null
+                  ? "—"
+                  : `${metrics().contextPercent}%`}
+              </Text>
+            </View>
+          )}
       </If>
 
       <Text
@@ -256,8 +290,8 @@ export function Footer(props: {
         {() => (
           <Text
             testID={FOOTER_IDS.cost}
-            class="select-none text-xs text-muted-foreground"
-            style={{ numberOfLines: 1 }}
+            class="select-none text-xs font-mono tabular-nums text-muted-foreground"
+            style={{ numberOfLines: 1, fontVariant: "tabular-nums" }}
           >
             {metrics().costText}
           </Text>

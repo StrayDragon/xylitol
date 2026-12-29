@@ -9,6 +9,7 @@ export interface ToneClasses {
   readonly stripeBorder: string;
   readonly badgeBg: string;
   readonly badgeText: string;
+  readonly softBg: string;
   readonly tokenKey:
     | "foreground"
     | "primary"
@@ -25,6 +26,7 @@ export const TONE_CLASSES: Readonly<Record<SemanticTone, ToneClasses>> = Object.
     stripeBorder: "border-l-2 border-border",
     badgeBg: "bg-muted",
     badgeText: "text-muted-foreground",
+    softBg: "bg-muted",
     tokenKey: "foreground",
   }),
   primary: Object.freeze({
@@ -33,6 +35,7 @@ export const TONE_CLASSES: Readonly<Record<SemanticTone, ToneClasses>> = Object.
     stripeBorder: "border-l-2 border-primary",
     badgeBg: "bg-primary",
     badgeText: "text-primary-foreground",
+    softBg: "bg-primary/10",
     tokenKey: "primary",
   }),
   success: Object.freeze({
@@ -41,6 +44,7 @@ export const TONE_CLASSES: Readonly<Record<SemanticTone, ToneClasses>> = Object.
     stripeBorder: "border-l-2 border-success",
     badgeBg: "bg-success",
     badgeText: "text-success-foreground",
+    softBg: "bg-success/10",
     tokenKey: "success",
   }),
   skill: Object.freeze({
@@ -49,6 +53,7 @@ export const TONE_CLASSES: Readonly<Record<SemanticTone, ToneClasses>> = Object.
     stripeBorder: "border-l-2 border-skill",
     badgeBg: "bg-skill",
     badgeText: "text-skill-foreground",
+    softBg: "bg-skill/10",
     tokenKey: "skill",
   }),
   warning: Object.freeze({
@@ -57,6 +62,7 @@ export const TONE_CLASSES: Readonly<Record<SemanticTone, ToneClasses>> = Object.
     stripeBorder: "border-l-2 border-warning",
     badgeBg: "bg-warning",
     badgeText: "text-warning-foreground",
+    softBg: "bg-warning/10",
     tokenKey: "warning",
   }),
   danger: Object.freeze({
@@ -65,6 +71,7 @@ export const TONE_CLASSES: Readonly<Record<SemanticTone, ToneClasses>> = Object.
     stripeBorder: "border-l-2 border-destructive",
     badgeBg: "bg-destructive",
     badgeText: "text-destructive-foreground",
+    softBg: "bg-destructive/10",
     tokenKey: "destructive",
   }),
 });
@@ -94,6 +101,17 @@ export const LAYOUT = Object.freeze({
 
 export function chromeBarHeightPt(isTerminal: boolean): number {
   return isTerminal ? LAYOUT.cellHeightPt : LAYOUT.desktopChromeBarPt;
+}
+
+export function visibleMainCols(
+  viewportCols: number,
+  dockWidths: { readonly left: number; readonly right: number },
+  leftVisible: boolean,
+  rightVisible: boolean,
+): number {
+  const left = leftVisible ? dockWidths.left : 0;
+  const right = rightVisible ? dockWidths.right : 0;
+  return Math.max(0, viewportCols - left - right);
 }
 
 export function colsFromPoints(widthPt: number): number {

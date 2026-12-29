@@ -27,7 +27,8 @@ export function Checkbox(props: UiCheckboxProps) {
       checked={props.checked}
       disabled={props.disabled}
       accessibilityLabel={props.accessibilityLabel}
-      class={props.class ?? ""}
+      indicatorClass="h-4 w-4 shrink-0 rounded-sm border border-border bg-surface-code checked:border-primary checked:bg-primary"
+      class={`flex-row items-center gap-2 rounded-(--radius) px-0.5 py-0.5 focus-visible:outline-2 focus-visible:outline-ring ${props.class ?? ""}`}
       onChange={handleChange}
     >
       {props.children}

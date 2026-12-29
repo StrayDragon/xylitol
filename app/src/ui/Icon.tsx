@@ -48,6 +48,10 @@ const SVG_PATHS: Readonly<Record<IconName, string>> = Object.freeze({
   close: "M4 4L12 12M12 4L4 12",
   moveRight: "M3 8H13M9 4L13 8L9 12",
   moveLeft: "M13 8H3M7 4L3 8L7 12",
+  splitPane: "M2.5 3H13.5V13H2.5Z M2.5 8H13.5",
+  pagePrev: "M9.5 3.5L5 8L9.5 12.5",
+  pageNext: "M6.5 3.5L11 8L6.5 12.5",
+  arrowDown: "M8 3V13M4.5 9.5L8 13L11.5 9.5",
 });
 
 const DOCK_OPEN_FILLS: Readonly<Partial<Record<IconName, string>>> = Object.freeze({

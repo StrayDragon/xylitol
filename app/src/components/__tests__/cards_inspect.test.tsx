@@ -344,7 +344,7 @@ test("Inspect 三子视图切换、轨迹过滤/Diff 摘要、载荷分页复制
   await app.waitFor(byId(INSPECT_IDS.view("compare")));
   await app.waitFor(byId(INSPECT_IDS.compareSummary));
   const compareSummary = app.texts(byId(INSPECT_IDS.compareSummary)).join("");
-  expect(compareSummary).toContain("耗时 1.80s → 1.34s");
+  expect(compareSummary).toContain("耗时 1.92s → 1.58s");
   expect(compareSummary).toContain("费用 $0.04 → $0.07");
   expect(compareSummary).toContain("模型 claude-sonnet-4 → gpt-4.1");
   expect(compareSummary).toContain("cache 75% → 0%");

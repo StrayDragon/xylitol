@@ -59,12 +59,12 @@ test("压缩事件行按真实元数据展示摘要与近似 token，并在 Insp
 
   await app.press("label:上下文已压缩");
   await app.waitFor("label:在 Inspect 查看完整记录");
-  expect(app.texts()).toContain("压缩比 72%");
+  expect(app.texts()).toContain("已缩减 72%（保留约 28%）");
   expect(
     app.texts().some((text) => text.includes("约 12,000 → 约 3,400 tokens（估算）")),
   ).toBe(true);
   expect(
-    app.texts().some((text) => text.includes("约为原上下文 28%")),
+    app.texts().some((text) => text.includes("保留约 28%")),
   ).toBe(true);
   expect(app.texts()).toContain("已完成上下文整理，保留关键决策、约束、验证结果与下一步。");
   expect(app.texts().some((text) => text.includes("摘要调用实际用量（API 返回）：输入 12,480"))).toBe(

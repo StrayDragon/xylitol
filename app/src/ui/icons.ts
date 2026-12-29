@@ -37,7 +37,11 @@ export type IconName =
   | "dockViews"
   | "close"
   | "moveRight"
-  | "moveLeft";
+  | "moveLeft"
+  | "splitPane"
+  | "pagePrev"
+  | "pageNext"
+  | "arrowDown";
 
 const NERD_ICONS: Readonly<Record<IconName, string>> = Object.freeze({
   brand: "\u{F02D9}",
@@ -61,7 +65,7 @@ const NERD_ICONS: Readonly<Record<IconName, string>> = Object.freeze({
   pending: "○",
   surface: "◇",
   rewind: "↺",
-  swap: "↔",
+  swap: "⇄",
   promote: "⇧",
   paused: "‖",
   edit: "✎",
@@ -74,6 +78,10 @@ const NERD_ICONS: Readonly<Record<IconName, string>> = Object.freeze({
   close: "\u{EA76}",
   moveRight: "\u{F0054}",
   moveLeft: "\u{F004D}",
+  splitPane: "⊟",
+  pagePrev: "‹",
+  pageNext: "›",
+  arrowDown: "↓",
 });
 
 const UNICODE_ICONS: Readonly<Record<IconName, string>> = Object.freeze({
@@ -98,7 +106,7 @@ const UNICODE_ICONS: Readonly<Record<IconName, string>> = Object.freeze({
   pending: "○",
   surface: "◇",
   rewind: "↺",
-  swap: "↔",
+  swap: "⇄",
   promote: "⇧",
   paused: "‖",
   edit: "✎",
@@ -111,6 +119,10 @@ const UNICODE_ICONS: Readonly<Record<IconName, string>> = Object.freeze({
   close: "×",
   moveRight: "→",
   moveLeft: "←",
+  splitPane: "⊟",
+  pagePrev: "‹",
+  pageNext: "›",
+  arrowDown: "↓",
 });
 
 const ASCII_ICONS: Readonly<Record<IconName, string>> = Object.freeze({
@@ -148,6 +160,10 @@ const ASCII_ICONS: Readonly<Record<IconName, string>> = Object.freeze({
   close: "x",
   moveRight: "->",
   moveLeft: "<-",
+  splitPane: "split",
+  pagePrev: "<",
+  pageNext: ">",
+  arrowDown: "v",
 });
 
 export const ICON_TABLES: Readonly<Record<IconTier, Readonly<Record<IconName, string>>>> =

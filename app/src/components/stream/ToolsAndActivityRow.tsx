@@ -45,9 +45,9 @@ function toolStatusIcon(item: TranscriptItem): IconName {
 }
 
 function toolStatusTone(item: TranscriptItem, external: boolean): SemanticTone {
-  if (external) return "skill";
   if (item.status === "aborted") return "warning";
   if (item.isError) return "danger";
+  if (external) return "skill";
   if (item.status === "running") return "primary";
   if (item.status === "planned") return "neutral";
   return "success";
@@ -95,8 +95,8 @@ export function ToolsAndActivityRow(props: {
   );
   // ~keep 错误/中止属于高关注步骤，保留 2px 语义竖条；其余常规工具行仅低对比色带。
   const attentionTone = computed<SemanticTone | null>(() => {
-    if (props.item().isError) return "danger";
     if (props.item().status === "aborted") return "warning";
+    if (props.item().isError) return "danger";
     return null;
   });
 

@@ -1,7 +1,7 @@
 // ~keep
 // Composer：左侧恒定提示符、多行输入与历史、三色补全、粘贴折叠与多模态附件、Running 键位、Follow-up 队列气泡与统一 Esc 路由。
 
-import { computed, effect, keymap, platform, signal, Text, View, type PasteEvent } from "nsh";
+import { computed, effect, keymap, platform, signal, Text, View } from "nsh";
 import { findCommand } from "../commands";
 import { ACTION_IDS } from "../keymap";
 import { DOCK_MIN_COLS } from "../navigation";
@@ -16,6 +16,7 @@ import {
 } from "../ui";
 import { CompletionMenu } from "./CompletionMenu";
 import {
+  handleComposerPaste,
   submitComposerDraft,
   useComposerCompletion,
   useComposerHistory,
@@ -45,18 +46,6 @@ function formatByteSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KiB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
-}
-
-function uint8ToBase64(bytes: Uint8Array): string {
-  let binary = "";
-  const chunk = 0x8000;
-  for (let offset = 0; offset < bytes.length; offset += chunk) {
-    const slice = bytes.subarray(offset, offset + chunk);
-    for (let index = 0; index < slice.length; index += 1) {
-      binary += String.fromCharCode(slice[index]);
-    }
-  }
-  return btoa(binary);
 }
 
 function textColumns(value: string): number {
@@ -169,63 +158,16 @@ export function Composer(props: { store: AppStore }) {
   };
 
   const editQueuedItem = (item: FollowUpItem) => {
+    if (props.store.composerDraft().trim().length > 0) {
+      props.store.pushToast("当前已有草稿，未覆盖队列内容", "warning");
+      return;
+    }
     props.store.setComposerDraft(item.content);
     for (const ref of item.attachments ?? []) {
       props.store.addComposerAttachment(ref);
     }
     props.store.removeFollowUp(item.thread_id, item.id);
     props.store.requestComposerFocus();
-  };
-
-  const uploadPastedFiles = async (files: File[]) => {
-    const capturedThread = threadId();
-    const capturedGeneration = props.store.composerGeneration();
-    for (const file of files) {
-      if (file.size > MAX_CAS_BLOB_BYTES) {
-        props.store.pushToast(
-          `粘贴文件过大：${file.name || "未命名文件"}`,
-          "error",
-        );
-        continue;
-      }
-      try {
-        const buffer = await file.arrayBuffer();
-        const data = uint8ToBase64(new Uint8Array(buffer));
-        const ref = await props.store.putCasBlob({
-          data_base64: data,
-          content_type: file.type || "application/octet-stream",
-          filename: file.name || null,
-        });
-        if (ref) {
-          props.store.addComposerAttachmentFor(ref, capturedThread, capturedGeneration);
-        }
-      } catch (err) {
-        props.store.pushToast(
-          `附件读取失败：${err instanceof Error ? err.message : String(err)}`,
-          "error",
-        );
-      }
-    }
-  };
-
-  const handlePaste = (event: PasteEvent) => {
-    if (props.store.isReadOnly()) return;
-    if (event.tooLarge.length > 0) {
-      props.store.pushToast(`粘贴文件过大：${event.tooLarge[0].name}`, "error");
-    }
-    if (event.files.length > 0) {
-      void uploadPastedFiles(event.files);
-    }
-    if (event.uris.length > 0 && event.files.length === 0 && event.text === "") {
-      props.store.pushToast("不支持本地文件路径粘贴", "error");
-    }
-    const text = event.text ?? "";
-    if (text.length === 0) return;
-    if (text.split("\n").length > 10) {
-      props.store.addComposerPasteChip(text);
-      return;
-    }
-    props.store.setComposerDraft(`${props.store.composerDraft()}${text}`);
   };
 
   // ~keep 键位按 store.keybindings 动态注册；仅在无模态浮层时生效，避免弹窗内输入被底层 Composer 截获。
@@ -308,25 +250,36 @@ export function Composer(props: { store: AppStore }) {
     // ~keep 扣除 Composer 左右内边距与 FacetSurface 竖条/内边距后，留出安全余量保证单行不折行。
     return Math.max(16, cols - 12);
   };
+  const bindingLabel = (actionId: string, fallback: string) => {
+    const row = props.store.keybindings().find((item) => item.actionId === actionId);
+    return shortcutLabel(row?.binding ?? fallback);
+  };
   const hintPlan = () => {
-    const altEnter = shortcutLabel("alt+enter");
-    const newline = `${shortcutLabel("shift+enter")}/${shortcutLabel("ctrl+j")}`;
-    const editKey = shortcutLabel("ctrl+g");
-    const escape = shortcutLabel("escape");
+    const altEnter = bindingLabel(ACTION_IDS.composerFollowUp, "alt+enter");
+    const newline = platform.idiom === "terminal"
+      ? `${bindingLabel(ACTION_IDS.composerNewline, "shift+enter")}/${bindingLabel(
+          ACTION_IDS.composerNewlineFallback,
+          "ctrl+j",
+        )}`
+      : bindingLabel(ACTION_IDS.composerNewline, "shift+enter");
+    const editKey = bindingLabel(ACTION_IDS.composerEditorModal, "ctrl+g");
+    const escape = bindingLabel(ACTION_IDS.composerCancel, "escape");
     const enter = isRunning() ? "Enter 插队" : "Enter 发送";
     const full = `${enter} · ${altEnter} ${
       isRunning() ? "排队" : "加入队列"
     } · ${newline} 换行 · ${editKey} 编辑`;
     const compact = `${enter} · ${altEnter} 排队 · ${newline} 换行 · ${editKey} 编辑`;
-    const narrow = `${enter} · ${altEnter} 排队 · ${shortcutLabel("ctrl+j")} 换行`;
+    const narrow = `${enter} · ${altEnter} 排队 · ${bindingLabel(
+      ACTION_IDS.composerNewlineFallback,
+      "ctrl+j",
+    )} 换行`;
     const minimal = `${enter} · ${altEnter} 排队`;
-    const fullEsc = `${escape} 取消`;
-    const compactEsc = `${escape} 取消`;
+    const escHint = isRunning() ? `${escape} 取消` : "";
     const candidates = [
-      { left: full, right: fullEsc },
-      { left: compact, right: compactEsc },
-      { left: narrow, right: compactEsc },
-      { left: minimal, right: compactEsc },
+      { left: full, right: escHint },
+      { left: compact, right: escHint },
+      { left: narrow, right: escHint },
+      { left: minimal, right: escHint },
       { left: minimal, right: "" },
     ];
     const budget = hintBudgetCols();
@@ -341,7 +294,12 @@ export function Composer(props: { store: AppStore }) {
   return (
     <If when={!props.store.isReadOnly()}>
       {() => (
-        <View testID={COMPOSER_IDS.root} class="gap-1 px-3 pb-1">
+        <View
+          testID={COMPOSER_IDS.root}
+          class={`gap-1 px-3 pb-1 ${
+            platform.idiom === "terminal" ? "" : "w-full max-w-4xl mx-auto"
+          }`}
+        >
           <If when={queuePaused() && queue().length > 0}>
             {() => (
               <FacetSurface tone="warning" elevation="well" testID={COMPOSER_IDS.followupPaused}>
@@ -451,7 +409,7 @@ export function Composer(props: { store: AppStore }) {
             )}
           </If>
 
-          <FacetSurface tone="primary" elevation="well">
+          <FacetSurface tone={isRunning() ? "warning" : "primary"} elevation="well">
             <If
               when={
                 props.store.composerPasteChips().length > 0 ||
@@ -492,7 +450,7 @@ export function Composer(props: { store: AppStore }) {
                             accessibilityLabel="移除粘贴文本"
                             onPress={() => props.store.removeComposerPasteChip(chip().id)}
                           >
-                            <Icon name="error" tone="neutral" size="xs" />
+                            <Icon name="close" tone="neutral" size="xs" />
                           </Button>
                         </View>
                         <If when={chip().expanded}>
@@ -525,7 +483,7 @@ export function Composer(props: { store: AppStore }) {
                           accessibilityLabel="移除附件"
                           onPress={() => props.store.removeComposerAttachment(ref().blake3)}
                         >
-                          <Icon name="error" tone="neutral" size="xs" />
+                          <Icon name="close" tone="neutral" size="xs" />
                         </Button>
                       </View>
                     )}
@@ -538,7 +496,7 @@ export function Composer(props: { store: AppStore }) {
               <Icon
                 testID={COMPOSER_IDS.prompt}
                 name="prompt"
-                tone="primary"
+                tone={isRunning() ? "warning" : "primary"}
                 size="sm"
               />
               <Input
@@ -562,7 +520,7 @@ export function Composer(props: { store: AppStore }) {
                   props.store.setComposerDraft(value);
                 }}
                 onSubmit={({ text }) => handleSubmit(text)}
-                onPaste={handlePaste}
+                onPaste={(event) => handleComposerPaste(props.store, event)}
                 onFocus={() => props.store.setFocusZone("composer")}
                 onSelectionChange={({ start, end }) => {
                   selectionStart.set(start);

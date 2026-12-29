@@ -4,7 +4,7 @@
 import { computed, effect, List, platform, Text, View } from "nsh";
 import { resolveToolRenderer } from "../registry";
 import type { AppStore, TranscriptItem } from "../store";
-import { Badge, Button, LAYOUT, safeHandler } from "../ui";
+import { Badge, Button, Icon, LAYOUT, safeHandler } from "../ui";
 import { AssistantAndMermaidRow } from "./stream/AssistantAndMermaidRow";
 import { DiffAndWriteRow } from "./stream/DiffAndWriteRow";
 import { ExecAndCodeModeRow } from "./stream/ExecAndCodeModeRow";
@@ -163,7 +163,7 @@ export function Transcript(props: { store: AppStore }) {
   });
 
   return (
-    <View class="flex-1">
+    <View class="relative flex-1 min-h-0">
       <List
         testID={TRANSCRIPT_IDS.root}
         class="flex-1 focus-visible:outline-2 focus-visible:outline-ring"
@@ -171,7 +171,11 @@ export function Transcript(props: { store: AppStore }) {
         onFocus={() => props.store.setFocusZone("transcript")}
         each={entries()}
         keyExtractor={(entry) => entryKey(entry)}
-        contentClass={isTerminal ? "gap-4 py-2" : "gap-4 py-3"}
+        contentClass={
+          isTerminal
+            ? "gap-4 py-2"
+            : "gap-4 py-3 w-full max-w-4xl mx-auto"
+        }
         fadingEdgeLength={isTerminal ? undefined : LAYOUT.streamFadingEdgePt}
         initialScrollAtEnd
         maintainVisibleContentPosition={{
@@ -220,18 +224,30 @@ export function Transcript(props: { store: AppStore }) {
         {() => (
           <View
             testID={TRANSCRIPT_IDS.jumpBar}
-            class="flex-row items-center justify-end gap-2 px-3 pb-1"
+            class={`flex-row items-center justify-end gap-2 ${
+              isTerminal ? "px-3 pb-1" : ""
+            }`}
+            style={
+              isTerminal
+                ? undefined
+                : { position: "absolute", right: 12, bottom: 8 }
+            }
           >
             <If when={unread() > 0}>
               {() => <Badge testID={TRANSCRIPT_IDS.unreadCount} label={`${unread()} 条新动态`} tone="primary" subtle />}
             </If>
             <Button
               testID={TRANSCRIPT_IDS.jumpToBottom}
-              label="↓ 回到最新"
+              accessibilityLabel="回到最新"
               variant="primary"
               size="sm"
               onPress={jumpToBottom}
-            />
+            >
+              <View class="flex-row items-center gap-1">
+                <Icon name="arrowDown" tone="success" size="xs" />
+                <Text class="select-none text-xs">回到最新</Text>
+              </View>
+            </Button>
           </View>
         )}
       </If>

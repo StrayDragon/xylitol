@@ -2570,7 +2570,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     } catch (err) {
       pushItem({
         role: "system",
-        text: `上下文压缩失败：${errorMessage(err)}。当前纪元保持不变，可重新运行 /compact 重试。`,
+        text: `上下文压缩失败：${errorMessage(err)}。当前上下文保持不变，可重新运行 /compact 重试。`,
         isError: true,
       });
       return null;
@@ -2586,7 +2586,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     if (!resolved) {
       compactionAudit.set(null);
       compactionAuditRef.set(null);
-      compactionAuditError.set("当前纪元没有可用的压缩审计记录");
+      compactionAuditError.set("当前上下文没有可用的压缩审计记录");
       return;
     }
     if (resolved === compactionAuditRef() && compactionAudit() && !compactionAuditError()) return;

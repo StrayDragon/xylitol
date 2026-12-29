@@ -72,9 +72,7 @@ export function SelectableList<T>(props: UiSelectableListProps<T>) {
               variant="ghost"
               size="sm"
               selected={selected()}
-              class={`w-full flex-row items-center justify-between gap-2 rounded-(--radius) px-2 py-1 ${
-                selected() ? "bg-accent font-semibold" : ""
-              }`}
+              class="w-full flex-row items-center justify-between gap-2 rounded-(--radius) px-2 py-1"
               accessibilityLabel={props.itemAccessibilityLabel(item())}
               onPress={() => {
                 props.onSelectedIndexChange(index());

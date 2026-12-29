@@ -3,20 +3,14 @@
 
 import { effect, platform, signal, Text, View } from "nsh";
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-  TextView,
-} from "nsh/base";
-import {
   Button,
   Checkbox,
+  DataTable,
   FacetSurface,
+  Icon,
   Input,
   Link,
+  MarkdownView,
   Radio,
   RadioGroup,
   safeAsyncHandler,
@@ -92,6 +86,22 @@ function hasRichView(payload: SurfacePayload): boolean {
 export function SurfaceCard(props: SurfaceCardProps) {
   const hasRich = () => hasRichView(props.payload);
   const blocks = () => props.payload.blocks ?? [];
+  const inputCommits = new Map<string, () => void>();
+  const flushInputs = () => {
+    for (const commit of inputCommits.values()) commit();
+  };
+  const runAction = (action: SurfaceAction) => {
+    flushInputs();
+    props.onAction(props.payload, action);
+  };
+  const actionVariant = (
+    style: string | null | undefined,
+  ): "primary" | "secondary" | "danger" | "ghost" => {
+    if (style === "primary") return "primary";
+    if (style === "secondary") return "secondary";
+    if (style === "danger") return "danger";
+    return "ghost";
+  };
 
   return (
     <FacetSurface
@@ -101,14 +111,15 @@ export function SurfaceCard(props: SurfaceCardProps) {
       class="gap-2"
     >
       <View class="flex-row items-center gap-2">
-        <Text testID={SURFACE_CARD_IDS.title} class="text-sm font-semibold text-foreground">
+        <Icon name="surface" tone="primary" size="xs" />
+        <Text testID={SURFACE_CARD_IDS.title} class="select-none text-sm font-semibold text-foreground">
           {props.payload.title ?? props.payload.kind}
         </Text>
         <If when={props.readOnly}>
           {() => (
             <Text
               testID={SURFACE_CARD_IDS.viewerBadge(props.payload.surface_id)}
-              class="text-xs text-muted-foreground"
+              class="select-none text-xs text-muted-foreground"
             >
               只读围观
             </Text>
@@ -116,7 +127,7 @@ export function SurfaceCard(props: SurfaceCardProps) {
         </If>
         <Text
           testID={SURFACE_CARD_IDS.revision(props.payload.surface_id)}
-          class="text-xs text-muted-foreground"
+          class="select-none text-xs text-muted-foreground"
         >
           {`rev ${props.payload.revision ?? 0}`}
         </Text>
@@ -130,12 +141,18 @@ export function SurfaceCard(props: SurfaceCardProps) {
             revision={props.payload.revision ?? 0}
             readOnly={props.readOnly}
             onPatch={props.onPatch}
+            registerInputCommit={(blockId, commit) => {
+              inputCommits.set(blockId, commit);
+            }}
+            unregisterInputCommit={(blockId) => {
+              inputCommits.delete(blockId);
+            }}
           />
         )}
       </Each>
       <If when={blocks().length === 0 && !hasRich()}>
         {() => (
-          <Text testID={SURFACE_CARD_IDS.fallback} class="text-xs text-muted-foreground">
+          <Text testID={SURFACE_CARD_IDS.fallback} class="select-none text-xs text-muted-foreground">
             {props.payload.fallback_text || props.payload.state_text}
           </Text>
         )}
@@ -149,8 +166,8 @@ export function SurfaceCard(props: SurfaceCardProps) {
                   testID={SURFACE_CARD_IDS.action(props.payload.surface_id, action().id)}
                   label={action().label}
                   disabled={props.readOnly}
-                  variant={action().style === "primary" ? "primary" : "ghost"}
-                  onPress={() => props.onAction(props.payload, action())}
+                  variant={actionVariant(action().style)}
+                  onPress={() => runAction(action())}
                 />
               )}
             </Each>
@@ -218,7 +235,7 @@ function RichSurface(props: {
         testID={SURFACE_CARD_IDS.richFallbackNotice(props.payload.surface_id)}
         class="text-xs text-muted-foreground"
       >
-        富视图已降级为状态文本与结构化操作
+        {isTerminal ? "富视图已降级为状态文本与结构化操作" : "包含交互富视图，可按需打开"}
       </Text>
       <Text
         testID={SURFACE_CARD_IDS.stateText(props.payload.surface_id)}
@@ -314,13 +331,20 @@ function BlockView(props: {
   revision: number;
   readOnly: boolean;
   onPatch: PatchHandler;
+  registerInputCommit?: (blockId: string, commit: () => void) => void;
+  unregisterInputCommit?: (blockId: string) => void;
 }) {
   const draft = signal(props.block.type === "input" ? props.block.value : "");
   let lastCommittedValue = props.block.type === "input" ? props.block.value : "";
   effect(() => {
-    if (props.block.type === "input") {
-      draft.set(props.block.value);
-      lastCommittedValue = props.block.value;
+    if (props.block.type !== "input") return;
+    const next = props.block.value;
+    // ~keep 仅未脏的输入跟随服务端新值；用户尚未提交的草稿不被同卡刷新静默覆盖。
+    if (draft() === lastCommittedValue) {
+      draft.set(next);
+      lastCommittedValue = next;
+    } else if (next === draft()) {
+      lastCommittedValue = next;
     }
   });
 
@@ -336,6 +360,13 @@ function BlockView(props: {
     );
   };
 
+  effect(() => {
+    if (props.block.type !== "input" || !props.registerInputCommit) return;
+    const blockId = props.block.id;
+    props.registerInputCommit(blockId, () => commitInput(draft()));
+    return () => props.unregisterInputCommit?.(blockId);
+  });
+
   const isKnown = () => KNOWN_BLOCK_TYPES.has(blockTypeOf(props.block));
 
   return (
@@ -343,9 +374,8 @@ function BlockView(props: {
       <View testID={SURFACE_CARD_IDS.block(props.surfaceId, props.index)} class="gap-1">
         <If when={props.block.type === "markdown"}>
           {() => (
-            <TextView
+            <MarkdownView
               markdown={props.block.type === "markdown" ? props.block.text : ""}
-              selectable
               class="text-xs text-foreground"
             />
           )}
@@ -463,7 +493,7 @@ function BlockView(props: {
         <If when={props.block.type === "input"}>
           {() => (
             <View class="gap-1">
-              <Text class="text-xs text-muted-foreground">
+              <Text class="select-none text-xs text-muted-foreground">
                 {props.block.type === "input" ? props.block.label : ""}
               </Text>
               <Input
@@ -487,57 +517,11 @@ function BlockView(props: {
         </If>
         <If when={props.block.type === "table"}>
           {() => (
-            <View class="gap-0">
-              <Table
-                accessibilityLabel={
-                  props.block.type === "table" ? "表格" : undefined
-                }
-                class="flex-col gap-0"
-              >
-                <If
-                  when={props.block.type === "table" && props.block.headers.length > 0}
-                >
-                  {() => (
-                    <TableHeader>
-                      <TableRow class="flex-row">
-                        <Each
-                          of={props.block.type === "table" ? props.block.headers : []}
-                          key="index"
-                        >
-                          {(header) => (
-                            <TableHead class="flex-1 bg-surface-code px-2 py-0.5">
-                              <Text class="text-xs font-semibold text-foreground">
-                                {header()}
-                              </Text>
-                            </TableHead>
-                          )}
-                        </Each>
-                      </TableRow>
-                    </TableHeader>
-                  )}
-                </If>
-                <TableBody class="gap-0">
-                  <Each
-                    of={props.block.type === "table" ? props.block.rows : []}
-                    key="index"
-                  >
-                    {(row) => (
-                      <TableRow class="flex-row">
-                        <Each of={row()} key="index">
-                          {(cell) => (
-                            <TableCell class="flex-1 px-2 py-0.5">
-                              <Text class="select-text text-xs text-foreground">
-                                {cell()}
-                              </Text>
-                            </TableCell>
-                          )}
-                        </Each>
-                      </TableRow>
-                    )}
-                  </Each>
-                </TableBody>
-              </Table>
-            </View>
+            <DataTable
+              accessibilityLabel="表格"
+              headers={props.block.type === "table" ? props.block.headers : []}
+              rows={props.block.type === "table" ? props.block.rows : []}
+            />
           )}
         </If>
       </View>

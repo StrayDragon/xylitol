@@ -6,7 +6,9 @@ import type { CompletionRow } from "./completion";
 import { completionWindow } from "./composerShared";
 import {
   Button,
+  FacetSurface,
   Icon,
+  MOTION_CLASSES,
   TONE_CLASSES,
 } from "../ui";
 import { completionIcon, completionKindLabel } from "./completion";
@@ -34,7 +36,12 @@ export function CompletionMenu(props: CompletionMenuProps) {
   );
 
   return (
-    <View testID={props.testID} class="gap-0.5 rounded-(--radius) bg-popover p-1">
+    <FacetSurface
+      testID={props.testID}
+      tone="primary"
+      elevation="well"
+      class={`gap-0.5 ${MOTION_CLASSES.hoverSurface}`}
+    >
       <View class="flex-row items-center justify-between gap-2 px-1">
         <Text class="select-none text-xs text-muted-foreground">
           {total() > visible().rows.length
@@ -53,16 +60,14 @@ export function CompletionMenu(props: CompletionMenuProps) {
               testID={props.itemTestID(row().key)}
               variant="ghost"
               selected={props.selectedIndex() === globalIndex()}
-              class={`w-full flex-row items-center justify-between rounded-(--radius) px-2 py-1 selected:bg-accent selected:font-semibold ${
-                props.selectedIndex() === globalIndex() ? "bg-accent font-semibold" : ""
-              }`}
+              class="w-full flex-row items-center justify-between rounded-(--radius) px-2 py-1"
               accessibilityLabel={`${row().label} ${row().description}`}
               onPress={() => {
                 props.onSelect(globalIndex());
                 props.onAccept(row(), globalIndex());
               }}
             >
-              <View class="flex-row items-center gap-1.5">
+              <View class="min-w-0 flex-1 flex-row items-center gap-1.5">
                 <Icon
                   name={completionIcon(row().tone)}
                   tone={row().tone}
@@ -80,13 +85,13 @@ export function CompletionMenu(props: CompletionMenuProps) {
                   {row().description}
                 </Text>
               </View>
-              <Text class="select-none text-xs text-muted-foreground">
+              <Text class="shrink-0 select-none text-xs text-muted-foreground">
                 {completionKindLabel(row().tone)}
               </Text>
             </Button>
           );
         }}
       </Each>
-    </View>
+    </FacetSurface>
   );
 }

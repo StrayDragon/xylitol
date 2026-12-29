@@ -58,6 +58,7 @@ export interface TraceToolCall extends TraceNodeBase {
   outputText?: string;
   isError?: boolean;
   exitCode?: number | null;
+  durationMs?: number;
   reason?: string;
 }
 
@@ -408,6 +409,7 @@ export function buildTraceTree(facts: readonly FactEnvelope[]): TraceThread {
           existing.outputText = payloadText(payload.output);
           existing.isError = payload.is_error;
           existing.exitCode = payload.exit_code ?? null;
+          existing.durationMs = payload.duration_ms;
           touch(existing, env.global_seq);
         } else {
           const step = ensureStep(env, currentStepIndex());
@@ -425,6 +427,7 @@ export function buildTraceTree(facts: readonly FactEnvelope[]): TraceThread {
             outputText: payloadText(payload.output),
             isError: payload.is_error,
             exitCode: payload.exit_code ?? null,
+            durationMs: payload.duration_ms,
           };
           step.toolCalls.push(node);
           addChild(step, node);
@@ -439,6 +442,7 @@ export function buildTraceTree(facts: readonly FactEnvelope[]): TraceThread {
           existing.status = "aborted";
           existing.reason = payload.reason;
           existing.isError = true;
+          existing.durationMs = payload.duration_ms;
           touch(existing, env.global_seq);
         } else {
           const step = ensureStep(env, currentStepIndex());
@@ -455,6 +459,7 @@ export function buildTraceTree(facts: readonly FactEnvelope[]): TraceThread {
             status: "aborted",
             reason: payload.reason,
             isError: true,
+            durationMs: payload.duration_ms,
           };
           step.toolCalls.push(node);
           addChild(step, node);
@@ -687,6 +692,9 @@ interface CollectedMetrics {
 
 function collectMetrics(node: TraceNode | null | undefined, metrics: CollectedMetrics): void {
   if (!node) return;
+  if (node.kind === "tool_call" && typeof node.durationMs === "number") {
+    metrics.durationMs = (metrics.durationMs ?? 0) + node.durationMs;
+  }
   if (node.kind === "llm_call") {
     if (!metrics.modelId && node.modelId) metrics.modelId = node.modelId;
     const debug = node.debugTrace;

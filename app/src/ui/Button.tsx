@@ -73,6 +73,7 @@ export function Button(props: UiButtonProps) {
     props.onPress?.();
   }, props.onError);
 
+  const selectedClass = "selected:bg-accent selected:font-semibold";
   return (
     <BaseButton
       ref={props.ref}
@@ -81,7 +82,7 @@ export function Button(props: UiButtonProps) {
       selected={props.selected}
       busy={props.busy}
       accessibilityLabel={props.accessibilityLabel ?? props.label ?? "按钮"}
-      class={`rounded-(--radius) focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.buttonPress} ${containerClass()} ${SIZE_CLASSES[size()]} ${props.class ?? ""}`}
+      class={`rounded-(--radius) focus-visible:outline-2 focus-visible:outline-ring ${MOTION_CLASSES.buttonPress} ${containerClass()} ${selectedClass} ${SIZE_CLASSES[size()]} ${props.class ?? ""}`}
       onPress={handlePress}
     >
       <If when={Boolean(props.children)} else={

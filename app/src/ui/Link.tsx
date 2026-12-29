@@ -36,7 +36,7 @@ export function Link(props: UiLinkProps) {
       disabled={props.disabled}
       accessibilityLabel={props.accessibilityLabel}
       accessibilityHint={props.accessibilityHint}
-      class={`text-xs text-primary underline ${props.class ?? ""}`}
+      class={`cursor-pointer text-xs text-primary underline ${props.class ?? ""}`}
       onOpen={props.onOpen ? handleOpen : undefined}
       onPress={props.onPress ? handlePress : undefined}
     >

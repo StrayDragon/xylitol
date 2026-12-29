@@ -5,7 +5,13 @@ export { Badge, type UiBadgeProps } from "./Badge";
 export { Button, type ButtonSize, type ButtonVariant, type UiButtonProps } from "./Button";
 export { Checkbox, type UiCheckboxProps } from "./Checkbox";
 export { CollapsibleRow, type UiCollapsibleRowProps } from "./CollapsibleRow";
+export { DataTable, type UiDataTableProps } from "./DataTable";
 export { Dialog, type UiDialogProps } from "./Dialog";
+export {
+  DiffCodeView,
+  diffLayoutForCols,
+  type UiDiffCodeViewProps,
+} from "./DiffCodeView";
 export { EditorView, type EditorSearch, type UiEditorProps } from "./EditorView";
 export { FacetSurface, type FacetElevation, type FacetSurfaceProps } from "./FacetSurface";
 export {
@@ -23,6 +29,7 @@ export {
 } from "./icons";
 export { Input, type UiInputProps } from "./Input";
 export { Link, type UiLinkProps } from "./Link";
+export { MarkdownView, type UiMarkdownViewProps } from "./MarkdownView";
 export { Menu, type UiMenuItem, type UiMenuProps } from "./Menu";
 export { MOTION_CLASSES, MOTION_DURATION_MS } from "./motion";
 export { Radio, RadioGroup, type UiRadioGroupProps, type UiRadioProps } from "./RadioGroup";
@@ -43,6 +50,7 @@ export {
   TONE_CLASSES,
   chromeBarHeightPt,
   colsFromPoints,
+  visibleMainCols,
   type SemanticTone,
   type ToneClasses,
 } from "./tokens";

@@ -3,6 +3,7 @@
 
 import { Text, type JSX } from "nsh";
 import { Menu as BaseMenu, MenuItem } from "nsh/base";
+import { POPUP_MOTION } from "./motion";
 import { safeHandler, type HandlerErrorSink } from "./safe";
 import { SURFACE_CLASSES } from "./tokens";
 
@@ -43,23 +44,31 @@ export function Menu(props: UiMenuProps) {
       testID={props.testID}
       open={props.open}
       accessibilityLabel={props.accessibilityLabel}
-      popupClass={props.popupClass ?? "rounded-(--radius) bg-popover p-1"}
+      popupClass={`${props.popupClass ?? SURFACE_CLASSES.popup} ${POPUP_MOTION.transitionClass}`}
+      popupStartingStyle={POPUP_MOTION.startStyle()}
+      popupEndingStyle={POPUP_MOTION.endStyle()}
       trigger={props.trigger}
       onOpenChange={handleOpenChange}
     >
-      {props.items.map((item) => (
-        <MenuItem
-          testID={item.testID}
-          role="menuitemradio"
-          checked={item.selected === true}
-          disabled={item.disabled === true}
-          accessibilityLabel={item.label}
-          class={item.selected ? SURFACE_CLASSES.listRowSelected : SURFACE_CLASSES.listRow}
-          onSelect={() => handleSelect(item.id)}
-        >
-          <Text class="select-none text-xs">{item.label}</Text>
-        </MenuItem>
-      ))}
+      <Each of={props.items} key={(item) => item.id}>
+        {(item) => (
+          <MenuItem
+            testID={item().testID}
+            role="menuitemradio"
+            checked={item().selected === true}
+            disabled={item().disabled === true}
+            accessibilityLabel={item().label}
+            class={
+              item().selected
+                ? SURFACE_CLASSES.listRowSelected
+                : SURFACE_CLASSES.listRow
+            }
+            onSelect={() => handleSelect(item().id)}
+          >
+            <Text class="select-none text-xs">{item().label}</Text>
+          </MenuItem>
+        )}
+      </Each>
     </BaseMenu>
   );
 }

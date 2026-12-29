@@ -1,11 +1,13 @@
 // ~keep
 // 榜样组件：右上角非抢焦点瞬态通知浮层。实证 nsh 0.11.0 TUI ToastStack 会覆盖底栏输入框，故 TUI 固定用非可聚焦 Overlay 并在顶栏展开时下移 1 行避让。
 
-import { Overlay, platform, Text, View } from "nsh";
+import { Overlay, platform, reduceMotion, Text, View } from "nsh";
+import { Button } from "./Button";
 import { Toast, ToastStack } from "nsh/base";
 import type { ToastItem, ToastVariant } from "../store";
 import { Icon } from "./Icon";
 import type { IconName, IconTier } from "./icons";
+import { POPUP_MOTION } from "./motion";
 import { chromeBarHeightPt, LAYOUT, TONE_CLASSES, type SemanticTone } from "./tokens";
 
 export const TOAST_IDS = {
@@ -33,6 +35,7 @@ export interface ToastOverlayProps {
   toasts: () => ToastItem[];
   headerVisible?: () => boolean;
   iconTier?: IconTier;
+  onDismiss?: (id: string) => void;
 }
 
 export function ToastOverlay(props: ToastOverlayProps) {
@@ -115,9 +118,9 @@ export function ToastOverlay(props: ToastOverlayProps) {
                   <Toast
                     transitionStatus="present"
                     accessibilityLabel={item().message}
-                    startingClass="opacity-0"
-                    endingClass="opacity-0"
-                    class="transition-opacity duration-200 ease-out motion-reduce:transition-none"
+                    startingClass={reduceMotion() ? undefined : POPUP_MOTION.startClass}
+                    endingClass={reduceMotion() ? undefined : POPUP_MOTION.endClass}
+                    class={POPUP_MOTION.transitionClass}
                   >
                     <View
                       testID={TOAST_IDS.item(item().id)}
@@ -126,10 +129,18 @@ export function ToastOverlay(props: ToastOverlayProps) {
                       <Icon name={iconName()} tone={toneKey()} size="xs" iconTier={props.iconTier} />
                       <Text
                         testID={TOAST_IDS.message}
-                        class={`select-none text-xs font-semibold ${tone().text}`}
+                        class={`min-w-0 flex-1 select-none text-xs font-semibold ${tone().text}`}
                       >
                         {item().message}
                       </Text>
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        accessibilityLabel="关闭通知"
+                        onPress={() => props.onDismiss?.(item().id)}
+                      >
+                        <Icon name="close" tone="neutral" size="xs" iconTier={props.iconTier} />
+                      </Button>
                     </View>
                   </Toast>
                 );

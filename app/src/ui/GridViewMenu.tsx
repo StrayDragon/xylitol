@@ -6,8 +6,9 @@ import { platform, Text, View, type JSX, type ViewRef } from "nsh";
 import { Popover } from "nsh/base";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
+import { POPUP_MOTION } from "./motion";
 import { safeHandler, type HandlerErrorSink } from "./safe";
-import { LAYOUT } from "./tokens";
+import { LAYOUT, SURFACE_CLASSES } from "./tokens";
 
 export interface UiGridViewMenuItem {
   readonly id: string;
@@ -32,6 +33,7 @@ export interface UiGridViewMenuProps {
   pageCount: number;
   initialPage: number;
   columns: number;
+  align?: "start" | "end";
   onPageChange: (page: number) => void;
   onOpenChange: (open: boolean) => void;
   onSelect: (id: string) => void;
@@ -45,9 +47,6 @@ export interface UiGridViewMenuProps {
   pageTestID?: string;
   onError?: HandlerErrorSink;
 }
-
-const TUI_PAGE_PREV = "‹";
-const TUI_PAGE_NEXT = "›";
 
 export function GridViewMenu(props: UiGridViewMenuProps) {
   const isTerminal = platform.idiom === "terminal";
@@ -91,18 +90,17 @@ export function GridViewMenu(props: UiGridViewMenuProps) {
     return out;
   };
 
-  const prevGlyph = () => TUI_PAGE_PREV;
-  const nextGlyph = () => TUI_PAGE_NEXT;
-
   return (
     <Popover
       open={props.open}
       placement="bottom"
-      align="start"
+      align={props.align ?? "start"}
       offset={4}
       onOpenChange={handleOpenChange}
       onOpen={handleOpen}
-      popupClass="rounded-(--radius) bg-popover p-1"
+      popupClass={`${SURFACE_CLASSES.popup} ${POPUP_MOTION.transitionClass}`}
+      popupStartingStyle={POPUP_MOTION.startStyle()}
+      popupEndingStyle={POPUP_MOTION.endStyle()}
       trigger={props.trigger}
     >
       <View
@@ -136,20 +134,12 @@ export function GridViewMenu(props: UiGridViewMenuProps) {
                       size="sm"
                       selected={item().selected === true}
                       disabled={item().disabled === true}
-                      class={`min-w-0 flex-1 justify-start px-1.5 ${
-                        item().selected === true
-                          ? "bg-primary/15 font-semibold text-primary hover:bg-primary/20"
-                          : ""
-                      }`}
+                      class="min-w-0 flex-1 justify-start px-1.5"
                       accessibilityLabel={item().accessibilityLabel}
                       onPress={() => handleSelect(item().id)}
                     >
                       <Text
-                        class={`min-w-0 flex-1 select-none text-xs ${
-                          item().selected === true
-                            ? "font-semibold text-primary"
-                            : "text-foreground"
-                        }`}
+                        class="min-w-0 flex-1 select-none text-xs text-foreground"
                         style={{ numberOfLines: 1 }}
                       >
                         {item().label}
@@ -199,14 +189,7 @@ export function GridViewMenu(props: UiGridViewMenuProps) {
                 accessibilityLabel="上一页"
                 onPress={() => handlePage(props.page - 1)}
               >
-                <If
-                  when={isTerminal}
-                  else={<Icon name="moveLeft" tone="primary" size="xs" />}
-                >
-                  {() => (
-                    <Text class="select-none text-xs text-primary">{prevGlyph()}</Text>
-                  )}
-                </If>
+                <Icon name="pagePrev" tone="primary" size="xs" />
               </Button>
               <Text
                 testID={props.pageTestID}
@@ -222,14 +205,7 @@ export function GridViewMenu(props: UiGridViewMenuProps) {
                 accessibilityLabel="下一页"
                 onPress={() => handlePage(props.page + 1)}
               >
-                <If
-                  when={isTerminal}
-                  else={<Icon name="moveRight" tone="primary" size="xs" />}
-                >
-                  {() => (
-                    <Text class="select-none text-xs text-primary">{nextGlyph()}</Text>
-                  )}
-                </If>
+                <Icon name="pageNext" tone="primary" size="xs" />
               </Button>
             </View>
           )}

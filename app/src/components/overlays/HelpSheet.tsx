@@ -56,7 +56,7 @@ export function HelpSheet(props: { store: AppStore }) {
               {(command) => (
                 <View
                   testID={OVERLAY_IDS.helpCommand(command().id)}
-                  class="gap-0.5 rounded-(--radius) px-2 py-1 hover:bg-accent"
+                  class="gap-0.5 rounded-(--radius) px-2 py-1"
                 >
                   <View class="flex-row items-center justify-between gap-2">
                     <Text
@@ -96,7 +96,7 @@ export function HelpSheet(props: { store: AppStore }) {
               {(action) => (
                 <View
                   testID={OVERLAY_IDS.helpShortcut(action().id)}
-                  class="flex-row items-center justify-between gap-2 rounded-(--radius) px-2 py-1 hover:bg-accent"
+                  class="flex-row items-center justify-between gap-2 rounded-(--radius) px-2 py-1"
                 >
                   <Text
                     class="select-none text-xs text-foreground"

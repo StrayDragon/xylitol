@@ -219,7 +219,6 @@ export function CommandPalette(props: { store: AppStore }) {
                       variant="ghost"
                       size="sm"
                       selected={selectedAction() === actionId()}
-                      class={selectedAction() === actionId() ? "bg-accent font-semibold" : undefined}
                       label={getAction(actionId())?.title ?? actionId()}
                       onPress={() => selectedAction.set(actionId())}
                     />

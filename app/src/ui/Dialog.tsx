@@ -1,7 +1,7 @@
 // ~keep
 // 受控弹窗壳：基于 nsh 0.11 原生 Dialog 构建（无 Modal），统一 closeOnEscape / closeOnBackdropPress、Web 滚动容器与关闭按钮。
 
-import { platform, Scroll, Text, View, windowSize, type JSX } from "nsh";
+import { platform, reduceMotion, Scroll, Text, View, windowSize, type JSX } from "nsh";
 import { Dialog as BaseDialog, type DialogChangeReason } from "nsh/base";
 import { Button } from "./Button";
 import { FacetSurface } from "./FacetSurface";
@@ -69,6 +69,7 @@ export function Dialog(props: UiDialogProps) {
       role={props.role ?? "dialog"}
       accessibilityLabel={props.title}
       closeOnEscape={props.closeOnEscape ?? true}
+      animation={reduceMotion() ? "none" : "fade"}
       closeOnBackdropPress={props.closeOnBackdropPress ?? (!isTerminal && floating())}
       backdropClass={isTerminal && floating() ? undefined : "bg-background/60"}
       class={

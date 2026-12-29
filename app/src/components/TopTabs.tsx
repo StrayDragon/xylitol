@@ -36,9 +36,6 @@ export function TopTabs(props: { store: AppStore }) {
     props.store.nav().screen !== "S3_Inspect" &&
     props.store.docks()[edge].open &&
     canShowDocks(props.store.nav().context);
-  const dockSelectedClass = (edge: "left" | "right"): string | undefined =>
-    dockVisible(edge) ? "bg-accent font-semibold" : undefined;
-
   return (
     <If
       when={mode() === "minimal"}
@@ -110,7 +107,6 @@ export function TopTabs(props: { store: AppStore }) {
               variant="ghost"
               size="xs"
               selected={dockVisible("left")}
-              class={dockSelectedClass("left")}
               accessibilityLabel="切换左栏"
               onPress={() => props.store.toggleDock("left")}
             >
@@ -128,7 +124,6 @@ export function TopTabs(props: { store: AppStore }) {
               variant="ghost"
               size="xs"
               selected={dockVisible("right")}
-              class={dockSelectedClass("right")}
               accessibilityLabel="切换右栏"
               onPress={() => props.store.toggleDock("right")}
             >
