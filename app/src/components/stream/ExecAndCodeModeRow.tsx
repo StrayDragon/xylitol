@@ -26,7 +26,6 @@ import {
   parseObject,
   shortHash,
   stringField,
-  truncateOutput,
   utf8ByteLength,
 } from "./helpers";
 import { shortcutLabel } from "../shortcutLabel";
@@ -88,7 +87,9 @@ export function ExecAndCodeModeRow(props: { store: AppStore; item: () => Transcr
   const outputText = computed(
     () => props.item().outputText ?? props.item().text ?? "",
   );
+  const loadedTail = computed(() => Boolean(props.item().loadedTail));
   const fullOutput = computed(() => {
+    if (loadedTail()) return outputText();
     const chunks = visibleChunks()
       .map((chunk) => chunk.text)
       .join("");
@@ -100,13 +101,14 @@ export function ExecAndCodeModeRow(props: { store: AppStore; item: () => Transcr
       TOOL_PREVIEW_MAX_LINES,
     );
   });
-  const shownOutput = computed(() =>
-    boundToolOutputWindow(
+  const shownOutput = computed(() => {
+    if (loadedTail()) return outputText();
+    return boundToolOutputWindow(
       outputText(),
       TOOL_PREVIEW_MAX_CHARS,
       TOOL_PREVIEW_MAX_LINES,
-    ),
-  );
+    );
+  });
   const preview = computed(() => {
     return firstLine(fullOutput());
   });
@@ -351,7 +353,11 @@ export function ExecAndCodeModeRow(props: { store: AppStore; item: () => Transcr
                         testID={STREAM_IDS.runCodeOutput(props.item().id)}
                         class="select-text text-xs text-muted-foreground"
                       >
-                        {truncateOutput(outputText(), 4000) || "无输出"}
+                        {boundToolOutputWindow(
+                          outputText(),
+                          TOOL_PREVIEW_MAX_CHARS,
+                          TOOL_PREVIEW_MAX_LINES,
+                        ) || "无输出"}
                       </Text>
                     </CollapsibleRow>
                   </View>

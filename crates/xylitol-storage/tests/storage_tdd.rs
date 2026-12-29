@@ -372,7 +372,6 @@ async fn budget_exhausted_thread_resets_to_idle_on_epoch_compact_and_open() {
     fs::create_dir_all(&proj).expect("mkdir proj");
     let store = SqliteStorage::open(dir.path().join("store")).expect("open store");
 
-    // ~keep 熔断态线程收到压缩纪元事实后必须复位为 idle 且清零连续失败，避免 /compact 后死锁。
     store
         .append(cmd_for(
             "th_compact",

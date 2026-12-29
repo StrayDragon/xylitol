@@ -64,6 +64,7 @@
         var next = input.codePointAt(i);
         var nch = String.fromCodePoint(next);
         if (zwj) {
+          if (next < 0x20 || (next >= 0x7f && next <= 0x9f)) { zwj = false; break; }
           ch += nch; i += nch.length; zwj = false; prev = next; continue;
         }
         if (next === 0x200d) {

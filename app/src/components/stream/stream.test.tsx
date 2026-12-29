@@ -53,6 +53,8 @@ import {
 } from "./__tests__/MermaidWidthFixture";
 import { LARGE_OUTPUT_FIXTURE_IDS } from "./__tests__/LargeOutputStreamFixture";
 import { LARGE_STATIC_OUTPUT_FIXTURE_IDS } from "./__tests__/LargeStaticOutputFixture";
+import { EXEC_BOUNDS_FIXTURE_IDS } from "./__tests__/ExecBoundsFixture";
+import { MERMAID_CACHE_LIMIT } from "../../store/mediaAndMermaid";
 
 function envelope(seq: number, payload: FactPayload): FactEnvelope {
   return {
@@ -971,6 +973,67 @@ test("大输出渲染：流式 chunk 与静态输出分支共用预览字符/行
   expect(staticText.length <= TOOL_PREVIEW_MAX_CHARS).toBe(true);
   expect(staticText.split("\n").length <= TOOL_PREVIEW_MAX_LINES).toBe(true);
   staticView.dispose();
+});
+
+test("CAS 尾读展示不被初始预览反向截断且 run_code 返回值限制在 200 行内", async () => {
+  const view = await open("./__tests__/ExecBoundsFixture.tsx", {
+    width: 1280,
+    height: 2400,
+  });
+  expect(view.shows(byId(EXEC_BOUNDS_FIXTURE_IDS.root))).toBe(true);
+  await view.press(byId(STREAM_IDS.execCasTail("tool:tc_cas_bounds")));
+  await view.waitUntil(() =>
+    view
+      .texts(byId(STREAM_IDS.execOutput("tool:tc_cas_bounds")))
+      .join("")
+      .includes("TAIL_BOUNDS_MARKER"),
+  );
+  const casText = view.texts(byId(STREAM_IDS.execOutput("tool:tc_cas_bounds"))).join("");
+  expect(casText).toContain("已跳过前");
+  expect(casText.length).toBeGreaterThan(TOOL_PREVIEW_MAX_CHARS);
+  expect(casText).toContain("TAIL_BOUNDS_MARKER");
+
+  const rcText = view.texts(byId(STREAM_IDS.runCodeOutput("tool:tc_rc_bounds"))).join("");
+  expect(rcText).toContain("rc-line-499");
+  expect(rcText.split("\n").length).toBeLessThanOrEqual(TOOL_PREVIEW_MAX_LINES);
+  view.dispose();
+});
+
+test("Mermaid 主题注入转义与作用域：不展开文本节点、支持嵌套括号 fallback 且 open 帧不污染 latest", () => {
+  const svg =
+    '<svg viewBox="0 0 10 10"><style>rect{fill:var(--pele-bg);stroke:var(--missing, rgb(1, 2, 3))}</style><rect fill="var(--pele-bg)" stroke="var(--missing, rgb(4, 5, 6))"/><text>var(--pele-bg) var(--missing, rgb(7, 8, 9))</text></svg>';
+  const themed = injectPeleTheme(svg, '--pele-bg:#F4F2ED;--bad:"><x>&;');
+  expect(themed).toContain("--bad:&quot;&gt;&lt;x&gt;&amp;;");
+  expect(themed).toContain("fill:#F4F2ED");
+  expect(themed).toContain("stroke:rgb(1, 2, 3)");
+  expect(themed).toContain('fill="#F4F2ED"');
+  expect(themed).toContain('stroke="rgb(4, 5, 6)"');
+  expect(themed).toContain("<text>var(--pele-bg) var(--missing, rgb(7, 8, 9))</text>");
+
+  const store = createAppStore(new MemoryMockTransport());
+  const source = "flowchart LR\n  A-->B";
+  const closed = store.renderMermaid(source, 120, "svg", false);
+  expect(closed?.status).toBe("ready");
+  const closedBase = mermaidBaseKey(source, "svg", false);
+  const before = { ...store.mermaidLatestReady() };
+  expect(before[closedBase]).toBe(mermaidRenderKey(source, 120, "svg", false));
+  store.renderMermaid(source, 120, "svg", true);
+  expect(store.mermaidLatestReady()).toEqual(before);
+  expect(
+    Object.prototype.hasOwnProperty.call(
+      store.mermaidLatestReady(),
+      mermaidBaseKey(source, "svg", true),
+    ),
+  ).toBe(false);
+
+  let lastSource = source;
+  for (let index = 0; index < MERMAID_CACHE_LIMIT + 8; index += 1) {
+    lastSource = `flowchart LR\n  A${index}-->B${index}`;
+    expect(store.renderMermaid(lastSource, 120, "svg", false)?.status).toBe("ready");
+  }
+  expect(Object.keys(store.mermaidLatestReady()).length).toBe(MERMAID_CACHE_LIMIT);
+  expect(store.mermaidLatestReady()[mermaidBaseKey(lastSource, "svg", false)]).toBeTruthy();
+  store.dispose();
 });
 
 test("脱底后显示非抢焦回到最新胶囊，点击后恢复粘底并清除未读", async () => {

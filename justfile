@@ -156,8 +156,24 @@ app-vendor:
     cd tools/ui-state-check && bun run build-vendor.ts
 
 # Dev-only XState v5 vendor drift check + Model-Based Testing against runtime app/src/navigation.ts.
+# 进程级内存上限护住穷举搜索；Linux 优先 cgroup MemoryMax，退回 prlimit 地址空间上限。
 app-mbt:
-    cd tools/ui-state-check && bun run build-vendor.ts --check && bun test --timeout 30000
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd tools/ui-state-check
+    bun run build-vendor.ts --check
+    limit=()
+    if [[ "$(uname -s)" == "Linux" ]]; then
+      if command -v systemd-run >/dev/null 2>&1 \
+        && systemd-run --user --scope -p MemoryMax=2G -- true >/dev/null 2>&1; then
+        limit=(systemd-run --user --scope -p MemoryMax=2G --)
+      elif command -v prlimit >/dev/null 2>&1; then
+        limit=(prlimit --as=$((2 * 1024 * 1024 * 1024)))
+      fi
+    elif command -v prlimit >/dev/null 2>&1; then
+      limit=(prlimit --as=$((2 * 1024 * 1024 * 1024)))
+    fi
+    ${limit[@]+"${limit[@]}"} bun test --timeout 30000
 
 # Full nsh app verification gate (nsh check + nsh test + XState MBT).
 app-verify: app-check app-test app-mbt

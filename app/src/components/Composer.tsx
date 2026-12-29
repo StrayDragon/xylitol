@@ -1,7 +1,7 @@
 // ~keep
 // Composer：左侧恒定提示符、多行输入与历史、三色补全、粘贴折叠与多模态附件、Running 键位、Follow-up 队列气泡与统一 Esc 路由。
 
-import { computed, effect, keymap, platform, signal, Text, View, type ViewRef } from "nsh";
+import { cleanup, computed, effect, keymap, platform, signal, Text, View, type ViewRef } from "nsh";
 import { findCommand } from "../commands";
 import { ACTION_IDS } from "../keymap";
 import { DOCK_MIN_COLS } from "../navigation";
@@ -73,6 +73,12 @@ export function Composer(props: { store: AppStore }) {
   const selectionStart = signal(0);
   const selectionEnd = signal(0);
   const inputAnchor = INPUT_ANCHOR_CONTEXT();
+  let anchorNode: ViewRef | null = null;
+  cleanup(() => {
+    if (anchorNode !== null && inputAnchor.node() === anchorNode) {
+      inputAnchor.node.set(null);
+    }
+  });
   const {
     completionRows,
     completionIndex,
@@ -311,6 +317,7 @@ export function Composer(props: { store: AppStore }) {
             testID={COMPOSER_IDS.inputArea}
             class="gap-1"
             ref={(node: ViewRef) => {
+              anchorNode = node;
               inputAnchor.node.set(node);
             }}
             onLayout={(event) => {

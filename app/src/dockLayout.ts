@@ -656,8 +656,6 @@ function applyMoveView(
         withGroup(slot, makeGroup(group.views, panes, group.paneRatios)),
       );
     }
-    // ~keep
-    // lower
     if (paneIndex === targetIndex) {
       if (group.panes.length === 1 && paneIndex === 0) {
         const candidate = nextSplitCandidate(group);

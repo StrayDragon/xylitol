@@ -1578,7 +1578,7 @@ fn reset_budget_exhausted_thread(
     thread_id: &str,
     updated_at_ms: i64,
 ) -> Result<(), StorageError> {
-    // ~keep 熔断后的手动 /compact 开启或压缩纪元时把线程复位为 idle，否则后续提交会被预算耗尽态卡死。
+    // ~keep 熔断态线程开启新压缩纪元（含手动 /compact）时复位为 idle 并清零连续失败，否则后续提交会被预算耗尽态永久阻断。
     tx.execute(
         "UPDATE threads
          SET status = 'idle', consecutive_failures = 0, updated_at_ms = ?1

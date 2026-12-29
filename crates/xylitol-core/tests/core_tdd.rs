@@ -2671,6 +2671,7 @@ async fn fuse_meter_uses_active_epoch_context_estimate() {
     assert_eq!(meter.active_context_tokens_est, 2_000);
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn direct_local_executor_bounds_drain_when_escaped_grandchild_holds_pipe() {
     use xylitol_core::defaults::PIPE_DRAIN_TIMEOUT;

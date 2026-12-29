@@ -243,6 +243,13 @@ impl ExecDriver for DirectLocalExecutor {
         })
         .await;
         if drained.is_err() {
+            #[cfg(unix)]
+            if let Some(pid) = child_pid {
+                // ~keep 管道仍被逃逸进程组占住时补发 SIGKILL，避免脱离会话的子孙继续持有写端。
+                unsafe {
+                    let _ = libc::killpg(pid as libc::pid_t, libc::SIGKILL);
+                }
+            }
             out_task.abort();
             err_task.abort();
             aborted = true;

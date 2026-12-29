@@ -2,6 +2,7 @@
 // 交互闭环回归：Composer 三色补全/粘贴折叠/历史、5 个单例弹层开-选-关-还焦、Follow-up 队列、ModelPicker 预检与 Dock 窄屏折叠。
 
 import { expect, open, test } from "nsh/test";
+import { APP_IDS } from "../../App";
 import { ACTION_IDS } from "../../keymap";
 import { createAppStore } from "../../store";
 import { MemoryMockTransport } from "../../transport";
@@ -18,6 +19,7 @@ import { DOCK_IDS } from "../DockContainer";
 import { FOOTER_IDS } from "../Footer";
 import { EMPTY_STATE_IDS } from "../EmptyState";
 import { OVERLAY_IDS } from "../overlays/ids";
+import { INSPECT_IDS } from "../inspect/ids";
 import { TRANSCRIPT_IDS } from "../Transcript";
 import { RUNNING_FIXTURE_IDS } from "./RunningFixture";
 import { FORK_THREADS_FIXTURE_IDS } from "./ForkThreadsFixture";
@@ -692,4 +694,65 @@ test("输入区锚定浮层与 1 行保留槽：等宽清晰、不遮输入区/�
   expect(app.layout(byId(TRANSCRIPT_IDS.root))).toEqual(transcriptBeforeCompletion);
   await app.keyboard.press("m");
   expect(app.value(byId(COMPOSER_IDS.input))).toBe("/m");
+});
+
+test("无输入区锚点的只读 Viewer 与 S3_Inspect 打开 CommandPalette/HelpSheet 降级到底部且不遮 Footer", async () => {
+  const viewer = await open("../../../App.tsx", {
+    width: 1600,
+    height: 900,
+    storage: {
+      "xylitol.preview.principal": JSON.stringify({
+        actor_id: "invite:inv_overlay",
+        role: "viewer",
+        scope: { kind: "all" },
+        invite_id: "inv_overlay",
+      }),
+    },
+  });
+  await viewer.waitFor(byId(APP_IDS.shell));
+  expect(viewer.shows(byId(COMPOSER_IDS.input))).toBe(false);
+  expect(viewer.shows(byId(EMPTY_STATE_IDS.input))).toBe(false);
+  const viewerFooter = viewer.layout(byId(FOOTER_IDS.root));
+  expect(viewerFooter).not.toBeNull();
+  await viewer.keyboard.press("mod+k");
+  await viewer.waitFor(byId(OVERLAY_IDS.commandPalette));
+  expect(viewer.shows(byId(OVERLAY_IDS.commandPalette))).toBe(true);
+  const viewerPalette = viewer.layout(byId(OVERLAY_IDS.commandPalette));
+  expect(viewerPalette).not.toBeNull();
+  expect(framesOverlap(viewerPalette!, viewerFooter!)).toBe(false);
+  expect(viewerPalette!.y + viewerPalette!.height).toBeLessThanOrEqual(viewerFooter!.y + 1);
+  await viewer.type(byId(OVERLAY_IDS.paletteSearch), "help");
+  await viewer.press(byId(OVERLAY_IDS.paletteCommand("help")));
+  await viewer.waitFor(byId(OVERLAY_IDS.helpSheet));
+  expect(viewer.shows(byId(OVERLAY_IDS.helpSheet))).toBe(true);
+  await viewer.keyboard.press("escape");
+  expect(viewer.shows(byId(OVERLAY_IDS.helpSheet))).toBe(false);
+  viewer.dispose();
+
+  const app = await open("../../../App.tsx", { width: 1600, height: 900 });
+  await app.waitFor(byId(APP_IDS.shell));
+  await app.waitFor(byId(EMPTY_STATE_IDS.input));
+  await app.keyboard.press("alt+1");
+  await app.waitFor(byId(INSPECT_IDS.workspace));
+  expect(app.shows(byId(EMPTY_STATE_IDS.input))).toBe(false);
+  const inspectFooter = app.layout(byId(FOOTER_IDS.root));
+  expect(inspectFooter).not.toBeNull();
+  await app.keyboard.press("mod+k");
+  await app.waitFor(byId(OVERLAY_IDS.commandPalette));
+  expect(app.shows(byId(OVERLAY_IDS.commandPalette))).toBe(true);
+  const inspectPalette = app.layout(byId(OVERLAY_IDS.commandPalette));
+  expect(inspectPalette).not.toBeNull();
+  expect(framesOverlap(inspectPalette!, inspectFooter!)).toBe(false);
+  expect(inspectPalette!.y + inspectPalette!.height).toBeLessThanOrEqual(inspectFooter!.y + 1);
+  await app.keyboard.press("escape");
+  expect(app.shows(byId(OVERLAY_IDS.commandPalette))).toBe(false);
+  await app.keyboard.press("mod+k");
+  await app.waitFor(byId(OVERLAY_IDS.commandPalette));
+  await app.type(byId(OVERLAY_IDS.paletteSearch), "help");
+  await app.press(byId(OVERLAY_IDS.paletteCommand("help")));
+  await app.waitFor(byId(OVERLAY_IDS.helpSheet));
+  expect(app.shows(byId(OVERLAY_IDS.helpSheet))).toBe(true);
+  await app.keyboard.press("escape");
+  expect(app.shows(byId(OVERLAY_IDS.helpSheet))).toBe(false);
+  app.dispose();
 });

@@ -53,8 +53,6 @@ function cssTokenValue(name: string): string {
   return String(value);
 }
 
-// ~keep
-/** 生成当前 light/dark 外观下可直接内联进 SVG 的 --pele-* 变量声明。 */
 export function peleThemeVars(): string {
   const mapped = PELE_THEME_TOKEN_MAP.map(
     ([cssVar, tokenName]) => `${cssVar}:${cssTokenValue(tokenName)};`,
@@ -64,49 +62,189 @@ export function peleThemeVars(): string {
 }
 
 // ~keep
+// nsh SVG 位图器不解析 CSS 自定义属性：保留 --pele-* 声明同时把 var(...) 引用展开为当前明暗具体值。
+// 仅展开 <style> 与标签属性，绝不改写 <text> 等文本节点正文；fallback 允许括号嵌套。
+const XML_ATTRIBUTE_ESCAPES: Readonly<Record<string, string>> = {
+  "&": "&amp;",
+  '"': "&quot;",
+  "<": "&lt;",
+  ">": "&gt;",
+};
+
+function escapeXmlAttribute(value: string): string {
+  return value.replace(/[&"<>]/g, (char) => XML_ATTRIBUTE_ESCAPES[char] ?? char);
+}
+
+function findClosingParen(text: string, openIndex: number): number {
+  let depth = 0;
+  for (let index = openIndex; index < text.length; index += 1) {
+    const char = text[index];
+    if (char === "(") depth += 1;
+    else if (char === ")") {
+      depth -= 1;
+      if (depth === 0) return index;
+    }
+  }
+  return -1;
+}
+
+function splitVarArguments(inner: string): { name: string; fallback: string | null } | null {
+  let depth = 0;
+  let comma = -1;
+  for (let index = 0; index < inner.length; index += 1) {
+    const char = inner[index];
+    if (char === "(") depth += 1;
+    else if (char === ")") depth = Math.max(0, depth - 1);
+    else if (char === "," && depth === 0) {
+      comma = index;
+      break;
+    }
+  }
+  const name = (comma < 0 ? inner : inner.slice(0, comma)).trim();
+  if (!/^--[A-Za-z0-9_-]+$/.test(name)) return null;
+  return { name, fallback: comma < 0 ? null : inner.slice(comma + 1).trim() };
+}
+
+function resolveVarReferences(
+  text: string,
+  raw: Readonly<Record<string, string>>,
+  options: { depth?: number; escape?: boolean } = {},
+): string {
+  const depth = options.depth ?? 0;
+  const escape = options.escape === true;
+  let output = "";
+  let cursor = 0;
+  while (cursor < text.length) {
+    const start = text.indexOf("var(", cursor);
+    if (start < 0) {
+      output += text.slice(cursor);
+      break;
+    }
+    output += text.slice(cursor, start);
+    const end = findClosingParen(text, start + 3);
+    if (end < 0) {
+      output += text.slice(start);
+      break;
+    }
+    const original = text.slice(start, end + 1);
+    const args = splitVarArguments(text.slice(start + 4, end));
+    let value = original;
+    if (args) {
+      const mapped = raw[args.name];
+      if (mapped !== undefined) {
+        value =
+          depth < 4
+            ? resolveVarReferences(mapped, raw, { depth: depth + 1 })
+            : mapped;
+      } else if (args.fallback !== null) {
+        value = resolveVarReferences(args.fallback, raw, { depth: depth + 1 });
+      }
+    }
+    output += escape ? escapeXmlAttribute(value) : value;
+    cursor = end + 1;
+  }
+  return output;
+}
+
+function findTagEnd(text: string, start: number): number {
+  let quote: string | null = null;
+  for (let index = start + 1; index < text.length; index += 1) {
+    const char = text[index];
+    if (quote !== null) {
+      if (char === quote) quote = null;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+    } else if (char === ">") {
+      return index;
+    }
+  }
+  return -1;
+}
+
+function resolveSvgVarReferences(
+  svg: string,
+  raw: Readonly<Record<string, string>>,
+): string {
+  const lower = svg.toLowerCase();
+  let output = "";
+  let cursor = 0;
+  while (cursor < svg.length) {
+    const tagStart = svg.indexOf("<", cursor);
+    if (tagStart < 0) {
+      output += svg.slice(cursor);
+      break;
+    }
+    output += svg.slice(cursor, tagStart);
+    if (svg.startsWith("<!--", tagStart)) {
+      const commentEnd = svg.indexOf("-->", tagStart + 4);
+      if (commentEnd < 0) {
+        output += svg.slice(tagStart);
+        break;
+      }
+      output += svg.slice(tagStart, commentEnd + 3);
+      cursor = commentEnd + 3;
+      continue;
+    }
+    if (svg.startsWith("<![CDATA[", tagStart)) {
+      const cdataEnd = svg.indexOf("]]>", tagStart + 9);
+      if (cdataEnd < 0) {
+        output += svg.slice(tagStart);
+        break;
+      }
+      output += svg.slice(tagStart, cdataEnd + 3);
+      cursor = cdataEnd + 3;
+      continue;
+    }
+    const tagEnd = findTagEnd(svg, tagStart);
+    if (tagEnd < 0) {
+      output += svg.slice(tagStart);
+      break;
+    }
+    const tagText = svg.slice(tagStart, tagEnd + 1);
+    const tagName = /^<\s*([A-Za-z][A-Za-z0-9:_-]*)/.exec(tagText)?.[1]?.toLowerCase() ?? "";
+    if (tagName === "style" && !tagText.startsWith("</")) {
+      const closeStart = lower.indexOf("</style", tagEnd + 1);
+      if (closeStart >= 0) {
+        const closeEnd = findTagEnd(svg, closeStart);
+        if (closeEnd >= 0) {
+          output += resolveVarReferences(tagText, raw, { escape: true });
+          output += resolveVarReferences(svg.slice(tagEnd + 1, closeStart), raw);
+          output += svg.slice(closeStart, closeEnd + 1);
+          cursor = closeEnd + 1;
+          continue;
+        }
+      }
+    }
+    output += resolveVarReferences(tagText, raw, { escape: true });
+    cursor = tagEnd + 1;
+  }
+  return output;
+}
+
+// ~keep
 /** 将主题变量合并进 pele 根 <svg> 的 style，保证 data URI 图片脱离页面 CSS 后仍随明暗主题着色。 */
 export function injectPeleTheme(svg: string, vars: string = peleThemeVars()): string {
   if (!svg.startsWith("<svg")) return svg;
   const openEnd = svg.indexOf(">");
   if (openEnd < 0) return svg;
   const openTag = svg.slice(0, openEnd);
-  const themed = / style="/.test(openTag)
-    ? openTag.replace(' style="', ` style="${vars}`)
-    : `${openTag} style="${vars}"`;
-  const combined = `${themed}${svg.slice(openEnd)}`;
-  // ~keep nsh SVG 位图器不解析 CSS 自定义属性：保留 --pele-* 声明同时把 var(...) 引用展开为当前明暗具体值。
-  const styleMatch = /^<svg[^>]*\sstyle="([^"]*)"/.exec(themed);
   const raw: Record<string, string> = {};
-  if (styleMatch) {
-    for (const declaration of styleMatch[1].split(";")) {
+  const collectDeclarations = (styleText: string) => {
+    for (const declaration of styleText.split(";")) {
       const colon = declaration.indexOf(":");
       if (colon <= 0) continue;
       const name = declaration.slice(0, colon).trim();
       if (name.startsWith("--")) raw[name] = declaration.slice(colon + 1).trim();
     }
-  }
-  const resolveValue = (value: string, depth = 0): string =>
-    value.replace(
-      /var\((--[A-Za-z0-9_-]+)(?:,([^)]*))?\)/g,
-      (match, name: string, fallback: string | undefined) => {
-        const mapped = raw[name];
-        if (mapped !== undefined) return depth < 4 ? resolveValue(mapped, depth + 1) : mapped;
-        if (fallback !== undefined) return resolveValue(fallback, depth + 1);
-        return match;
-      },
-    );
-  const resolved: Record<string, string> = {};
-  for (const [name, value] of Object.entries(raw)) {
-    resolved[name] = resolveValue(value);
-  }
-  return combined.replace(
-    /var\((--[A-Za-z0-9_-]+)(?:,([^)]*))?\)/g,
-    (match, name: string, fallback: string | undefined) => {
-      if (resolved[name] !== undefined) return resolved[name];
-      if (fallback !== undefined) return resolveValue(fallback);
-      return match;
-    },
-  );
+  };
+  collectDeclarations(vars);
+  const existingStyle = /\sstyle="([^"]*)"/.exec(openTag);
+  if (existingStyle) collectDeclarations(existingStyle[1]);
+  const escapedVars = escapeXmlAttribute(vars);
+  const themedOpenTag = existingStyle
+    ? openTag.replace(/\sstyle="/, () => ` style="${escapedVars}`)
+    : `${openTag} style="${escapedVars}"`;
+  return resolveSvgVarReferences(`${themedOpenTag}${svg.slice(openEnd)}`, raw);
 }
 
 // ~keep
@@ -153,8 +291,6 @@ export function renderMermaidRaw(
   }
 }
 
-// ~keep
-/** 带当前主题注入的统一同步渲染入口。 */
 export function renderMermaidSync(
   source: string,
   width: number,

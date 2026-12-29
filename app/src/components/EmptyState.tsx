@@ -1,7 +1,7 @@
 // ~keep
 // 独立非持久起始空态（S1_Start）：复用 Store 草稿/附件/历史与共享提交补全控制器，首条输入同帧退场且不写入历史流。
 
-import { computed, effect, keymap, platform, signal, Text, View, type ViewRef } from "nsh";
+import { cleanup, computed, effect, keymap, platform, signal, Text, View, type ViewRef } from "nsh";
 import { findCommand } from "../commands";
 import { ACTION_IDS } from "../keymap";
 import type { AppStore } from "../store";
@@ -41,6 +41,12 @@ export function EmptyState(props: { store: AppStore }) {
   const selectionStart = signal(0);
   const selectionEnd = signal(0);
   const inputAnchor = INPUT_ANCHOR_CONTEXT();
+  let anchorNode: ViewRef | null = null;
+  cleanup(() => {
+    if (anchorNode !== null && inputAnchor.node() === anchorNode) {
+      inputAnchor.node.set(null);
+    }
+  });
   const {
     completionRows,
     completionIndex,
@@ -222,6 +228,7 @@ export function EmptyState(props: { store: AppStore }) {
         testID={EMPTY_STATE_IDS.inputArea}
         class="mt-3 w-full max-w-xl"
         ref={(node: ViewRef) => {
+          anchorNode = node;
           inputAnchor.node.set(node);
         }}
         onLayout={(event) => {

@@ -19,7 +19,7 @@ import {
 import { Button } from "./Button";
 import { Icon } from "./Icon";
 import { safeHandler } from "./safe";
-import { LAYOUT, TONE_CLASSES, type SemanticTone } from "./tokens";
+import { chromeBarHeightPt, LAYOUT, TONE_CLASSES, type SemanticTone } from "./tokens";
 
 export interface InputAnchorHandle {
   // ~keep
@@ -81,6 +81,11 @@ export function FloatingOverlay(props: FloatingOverlayProps) {
     return Math.max(isTerminal ? LAYOUT.cellHeightPt : 48, maxBodyHeight() - overhead);
   };
 
+  // ~keep 无输入区锚点时回落到视口底部、固定在 Footer 之上，避免只读或 Inspect 场景浮层静默消失。
+  const fallbackBottom = () => chromeBarHeightPt(isTerminal) + (isTerminal ? 0 : 8);
+  const fallbackLeft = () =>
+    Math.max(0, Math.round((windowSize().width - panelWidth()) / 2));
+
   // ~keep 测量输入区在根视图中的顶部位置，按可用上方空间收紧浮层高度，避免空间不足时翻转到输入区下方。
   effect(() => {
     if (!props.open) return;
@@ -112,7 +117,7 @@ export function FloatingOverlay(props: FloatingOverlayProps) {
   });
 
   return (
-    <If when={props.open && anchor.node() !== null}>
+    <If when={props.open}>
       {() => {
         const titleRow = () => (
           <View
@@ -168,9 +173,24 @@ export function FloatingOverlay(props: FloatingOverlayProps) {
           </View>
         );
 
+        const node = anchor.node();
+        if (node === null) {
+          return (
+            <Overlay
+              style={{
+                position: "fixed",
+                left: fallbackLeft(),
+                bottom: fallbackBottom(),
+                width: panelWidth(),
+              }}
+            >
+              {panelFrame()}
+            </Overlay>
+          );
+        }
         return (
           <Overlay
-            anchor={anchor.node()}
+            anchor={node}
             placement="top"
             align="start"
             offset={0}

@@ -1352,6 +1352,118 @@ test("Esc/取消立即阻断在途 chunk 且二次取消幂等重发 cancelTurn"
   store.dispose();
 });
 
+test("取消在途切至空闲线程清理取消水位并可正常退出 Inspect 与恢复新流", async () => {
+  class PendingCancelTransport extends IsolatedTransport {
+    async cancelTurn(_threadId: string): Promise<void> {
+      await new Promise<void>(() => undefined);
+    }
+  }
+  const transport = new PendingCancelTransport();
+  const store = createAppStore(transport);
+  await store.bootstrap();
+  transport.emitFact(envelope(13001, { kind: "turn_started" }, "th_local_1"));
+  transport.emitFact(
+    envelope(
+      13002,
+      {
+        kind: "tool_call_planned",
+        tool_call_id: "tc_cancel_switch",
+        wire_name: "bash",
+        arguments: { storage: "inline", text: JSON.stringify({ command: "sleep 30" }) },
+      },
+      "th_local_1",
+    ),
+  );
+  store.cancel();
+  expect(store.nav().context.isRunning).toBe(true);
+  expect(store.nav().context.cancelling).toBe(true);
+
+  await store.switchThread("th_idle_b");
+  expect(store.thread().thread_id).toBe("th_idle_b");
+  expect(store.thread().status).toBe("idle");
+  expect(store.nav().context.isRunning).toBe(false);
+  expect(store.nav().context.cancelling).toBe(false);
+
+  store.dispatchNav({ type: "OPEN_INSPECT", tab: "traceAndDiff" });
+  expect(store.nav().screen).toBe("S3_Inspect");
+  store.dispatchNav({ type: "ESC" });
+  expect(store.nav().screen).toBe("S1_Start");
+
+  await store.switchThread("th_local_1");
+  transport.emitFact(
+    envelope(
+      13003,
+      {
+        kind: "tool_call_planned",
+        tool_call_id: "tc_after_switch",
+        wire_name: "bash",
+        arguments: { storage: "inline", text: JSON.stringify({ command: "echo ok" }) },
+      },
+      "th_local_1",
+    ),
+  );
+  transport.emitDelta({
+    kind: "tool_output_chunk",
+    thread_id: "th_local_1",
+    tool_call_id: "tc_after_switch",
+    stream: "stdout",
+    chunk: "restored\n",
+  });
+  expect(
+    store.transcript().find((row) => row.toolCallId === "tc_after_switch")?.outputText,
+  ).toContain("restored");
+  transport.emitDelta({
+    kind: "assistant_text_delta",
+    thread_id: "th_local_1",
+    correlation_id: "c_after_switch",
+    step_index: 0,
+    delta: "fresh-after-return",
+  });
+  expect(store.streamingText()).toContain("fresh-after-return");
+  store.dispose();
+});
+
+test("tool_output_chunk 去重校验 stream，stderr offset_bytes=0 首块不被 stdout 吞掉", async () => {
+  const transport = new IsolatedTransport();
+  const store = createAppStore(transport);
+  await store.bootstrap();
+  transport.emitFact(
+    envelope(
+      14001,
+      {
+        kind: "tool_call_planned",
+        tool_call_id: "tc_streams",
+        wire_name: "bash",
+        arguments: { storage: "inline", text: JSON.stringify({ command: "echo out; echo err >&2" }) },
+      },
+      "th_local_1",
+    ),
+  );
+  transport.emitDelta({
+    kind: "tool_output_chunk",
+    thread_id: "th_local_1",
+    tool_call_id: "tc_streams",
+    stream: "stdout",
+    offset_bytes: 0,
+    chunk: "out\n",
+  });
+  transport.emitDelta({
+    kind: "tool_output_chunk",
+    thread_id: "th_local_1",
+    tool_call_id: "tc_streams",
+    stream: "stderr",
+    offset_bytes: 0,
+    chunk: "err\n",
+  });
+  const item = store.transcript().find((row) => row.toolCallId === "tc_streams")!;
+  expect(item.outputChunks?.map((chunk) => `${chunk.stream}:${chunk.text}`)).toEqual([
+    "stdout:out\n",
+    "stderr:err\n",
+  ]);
+  expect(item.outputText).toBe("out\nerr\n");
+  store.dispose();
+});
+
 test("工具输出 10 万行滚动窗口、内联 bash CAS 解包与完成/中止清空 chunks", async () => {
   const transport = new IsolatedTransport();
   const store = createAppStore(transport);

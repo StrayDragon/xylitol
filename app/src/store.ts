@@ -1840,7 +1840,11 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
         const prevChunks = item.outputChunks ?? [];
         if (
           typeof delta.offset_bytes === "number" &&
-          prevChunks.some((chunk) => chunk.offsetBytes === delta.offset_bytes)
+          prevChunks.some(
+            (chunk) =>
+              chunk.stream === delta.stream &&
+              chunk.offsetBytes === delta.offset_bytes,
+          )
         ) {
           return item;
         }
@@ -1901,6 +1905,14 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   const applyAttached = (attached: AttachThreadResponse, resetConversation: boolean) => {
     const previousThreadId = thread().thread_id;
     activeThreadHint = attached.thread.thread_id;
+    if (resetConversation) {
+      for (const tid of new Set([previousThreadId, attached.thread.thread_id])) {
+        if (!tid) continue;
+        cancellingThreads.delete(tid);
+        dropIncomingDeltasThreads.delete(tid);
+        delete cancelRequestSeqByThread[tid];
+      }
+    }
     // ~keep 记录回放目标与最终权威状态；从 0 回放历史期间由 applyFactInner 屏蔽 Follow-up 等副作用。
     if (resetConversation || lastGlobalSeq() === 0) {
       replayTargetThreadSeq = attached.thread.head_thread_seq;
@@ -1993,6 +2005,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     syncNavFlags({
       isReadOnly: principal().role === "viewer",
       isRunning: attached.thread.status === "running",
+      cancelling: cancellingThreads.has(attached.thread.thread_id),
       hasPendingDecision: (attached.pending_decisions ?? []).length > 0,
     });
   };
@@ -2218,17 +2231,20 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       threadStatusById[tid] ?? (thread().thread_id === tid ? thread().status : "idle");
     const pausedBefore = Boolean(followUpPaused()[tid]);
     const activeTurn = statusBefore === "running" || nav().context.isRunning;
-    if (activeTurn) {
-      cancellingThreads.add(tid);
-      dropIncomingDeltasThreads.add(tid);
-      streamingText.set("");
-      reasoningText.set("");
-      reasoningStartedAtMs = null;
-    }
-    followUpPaused.update((paused) => ({ ...paused, [tid]: true }));
-    const seq = (cancelRequestSeqByThread[tid] ?? 0) + 1;
-    cancelRequestSeqByThread[tid] = seq;
-    syncNavFlags({ isRunning: activeTurn, cancelling: activeTurn });
+    let seq = 0;
+    batch(() => {
+      if (activeTurn) {
+        cancellingThreads.add(tid);
+        dropIncomingDeltasThreads.add(tid);
+        streamingText.set("");
+        reasoningText.set("");
+        reasoningStartedAtMs = null;
+      }
+      followUpPaused.update((paused) => ({ ...paused, [tid]: true }));
+      seq = (cancelRequestSeqByThread[tid] ?? 0) + 1;
+      cancelRequestSeqByThread[tid] = seq;
+      syncNavFlags({ isRunning: activeTurn, cancelling: activeTurn });
+    });
     void transport.cancelTurn(tid).catch((err) => {
       if (cancelRequestSeqByThread[tid] !== seq) return;
       cancellingThreads.delete(tid);
@@ -3000,8 +3016,12 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     mermaidBlocks.update((blocks) =>
       pruneMermaidBlocks({ ...blocks, [key]: next }, protectedKeys, MERMAID_CACHE_LIMIT),
     );
-    if (next.status === "ready") {
-      mermaidLatestReady.update((latest) => ({ ...latest, [baseKey]: key }));
+    if (next.status === "ready" && !open) {
+      mermaidLatestReady.update((latest) => {
+        const entries = Object.entries(latest).filter(([latestKey]) => latestKey !== baseKey);
+        entries.push([baseKey, key]);
+        return Object.fromEntries(entries.slice(-MERMAID_CACHE_LIMIT));
+      });
     }
     return next;
   };

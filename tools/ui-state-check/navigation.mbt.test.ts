@@ -549,6 +549,25 @@ describe("XState v5 single-source MBT on app/src/navigation.ts", () => {
     expectLayoutInvariants(closed);
   });
 
+  test("单栏 SPLIT_PANE + CLOSE_PANE(0/1/2) + OPEN_DOCK_VIEW_MENU 有界穷举不变量", () => {
+    const machine = createUiNavigationMachine({ isReadOnly: false, viewportClass: "wide" });
+    const paths = getShortestPaths(machine as never, {
+      events: [
+        { type: "TOGGLE_DOCK", edge: "left" },
+        layout({ type: "SPLIT_PANE", edge: "left", view: "files" }),
+        layout({ type: "CLOSE_PANE", edge: "left", paneIndex: 0 }),
+        layout({ type: "CLOSE_PANE", edge: "left", paneIndex: 1 }),
+        layout({ type: "CLOSE_PANE", edge: "left", paneIndex: 2 }),
+        { type: "OPEN_DOCK_VIEW_MENU", edge: "left", paneIndex: 0 },
+        { type: "OPEN_DOCK_VIEW_MENU", edge: "left", paneIndex: 2 },
+        { type: "CLOSE_DOCK_VIEW_MENU" },
+        { type: "ESC" },
+      ],
+    });
+    expect(paths.length).toBeGreaterThan(20);
+    verifyReachableGraph(paths as never);
+  });
+
   test("TOGGLE_DOCK 空栏重开按默认视图补齐且不重复接管他栏 View；OPEN_VIEW 统一打开/移动", () => {
     let state = createInitialNavigationState({ viewportClass: "wide", viewportCols: 120 });
     state = transitionNavigation(state, { type: "TOGGLE_DOCK", edge: "left" }).state;

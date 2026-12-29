@@ -561,7 +561,10 @@ pub fn configure_host_channel_with_lock(
                         }
                         continue;
                     }
-                    Some(None) => break,
+                    Some(None) => {
+                        let _ = flush_tool_output(&mut coalescer);
+                        break;
+                    }
                     Some(Some(frame)) => frame,
                 };
                 if sender.is_closed() || cancel.is_cancelled() {
