@@ -268,7 +268,7 @@ export function DockContainer(props: { store: AppStore; edge: DockEdge }) {
                   testID={DOCK_IDS.split(props.edge)}
                   variant="ghost"
                   size="xs"
-                  class="px-1"
+                  class={isTerminalIdiom ? "px-0" : "px-1"}
                   disabled={splitDisabled()}
                   accessibilityLabel="在下方分屏"
                   onPress={() => props.store.splitDockPane(props.edge)}
@@ -279,7 +279,7 @@ export function DockContainer(props: { store: AppStore; edge: DockEdge }) {
                   testID={DOCK_IDS.move(props.edge)}
                   variant="ghost"
                   size="xs"
-                  class="px-1"
+                  class={isTerminalIdiom ? "px-0" : "px-1"}
                   disabled={primaryView() === null}
                   accessibilityLabel={moveLabel()}
                   onPress={() => props.store.moveDockView(props.edge)}
@@ -290,7 +290,7 @@ export function DockContainer(props: { store: AppStore; edge: DockEdge }) {
                   testID={DOCK_IDS.close(props.edge)}
                   variant="ghost"
                   size="xs"
-                  class="px-1"
+                  class={isTerminalIdiom ? "px-0" : "px-1"}
                   accessibilityLabel={closeLabel()}
                   onPress={() => props.store.closeDock(props.edge)}
                 >
@@ -493,7 +493,9 @@ function DockViewCapsule(props: {
       size="xs"
       selected={menuOpen()}
       disabled={view() === null}
-      class={`min-w-0 flex-1 flex-row items-center justify-start gap-1 px-1 ${
+      class={`min-w-0 flex-1 flex-row items-center justify-start px-1 ${
+        isTerminalIdiom ? "gap-0" : "gap-1"
+      } ${
         isTerminalIdiom
           ? ""
           : menuOpen()
@@ -502,7 +504,7 @@ function DockViewCapsule(props: {
       }`}
       accessibilityLabel={view() === null ? "无视图，打开视图选单" : `${title()}，打开视图选单`}
     >
-      <View class="min-w-0 flex-1 flex-row items-center gap-1">
+      <View class={`min-w-0 flex-1 flex-row items-center ${isTerminalIdiom ? "gap-0" : "gap-1"}`}>
         <Icon name="dockViews" tone="neutral" size="xs" />
         <Text
           class="min-w-0 flex-1 select-none text-xs font-semibold text-foreground"
@@ -510,10 +512,16 @@ function DockViewCapsule(props: {
         >
           {title()}
         </Text>
-        <Text class="shrink-0 select-none text-xs text-muted-foreground">
+        <Text
+          class={`shrink-0 select-none text-xs ${
+            menuOpen() ? "text-foreground" : "text-muted-foreground"
+          }`}
+        >
           {indexLabel()}
         </Text>
-        <Icon name="expanded" tone="neutral" size="xs" />
+        <If when={!isTerminalIdiom}>
+          {() => <Icon name="expanded" tone="neutral" size="xs" />}
+        </If>
       </View>
     </Button>
   );

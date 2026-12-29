@@ -1,18 +1,19 @@
 // ~keep
 // 视口 cells 测试夹具：按 Storage 场景注入确定性 Store 事实，统一挂载真实 App 外壳。
 
-import { effect, mount, Storage, Text, View } from "nsh";
+import { effect, mount, signal, Storage, Text, View } from "nsh";
 import type {
   AttachThreadResponse,
   EphemeralDelta,
   FactEnvelope,
   FactPayload,
+  PendingDecisionProjection,
   SurfacePayload,
 } from "../protocol";
 import { App } from "../App";
 import { createAppStore, FRAME_TICKET_TTL_MS, type AppStore } from "../store";
 import { MemoryMockTransport } from "../transport";
-import { Icon, type IconName } from "../ui";
+import { Icon, TreeView, type IconName } from "../ui";
 
 export const VIEWPORT_FIXTURE_IDS = {
   root: "viewport-fixture-root",
@@ -58,11 +59,32 @@ function delta(payload: EphemeralDelta): EphemeralDelta {
 }
 
 class ViewportTransport extends MemoryMockTransport {
-  constructor(private readonly running: boolean = false) {
+  constructor(
+    private readonly running: boolean = false,
+    private readonly scenario: string = "pty",
+  ) {
     super();
   }
 
   async attachThread(projectRoot: string): Promise<AttachThreadResponse> {
+    const pending_decisions: PendingDecisionProjection[] =
+      this.scenario === "cards-overlay"
+        ? [
+            {
+              decision_token: "dec_vis",
+              thread_id: FIXTURE_THREAD,
+              tool_call_id: null,
+              request_fact_id: "fact_decision_vis",
+              correlation_id: "corr_vis",
+              policy_hash: "policy_vis",
+              request_kind: "tool_execution",
+              request_summary: { command: "just app-test", risk_level: "low" },
+              status: "pending",
+              expires_at_ms: Date.now() + 60_000,
+              created_at_ms: Date.now(),
+            },
+          ]
+        : [];
     return {
       thread: {
         thread_id: FIXTURE_THREAD,
@@ -78,12 +100,16 @@ class ViewportTransport extends MemoryMockTransport {
         title: "视口回归线程",
       },
       active_epoch: null,
-      pending_decisions: [],
+      pending_decisions,
     };
   }
 
-  async renderMermaid(): Promise<{ lines: string[] | null; svg?: string | null } | null> {
-    return { lines: ["[A]──▶[B]"], svg: null };
+  async renderMermaid(source: string): Promise<{ lines: string[] | null; svg?: string | null } | null> {
+    if (source.includes("FAIL")) return { lines: null, svg: null };
+    return {
+      lines: ["[A]──▶[B]"],
+      svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 40"><rect width="120" height="40" fill="none"/></svg>',
+    };
   }
 
   async submitInput(
@@ -210,6 +236,30 @@ function seedConversation(store: AppStore): void {
   );
 }
 
+function TreeStrip() {
+  const expanded = signal(["root"]);
+  const selected = signal("child");
+  return (
+    <View class="flex-1 p-2" style={{ height: 160 }}>
+      <TreeView
+        testID="viewport-tree-fixture"
+        items={[
+          {
+            id: "root",
+            label: "根节点",
+            children: [{ id: "child", label: "子节点" }],
+          },
+        ]}
+        selected={selected()}
+        expanded={expanded()}
+        accessibilityLabel="视口树夹具"
+        onSelectedChange={(id) => selected.set(id)}
+        onExpandedChange={(ids) => expanded.set(ids)}
+      />
+    </View>
+  );
+}
+
 function IconStrip() {
   return (
     <View testID={VIEWPORT_FIXTURE_IDS.icons} class="flex-row">
@@ -230,11 +280,13 @@ async function mountScenario(): Promise<void> {
   const raw = await Storage.getItem(VIEWPORT_SCENARIO_STORAGE_KEY);
   const scenario = raw ?? "pty";
   const running = scenario === "pty";
-  const store = createAppStore(new ViewportTransport(running));
+  const store = createAppStore(new ViewportTransport(running, scenario));
   store.thread.update((current) => ({ ...current, thread_id: FIXTURE_THREAD }));
 
   if (scenario === "icons") {
     store.dispatchNav({ type: "OPEN_THREAD" });
+  } else if (scenario === "tree") {
+    // ~keep 树形视觉断言独立场景：不注入对话，仅渲染展开的 TreeView。
   } else if (scenario === "pty") {
     const surface: SurfacePayload = {
       surface_id: "surf_pty",
@@ -283,6 +335,93 @@ async function mountScenario(): Promise<void> {
       store.toggleDock("left");
       store.toggleDock("right");
     }
+    if (scenario === "dock-split-menu") {
+      store.toggleDock("left");
+      store.toggleDock("right");
+      store.splitDockPane("left", "files");
+      store.openDockViewMenu("left", "primary");
+    }
+    if (scenario === "mermaid") {
+      store.applyFact(
+        envelope(7, {
+          kind: "llm_call_committed",
+          step_index: 2,
+          epoch_id: "ep_viewport",
+          model_id: "neutral",
+          assistant_text: {
+            storage: "inline",
+            text: "前文\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\n```mermaid\nFAIL\n```\n\n后文",
+          },
+          finish_reason: { reason: "stop" },
+        }),
+      );
+      store.streamingText.set("```mermaid\nflowchart TD\n  P --> Q");
+    }
+    if (scenario === "cards-overlay") {
+      const surface: SurfacePayload = {
+        surface_id: "surf_vis",
+        kind: "schema",
+        schema_version: 1,
+        revision: 1,
+        title: "发布检查",
+        state_text: "发布检查",
+        fallback_text: "发布检查降级",
+        blocks: [
+          { type: "markdown", text: "**发布检查**" },
+          {
+            type: "checklist",
+            id: "todo",
+            items: [{ id: "a", text: "写测试", checked: false }],
+          },
+          { type: "input", id: "note", label: "备注", value: "", placeholder: "补充" },
+        ],
+        actions: [{ id: "submit", label: "提交", prompt: "继续" }],
+        data: {},
+      };
+      store.surfaces.set([surface]);
+      store.enqueueFollowUp(FIXTURE_THREAD, "队列中的追问");
+      store.applyFact(
+        envelope(7, {
+          kind: "decision_requested",
+          decision_token: "dec_vis",
+          tool_call_id: null,
+          request_kind: "tool_execution",
+          policy_hash: "policy_vis",
+          expires_at_ms: Date.now() + 60_000,
+          summary: { command: "just app-test", risk_level: "low" },
+        }),
+      );
+      store.applyFact(
+        envelope(8, {
+          kind: "context_epoch_compacted",
+          closed_epoch_id: "ep_vis_old",
+          end_seq: 8,
+          strategy: "summarize",
+          tokens_before: 12000,
+          tokens_after: 3400,
+        }),
+      );
+      store.applyFact(
+        envelope(9, {
+          kind: "context_epoch_opened",
+          epoch_id: "ep_vis",
+          epoch_index: 1,
+          model_id: "neutral",
+          start_seq: 9,
+          open_reason: "compacted",
+          rollup: {
+            goal: "完成视口视觉验收",
+            progress: [],
+            decisions: [],
+            verifications: [],
+            open_questions: [],
+          },
+        }),
+      );
+      const epochRow = store.transcript().find((row) => row.role === "epoch");
+      if (epochRow) store.setItemExpanded(`epoch:${epochRow.id}`, true);
+      store.dispatchNav({ type: "OPEN_OVERLAY", kind: "commandPalette" });
+    }
     if (scenario === "conversation-reconnect") store.setConnectionState("reconnecting");
     if (scenario === "conversation-disconnect") store.setConnectionState("disconnected");
     if (scenario === "conversation-toast" || scenario === "inspect-toast") {
@@ -308,7 +447,13 @@ async function mountScenario(): Promise<void> {
     }
     return (
       <View testID={VIEWPORT_FIXTURE_IDS.root} class="flex-1 bg-background">
-        {scenario === "icons" ? <IconStrip /> : <App store={store} />}
+        {scenario === "icons" ? (
+          <IconStrip />
+        ) : scenario === "tree" ? (
+          <TreeStrip />
+        ) : (
+          <App store={store} />
+        )}
       </View>
     );
   });

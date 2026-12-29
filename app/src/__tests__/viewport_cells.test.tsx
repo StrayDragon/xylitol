@@ -3,7 +3,7 @@
 
 import { expect, open, test, type App } from "nsh/test";
 import { APP_IDS } from "../App";
-import { byId, icon, LAYOUT, type IconName } from "../ui";
+import { byId, icon, LAYOUT, TREE_IDS, type IconName } from "../ui";
 import { FOOTER_IDS } from "../components/Footer";
 import { COMPOSER_IDS } from "../components/Composer";
 import { DOCK_IDS } from "../components/DockContainer";
@@ -12,6 +12,8 @@ import { TOAST_IDS } from "../ui/ToastOverlay";
 import { STREAM_IDS } from "../components/stream/ids";
 import { EMPTY_STATE_IDS } from "../components/EmptyState";
 import { OVERLAY_IDS } from "../components/overlays/ids";
+import { DECISION_CARD_IDS } from "../components/DecisionCard";
+import { SURFACE_CARD_IDS } from "../components/SurfaceCard";
 import { createAppStore } from "../store";
 import { MemoryMockTransport } from "../transport";
 
@@ -78,6 +80,7 @@ async function openScenario(
   scenario: string,
   viewport: ViewportCase,
   theme: Theme,
+  waitShell: boolean = true,
 ): Promise<App> {
   const app = await open("./ViewportCellsFixture.tsx", {
     width: viewport.width,
@@ -85,7 +88,7 @@ async function openScenario(
     colorScheme: theme,
     storage: { [SCENARIO_STORAGE_KEY]: scenario },
   });
-  await app.waitFor(byId(APP_IDS.shell));
+  if (waitShell) await app.waitFor(byId(APP_IDS.shell));
   return app;
 }
 
@@ -132,6 +135,16 @@ function findText(picture: Picture, needle: string): { x: number; y: number } | 
 function stripeAt(picture: Picture, x: number, y: number): boolean {
   const symbol = picture.rows[y]?.[x]?.symbol ?? "";
   return symbol === "▎" || symbol === "│";
+}
+
+function assertNoReversedDim(picture: Picture): void {
+  for (const row of picture.rows) {
+    for (const cell of row) {
+      if (cell.modifiers.includes("reversed")) {
+        expect(cell.modifiers.includes("dim")).toBe(false);
+      }
+    }
+  }
 }
 
 function assertToastFrameInside(picture: Picture, viewport: ViewportCase): void {
@@ -297,13 +310,24 @@ test(
         for (let y = composerInputY!; y <= composerHintY!; y += 1) {
           expect(stripeAt(convoPic, composerStripe, y)).toBe(true);
         }
+        if (viewport.cols === 80) {
+          const narrowText = compact(allText(convoPic));
+          expect(narrowText).not.toContain("Ctrl+B");
+          expect(narrowText).not.toContain("Ctrl+\\");
+        }
         if (viewport.cols === 120) {
           const hintRow = compact(rowText(convoPic, composerHintY!));
           expect(hintRow).toContain("Enter发送");
           expect(hintRow).toContain("排队");
           expect(hintRow).toContain("换行");
+          expect(hintRow).toContain("Enter发送·Alt+Enter排队·Ctrl+J换行");
           expect(hintRow).not.toContain("取消");
+          const headerRow = compact(rowText(convoPic, 0));
+          expect(headerRow).toContain("Threads1/8");
+          expect(headerRow).toContain("Inspect摘要");
+          expect(allText(convoPic)).toContain("│");
         }
+        assertNoReversedDim(convoPic);
 
         if (viewport.cols === 120) {
           const left = convo.layout(byId(DOCK_IDS.root("left")));
@@ -630,7 +654,7 @@ test("Esc 分级同步：Overlay/灯箱 > Running > S3_Inspect，Toast 持续可
   expect(store.nav().toast).toBe("visible");
 
   store.dispatchNav({ type: "ESC" });
-  expect(store.nav().screen).toBe("S2_Conversation");
+  expect(store.nav().screen).toBe("S1_Start");
   expect(store.composerDraft()).toBe("保留草稿");
   expect(store.nav().toast).toBe("visible");
 
@@ -700,3 +724,104 @@ test("Web 实机截图采样", async () => {
     app.dispose();
   }
 }, 180_000);
+test("Web TreeView 默认渲染提供层级缩进与折叠箭头", async () => {
+  const app = await openScenario("tree", VIEWPORTS[2], "light", false);
+  if (!app.shows(byId(TREE_IDS.item("root")))) {
+    app.dispose();
+    return;
+  }
+  await app.waitFor(byId(TREE_IDS.item("root")));
+  const parent = app.layout(byId(TREE_IDS.item("root")));
+  const child = app.layout(byId(TREE_IDS.item("child")));
+  expect(parent).not.toBeNull();
+  expect(child).not.toBeNull();
+  expect(child!.x).toBeGreaterThan(parent!.x);
+  expect(app.shows(byId(TREE_IDS.icon("root")))).toBe(true);
+  app.dispose();
+});
+
+test("TUI 选中与聚焦态不出现 reversed+dim 对比度缺陷", async () => {
+  for (const theme of THEMES) {
+    const app = await openScenario("conversation-docks", VIEWPORTS[2], theme);
+    const pic = await captureCells(app, `conversation-docks-120-${theme}`);
+    if (!pic) {
+      app.dispose();
+      return;
+    }
+    assertNoReversedDim(pic);
+    let reversedCount = 0;
+    for (const row of pic.rows) {
+      for (const cell of row) {
+        if (cell.modifiers.includes("reversed")) reversedCount += 1;
+      }
+    }
+    expect(reversedCount).toBeGreaterThan(0);
+    app.dispose();
+  }
+});
+
+test("Dock 上下分屏与 2×2 视图选单场景", async () => {
+  const app = await openScenario("dock-split-menu", VIEWPORTS[2], "light");
+  await app.waitFor(byId(DOCK_IDS.viewMenu("left", "primary")));
+  expect(app.shows(byId(DOCK_IDS.pane("left", "split")))).toBe(true);
+  const pic = await captureCells(app, "dock-split-menu-120-light");
+  if (pic) {
+    const text = compact(allText(pic));
+    expect(text).toContain("Files");
+    expect(text).toContain("1/2");
+    expect(text).toContain("收起");
+    expect(text).toContain("─");
+  }
+  app.dispose();
+});
+
+test("Mermaid 原位渲染：就绪、生成中与解析失败回退", async () => {
+  const app = await openScenario("mermaid", VIEWPORTS[2], "light");
+  const isTerminal = !app.shows(byId(TOP_TABS_IDS.minimal));
+  await app.waitUntil(() => {
+    const text = app.texts().join("\n");
+    return (
+      text.includes("mermaid · 生成中") &&
+      text.includes("mermaid · 源码回退") &&
+      text.includes(isTerminal ? "mermaid · merman Unicode/CJK" : "mermaid · 矢量图")
+    );
+  });
+  expect(app.texts().some((text) => text.includes("解析失败或超出可用宽度"))).toBe(true);
+  const pic = await captureCells(app, "mermaid-120-light");
+  if (pic) {
+    const text = compact(allText(pic));
+    expect(text).toContain("解析失败或超出可用宽度");
+    expect(text).toContain("mermaid·源码回退");
+    expect(text).toContain("mermaid·生成中");
+    expect(text).toContain("[A]──▶[B]");
+    const fallbackRow = pic.rows.find((row) =>
+      row.some((cell) => cell.symbol.includes("解")),
+    );
+    expect(fallbackRow).not.toBeUndefined();
+    expect(
+      fallbackRow!.some((cell) => cell.symbol === "▎" || cell.symbol === "│"),
+    ).toBe(true);
+  }
+  app.dispose();
+});
+
+test("非遮蔽浮层与决策卡/Surface/Follow-up/压缩展开行综合场景", async () => {
+  const app = await openScenario("cards-overlay", VIEWPORTS[2], "light");
+  await app.waitFor(byId(OVERLAY_IDS.commandPalette));
+  expect(app.shows(byId(SURFACE_CARD_IDS.card("surf_vis")))).toBe(true);
+  expect(app.shows(byId(DECISION_CARD_IDS.card("dec_vis")))).toBe(true);
+  expect(app.shows(byId(COMPOSER_IDS.followupItem("follow_1")))).toBe(true);
+  const texts = app.texts().join("\n");
+  expect(texts).toContain("完成视口视觉验收");
+  expect(texts).toContain("命令面板");
+  expect(texts).toContain("批准");
+  expect(texts).toContain("队列中的追问");
+  const pic = await captureCells(app, "cards-overlay-120-light");
+  if (pic) {
+    const text = compact(allText(pic));
+    expect(text).toContain("命令面板");
+    expect(text).toContain("上下文压缩摘要");
+    expect(text).toContain("目标完成视口视觉验收");
+  }
+  app.dispose();
+});

@@ -217,13 +217,15 @@ export function Composer(props: { store: AppStore }) {
     );
   });
 
+  const ctrlCActive = computed(
+    () =>
+      platform.idiom === "terminal" &&
+      inputEditingEnabled() &&
+      !hasSelection() &&
+      (hasComposerContent() || props.store.nav().context.isRunning),
+  );
   effect(() => {
-    if (platform.idiom !== "terminal") return;
-    if (!inputEditingEnabled()) return;
-    if (hasSelection()) return;
-    const content = hasComposerContent();
-    const running = props.store.nav().context.isRunning;
-    if (!content && !running) return;
+    if (!ctrlCActive()) return;
     return keymap.bind(
       "ctrl+c",
       safeHandler(() => {

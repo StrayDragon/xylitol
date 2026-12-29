@@ -214,10 +214,10 @@ test("Follow-up 自动出队在非 idle、待决策、只读与 CancelTurn 时�
   });
   const viewerStore = createAppStore(viewerTransport);
   await viewerStore.bootstrap();
-  viewerStore.enqueueFollowUp("th_local_1", "blocked by readonly");
+  expect(viewerStore.enqueueFollowUp("th_local_1", "blocked by readonly")).toBeNull();
   expect(await viewerStore.resumeFollowUpQueue("th_local_1")).toBe(false);
   expect(viewerTransport.sent.length).toBe(0);
-  expect(viewerStore.followUpsFor("th_local_1").length).toBe(1);
+  expect(viewerStore.followUpsFor("th_local_1").length).toBe(0);
   viewerStore.dispose();
 
   const cancelTransport = new IsolatedTransport();
@@ -593,14 +593,14 @@ test("Viewer 主体只读门控：写动作全部被拦截", async () => {
   expect(await store.patchSurface(surface.surface_id, { type: "raw", state_text: "x" })).toBeNull();
   store.triggerSurfaceAction(surface, { id: "submit", label: "提交" });
 
-  const item = store.enqueueFollowUp("th_local_1", "queued")!;
-  expect(await store.promoteFollowUp("th_local_1", item.id)).toBe(false);
+  expect(store.enqueueFollowUp("th_local_1", "queued")).toBeNull();
+  expect(await store.promoteFollowUp("th_local_1", "missing")).toBe(false);
   expect(await store.resumeFollowUpQueue("th_local_1")).toBe(false);
 
   expect(transport.sent.length).toBe(0);
   expect(transport.patches).toBe(0);
   expect(transport.resolved.length).toBe(0);
-  expect(store.followUpsFor("th_local_1").length).toBe(1);
+  expect(store.followUpsFor("th_local_1").length).toBe(0);
   expect(store.pendingDecisions().length).toBe(1);
   store.dispose();
 });
@@ -1185,7 +1185,7 @@ test("流内补全归约：时间戳、Steer、历史思考、轮次收束、活
   expect(store.nav().context.topTabsVisible).toBe(true);
   expect(store.inspectTab()).toBe("payloadViewer");
   store.dispatchNav({ type: "ESC" });
-  expect(store.nav().screen).toBe("S2_Conversation");
+  expect(store.nav().screen).toBe("S1_Start");
   expect(store.nav().context.topTabsVisible).toBe(false);
   store.dispose();
 });

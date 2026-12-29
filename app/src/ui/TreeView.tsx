@@ -9,6 +9,11 @@ import { safeHandler, type HandlerErrorSink } from "./safe";
 
 export type { TreeItem };
 
+export const TREE_IDS = {
+  item: (id: string) => `tree-item-${id}`,
+  icon: (id: string) => `tree-icon-${id}`,
+} as const;
+
 export interface UiTreeProps {
   items: readonly TreeItem[];
   selected?: string | null;
@@ -49,6 +54,7 @@ function defaultWebTreeItem(
       >
         {() => (
           <Icon
+            testID={TREE_IDS.icon(entry.id)}
             name={expanded?.includes(entry.id) ? "expanded" : "collapsed"}
             tone="neutral"
             size="xs"
@@ -56,6 +62,7 @@ function defaultWebTreeItem(
         )}
       </If>
       <Text
+        testID={TREE_IDS.item(entry.id)}
         class="select-none text-xs text-foreground"
         style={{ numberOfLines: 1 }}
       >

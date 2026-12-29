@@ -8,14 +8,18 @@ import {
   Button,
   Checkbox,
   CollapsibleRow,
+  Dialog,
   EditorView,
   FacetSurface,
+  GridViewMenu,
   ICON_TABLES,
   Icon,
   Input,
   Link,
+  Menu,
   Radio,
   RadioGroup,
+  ResizeHandle,
   Tabs,
   ToastOverlay,
   TreeView,
@@ -46,6 +50,15 @@ export const GALLERY_IDS = {
   radio: (id: string) => `gallery-radio-${id}`,
   radioEcho: "gallery-radio-echo",
   link: "gallery-link",
+  widgets: "gallery-widgets",
+  dialogOpen: "gallery-dialog-open",
+  dialog: "gallery-dialog",
+  menuTrigger: "gallery-menu-trigger",
+  menu: "gallery-menu",
+  gridMenuTrigger: "gallery-grid-menu-trigger",
+  gridMenu: "gallery-grid-menu",
+  resize: "gallery-resize",
+  resizeValue: "gallery-resize-value",
 } as const;
 
 const GALLERY_RADIOS = [
@@ -96,6 +109,10 @@ export function UiGallery() {
   const treeSelected = signal("tree-thread-1");
   const treeExpanded = signal(["threads"]);
   const editorText = signal("# 草稿");
+  const dialogOpen = signal(false);
+  const menuOpen = signal(false);
+  const gridMenuOpen = signal(false);
+  const resizeWidth = signal(200);
   const toasts = signal<ToastItem[]>([
     { id: "gallery_1", message: "已复制", variant: "success", created_at_ms: 1 },
   ]);
@@ -196,11 +213,90 @@ export function UiGallery() {
         <View testID={GALLERY_IDS.icons} class="flex-row flex-wrap gap-1">
           <Each of={GALLERY_ICON_KEYS} key={(key) => key}>
             {(key) => (
-              <Text class="text-xs text-foreground">
-                {`${ICON_TABLES.unicode[key()]} ${key()}`}
-              </Text>
+              <View class="flex-row items-center gap-1">
+                <Icon name={key()} tone="neutral" size="xs" />
+                <Text class="text-xs text-foreground">{key()}</Text>
+              </View>
             )}
           </Each>
+        </View>
+        <View testID={GALLERY_IDS.widgets} class="gap-1">
+          <View class="flex-row flex-wrap items-center gap-2">
+            <Button
+              testID={GALLERY_IDS.dialogOpen}
+              label="打开 Dialog 标本"
+              variant="secondary"
+              onPress={() => dialogOpen.set(true)}
+            />
+            <Menu
+              testID={GALLERY_IDS.menu}
+              open={menuOpen()}
+              accessibilityLabel="菜单标本"
+              items={[
+                { id: "stable", label: "稳定通道", selected: true },
+                { id: "canary", label: "预览通道" },
+              ]}
+              trigger={
+                <Button
+                  testID={GALLERY_IDS.menuTrigger}
+                  label="打开菜单标本"
+                  variant="secondary"
+                  onPress={() => menuOpen.update((open) => !open)}
+                />
+              }
+              onOpenChange={(open) => menuOpen.set(open)}
+              onSelect={() => menuOpen.set(false)}
+            />
+            <GridViewMenu
+              open={gridMenuOpen()}
+              trigger={
+                <Button
+                  testID={GALLERY_IDS.gridMenuTrigger}
+                  label="打开网格标本"
+                  variant="secondary"
+                  onPress={() => gridMenuOpen.update((open) => !open)}
+                />
+              }
+              accessibilityLabel="网格菜单标本"
+              items={[
+                {
+                  id: "threads",
+                  label: "Threads",
+                  accessibilityLabel: "切换到 Threads",
+                  selected: true,
+                  splitActionLabel: "+分屏",
+                },
+                { id: "mcp", label: "MCP & Skills", accessibilityLabel: "切换到 MCP & Skills" },
+                { id: "files", label: "Files", accessibilityLabel: "切换到 Files" },
+                { id: "outline", label: "Outline", accessibilityLabel: "切换到 Outline" },
+              ]}
+              page={0}
+              pageCount={1}
+              initialPage={0}
+              columns={2}
+              onPageChange={() => undefined}
+              onOpenChange={(open) => gridMenuOpen.set(open)}
+              onSelect={() => gridMenuOpen.set(false)}
+              onSplit={() => gridMenuOpen.set(false)}
+              testID={GALLERY_IDS.gridMenu}
+            />
+          </View>
+          <View class="flex-row items-stretch gap-1" style={{ height: 64 }}>
+            <View class="bg-surface-code" style={{ width: resizeWidth() }} />
+            <ResizeHandle
+              testID={GALLERY_IDS.resize}
+              orientation="vertical"
+              valuePt={resizeWidth()}
+              minPt={120}
+              maxPt={280}
+              stepPt={8}
+              accessibilityLabel="调整标本宽度"
+              onChange={(value) => resizeWidth.set(value)}
+            />
+            <Text testID={GALLERY_IDS.resizeValue} class="text-xs text-muted-foreground">
+              {String(Math.round(resizeWidth()))}
+            </Text>
+          </View>
         </View>
         <View testID={GALLERY_IDS.tree} style={{ height: 96 }}>
           <TreeView
@@ -232,6 +328,17 @@ export function UiGallery() {
         />
       </View>
       <ToastOverlay toasts={toasts} headerVisible={() => false} />
+      <Dialog
+        testID={GALLERY_IDS.dialog}
+        open={dialogOpen()}
+        title="Dialog 标本"
+        variant="floating"
+        onOpenChange={(event) => {
+          if (!event.open) dialogOpen.set(false);
+        }}
+      >
+        <Text class="text-xs text-foreground">对话框内容标本</Text>
+      </Dialog>
     </View>
   );
 }

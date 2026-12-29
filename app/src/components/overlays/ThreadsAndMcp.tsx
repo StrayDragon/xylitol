@@ -139,7 +139,11 @@ export function ThreadsAndMcp(props: { store: AppStore }) {
                     )}
                   </If>
                 </View>
-                <Text class="select-none text-xs text-muted-foreground">
+                <Text
+                  class={`select-none text-xs ${
+                    selected ? "text-foreground" : "text-muted-foreground"
+                  }`}
+                >
                   {THREAD_STATUS_LABEL[thread.status]}
                 </Text>
               </View>

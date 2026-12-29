@@ -7,6 +7,8 @@ export interface ToneClasses {
   readonly text: string;
   readonly stripeText: string;
   readonly stripeBorder: string;
+  readonly stripeTerminalBorder: string;
+  readonly stripeBg: string;
   readonly badgeBg: string;
   readonly badgeText: string;
   readonly softBg: string;
@@ -24,6 +26,8 @@ export const TONE_CLASSES: Readonly<Record<SemanticTone, ToneClasses>> = Object.
     text: "text-foreground",
     stripeText: "text-muted-foreground",
     stripeBorder: "border-l-2 border-border",
+    stripeTerminalBorder: "border-l border-border",
+    stripeBg: "bg-border",
     badgeBg: "bg-muted",
     badgeText: "text-muted-foreground",
     softBg: "bg-muted",
@@ -33,6 +37,8 @@ export const TONE_CLASSES: Readonly<Record<SemanticTone, ToneClasses>> = Object.
     text: "text-primary",
     stripeText: "text-primary",
     stripeBorder: "border-l-2 border-primary",
+    stripeTerminalBorder: "border-l border-primary",
+    stripeBg: "bg-primary",
     badgeBg: "bg-primary",
     badgeText: "text-primary-foreground",
     softBg: "bg-primary/10",
@@ -42,6 +48,8 @@ export const TONE_CLASSES: Readonly<Record<SemanticTone, ToneClasses>> = Object.
     text: "text-success",
     stripeText: "text-success",
     stripeBorder: "border-l-2 border-success",
+    stripeTerminalBorder: "border-l border-success",
+    stripeBg: "bg-success",
     badgeBg: "bg-success",
     badgeText: "text-success-foreground",
     softBg: "bg-success/10",
@@ -51,6 +59,8 @@ export const TONE_CLASSES: Readonly<Record<SemanticTone, ToneClasses>> = Object.
     text: "text-skill",
     stripeText: "text-skill",
     stripeBorder: "border-l-2 border-skill",
+    stripeTerminalBorder: "border-l border-skill",
+    stripeBg: "bg-skill",
     badgeBg: "bg-skill",
     badgeText: "text-skill-foreground",
     softBg: "bg-skill/10",
@@ -60,6 +70,8 @@ export const TONE_CLASSES: Readonly<Record<SemanticTone, ToneClasses>> = Object.
     text: "text-warning",
     stripeText: "text-warning",
     stripeBorder: "border-l-2 border-warning",
+    stripeTerminalBorder: "border-l border-warning",
+    stripeBg: "bg-warning",
     badgeBg: "bg-warning",
     badgeText: "text-warning-foreground",
     softBg: "bg-warning/10",
@@ -69,6 +81,8 @@ export const TONE_CLASSES: Readonly<Record<SemanticTone, ToneClasses>> = Object.
     text: "text-destructive",
     stripeText: "text-destructive",
     stripeBorder: "border-l-2 border-destructive",
+    stripeTerminalBorder: "border-l border-destructive",
+    stripeBg: "bg-destructive",
     badgeBg: "bg-destructive",
     badgeText: "text-destructive-foreground",
     softBg: "bg-destructive/10",

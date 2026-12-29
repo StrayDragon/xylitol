@@ -154,17 +154,25 @@ export function CommandPalette(props: { store: AppStore }) {
           empty={
             <Text class="select-none text-xs text-muted-foreground">暂无匹配命令</Text>
           }
-          renderItem={(command) => (
+          renderItem={(command, { selected }) => (
             <View class="w-full flex-row items-center justify-between gap-2">
               <View class="flex-row items-center gap-1.5">
                 <Text class={`select-none text-xs font-semibold ${TONE_CLASSES.primary.text}`}>
                   {command.name}
                 </Text>
-                <Text class="select-none text-xs text-muted-foreground">
+                <Text
+                  class={`select-none text-xs ${
+                    selected ? "text-foreground" : "text-muted-foreground"
+                  }`}
+                >
                   {command.description}
                 </Text>
               </View>
-              <Text class="select-none text-xs text-muted-foreground">
+              <Text
+                class={`select-none text-xs ${
+                  selected ? "text-foreground" : "text-muted-foreground"
+                }`}
+              >
                 {command.category}
               </Text>
             </View>

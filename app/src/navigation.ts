@@ -20,6 +20,7 @@ import {
   syncDockLayout,
   type DockEdge,
   type DockLayoutCommand,
+  type DockPaneKey,
   type DockSlot,
   type DockView,
   type DocksState,
@@ -84,12 +85,19 @@ export type ViewportClass = "narrow" | "standard" | "wide";
 
 export type DiffLayoutMode = "unified" | "split";
 
+export interface DockViewMenuState {
+  readonly edge: DockEdge;
+  readonly pane: DockPaneKey;
+}
+
 export interface UiNavigationContext {
   surface: SurfaceKind;
   viewportClass: ViewportClass;
   viewportCols: number;
   docks: DocksState;
+  dockViewMenu: DockViewMenuState | null;
   inspectTab: InspectTab;
+  returnScreen: ScreenState;
   isReadOnly: boolean;
   isRunning: boolean;
   hasPendingDecision: boolean;
@@ -113,9 +121,12 @@ export type UiNavigationEvent =
   | { type: "OPEN_THREAD" }
   | { type: "NEW_THREAD" }
   | { type: "FORK_THREAD" }
-  | { type: "OPEN_INSPECT"; tab?: InspectTab }
+  | { type: "OPEN_INSPECT"; tab?: InspectTab; returnTo?: ScreenState }
   | { type: "SWITCH_INSPECT_TAB"; tab: InspectTab }
   | { type: "CLOSE_INSPECT" }
+  | { type: "RESTORE_DOCKS"; docks: DocksState }
+  | { type: "OPEN_DOCK_VIEW_MENU"; edge: DockEdge; pane: DockPaneKey }
+  | { type: "CLOSE_DOCK_VIEW_MENU" }
   | { type: "OPEN_OVERLAY"; kind: Exclude<OverlayState, "none"> }
   | { type: "CLOSE_OVERLAY" }
   | { type: "ESC" }
@@ -184,7 +195,9 @@ function buildInitialContext(
       normalizeDocks(overrides?.docks),
       canShowDocks({ viewportClass, viewportCols }),
     ),
+    dockViewMenu: overrides?.dockViewMenu ?? null,
     inspectTab: overrides?.inspectTab ?? "traceAndDiff",
+    returnScreen: overrides?.returnScreen ?? "S2_Conversation",
     isReadOnly: overrides?.isReadOnly ?? false,
     isRunning: overrides?.isRunning ?? false,
     hasPendingDecision: overrides?.hasPendingDecision ?? false,
@@ -254,6 +267,7 @@ export function createUiNavigationMachine(
     guards: {
       canMutate: ({ context }) => !context.isReadOnly,
       isRunning: ({ context }) => context.isRunning,
+      returnToStart: ({ context }) => context.returnScreen === "S1_Start",
       canShowDocks: ({ context }) => canShowDocks(context),
       dockFallbackLeft: ({ context, event }) =>
         event.type === "TOGGLE_DOCK" &&
@@ -272,6 +286,26 @@ export function createUiNavigationMachine(
     type: "parallel",
     context: initialContext,
     on: {
+      RESTORE_DOCKS: {
+        actions: assign(({ context, event }) => {
+          if (event.type !== "RESTORE_DOCKS") return {};
+          return {
+            docks: syncDockLayout(normalizeDocks(event.docks), canShowDocks(context)),
+            dockViewMenu: null,
+          };
+        }),
+      },
+      OPEN_DOCK_VIEW_MENU: {
+        actions: assign({
+          dockViewMenu: ({ event }) =>
+            event.type === "OPEN_DOCK_VIEW_MENU"
+              ? { edge: event.edge, pane: event.pane }
+              : null,
+        }),
+      },
+      CLOSE_DOCK_VIEW_MENU: {
+        actions: assign({ dockViewMenu: null as DockViewMenuState | null }),
+      },
       ESC: [
         {
           guard: and([stateIn({ overlay: "none" }), "isRunning"]),
@@ -286,40 +320,43 @@ export function createUiNavigationMachine(
       },
       TOGGLE_DOCK: {
         guard: and([stateIn({ overlay: "none" }), "canShowDocks"]),
-        actions: assign({
-          docks: ({ context, event }) => {
-            if (event.type !== "TOGGLE_DOCK") return context.docks;
-            return reduceDockLayout(
+        actions: assign(({ context, event }) => {
+          if (event.type !== "TOGGLE_DOCK") return {};
+          return {
+            docks: reduceDockLayout(
               context.docks,
               { type: "TOGGLE_SLOT", edge: event.edge },
               canShowDocks(context),
-            ).docks;
-          },
+            ).docks,
+            dockViewMenu: null,
+          };
         }),
       },
       CLOSE_DOCK: {
-        actions: assign({
-          docks: ({ context, event }) => {
-            if (event.type !== "CLOSE_DOCK") return context.docks;
-            return reduceDockLayout(
+        actions: assign(({ context, event }) => {
+          if (event.type !== "CLOSE_DOCK") return {};
+          return {
+            docks: reduceDockLayout(
               context.docks,
               { type: "CLOSE_SLOT", edge: event.edge },
               canShowDocks(context),
-            ).docks;
-          },
+            ).docks,
+            dockViewMenu: null,
+          };
         }),
       },
       // ~keep 唯一布局入口：导航状态机、Store、命令面板、快捷键与拖拽落点都只消费同一份纯 reducer。
       DOCK_LAYOUT: {
-        actions: assign({
-          docks: ({ context, event }) => {
-            if (event.type !== "DOCK_LAYOUT") return context.docks;
-            return reduceDockLayout(
+        actions: assign(({ context, event }) => {
+          if (event.type !== "DOCK_LAYOUT") return {};
+          return {
+            docks: reduceDockLayout(
               context.docks,
               event.command,
               canShowDocks(context),
-            ).docks;
-          },
+            ).docks,
+            dockViewMenu: null,
+          };
         }),
       },
       SCROLL_DETACH: {
@@ -392,11 +429,16 @@ export function createUiNavigationMachine(
                 actions: assign({
                   inspectTab: ({ context, event }) =>
                     event.type === "OPEN_INSPECT" && event.tab ? event.tab : context.inspectTab,
+                  returnScreen: ({ event }) =>
+                    event.type === "OPEN_INSPECT" && event.returnTo
+                      ? event.returnTo
+                      : "S1_Start",
                 }),
               },
               TOGGLE_DOCK: {
                 guard: and([stateIn({ overlay: "none" }), "dockFallbackRight"]),
                 target: "S3_Inspect",
+                actions: assign({ returnScreen: "S1_Start" as ScreenState }),
               },
             },
           },
@@ -416,11 +458,16 @@ export function createUiNavigationMachine(
                 actions: assign({
                   inspectTab: ({ context, event }) =>
                     event.type === "OPEN_INSPECT" && event.tab ? event.tab : context.inspectTab,
+                  returnScreen: ({ event }) =>
+                    event.type === "OPEN_INSPECT" && event.returnTo
+                      ? event.returnTo
+                      : "S2_Conversation",
                 }),
               },
               TOGGLE_DOCK: {
                 guard: and([stateIn({ overlay: "none" }), "dockFallbackRight"]),
                 target: "S3_Inspect",
+                actions: assign({ returnScreen: "S2_Conversation" as ScreenState }),
               },
             },
           },
@@ -440,11 +487,24 @@ export function createUiNavigationMachine(
                     event.type === "OPEN_INSPECT" && event.tab ? event.tab : context.inspectTab,
                 }),
               },
-              CLOSE_INSPECT: "S2_Conversation",
-              ESC: {
-                guard: and([stateIn({ overlay: "none" }), not("isRunning")]),
-                target: "S2_Conversation",
-              },
+              CLOSE_INSPECT: [
+                { guard: "returnToStart", target: "S1_Start" },
+                { target: "S2_Conversation" },
+              ],
+              ESC: [
+                {
+                  guard: and([
+                    stateIn({ overlay: "none" }),
+                    not("isRunning"),
+                    "returnToStart",
+                  ]),
+                  target: "S1_Start",
+                },
+                {
+                  guard: and([stateIn({ overlay: "none" }), not("isRunning")]),
+                  target: "S2_Conversation",
+                },
+              ],
             },
           },
         },
@@ -540,6 +600,12 @@ export function isSameNavigationState(a: UiNavigationState, b: UiNavigationState
     ca.unreadStreamCount === cb.unreadStreamCount &&
     ca.diffLayout === cb.diffLayout &&
     ca.topTabsVisible === cb.topTabsVisible &&
+    ca.returnScreen === cb.returnScreen &&
+    ((ca.dockViewMenu === null && cb.dockViewMenu === null) ||
+      (ca.dockViewMenu !== null &&
+        cb.dockViewMenu !== null &&
+        ca.dockViewMenu.edge === cb.dockViewMenu.edge &&
+        ca.dockViewMenu.pane === cb.dockViewMenu.pane)) &&
     docksEqual(ca.docks, cb.docks)
   );
 }
@@ -563,7 +629,11 @@ function hydrateSnapshotFromState(
   if (state.screen === "S2_Conversation") {
     [snap] = transition(machine, snap, { type: "OPEN_THREAD" });
   } else if (state.screen === "S3_Inspect") {
-    [snap] = transition(machine, snap, { type: "OPEN_INSPECT", tab: state.context.inspectTab });
+    [snap] = transition(machine, snap, {
+      type: "OPEN_INSPECT",
+      tab: state.context.inspectTab,
+      returnTo: state.context.returnScreen,
+    });
   }
   if (state.overlay !== "none") {
     [snap] = transition(machine, snap, { type: "OPEN_OVERLAY", kind: state.overlay });

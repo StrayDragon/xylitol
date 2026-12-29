@@ -129,10 +129,12 @@ export function Transcript(props: { store: AppStore }) {
     }
   });
   effect(() => {
-    const count =
-      props.store.transcript().length +
-      props.store.streamingText().length +
-      props.store.reasoningText().length;
+    // ~keep 未读按对话条计数：流式增量只更新同一条 live 行，不随每个 token 递增未读。
+    const liveActive =
+      props.store.streamingText().length > 0 ||
+      props.store.reasoningText().length > 0 ||
+      props.store.taskHeartbeat() !== null;
+    const count = props.store.transcript().length + (liveActive ? 1 : 0);
     if (lastCount !== null && count > lastCount) {
       props.store.dispatchNav({ type: "STREAM_APPEND" });
     }

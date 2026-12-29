@@ -43,7 +43,7 @@ export {
 export { Tabs, type UiTabItem, type UiTabsProps } from "./Tabs";
 export { byId, type TestId } from "./testIds";
 export { ToastOverlay, type ToastOverlayProps } from "./ToastOverlay";
-export { TreeView, type TreeItem, type UiTreeProps } from "./TreeView";
+export { TREE_IDS, TreeView, type TreeItem, type UiTreeProps } from "./TreeView";
 export {
   LAYOUT,
   SURFACE_CLASSES,

@@ -102,11 +102,14 @@ export function otherDockEdge(edge: DockEdge): DockEdge {
 
 // ~keep 宽度钳制：按运行时可用列数护住对话主栏最小列数，不写死像素断点。
 export function clampDockWidthCols(cols: number, viewportCols: number): number {
+  const safeViewport =
+    Number.isFinite(viewportCols) && viewportCols > 0 ? viewportCols : 120;
+  const safeCols = Number.isFinite(cols) ? cols : DOCK_DEFAULT_WIDTH_COLS;
   const maxCols = Math.max(
     DOCK_MIN_WIDTH_COLS,
-    Math.min(DOCK_MAX_WIDTH_COLS, viewportCols - DOCK_MIN_MAIN_COLS),
+    Math.min(DOCK_MAX_WIDTH_COLS, safeViewport - DOCK_MIN_MAIN_COLS),
   );
-  return Math.min(maxCols, Math.max(DOCK_MIN_WIDTH_COLS, Math.round(cols)));
+  return Math.min(maxCols, Math.max(DOCK_MIN_WIDTH_COLS, Math.round(safeCols)));
 }
 
 export function clampDockWidthRatio(ratio: number): number {
@@ -172,12 +175,107 @@ export function createInitialDocks(): DocksState {
   return { left: initialDockSlot("left"), right: initialDockSlot("right") };
 }
 
+function sanitizeGroup(raw: unknown, fallback: PaneGroup): PaneGroup {
+  const source =
+    raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
+  const rawViews = Array.isArray(source?.views) ? source.views : null;
+  const views: DockView[] = [];
+  if (rawViews) {
+    for (const item of rawViews) {
+      const id =
+        typeof item === "string"
+          ? item
+          : item && typeof item === "object" && typeof (item as { id?: unknown }).id === "string"
+            ? ((item as { id: string }).id)
+            : null;
+      if (id && isDockViewId(id) && !views.some((view) => view.id === id)) {
+        views.push({ id });
+      }
+    }
+  } else {
+    views.push(...fallback.views);
+  }
+  const viewIdOf = (value: unknown): DockViewId | null => {
+    const id =
+      typeof value === "string"
+        ? value
+        : value && typeof value === "object"
+          ? (value as { id?: unknown }).id
+          : null;
+    return typeof id === "string" && views.some((view) => view.id === id)
+      ? (id as DockViewId)
+      : null;
+  };
+  const rawSplitRatio = source?.splitRatio;
+  const splitRatio = clampDockSplitRatio(
+    typeof rawSplitRatio === "number" ? rawSplitRatio : fallback.splitRatio,
+  );
+  const primaryId =
+    viewIdOf(source?.primary) ?? views[0]?.id ?? null;
+  const rawSplitId = viewIdOf(source?.split);
+  const splitId =
+    rawSplitId && rawSplitId !== primaryId ? rawSplitId : null;
+  return {
+    views,
+    primary: primaryId ? { id: primaryId } : null,
+    split: splitId ? { id: splitId } : null,
+    splitRatio,
+  };
+}
+
+function sanitizeSlot(
+  raw: unknown,
+  fallback: DockSlot,
+): DockSlot {
+  const source =
+    raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
+  const openIntent =
+    typeof source?.openIntent === "boolean"
+      ? source.openIntent
+      : typeof source?.open === "boolean"
+        ? source.open
+        : fallback.openIntent;
+  const rawWidth = source?.widthRatio;
+  const widthRatio = clampDockWidthRatio(
+    typeof rawWidth === "number" ? rawWidth : fallback.widthRatio,
+  );
+  return {
+    open: openIntent,
+    openIntent,
+    widthRatio,
+    group: sanitizeGroup(source?.group, fallback.group),
+  };
+}
+
 export function normalizeDocks(input?: Partial<DocksState>): DocksState {
   const base = createInitialDocks();
-  return {
-    left: input?.left ?? base.left,
-    right: input?.right ?? base.right,
-  };
+  const rawLeft = (input as { left?: unknown } | undefined)?.left;
+  const rawRight = (input as { right?: unknown } | undefined)?.right;
+  const left = sanitizeSlot(rawLeft, base.left);
+  let right = sanitizeSlot(rawRight, base.right);
+  const leftIds = new Set(left.group.views.map((view) => view.id));
+  if (right.group.views.some((view) => leftIds.has(view.id))) {
+    const views = right.group.views.filter((view) => !leftIds.has(view.id));
+    const primaryId = right.group.primary && views.some((v) => v.id === right.group.primary?.id)
+      ? right.group.primary.id
+      : views[0]?.id ?? null;
+    const splitId =
+      right.group.split &&
+      right.group.split.id !== primaryId &&
+      views.some((v) => v.id === right.group.split?.id)
+        ? right.group.split.id
+        : null;
+    right = {
+      ...right,
+      group: {
+        views,
+        primary: primaryId ? { id: primaryId } : null,
+        split: splitId ? { id: splitId } : null,
+        splitRatio: right.group.splitRatio,
+      },
+    };
+  }
+  return { left, right };
 }
 
 export function groupViewIds(group: PaneGroup): DockViewId[] {

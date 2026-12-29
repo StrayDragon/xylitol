@@ -119,127 +119,145 @@ function MermaidDiagram(props: {
       .catch(() => undefined);
   });
 
-  return (
-    <View class="pl-3">
-      <StreamBand
-        testID={STREAM_IDS.mermaid(uiKey())}
-        surface="code"
-        striped={displayStatus() === "fallback"}
-        tone={displayStatus() === "fallback" ? "warning" : "neutral"}
-      >
-        <CollapsibleRow
-          triggerTestID={STREAM_IDS.mermaidTrigger(uiKey())}
-          open={bodyOpen()}
-          title={title()}
-          statusIcon={
-            openFence() || displayStatus() === "loading"
-              ? "running"
-              : displayStatus() === "fallback"
-                ? "alert"
-                : undefined
-          }
-          statusTone={
-            openFence() || displayStatus() === "loading"
-              ? "primary"
-              : displayStatus() === "fallback"
-                ? "warning"
-                : "neutral"
-          }
-          accessibilityLabel={title()}
-          onToggle={toggleBody}
-        >
-          <View class="gap-1.5">
-            <If when={displayStatus() === "ready"}>
-              {() => (
-                <View class="flex-row items-center justify-end">
-                  <Button
-                    testID={STREAM_IDS.mermaidToggle(uiKey())}
-                    label={showSource() ? "查看渲染" : "查看源码"}
-                    variant="ghost"
-                    size="sm"
-                    onPress={toggleSource}
-                  />
-                </View>
-              )}
-            </If>
+  const content = () => (
+    <CollapsibleRow
+      triggerTestID={STREAM_IDS.mermaidTrigger(uiKey())}
+      open={bodyOpen()}
+      title={title()}
+      statusIcon={
+        openFence() || displayStatus() === "loading"
+          ? "running"
+          : displayStatus() === "fallback"
+            ? "alert"
+            : undefined
+      }
+      statusTone={
+        openFence() || displayStatus() === "loading"
+          ? "primary"
+          : displayStatus() === "fallback"
+            ? "warning"
+            : "neutral"
+      }
+      accessibilityLabel={title()}
+      onToggle={toggleBody}
+    >
+      <View class="gap-1.5">
+        <If when={displayStatus() === "ready"}>
+          {() => (
+            <View class="flex-row items-center justify-end">
+              <Button
+                testID={STREAM_IDS.mermaidToggle(uiKey())}
+                label={showSource() ? "查看渲染" : "查看源码"}
+                variant="ghost"
+                size="sm"
+                onPress={toggleSource}
+              />
+            </View>
+          )}
+        </If>
 
-            <If when={displayStatus() === "fallback"}>
-              {() => (
-                <View class="gap-1.5">
-                  <View class="flex-row items-center gap-1.5">
-                    <Icon name="alert" tone="warning" size="xs" />
-                    <Text
-                      testID={STREAM_IDS.mermaidFallback(uiKey())}
-                      class="select-none text-xs text-warning"
-                    >
-                      解析失败或超出可用宽度
-                    </Text>
-                  </View>
+        <If when={displayStatus() === "fallback"}>
+          {() => (
+            <View class="gap-1.5">
+              <View class="flex-row items-center gap-1.5">
+                <Icon name="alert" tone="warning" size="xs" />
+                <Text
+                  testID={STREAM_IDS.mermaidFallback(uiKey())}
+                  class="select-none text-xs text-warning"
+                >
+                  解析失败或超出可用宽度
+                </Text>
+              </View>
+              <Text
+                testID={STREAM_IDS.mermaidSource(uiKey())}
+                class="select-text text-xs text-foreground"
+              >
+                {source()}
+              </Text>
+            </View>
+          )}
+        </If>
+
+        <If when={displayStatus() === "ready"}>
+          {() => (
+            <View class="gap-1.5">
+              <If when={showSource()}>
+                {() => (
                   <Text
                     testID={STREAM_IDS.mermaidSource(uiKey())}
                     class="select-text text-xs text-foreground"
                   >
                     {source()}
                   </Text>
-                </View>
-              )}
-            </If>
+                )}
+              </If>
+              <If when={!showSource() && channel() === "svg"}>
+                {() => (
+                  <Image
+                    testID={STREAM_IDS.mermaidSvg(uiKey())}
+                    src={svgDataUri(displayState()?.svg ?? "")}
+                    accessibilityLabel="Mermaid 图"
+                    style={{ width: "100%", height: svgHeight(), objectFit: "contain" }}
+                  />
+                )}
+              </If>
+              <If when={!showSource() && channel() === "ascii"}>
+                {() => (
+                  <Text
+                    testID={STREAM_IDS.mermaidAscii(uiKey())}
+                    class="select-text text-xs text-foreground"
+                  >
+                    {(displayState()?.lines ?? []).join("\n")}
+                  </Text>
+                )}
+              </If>
+            </View>
+          )}
+        </If>
 
-            <If when={displayStatus() === "ready"}>
-              {() => (
-                <View class="gap-1.5">
-                  <If when={showSource()}>
-                    {() => (
-                      <Text
-                        testID={STREAM_IDS.mermaidSource(uiKey())}
-                        class="select-text text-xs text-foreground"
-                      >
-                        {source()}
-                      </Text>
-                    )}
-                  </If>
-                  <If when={!showSource() && channel() === "svg"}>
-                    {() => (
-                      <Image
-                        testID={STREAM_IDS.mermaidSvg(uiKey())}
-                        src={svgDataUri(displayState()?.svg ?? "")}
-                        accessibilityLabel="Mermaid 图"
-                        style={{ width: "100%", height: svgHeight(), objectFit: "contain" }}
-                      />
-                    )}
-                  </If>
-                  <If when={!showSource() && channel() === "ascii"}>
-                    {() => (
-                      <Text
-                        testID={STREAM_IDS.mermaidAscii(uiKey())}
-                        class="select-text text-xs text-foreground"
-                      >
-                        {(displayState()?.lines ?? []).join("\n")}
-                      </Text>
-                    )}
-                  </If>
-                </View>
-              )}
-            </If>
+        <If when={displayStatus() === "loading"}>
+          {() => (
+            <Text
+              testID={STREAM_IDS.mermaidSource(uiKey())}
+              class="select-text text-xs text-muted-foreground"
+            >
+              {source()}
+            </Text>
+          )}
+        </If>
+      </View>
+    </CollapsibleRow>
+  );
 
-            <If when={displayStatus() === "loading"}>
-              {() => (
-                <Text
-                  testID={STREAM_IDS.mermaidSource(uiKey())}
-                  class="select-text text-xs text-muted-foreground"
-                >
-                  {source()}
-                </Text>
-              )}
-            </If>
-          </View>
-        </CollapsibleRow>
-      </StreamBand>
+  return (
+    <View class="pl-3">
+      <If
+        when={displayStatus() === "fallback"}
+        else={
+          <StreamBand
+            testID={STREAM_IDS.mermaid(uiKey())}
+            surface="code"
+            striped={false}
+            tone="neutral"
+          >
+            {content()}
+          </StreamBand>
+        }
+      >
+        {() => (
+          <StreamBand
+            testID={STREAM_IDS.mermaid(uiKey())}
+            surface="code"
+            striped
+            tone="warning"
+          >
+            {content()}
+          </StreamBand>
+        )}
+      </If>
     </View>
   );
-}
-
-function AssistantBlock(props: {
+}function AssistantBlock(props: {
   store: AppStore;
   itemId: string;
   segment: () => AssistantSegment;

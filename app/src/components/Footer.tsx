@@ -86,7 +86,8 @@ function DockToggleButton(props: {
       testID={props.edge === "left" ? FOOTER_IDS.dockLeftToggle : FOOTER_IDS.dockRightToggle}
       variant="ghost"
       size="xs"
-      selected={selected()}
+      selected={isTerminal ? false : selected()}
+      class={isTerminal && selected() ? "bg-primary/20 font-semibold" : undefined}
       accessibilityLabel={`切换${edgeLabel}`}
       onPress={() => props.store.toggleDock(props.edge)}
     >

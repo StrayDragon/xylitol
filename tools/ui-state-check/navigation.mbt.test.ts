@@ -99,6 +99,10 @@ describe("XState v5 single-source MBT on app/src/navigation.ts", () => {
       expect(actual.toast).toBe(expectedValue.toast);
       expect(actual.context.topTabsVisible).toBe(ctx.topTabsVisible);
       expect(actual.context.diffLayout).toBe(ctx.diffLayout);
+      expect(actual.context.returnScreen).toBe(ctx.returnScreen);
+      expect(actual.context.dockViewMenu?.edge ?? null).toBe(
+        ctx.dockViewMenu?.edge ?? null,
+      );
       expect(docksEqual(actual.context.docks, ctx.docks)).toBe(true);
       expectLayoutInvariants(actual);
     }
@@ -608,7 +612,7 @@ describe("XState v5 single-source MBT on app/src/navigation.ts", () => {
     expect(s2.state.context.isRunning).toBe(false);
 
     const s3 = transitionNavigation(s2.state, { type: "ESC" });
-    expect(s3.state.screen).toBe("S2_Conversation");
+    expect(s3.state.screen).toBe("S1_Start");
 
     const s4 = transitionNavigation(s3.state, { type: "ESC" });
     expect(s4.changed).toBe(false);
@@ -619,5 +623,100 @@ describe("XState v5 single-source MBT on app/src/navigation.ts", () => {
 
     const timeout = transitionNavigation(s5.state, { type: "TOAST_TIMEOUT" });
     expect(timeout.state.toast).toBe("idle");
+  });
+
+  test("returnScreen 与 dockViewMenu 收口：S1/S2 进 Inspect 退出回原屏，Dock 布局指令关闭选单", () => {
+    const fromStart = createInitialNavigationState();
+    const startInspect = transitionNavigation(fromStart, {
+      type: "OPEN_INSPECT",
+      tab: "payloadViewer",
+    }).state;
+    expect(startInspect.screen).toBe("S3_Inspect");
+    expect(startInspect.context.returnScreen).toBe("S1_Start");
+    expect(
+      transitionNavigation(startInspect, { type: "CLOSE_INSPECT" }).state.screen,
+    ).toBe("S1_Start");
+    expect(
+      transitionNavigation(startInspect, { type: "ESC" }).state.screen,
+    ).toBe("S1_Start");
+
+    const fromConversation = transitionNavigation(fromStart, { type: "OPEN_THREAD" }).state;
+    expect(fromConversation.screen).toBe("S2_Conversation");
+    const convoInspect = transitionNavigation(fromConversation, {
+      type: "OPEN_INSPECT",
+    }).state;
+    expect(convoInspect.context.returnScreen).toBe("S2_Conversation");
+    expect(
+      transitionNavigation(convoInspect, { type: "CLOSE_INSPECT" }).state.screen,
+    ).toBe("S2_Conversation");
+    expect(
+      transitionNavigation(convoInspect, { type: "ESC" }).state.screen,
+    ).toBe("S2_Conversation");
+
+    const menuOpened = transitionNavigation(fromConversation, {
+      type: "OPEN_DOCK_VIEW_MENU",
+      edge: "left",
+      pane: "primary",
+    }).state;
+    expect(menuOpened.context.dockViewMenu).toEqual({ edge: "left", pane: "primary" });
+    const menuClosed = transitionNavigation(menuOpened, {
+      type: "CLOSE_DOCK_VIEW_MENU",
+    }).state;
+    expect(menuClosed.context.dockViewMenu).toBeNull();
+
+    const menuThenLayout = transitionNavigation(
+      transitionNavigation(fromConversation, {
+        type: "OPEN_DOCK_VIEW_MENU",
+        edge: "left",
+        pane: "primary",
+      }).state,
+      layout({ type: "TOGGLE_SLOT", edge: "left" }),
+    ).state;
+    expect(menuThenLayout.context.dockViewMenu).toBeNull();
+    expect(menuThenLayout.context.docks.left.openIntent).toBe(true);
+  });
+
+  test("isRunning、滚动未读、Dock 槽指令与同栏 MOVE_VIEW 归约覆盖", () => {
+    const running = transitionNavigation(
+      createInitialNavigationState({ isRunning: true }),
+      { type: "ESC" },
+    );
+    expect(running.effects).toEqual(["cancel_turn_and_pause_queue"]);
+    expect(running.state.context.isRunning).toBe(false);
+
+    const detached = transitionNavigation(createInitialNavigationState(), {
+      type: "SCROLL_DETACH",
+    }).state;
+    expect(detached.context.isPinnedToBottom).toBe(false);
+    const appended = transitionNavigation(detached, { type: "STREAM_APPEND" }).state;
+    expect(appended.context.unreadStreamCount).toBe(1);
+    const jumped = transitionNavigation(appended, { type: "JUMP_TO_BOTTOM" }).state;
+    expect(jumped.context.isPinnedToBottom).toBe(true);
+    expect(jumped.context.unreadStreamCount).toBe(0);
+
+    let docksState = transitionNavigation(
+      createInitialNavigationState(),
+      layout({ type: "TOGGLE_SLOT", edge: "left" }),
+    ).state;
+    expect(docksState.context.docks.left.openIntent).toBe(true);
+    expect(docksState.context.docks.left.open).toBe(true);
+    docksState = transitionNavigation(
+      docksState,
+      layout({ type: "OPEN_SLOT", edge: "right" }),
+    ).state;
+    expect(docksState.context.docks.right.open).toBe(true);
+    docksState = transitionNavigation(
+      docksState,
+      layout({ type: "MOVE_VIEW", view: "mcp", from: "left", to: "left", placement: "tabStrip" }),
+    ).state;
+    expect(primaryId(docksState, "left")).toBe("mcp");
+    expectLayoutInvariants(docksState);
+    docksState = transitionNavigation(
+      docksState,
+      layout({ type: "CLOSE_SLOT", edge: "left" }),
+    ).state;
+    expect(docksState.context.docks.left.openIntent).toBe(false);
+    expect(docksState.context.docks.left.open).toBe(false);
+    expectLayoutInvariants(docksState);
   });
 });

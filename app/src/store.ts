@@ -50,6 +50,41 @@ import {
   type StreamHandlers,
 } from "./transport";
 import {
+  classifySwitchResponse,
+  preflightModelSwitch,
+  unwrapToolOutput,
+  upsertSurface,
+  validateReasoningEffort,
+  type ModelSwitchPreflightInput,
+  type ModelSwitchState,
+  type ReasoningEffortValidation,
+  type UnwrappedToolOutput,
+} from "./store/factReducer";
+import {
+  appendFollowUp,
+  blockedThreadMessage,
+  editFollowUpInQueues,
+  firstFollowUp,
+  isBlockedThreadStatus,
+  removeFollowUpFromQueues,
+  type FollowUpItem,
+} from "./store/followUp";
+import {
+  MERMAID_CACHE_LIMIT,
+  pruneMermaidBlocks,
+  type MermaidRenderState,
+} from "./store/mediaAndMermaid";
+import {
+  isPastReplayTarget,
+  isReplayComplete,
+  isReplayingFact,
+  isStaleAttach,
+} from "./store/sessionSync";
+import {
+  loadPersistedDockLayout,
+  savePersistedDockLayout,
+} from "./store/dockPersistence";
+import {
   compactionEventSummary,
   compactionMetadataFromRollup,
   type CompactionAudit,
@@ -68,6 +103,7 @@ import {
   type DockEdge,
   type DockLayoutCommand,
   type DockPaneKey,
+  type DockViewMenuState,
   type DocksState,
   type InspectTab,
   type TransitionResult,
@@ -76,6 +112,7 @@ import {
   type UiNavigationState,
 } from "./navigation";
 import {
+  docksEqual,
   dockWidthRatioForCols,
   isDockViewId,
   nextSplitCandidate,
@@ -92,7 +129,28 @@ import {
 } from "./keymap";
 import { mountPureMachine } from "./state/machine";
 
-export type { DocksState, InspectTab, UiNavigationEvent, UiNavigationState };
+export type {
+  DockViewMenuState,
+  DocksState,
+  InspectTab,
+  UiNavigationEvent,
+  UiNavigationState,
+} from "./navigation";
+export {
+  classifySwitchResponse,
+  preflightModelSwitch,
+  unwrapToolOutput,
+  upsertSurface,
+  validateReasoningEffort,
+} from "./store/factReducer";
+export type {
+  ModelSwitchPreflightInput,
+  ModelSwitchState,
+  ReasoningEffortValidation,
+  UnwrappedToolOutput,
+} from "./store/factReducer";
+export type { FollowUpItem } from "./store/followUp";
+export type { MermaidRenderState } from "./store/mediaAndMermaid";
 
 export type ThemeMode = "system" | "light" | "dark";
 
@@ -105,37 +163,11 @@ export interface ToastItem {
   created_at_ms: number;
 }
 
-export interface MermaidRenderState {
-  source: string;
-  sourceHash: string;
-  width: number;
-  channel: MermaidChannel;
-  status: "loading" | "ready" | "fallback";
-  lines: string[] | null;
-  svg: string | null;
-}
-
 export interface LightboxState {
   id: string;
   src: string;
   label: string;
   zoom: number;
-}
-
-// ~keep 视图选单浮层归属 UI 瞬态；布局本身仍只存在导航状态机（Slot/PaneGroup/View）。
-export interface DockViewMenuState {
-  readonly edge: DockEdge;
-  readonly pane: DockPaneKey;
-}
-
-export interface FollowUpItem {
-  id: string;
-  thread_id: string;
-  content: string;
-  text: string;
-  idempotency_key: string;
-  attachments?: CasRef[];
-  created_at_ms: number;
 }
 
 export type FocusZone = "composer" | "transcript";
@@ -154,20 +186,6 @@ export interface ModelPreflightResult {
   reasoningEffort: string | null;
   response: SwitchModelResponse;
   state: ModelSwitchState;
-}
-
-export type ModelSwitchState = "in_place" | "handoff" | "queued";
-
-export interface ReasoningEffortValidation {
-  ok: boolean;
-  value?: string;
-  error?: string;
-}
-
-export interface ModelSwitchPreflightInput {
-  threadStatus: ThreadStatus;
-  targetModel?: Pick<ModelCatalogView, "matches_active_tool_manifest"> | null;
-  recommendedMode?: string | null;
 }
 
 export type ConnectionState = "connected" | "reconnecting" | "disconnected";
@@ -457,73 +475,6 @@ function utf8ByteLength(value: string): number {
   return bytes;
 }
 
-export interface UnwrappedToolOutput {
-  text: string;
-  exitCode?: number | null;
-  truncated?: boolean;
-}
-
-// ~keep 宿主工具结果在 inline 载荷中可能保留 JSON 信封；实时、回放与 Web 统一经此解包。
-export function unwrapToolOutput(raw: string): UnwrappedToolOutput {
-  const trimmed = raw.trim();
-  if (
-    trimmed.startsWith("{") &&
-    trimmed.endsWith("}") &&
-    trimmed.includes('"output"')
-  ) {
-    try {
-      const parsed = JSON.parse(trimmed) as Record<string, unknown>;
-      if (
-        parsed &&
-        typeof parsed.output === "string" &&
-        ("exit_code" in parsed || "truncated" in parsed || "duration_ms" in parsed)
-      ) {
-        return {
-          text: parsed.output,
-          exitCode:
-            typeof parsed.exit_code === "number" ? parsed.exit_code : null,
-          truncated: typeof parsed.truncated === "boolean" ? parsed.truncated : undefined,
-        };
-      }
-    } catch {
-      // ~keep 非 JSON 或截断信封按原始文本展示，避免吞掉模型真实输出。
-    }
-  }
-  return { text: raw };
-}
-
-export function validateReasoningEffort(
-  effort: string | undefined,
-  levels: readonly string[],
-): ReasoningEffortValidation {
-  if (effort === undefined) {
-    return { ok: true, value: undefined };
-  }
-  if (effort === "") {
-    return { ok: true, value: "" };
-  }
-  if (levels.includes(effort)) {
-    return { ok: true, value: effort };
-  }
-  return {
-    ok: false,
-    error: `reasoning_effort \`${effort}\` 不在可选档位 [${levels.join(", ")}] 内`,
-  };
-}
-
-export function preflightModelSwitch(input: ModelSwitchPreflightInput): ModelSwitchState {
-  if (input.threadStatus !== "idle") {
-    return "queued";
-  }
-  if (
-    input.recommendedMode === "handoff" ||
-    input.targetModel?.matches_active_tool_manifest === false
-  ) {
-    return "handoff";
-  }
-  return "in_place";
-}
-
 function base64DecodedByteLength(value: string): number {
   const length = /\s/.test(value) ? value.replace(/\s+/g, "").length : value.length;
   if (length === 0) return 0;
@@ -531,15 +482,6 @@ function base64DecodedByteLength(value: string): number {
   if (value.endsWith("==")) padding = 2;
   else if (value.endsWith("=")) padding = 1;
   return Math.floor((length * 3) / 4) - padding;
-}
-
-export function classifySwitchResponse(response: SwitchModelResponse): ModelSwitchState {
-  if (response.effective_at === "next_turn") return "queued";
-  if (!response.dry_run && !response.applied_immediately) return "queued";
-  if (response.recommended_mode === "handoff" || response.resolved_mode === "handoff") {
-    return "handoff";
-  }
-  return "in_place";
 }
 
 const PREVIEW_PRINCIPAL_STORAGE_KEY = "xylitol.preview.principal";
@@ -586,11 +528,6 @@ async function readPreviewSurfaces(): Promise<SurfacePayload[] | null> {
   } catch {
     return null;
   }
-}
-
-function upsertSurface(list: SurfacePayload[], next: SurfacePayload): SurfacePayload[] {
-  const filtered = list.filter((surface) => surface.surface_id !== next.surface_id);
-  return [...filtered, next];
 }
 
 interface RichOverlayOpenOptions {
@@ -735,6 +672,9 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   let replayTargetThreadSeq = 0;
   let replayAuthoritativeStatus: ThreadStatus | null = null;
   let attachSeq = 0;
+  let dockLayoutTouched = false;
+  let restoringDocks = false;
+  let dockLayoutRestorePromise: Promise<void> | null = null;
   let reasoningStartedAtMs: number | null = null;
   let turnStartedAtMs: number | null = null;
   let turnStartTokens = 0;
@@ -797,6 +737,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   const dispatchNav = (event: UiNavigationEvent): TransitionResult => {
     const prevOverlay = nav().overlay;
     const prevToast = nav().toast;
+    const prevDocks = nav().context.docks;
     const res = navMachine.dispatch(event);
     const effects = res.effects.filter(
       (e): e is UiNavigationEffect => e === "cancel_turn_and_pause_queue",
@@ -806,7 +747,18 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
         inspectTab.set(res.state.context.inspectTab);
         docks.set(res.state.context.docks);
         viewportCols.set(res.state.context.viewportCols);
+        dockViewMenu.set(res.state.context.dockViewMenu);
       });
+    }
+    if (
+      !restoringDocks &&
+      res.changed &&
+      !docksEqual(prevDocks, res.state.context.docks)
+    ) {
+      dockLayoutTouched = true;
+      if (platform.idiom !== "terminal") {
+        void savePersistedDockLayout(res.state.context.docks);
+      }
     }
     if (prevOverlay === "imageLightbox" && res.state.overlay === "none" && lightbox() !== null) {
       lightbox.set(null);
@@ -823,6 +775,20 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       composerFocusRequest.update((n) => n + 1);
     }
     return { state: res.state, effects, changed: res.changed };
+  };
+
+  const restorePersistedDockLayout = (): Promise<void> => {
+    if (!dockLayoutRestorePromise) {
+      dockLayoutRestorePromise = (async () => {
+        if (platform.idiom === "terminal" || disposed) return;
+        const restored = await loadPersistedDockLayout();
+        if (disposed || !restored || dockLayoutTouched) return;
+        restoringDocks = true;
+        dispatchNav({ type: "RESTORE_DOCKS", docks: restored });
+        restoringDocks = false;
+      })();
+    }
+    return dockLayoutRestorePromise;
   };
 
   const syncNavFlags = (patch: {
@@ -1238,9 +1204,8 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       threadStatusById[threadId] ??
       (thread().thread_id === threadId ? thread().status : "idle");
     if (status !== "idle") return false;
-    const queue = followUpQueues()[threadId] ?? [];
-    if (queue.length === 0) return false;
-    const item = queue[0];
+    const item = firstFollowUp(followUpQueues(), threadId);
+    if (!item) return false;
     // ~keep 与 promoteFollowUp 共用同一互斥集合，避免自动出队与立即插队并发重复提交同一条。
     if (submittingFollowUpIds.has(item.id)) return false;
     autoDequeueInFlight.add(threadId);
@@ -1294,13 +1259,12 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       lastGlobalSeq.set(env.global_seq);
     }
     // ~keep 实时事实越过回放目标说明历史已追平，直接解除回放态，避免用旧权威状态覆盖实时状态。
-    if (replayTargetThreadSeq > 0 && env.thread_seq > replayTargetThreadSeq) {
+    if (isPastReplayTarget(replayTargetThreadSeq, env.thread_seq)) {
       replayTargetThreadSeq = 0;
       replayAuthoritativeStatus = null;
     }
     // ~keep 切换线程从 0 回放历史事实时，禁止历史状态与 Follow-up 副作用覆盖当前真实状态。
-    const isReplaying =
-      replayTargetThreadSeq > 0 && env.thread_seq <= replayTargetThreadSeq;
+    const isReplaying = isReplayingFact(replayTargetThreadSeq, env.thread_seq);
     rawFacts.update((facts) => [...facts, env]);
 
     const p = env.payload;
@@ -1793,7 +1757,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
         break;
     }
     // ~keep 回放到线程头部后统一落最终权威状态，再按最终状态决定是否恢复 Follow-up 出队。
-    if (replayTargetThreadSeq > 0 && env.thread_seq >= replayTargetThreadSeq) {
+    if (isReplayComplete(replayTargetThreadSeq, env.thread_seq)) {
       const finalStatus = replayAuthoritativeStatus;
       replayTargetThreadSeq = 0;
       replayAuthoritativeStatus = null;
@@ -2078,6 +2042,8 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     const seq = ++attachSeq;
     try {
       if (disposed) return;
+      await restorePersistedDockLayout();
+      if (isStaleAttach(disposed, seq, attachSeq)) return;
       let sessionPrincipal = await transport.getPrincipal();
       if (disposed || seq !== attachSeq) return;
       // ~keep 无头离线预览可用 Storage 注入只读主体；真实连接模式永远以服务端鉴权结果为准。
@@ -2141,22 +2107,10 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     }
     const currentStatus =
       threadStatusById[tid] ?? (thread().thread_id === tid ? thread().status : "idle");
-    if (
-      currentStatus === "waiting_decision" ||
-      currentStatus === "budget_exhausted" ||
-      currentStatus === "needs_recovery" ||
-      currentStatus === "archived"
-    ) {
+    if (isBlockedThreadStatus(currentStatus)) {
       pushItem({
         role: "system",
-        text:
-          currentStatus === "waiting_decision"
-            ? "当前线程等待审批决策，请先处理待决策项"
-            : currentStatus === "budget_exhausted"
-              ? "当前线程已触发预算/重试熔断，无法继续提交"
-              : currentStatus === "needs_recovery"
-                ? "当前线程有待恢复的异常任务，请先处理恢复项"
-                : "当前线程已归档，无法提交输入",
+        text: blockedThreadMessage(currentStatus),
         isError: true,
       });
       return false;
@@ -2226,10 +2180,11 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     if (!tid) return;
     const statusBefore =
       threadStatusById[tid] ?? (thread().thread_id === tid ? thread().status : "idle");
+    const pausedBefore = Boolean(followUpPaused()[tid]);
     followUpPaused.update((paused) => ({ ...paused, [tid]: true }));
     syncNavFlags({ isRunning: false });
     void transport.cancelTurn(tid).catch((err) => {
-      followUpPaused.update((paused) => ({ ...paused, [tid]: false }));
+      followUpPaused.update((paused) => ({ ...paused, [tid]: pausedBefore }));
       if (statusBefore === "running") syncNavFlags({ isRunning: true });
       pushItem({
         role: "system",
@@ -2533,6 +2488,12 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
           );
         }
         syncContextWindowLimit();
+        if (mode === "fork" || response.resolved_mode === "fork") {
+          const forkedId = response.forked_thread_id ?? response.thread_id;
+          if (forkedId && forkedId !== thread().thread_id) {
+            await switchThread(forkedId);
+          }
+        }
       }
       if (!response.dry_run && response.resolved_mode === "in_place") {
         const effortSuffix = response.active_reasoning_effort
@@ -2705,6 +2666,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     maybeContent?: string,
     attachments?: CasRef[],
   ): FollowUpItem | null => {
+    if (isReadOnly()) return null;
     let threadId = threadIdOrContent;
     let content = maybeContent;
     if (content === undefined) {
@@ -2723,10 +2685,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
       attachments,
       created_at_ms: Date.now(),
     };
-    followUpQueues.update((queues) => ({
-      ...queues,
-      [threadId]: [...(queues[threadId] ?? []), item],
-    }));
+    followUpQueues.update((queues) => appendFollowUp(queues, threadId, item));
     return item;
   };
 
@@ -2738,39 +2697,25 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     const threadId = maybeContent === undefined ? null : threadIdOrItemId;
     const itemId = maybeContent === undefined ? threadIdOrItemId : itemIdOrContent;
     const content = maybeContent === undefined ? itemIdOrContent : maybeContent;
-    const trimmed = content.trim();
-    if (!itemId || trimmed === "") return false;
-    let found = false;
+    let changed = false;
     followUpQueues.update((queues) => {
-      const next: Record<string, FollowUpItem[]> = { ...queues };
-      for (const [tid, list] of Object.entries(queues)) {
-        if (threadId && tid !== threadId) continue;
-        if (!list.some((item) => item.id === itemId)) continue;
-        next[tid] = list.map((item) =>
-          item.id === itemId ? { ...item, content: trimmed, text: trimmed } : item,
-        );
-        found = true;
-      }
-      return found ? next : queues;
+      const result = editFollowUpInQueues(queues, itemId, content, threadId);
+      changed = result.changed;
+      return result.queues;
     });
-    return found;
+    return changed;
   };
 
   const removeFollowUp = (threadIdOrItemId: string, maybeItemId?: string): boolean => {
     const threadId = maybeItemId === undefined ? null : threadIdOrItemId;
     const itemId = maybeItemId === undefined ? threadIdOrItemId : maybeItemId;
-    let found = false;
+    let changed = false;
     followUpQueues.update((queues) => {
-      const next: Record<string, FollowUpItem[]> = { ...queues };
-      for (const [tid, list] of Object.entries(queues)) {
-        if (threadId && tid !== threadId) continue;
-        if (!list.some((item) => item.id === itemId)) continue;
-        next[tid] = list.filter((item) => item.id !== itemId);
-        found = true;
-      }
-      return found ? next : queues;
+      const result = removeFollowUpFromQueues(queues, itemId, threadId);
+      changed = result.changed;
+      return result.queues;
     });
-    return found;
+    return changed;
   };
 
   const promoteFollowUp = async (
@@ -3023,7 +2968,18 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
         lines,
         svg,
       };
-      mermaidBlocks.update((blocks) => ({ ...blocks, [key]: next }));
+      const protectedKeys = [
+        ...Object.values(mermaidLatestReady()),
+        ...Array.from(mermaidInFlight.keys()),
+        key,
+      ];
+      mermaidBlocks.update((blocks) =>
+        pruneMermaidBlocks(
+          { ...blocks, [key]: next },
+          protectedKeys,
+          MERMAID_CACHE_LIMIT,
+        ),
+      );
       if (next.status === "ready") {
         mermaidLatestReady.update((latest) => ({ ...latest, [baseKey]: key }));
       }
@@ -3144,13 +3100,14 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
   };
 
   const closeDockViewMenu = () => {
-    const current = dockViewMenu();
-    if (current) dockViewMenu.set(null);
+    if (dockViewMenu()) dispatchNav({ type: "CLOSE_DOCK_VIEW_MENU" });
   };
 
   const closeDockViewMenuFor = (edge: DockEdge) => {
     const current = dockViewMenu();
-    if (current && current.edge === edge) dockViewMenu.set(null);
+    if (current && current.edge === edge) {
+      dispatchNav({ type: "CLOSE_DOCK_VIEW_MENU" });
+    }
   };
 
   const dispatchDockCommand = (command: DockLayoutCommand) => {
@@ -3244,7 +3201,7 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     const view = pane === "split" ? group.split : group.primary;
     if (!view) return;
     activeDock.set(edge);
-    dockViewMenu.set({ edge, pane });
+    dispatchNav({ type: "OPEN_DOCK_VIEW_MENU", edge, pane });
   };
 
   const dispose = () => {
@@ -3267,6 +3224,8 @@ export function createAppStore(customTransport?: HostTransport): AppStore {
     toastTimers.clear();
     transport.close?.();
   };
+
+  void restorePersistedDockLayout();
 
   return {
     transport,

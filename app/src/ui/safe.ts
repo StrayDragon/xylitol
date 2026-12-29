@@ -7,6 +7,17 @@ function toErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function reportError(onError: HandlerErrorSink | undefined, error: unknown): void {
+  const message = toErrorMessage(error);
+  if (onError) {
+    onError(message);
+    return;
+  }
+  if (typeof console !== "undefined" && typeof console.error === "function") {
+    console.error("[ui] handler failed:", message);
+  }
+}
+
 export function safeHandler<Args extends unknown[]>(
   fn: ((...args: Args) => void) | undefined,
   onError?: HandlerErrorSink,
@@ -16,7 +27,7 @@ export function safeHandler<Args extends unknown[]>(
     try {
       fn(...args);
     } catch (error) {
-      onError?.(toErrorMessage(error));
+      reportError(onError, error);
     }
   };
 }
@@ -31,11 +42,11 @@ export function safeAsyncHandler<Args extends unknown[]>(
       const result = fn(...args);
       if (result && typeof (result as Promise<unknown>).catch === "function") {
         void (result as Promise<unknown>).catch((error) => {
-          onError?.(toErrorMessage(error));
+          reportError(onError, error);
         });
       }
     } catch (error) {
-      onError?.(toErrorMessage(error));
+      reportError(onError, error);
     }
   };
 }

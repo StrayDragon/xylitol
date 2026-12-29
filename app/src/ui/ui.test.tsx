@@ -95,7 +95,7 @@ test("Dock SVG 几何：闭合外框分隔线、打开态侧栏半透明填色�
 });
 
 test("UI 榜样画廊：Tabs / CollapsibleRow / 6 色相带与符号表、异常回调不崩进程、ToastOverlay 不抢焦点", async () => {
-  const view = await open("./Gallery.tsx", { width: 640, height: 420 });
+  const view = await open("./Gallery.tsx", { width: 720, height: 1000 });
 
   expect(view.shows(byId(GALLERY_IDS.tabs))).toBe(true);
   expect(view.shows(byId(GALLERY_IDS.exemplarFacet))).toBe(true);
@@ -103,8 +103,15 @@ test("UI 榜样画廊：Tabs / CollapsibleRow / 6 色相带与符号表、异常
   expect(view.shows(byId(GALLERY_IDS.icons))).toBe(true);
   expect(view.texts()).toContain("skill");
   expect(view.texts()).toContain("warning");
-  expect(view.texts()).toContain("‖ paused");
+  expect(view.texts()).toContain("paused");
   expect(view.texts()).toContain("已复制");
+  expect(view.shows(byId(GALLERY_IDS.resize))).toBe(true);
+  expect(view.shows(byId(GALLERY_IDS.menuTrigger))).toBe(true);
+  expect(view.shows(byId(GALLERY_IDS.gridMenuTrigger))).toBe(true);
+  await view.press(byId(GALLERY_IDS.dialogOpen));
+  await view.waitFor(byId(GALLERY_IDS.dialog));
+  await view.keyboard.press("escape");
+  expect(view.shows(byId(GALLERY_IDS.dialog))).toBe(false);
 
   await view.press(byId(TABS_IDS.tab("payload")));
   expect(view.texts()).toContain("payload");

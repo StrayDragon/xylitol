@@ -8,9 +8,11 @@ import {
   DOCK_MIN_WIDTH_COLS,
   DOCK_SPLIT_RATIO_MAX,
   DOCK_SPLIT_RATIO_MIN,
+  clampDockWidthCols,
   createInitialDocks,
   docksEqual,
   parseDockDragPayload,
+  normalizeDocks,
   reduceDockLayout,
   resolveDockDropCommand,
   resolveDockDropZone,
@@ -22,6 +24,10 @@ import {
   type DockViewId,
   type DocksState,
 } from "../dockLayout";
+import {
+  deserializeDockLayout,
+  serializeDockLayout,
+} from "../store/dockPersistence";
 
 const WIDE = { canShow: true };
 const NARROW = { canShow: false };
@@ -519,4 +525,67 @@ test("穷举指令序列后单一归属与 primary/split 不变量始终成立",
   expect(validateDockLayout(docks)).toEqual([]);
   const allIds = [...ids(docks, "left"), ...ids(docks, "right")];
   expect(new Set(allIds).size).toBe(allIds.length);
+});
+test("损坏 Dock 快照单归属修复、有限宽度钳制与持久化安全回落", () => {
+  const corrupted = {
+    left: {
+      openIntent: true,
+      widthRatio: Number.NaN,
+      group: {
+        views: ["threads", "threads", "mcp", "inspect", "not-a-view"],
+        primary: { id: "inspect" },
+        split: { id: "threads" },
+        splitRatio: 99,
+      },
+    },
+    right: {
+      openIntent: true,
+      widthRatio: 0.5,
+      group: {
+        views: ["inspect", "surface", "mcp"],
+        primary: { id: "mcp" },
+        split: { id: "inspect" },
+        splitRatio: Number.NaN,
+      },
+    },
+  } as unknown as Partial<DocksState>;
+  const normalized = normalizeDocks(corrupted);
+  expect(validateDockLayout(normalized)).toEqual([]);
+  expect(normalized.left.group.views.map((view) => view.id)).toEqual([
+    "threads",
+    "mcp",
+    "inspect",
+  ]);
+  expect(normalized.left.group.primary?.id).toBe("inspect");
+  expect(normalized.left.group.split?.id).toBe("threads");
+  expect(Number.isFinite(normalized.left.widthRatio)).toBe(true);
+  expect(normalized.right.group.views.map((view) => view.id)).toEqual(["surface"]);
+  expect(normalized.right.group.primary?.id).toBe("surface");
+  expect(normalized.right.group.split).toBeNull();
+  expect(Number.isFinite(normalized.right.group.splitRatio)).toBe(true);
+
+  for (const value of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    const clamped = clampDockWidthCols(value, 120);
+    expect(Number.isFinite(clamped)).toBe(true);
+    expect(clamped).toBeGreaterThanOrEqual(DOCK_MIN_WIDTH_COLS);
+  }
+
+  let docks = createInitialDocks();
+  docks = applyAll(docks, [
+    { type: "OPEN_SLOT", edge: "left" },
+    { type: "OPEN_SLOT", edge: "right" },
+    { type: "SPLIT_PANE", edge: "left", view: "files" },
+    { type: "SET_WIDTH_RATIO", edge: "left", ratio: 0.4 },
+    { type: "SET_SPLIT_RATIO", edge: "left", ratio: 0.35 },
+  ]);
+  const restored = deserializeDockLayout(serializeDockLayout(docks));
+  expect(restored).not.toBeNull();
+  expect(validateDockLayout(restored!)).toEqual([]);
+  expect(restored!.left.openIntent).toBe(true);
+  expect(restored!.left.widthRatio).toBe(docks.left.widthRatio);
+  expect(restored!.left.group.splitRatio).toBe(docks.left.group.splitRatio);
+  expect(restored!.left.group.primary?.id).toBe(docks.left.group.primary?.id);
+  expect(restored!.left.group.split?.id).toBe(docks.left.group.split?.id);
+  expect(deserializeDockLayout("not-json")).toBeNull();
+  expect(deserializeDockLayout('{"version":2}')).toBeNull();
 });

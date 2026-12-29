@@ -9,6 +9,8 @@ use base64::Engine as _;
 use nsh_platform_tui::HostChannel;
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::sync::OnceLock;
 use xylitol_host::{HostFrame, HostLockInfo, HostRequest, SurfacePatchInput, SwitchMode};
 use xylitol_sdk::{DecisionOutcome, DecisionToken, IdempotencyKey, SessionId, ThreadId};
 
@@ -562,17 +564,14 @@ async fn request_frame_ticket(lock_path: &Path, data: &Value) -> Result<Value, S
     let lock = HostLockInfo::read(lock_path)
         .map_err(|err| format!("read host lock failed: {err}"))?
         .ok_or_else(|| format!("host lock not found at {}", lock_path.display()))?;
+    let http_addr = normalize_loopback_http_addr(&lock.http_addr.to_string());
     let url = format!(
         "http://{}/api/surfaces/{}/{}/frame-ticket",
-        lock.http_addr,
+        http_addr,
         percent_encode_segment(thread_id),
         percent_encode_segment(surface_id),
     );
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .map_err(|err| format!("build http client failed: {err}"))?;
+    let client = shared_http_client()?;
     let response = client
         .post(&url)
         .bearer_auth(&lock.token)
@@ -594,8 +593,53 @@ async fn request_frame_ticket(lock_path: &Path, data: &Value) -> Result<Value, S
         .and_then(Value::as_str)
         .ok_or_else(|| "frame ticket response missing frame_url".to_owned())?;
     Ok(serde_json::json!({
-        "frame_url": format!("http://{}{}", lock.http_addr, relative),
+        "frame_url": format!("http://{}{}", http_addr, relative),
     }))
+}
+
+#[cfg(unix)]
+fn normalize_loopback_http_addr(addr: &str) -> String {
+    if let Some(rest) = addr.strip_prefix("0.0.0.0:") {
+        return format!("127.0.0.1:{rest}");
+    }
+    if let Some(rest) = addr.strip_prefix("[::]:") {
+        return format!("[::1]:{rest}");
+    }
+    addr.to_owned()
+}
+
+#[cfg(unix)]
+fn shared_http_client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+    match CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .no_proxy()
+            .timeout(std::time::Duration::from_secs(10))
+            .build()
+            .map_err(|err| format!("build http client failed: {err}"))
+    }) {
+        Ok(client) => Ok(client),
+        Err(err) => Err(err.clone()),
+    }
+}
+
+#[cfg(unix)]
+fn local_media_content_type(path: &Path) -> Option<&'static str> {
+    let ext = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(str::to_ascii_lowercase)?;
+    match ext.as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        "bmp" => Some("image/bmp"),
+        "svg" => Some("image/svg+xml"),
+        "avif" => Some("image/avif"),
+        "pdf" => Some("application/pdf"),
+        _ => None,
+    }
 }
 
 #[cfg(unix)]
@@ -696,6 +740,21 @@ fn decode_cas_put(data: &Value) -> Result<HostRequest, String> {
                 .filter(|value| !value.is_empty())
                 .ok_or_else(|| "missing data_base64 or local_path".to_owned())?;
             let path = PathBuf::from(local_path);
+            // ~keep 仅允许受控媒体扩展名且内容类型必须与扩展名一致，防止借 cas.put 读取任意本地文件。
+            let expected_type = local_media_content_type(&path).ok_or_else(|| {
+                format!("invalid local_path `{local_path}`: unsupported media extension")
+            })?;
+            let normalized_type = content_type
+                .split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            if normalized_type != expected_type {
+                return Err(format!(
+                    "invalid content_type `{content_type}` for local_path `{local_path}`: expected `{expected_type}`"
+                ));
+            }
             let metadata = std::fs::metadata(&path)
                 .map_err(|err| format!("invalid local_path `{local_path}`: {err}"))?;
             if !metadata.is_file() {
@@ -813,8 +872,8 @@ fn decode_model_switch(data: &Value) -> Result<HostRequest, String> {
 mod tests {
     use super::{
         MERMAID_MAX_SOURCE_BYTES, decode_cas_put, decode_model_switch, decode_thread_attach,
-        decode_thread_submit, percent_encode_segment, render_mermaid_host_value,
-        request_frame_ticket,
+        decode_thread_submit, normalize_loopback_http_addr, percent_encode_segment,
+        render_mermaid_host_value, request_frame_ticket,
     };
     use axum::{Json, Router, extract::Path, http::HeaderMap, routing::post};
     use serde_json::{Value, json};
@@ -931,6 +990,41 @@ mod tests {
             }
             other => panic!("unexpected request: {other:?}"),
         }
+    }
+
+    #[test]
+    fn decode_cas_put_rejects_unsupported_or_mismatched_local_media() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let text_path = dir.path().join("secret.txt");
+        std::fs::write(&text_path, b"top-secret").unwrap();
+        let unsupported = decode_cas_put(&json!({
+            "local_path": text_path.to_string_lossy(),
+            "content_type": "text/plain",
+        }))
+        .expect_err("unsupported extension rejected");
+        assert!(unsupported.contains("unsupported media extension"));
+
+        let image_path = dir.path().join("pixel.png");
+        std::fs::write(&image_path, b"png").unwrap();
+        let mismatch = decode_cas_put(&json!({
+            "local_path": image_path.to_string_lossy(),
+            "content_type": "application/pdf",
+        }))
+        .expect_err("content type mismatch rejected");
+        assert!(mismatch.contains("expected `image/png`"));
+    }
+
+    #[test]
+    fn loopback_http_addr_normalizes_unspecified_bindings() {
+        assert_eq!(
+            normalize_loopback_http_addr("0.0.0.0:43120"),
+            "127.0.0.1:43120"
+        );
+        assert_eq!(normalize_loopback_http_addr("[::]:43120"), "[::1]:43120");
+        assert_eq!(
+            normalize_loopback_http_addr("127.0.0.1:43120"),
+            "127.0.0.1:43120"
+        );
     }
 
     #[test]

@@ -1,7 +1,7 @@
 // ~keep
 // 独立非持久起始空态（S1_Start）：复用 Store 草稿/附件/历史与共享提交补全控制器，首条输入同帧退场且不写入历史流。
 
-import { effect, keymap, platform, signal, Text, View } from "nsh";
+import { computed, effect, keymap, platform, signal, Text, View } from "nsh";
 import { findCommand } from "../commands";
 import { ACTION_IDS } from "../keymap";
 import type { AppStore } from "../store";
@@ -149,13 +149,15 @@ export function EmptyState(props: { store: AppStore }) {
     return keymap.bind("tab", safeHandler(acceptSelection), { when: "always" });
   });
 
+  const ctrlCActive = computed(
+    () =>
+      platform.idiom === "terminal" &&
+      inputEditingEnabled() &&
+      !hasSelection() &&
+      (hasComposerContent() || props.store.nav().context.isRunning),
+  );
   effect(() => {
-    if (platform.idiom !== "terminal") return;
-    if (!inputEditingEnabled()) return;
-    if (hasSelection()) return;
-    const content = hasComposerContent();
-    const running = props.store.nav().context.isRunning;
-    if (!content && !running) return;
+    if (!ctrlCActive()) return;
     return keymap.bind(
       "ctrl+c",
       safeHandler(() => {
