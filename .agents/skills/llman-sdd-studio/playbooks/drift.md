@@ -7,7 +7,7 @@
 - 按 Git 变更切片对账：`llman-sdd studio drift --since <base_branch|HEAD~1>`
 - 按运行时轨迹对账：`llman-sdd studio drift --trace <jsonl-path>`
 
-漂移锚点统一写成 `@llmanspec:req:rN`（规则级）或 `@llmanspec:req:rN#<场景名>`（场景级）；场景名含空白写成 `@llmanspec:req:rN#"带空格 场景"`。`rN` 须匹配 `^r\d+$`，整体非法形态（如 `r12-sub`、`r1#`）按普通注释忽略。
+漂移锚点统一写成 `@llmanspec:req:rN`（规则级）或 `@llmanspec:req:rN#<场景名>`（场景级）；场景名含空白写成 `@llmanspec:req:rN#"带空格 场景"`。`rN` 须匹配 `^r\d+$`，整体非法形态（如 `r12-sub`、`r1#`）按普通注释忽略。可使用 `llman-sdd spec anchor add <rN> --file <path>` 幂等插锚，场景改名后用 `llman-sdd spec anchor sync --since <ref> --dry-run` 预演并批量同步。
 
 各语言轻量标注示例（仅标注状态迁移、守卫、决策分支与对外入口，胶水/DTO/夹具不标注）：
 
@@ -48,4 +48,4 @@
 
 ## 第三步：核验收尾
 
-处理完毕后，运行 `llman-sdd studio validate --specs`，并按配置自判验收门禁：配置了非空 `specs.check_command` 或 `specs.check_dangling_bdd_command` 时显式运行 `llman-sdd validate --all --check --strict` 并保留真实 harness 输出；两者均未配置时运行 `llman-sdd validate --all --strict`，启用 `specs.anchors.enabled` 时再运行 `llman-sdd validate --anchors --strict`，并结合项目自身测试输出确认零回归。
+处理完毕后，运行 `llman-sdd studio validate --specs`，并先读 `llmanspec/config.yaml` 的 `specs:` 段：配置了非空 `specs.check_command` 或 `specs.check_dangling_bdd_command` 时，须显式执行对应范围的验收命令（`llman-sdd validate --all --check --strict`、`llman-sdd validate --specs --check --strict`）并保留真实 harness 输出；两者均未配置时执行 `llman-sdd validate --all --strict`（若 `specs.anchors.enabled: true` 再执行 `llman-sdd validate --anchors --strict`），并结合项目自身测试输出作为证据，确认零回归。

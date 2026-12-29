@@ -2,10 +2,10 @@
 name: llman-sdd-studio
 description: 启动 Studio 工作台预览、新项目接入或从代码反向提炼图谱、消费 Studio 草稿/评论/修订协商（diff/revise/comment/apply）或执行 studio drift 代码漂移对账时使用；纯编写/体检 .feature 规格用 llman-sdd-specs。
 metadata:
-  version: "0.15.0"
+  version: "0.15.1"
   ethics.risk_level: medium
   ethics.prohibited_actions: 默认分支改写 specs；编造 studio 子命令；跳过漂移分流覆盖人类真源。
-  ethics.required_evidence: 落盘前通过 `llman-sdd studio validate`；漂移与规格收尾先读 `llmanspec/config.yaml` 的 `specs:` 段按配置自判验收门禁：配置了 `specs.check_command` 或 `specs.check_dangling_bdd_command` 时保留 `--check --strict` 真实输出，均未配置时以 `validate --all --strict`（启用 `specs.anchors.enabled` 时加 `validate --anchors --strict`）与项目自身测试输出为证据。
+  ethics.required_evidence: 落盘前通过 `llman-sdd studio validate`；漂移与规格收尾按正文收尾校验口径保留 validate 真实输出与项目自身测试输出。
   ethics.refusal_contract: 修订与项目定理冲突或存在未决分歧时停止写入并交人类裁决。
   ethics.escalation_policy: 遇写保护拦截或业务意图漂移时通知人类通过 Studio 审阅。
 ---
@@ -17,9 +17,11 @@ metadata:
 - 人类启动工作台（恒前台常驻，缺省不开浏览器）：`llman-sdd studio serve`
 - 人类启动并打开浏览器：`llman-sdd studio serve --open`
 - 已有活 Hub 时 `serve` 打印现有入口 URL 并退出 1；先 `llman-sdd studio stop` 再重启
-- 校验图谱与查看草稿差异：`llman-sdd studio validate --specs`、`llman-sdd studio diff <draft-id>`
+- 发现草稿、校验图谱与查看差异：`llman-sdd studio state list`、`llman-sdd studio validate --specs`、`llman-sdd studio diff <draft-id>`
+- 接入 Studio MCP Server（打印客户端配置片段）：`llman-sdd studio mcp --print-config`
+- 漂移与规格收尾校验：先读 `llmanspec/config.yaml` 的 `specs:` 段：配置了非空 `specs.check_command` 或 `specs.check_dangling_bdd_command` 时，须显式执行对应范围的验收命令（`llman-sdd validate --all --check --strict`、`llman-sdd validate --specs --check --strict`）并保留真实 harness 输出；两者均未配置时执行 `llman-sdd validate --all --strict`（若 `specs.anchors.enabled: true` 再执行 `llman-sdd validate --anchors --strict`），并结合项目自身测试输出作为证据。
 
-Agent MUST NOT 运行 `llman-sdd studio serve`（前台常驻会阻塞会话），也不得自行拉起或复用 Hub。
+Agent 严禁运行 `llman-sdd studio serve`（前台常驻会阻塞会话），也不得自行拉起或复用 Hub。
 
 ### 结束语 Studio 直达深链拼接规范
 

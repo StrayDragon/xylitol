@@ -4,7 +4,8 @@
 
 ## 协商流程
 
-1. **核验草稿与差异**：
+1. **发现与核验草稿**：
+   - 未给出 `<draft-id>` 时先运行 `llman-sdd studio state list` 定位本地草稿（若客户端已接入 MCP，也可通过 `llman-sdd studio mcp --print-config` 配置的 5 个协商工具读取与回复）。
    - `llman-sdd studio diff <draft-id>` 查看人类在画布上的变更。
    - `llman-sdd studio validate <draft-id>` 校验草稿语法与拓扑。
 2. **可行性评估与评论回执**：

@@ -7,11 +7,11 @@
 只读核对三处事实来源：
 1. 读取 `llmanspec/config.yaml`：确认 `specs.check_command` 与 `specs.check_dangling_bdd_command` 是否配置。
 2. 观察仓库的测试入口目录与运行命令（不预设封闭测试框架）。
-3. 运行 `llman-sdd spec unbound` 获取当前未绑定规则清单（SDD 绑定真相仅来自此命令）。
+3. 运行 `llman-sdd spec unbound` 获取当前未绑定规则清单（SDD 绑定真相仅来自此命令）；若结构校验报出重复 `@req` 编号，运行 `llman-sdd project dedupe-req-ids --dry-run` 预演重编号方案。
 
 ## 第二步：正向验证健康度
 
-- 按配置自判正向验收：先运行 `llman-sdd validate --specs --strict`；配置了非空 `specs.check_command` 或 `specs.check_dangling_bdd_command` 时再显式运行 `llman-sdd validate --specs --check --strict` 取得真实 harness 输出；两者均未配置时运行 `llman-sdd validate --all --strict`，启用 `specs.anchors.enabled` 时追加 `llman-sdd validate --anchors --strict`，并结合项目自身测试输出判断健康度，不得要求用户配置 `specs.check_command` 或臆造通过结论。
+- 按配置自判正向验收：先运行 `llman-sdd validate --specs --strict`，随后先读 `llmanspec/config.yaml` 的 `specs:` 段：配置了非空 `specs.check_command` 或 `specs.check_dangling_bdd_command` 时，须显式执行对应范围的验收命令（`llman-sdd validate --all --check --strict`、`llman-sdd validate --specs --check --strict`）并保留真实 harness 输出；两者均未配置时执行 `llman-sdd validate --all --strict`（若 `specs.anchors.enabled: true` 再执行 `llman-sdd validate --anchors --strict`），并结合项目自身测试输出作为证据，不得要求用户配置 `specs.check_command` 或臆造通过结论。
 
 ## 第三步：Features/Gherkin 反向胶水排查
 

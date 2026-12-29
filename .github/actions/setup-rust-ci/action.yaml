@@ -79,5 +79,5 @@ runs:
       if: inputs.llman-sdd == 'true'
       shell: bash
       run: |
-        bun add -g @llman-sdd/cli@0.14.0
+        bun add -g @llman-sdd/cli@0.15.1
         llman-sdd --version

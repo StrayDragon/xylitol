@@ -22,6 +22,7 @@
 功能: 订单生命周期
   @req:r1
   规则: 订单状态迁移
+    @state
     场景大纲: 订单状态迁移
       例子:
         | 当前 | 触发 | 目标 |
@@ -29,7 +30,7 @@
         | 已支付 | 发货 | 已发货 |
 ```
 
-`# purpose:` 是 `validate --specs --strict` 的硬要求；`场景大纲:` 下只写 `例子:` 表，不写 `假如/当/那么`。
+`# purpose:` 是 `validate --specs --strict` 的硬要求；`场景大纲:` 上方须挂受控图谱标签，下方只写 `例子:` 表，不写 `假如/当/那么`。
 
 「0 步」即纯表格大纲：只写 `场景大纲:` + `例子:`，不写 `假如/当/那么`；它不是零测试覆盖，可执行行为另写不带图谱标签的 `场景:`。
 
@@ -58,4 +59,4 @@
 - 校验图拓扑与规格：`llman-sdd studio validate --specs`、`llman-sdd validate --specs --strict`
 - 查看图方言列名与校验规则：`llman-sdd spec transitions`
 - 人类交互预览（恒前台，`--open` 同时打开浏览器）：`llman-sdd studio serve --open`
-- Agent MUST NOT 运行 `llman-sdd studio serve`（前台常驻阻塞会话）；`<base>` 由人类启动后提供
+- Agent 严禁运行 `llman-sdd studio serve`（前台常驻阻塞会话）；`<base>` 由人类启动后提供

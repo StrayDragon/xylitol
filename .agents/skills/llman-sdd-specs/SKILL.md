@@ -2,10 +2,10 @@
 name: llman-sdd-specs
 description: 编写或体检 llmanspec/specs/*.feature 行为规格（Gherkin、@req、@state/@flow/@decision_table/@nodes）、熟悉老项目梳理核心业务、排查孤立 BDD 或压降裸规则时使用；Studio 草稿协商与漂移对账用 llman-sdd-studio。
 metadata:
-  version: "0.15.0"
+  version: "0.15.1"
   ethics.risk_level: medium
   ethics.prohibited_actions: 默认分支改写 specs；为过测试倒改规格；平行注册重复 BDD 绑定。
-  ethics.required_evidence: 须按配置自判验收门禁：配置了 `specs.check_command` 或 `specs.check_dangling_bdd_command` 时保留 `--check --strict` 真实输出；均未配置时以 `validate --all --strict`（启用 `specs.anchors.enabled` 时加 `validate --anchors --strict`）与项目自身测试输出为证据；含图时加 `studio validate --specs`。
+  ethics.required_evidence: 按正文收尾检查中的配置自判口径保留对应 validate 真实输出；含图时加 `llman-sdd studio validate --specs`。
   ethics.refusal_contract: 与项目定理冲突或意图不明时暂停改写并上报人类。
   ethics.escalation_policy: 顶层图主干、子图下钻粒度与高风险合约变更交人类确认。
 ---
@@ -23,12 +23,11 @@ metadata:
 
 - **主动触发**：生命周期/重试用 `@state`；多阶段业务主干用 `@flow`；多条件组合规则矩阵（2–3 维输入→单一结论）用 `@decision_table`；节点类型、引用、执行方与说明用 `@nodes`。
 - **详细语法与建图克制**：完整判定表见 `references/graph-dsl.md`；建图以决策价值与防真源漂移为先，不为覆盖率建图，准入与减法细则见 `references/graph-hygiene.md`。
-
 - **顶层与下钻**：顶层主图保持 5–9 个核心节点；复杂节点通过 `@nodes` 的 `引用` 列（`@req:<id>` 或 `@req:<id>#<场景名>`）下钻子图，简单节点保持黑盒并填一句 `人类说明`。
 
 ## 3. 编写与可执行场景边界
 
-- **定位与结构化助手优先**：用 `llman-sdd list --specs` 定位后直读 `.feature`；优先使用 `llman-sdd spec next-req-id`、`llman-sdd spec new <capability>`、`llman-sdd spec add-req`、`llman-sdd spec add-scenario`、`llman-sdd spec resolve-req <rN>`（手改仅作逃生门）。
+- **定位与结构化助手优先**：用 `llman-sdd list --specs` 定位后直读 `.feature`；优先使用 `llman-sdd spec next-req-id`、`llman-sdd spec new <capability>`、`llman-sdd spec add-req`、`llman-sdd spec add-scenario`、`llman-sdd spec resolve-req <rN>`（手改仅作逃生门）；源码 `@llmanspec:req:` 锚点优先用 `llman-sdd spec anchor add <rN> --file <path>` 幂等插入，改写场景标题后用 `llman-sdd spec anchor sync --since <ref> --dry-run` 预演并同步。
 - **稳定锚点引用**：规则正文与 `@nodes` 人类说明指向包/目录边界、`@req` 锚点或稳定 CLI 入口，不硬编码易碎的内部实现叶子文件名。
 - **可执行场景优先判据与就地改绑定**：配置了可执行 BDD 时，可自动化判定的行为优先写成嵌套 `场景:`（GWT），抽象边界保留裸 `规则:`；改动标题或步骤时**就地改绑定**；配置了 `specs.check_dangling_bdd_command` 时用 `llman-sdd validate --specs --check --strict` 确认无残留，未配置 harness 时用 `llman-sdd validate --specs --strict` 结合项目自身 BDD 测试确认。
 
@@ -43,9 +42,9 @@ metadata:
 
 ## 5. 收尾检查与 Studio 直链（必守）
 
-1. **校验顺序**：`llman-sdd validate --specs --strict` → `llman-sdd studio validate --specs` → 全量验收前先读 `llmanspec/config.yaml` 的 `specs:` 段：配置了非空 `specs.check_command` 或 `specs.check_dangling_bdd_command` 时显式执行 `llman-sdd validate --specs --check --strict` 并保留真实 harness 输出；两者均未配置时执行 `llman-sdd validate --all --strict`，启用 `specs.anchors.enabled` 时再执行 `llman-sdd validate --anchors --strict`，并结合项目自身测试输出作为证据。`studio validate --specs` 与 `validate --specs --strict` 对图大纲结论一致；图大纲 ERROR 会使 `studio validate` FAIL，WARNING 只计数。
+1. **校验顺序**：`llman-sdd validate --specs --strict` → `llman-sdd studio validate --specs` → 全量验收先读 `llmanspec/config.yaml` 的 `specs:` 段：配置了非空 `specs.check_command` 或 `specs.check_dangling_bdd_command` 时，须显式执行对应范围的验收命令（`llman-sdd validate --all --check --strict`、`llman-sdd validate --specs --check --strict`）并保留真实 harness 输出；两者均未配置时执行 `llman-sdd validate --all --strict`（若 `specs.anchors.enabled: true` 再执行 `llman-sdd validate --anchors --strict`），并结合项目自身测试输出作为证据。`studio validate --specs` 与 `validate --specs --strict` 对图大纲结论一致；图大纲 ERROR 会使 `studio validate` FAIL，WARNING 只计数。
 2. **图谱变更结束语直达**：凡新增或修改 `@state`/`@flow`/`@decision_table`/`@nodes`，暂停等待确认或回复结束语前，若人类已运行 `llman-sdd studio serve --open` 并给出 `<base>`，在结束语同时附上：
    - 变动 `.feature` 文件的可点击路径链接；
    - 按 `llman-sdd-studio/SKILL.md` 深链公式拼接的可点击 Studio 目标图链接（`#` 须编为 `%23`；`<base>` 含 `?auth=` 时用 `&kind=` 拼接）；
    - 精简结构预览，请人类确认主干边界与子图下钻粒度后再大规模编码。
-   Agent MUST NOT 自行运行 `llman-sdd studio serve` 获取 `<base>`；人类未启动时只附 `.feature` 链接并提示运行 `llman-sdd studio serve --open`。
+   Agent 严禁自行运行 `llman-sdd studio serve` 获取 `<base>`；人类未启动时只附 `.feature` 链接并提示运行 `llman-sdd studio serve --open`。

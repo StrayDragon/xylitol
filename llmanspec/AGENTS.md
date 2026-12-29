@@ -2,7 +2,7 @@
 
 <!-- 由 `llman-sdd init [--update]` 自动维护 -->
 
-> `llman-sdd` 是本项目 SDD 工作流 CLI，以 `llmanspec/` 承载项目定理、高层规格、术语表与变更规划，并按场景加载 `llman-sdd-*` 技能。
+> `llman-sdd` 是本项目 SDD 工作流 CLI，以 `llmanspec/` 承载项目定理、高层规格与术语表，并按场景加载 `llman-sdd-*` 技能。
 
 ## 最高优先级：项目定理（人类维护，只读）
 
@@ -21,16 +21,15 @@
 | 非平凡改动合入前核验 | 走 `llman-sdd-review` 派发独立只读裁判（严禁选手自审） |
 
 - **受控目录指引（`llmanspec/**/AGENTS.md`）**：进入对应目录或涉及相关概念时，**主动查阅目录内 `AGENTS.md`**（兼容不会自动加载子目录文件的宿主）：
-  - 常驻：`llmanspec/specs/`（行为与图谱锚点）、
-  - 按需（目录存在时生效）：`llmanspec/glossary/`（项目术语表，`llman-sdd glossary init` 初始化）、`llmanspec/theorems/`（项目定理）
-- **显式术语记号 `[[术语]]`**：输入或文档出现 `[[词]]` 时，先运行 `llman-sdd glossary show <词>` 或 `llman-sdd glossary list` 确认项目定义与 `not` 排除边界再作答；存在 `llmanspec/glossary/` 时规划前宜先跑一次 `llman-sdd glossary list`。
+  - 随 `init` 建制：`llmanspec/specs/`（行为与图谱锚点）、`llmanspec/glossary/`（项目术语表）、`llmanspec/theorems/`（项目定理）
+- **显式术语记号 `[[术语]]`**：输入或文档出现 `[[词]]` 时，先运行 `llman-sdd glossary show "[[词]]"` 或 `llman-sdd glossary list --include-builtin` 确认项目定义与 `not` 排除边界再作答；存在 `llmanspec/glossary/` 时规划前宜先跑一次 `llman-sdd glossary list`。
 - **llman-sdd 内置术语词扩展**：仅 `@state`/`@flow`/`@decision_table`/`@nodes` 为受控图谱标签；[[图谱标签]] 与 [[锚点标签]] 同属 [[规格标签]]，细则见 `llman-sdd-specs` 技能的图方言参考。
 - **稳定锚点原则**：已启用的控制面资产优先指向包/目录边界、`@req` 锚点或稳定 CLI 入口，不硬编码易碎的内部实现叶子文件名。
 
 ## 收尾门禁与输出铁律
 
 1. **编辑与验证串行**：编辑落盘后再执行验证，不并行混跑。
-2. **按配置自判的真实门禁证据**：全量验收前先读 `llmanspec/config.yaml` 的 `specs:` 段。配置了非空 `specs.check_command` 或 `specs.check_dangling_bdd_command` 时，须显式执行 `llman-sdd validate --all --check --strict`（按实际范围也可用 `validate <id> --check --strict` 或 `validate --specs --check --strict`），并保留真实 harness 输出，跳过即违规；两者均未配置时，执行 `llman-sdd validate --all --strict`，若 `specs.anchors.enabled: true` 再执行 `llman-sdd validate --anchors --strict`，并结合项目自身测试输出作为证据，不得因未执行 `--check` 判违规。
+2. **按配置自判的真实门禁证据**：全量验收先读 `llmanspec/config.yaml` 的 `specs:` 段：配置了非空 `specs.check_command` 或 `specs.check_dangling_bdd_command` 时，须显式执行对应范围的验收命令（`llman-sdd validate --all --check --strict`、`llman-sdd validate --specs --check --strict`）并保留真实 harness 输出；两者均未配置时执行 `llman-sdd validate --all --strict`（若 `specs.anchors.enabled: true` 再执行 `llman-sdd validate --anchors --strict`），并结合项目自身测试输出作为证据，跳过即违规；未配置 harness 时不得因未执行 `--check` 判违规。
 3. **独立裁判**：非平凡改动必经 `llman-sdd-review` 独立只读复验，优先排查项目定理语义违背。
 4. **遵循 CLI 动态信号**：完整阅读并遵循命令输出中的 `[hint]`、`[NOTE]`、`[WARNING]` 指引。
 <!-- LLMANSPEC:END -->
