@@ -322,39 +322,6 @@ struct ToggleCompactionProvider {
 }
 
 #[tokio::test]
-async fn render_mermaid_rpc_returns_unicode_lines_and_svg() {
-    let dir = TempDir::new().unwrap();
-    let runtime = boot_runtime(dir.path().join("data"), &providers_yaml(false)).await;
-    let rendered: serde_json::Value = decode_ok(
-        rpc(
-            &runtime,
-            HostRequest::RenderMermaid {
-                source: "flowchart LR\n  A[请求入口] --> B[模型路由]".into(),
-                width: 80,
-                channel: None,
-            },
-        )
-        .await,
-        "render mermaid",
-    );
-    let lines = rendered["lines"].as_array().expect("Unicode lines");
-    assert!(!lines.is_empty());
-    let joined = lines
-        .iter()
-        .filter_map(serde_json::Value::as_str)
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert!(joined.contains("请求入口"));
-    assert!(
-        rendered["svg"]
-            .as_str()
-            .is_some_and(|svg| svg.contains("<svg")),
-        "Web/GUI receives scalable SVG"
-    );
-    runtime.shutdown().await.expect("shutdown");
-}
-
-#[tokio::test]
 async fn paged_utf8_cas_read_preserves_multibyte_characters() {
     let dir = TempDir::new().unwrap();
     let runtime = boot_runtime(dir.path().join("data"), &providers_yaml(false)).await;

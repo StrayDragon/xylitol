@@ -385,13 +385,6 @@ pub enum HostRequest {
         #[serde(default)]
         instructions: Option<String>,
     },
-    #[serde(rename = "markdown_mermaid")]
-    RenderMermaid {
-        source: String,
-        width: u64,
-        #[serde(default)]
-        channel: Option<crate::mermaid::MermaidChannel>,
-    },
     ListProjectFiles {
         #[serde(default)]
         thread_id: Option<ThreadId>,

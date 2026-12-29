@@ -12,8 +12,7 @@ use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::sync::OnceLock;
 use xylitol_host::primitives::exec::{
-    TOOL_OUTPUT_CHUNK_MAX_BYTES, TOOL_OUTPUT_COALESCE_WINDOW, TOOL_OUTPUT_OMISSION_MARKER,
-    ToolOutputCoalescer,
+    TOOL_OUTPUT_CHUNK_MAX_BYTES, TOOL_OUTPUT_COALESCE_WINDOW, ToolOutputCoalescer,
 };
 use xylitol_host::{HostFrame, HostLockInfo, HostRequest, SurfacePatchInput, SwitchMode};
 use xylitol_sdk::{
@@ -39,12 +38,8 @@ pub const ALLOWED_HOST_METHODS: &[&str] = &[
     "session.get",
     "stream.subscribe",
     "mcp.status",
-    "markdown.mermaid",
     "frame.ticket",
 ];
-
-/// `markdown.mermaid` 单次渲染允许的源码字节上限。
-pub const MERMAID_MAX_SOURCE_BYTES: usize = xylitol_host::MERMAID_MAX_SOURCE_BYTES;
 
 /// 桥接层对 `ToolOutputChunk` 的时间窗合并与单窗字节上限包装，保证 nsh 事件循环不被无界灌帧。
 struct BridgeDeltaCoalescer {
@@ -434,19 +429,6 @@ pub fn configure_host_channel_with_lock(
         Ok(HostRequest::GetMcpStatus)
     });
 
-    let mermaid_rt = rt.clone();
-    channel.handle("markdown.mermaid", move |call| {
-        let data = call.data().clone();
-        let handle = mermaid_rt.clone();
-        // ~keep Mermaid 布局是同步 CPU 密集工作，经 render_mermaid_async 放进阻塞池并附并发信号量与 2s 超时保护。
-        handle.spawn(async move {
-            match render_mermaid_host_value_async(&data).await {
-                Ok(value) => call.resolve(value),
-                Err(error) => call.reject(error),
-            }
-        });
-    });
-
     let ticket_lock_path =
         lock_path.or_else(|| uds_path.parent().map(|dir| dir.join("host.lock.json")));
     let ticket_rt = rt.clone();
@@ -633,48 +615,6 @@ pub fn configure_host_channel_with_lock(
             }
         });
     });
-}
-
-#[cfg(unix)]
-fn parse_mermaid_channel(data: &Value) -> xylitol_host::MermaidChannel {
-    match data.get("channel").and_then(Value::as_str) {
-        Some("ascii") => xylitol_host::MermaidChannel::Ascii,
-        Some("svg") => xylitol_host::MermaidChannel::Svg,
-        _ => xylitol_host::MermaidChannel::Both,
-    }
-}
-
-/// 把 `markdown.mermaid` 请求转换为宿主应答：超限源码直接拒绝，渲染失败统一返回空结构由前端回退源码。
-#[cfg(all(test, unix))]
-fn render_mermaid_host_value(data: &Value) -> Result<Value, String> {
-    let source = data
-        .get("source")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "missing source".to_owned())?;
-    let width = data
-        .get("width")
-        .and_then(Value::as_u64)
-        .ok_or_else(|| "missing width".to_owned())?;
-    let width = usize::try_from(width).unwrap_or(usize::MAX);
-    let rendered = xylitol_host::render_mermaid_for(source, width, parse_mermaid_channel(data))?;
-    serde_json::to_value(rendered).map_err(|err| format!("serialize mermaid: {err}"))
-}
-
-#[cfg(unix)]
-async fn render_mermaid_host_value_async(data: &Value) -> Result<Value, String> {
-    let source = data
-        .get("source")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "missing source".to_owned())?
-        .to_owned();
-    let width = data
-        .get("width")
-        .and_then(Value::as_u64)
-        .ok_or_else(|| "missing width".to_owned())?;
-    let width = usize::try_from(width).unwrap_or(usize::MAX);
-    let rendered =
-        xylitol_host::render_mermaid_async(source, width, parse_mermaid_channel(data)).await?;
-    serde_json::to_value(rendered).map_err(|err| format!("serialize mermaid: {err}"))
 }
 
 /// 通过本机 loopback HTTP 申请 Surface 帧票证，并把相对地址补成本机绝对 URL。
@@ -1000,14 +940,14 @@ fn decode_model_switch(data: &Value) -> Result<HostRequest, String> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::{
-        BridgeDeltaCoalescer, MERMAID_MAX_SOURCE_BYTES, TOOL_OUTPUT_CHUNK_MAX_BYTES,
-        TOOL_OUTPUT_OMISSION_MARKER, decode_cas_put, decode_model_switch, decode_thread_attach,
-        decode_thread_submit, normalize_loopback_http_addr, percent_encode_segment,
-        render_mermaid_host_value, request_frame_ticket,
+        BridgeDeltaCoalescer, TOOL_OUTPUT_CHUNK_MAX_BYTES, decode_cas_put, decode_model_switch,
+        decode_thread_attach, decode_thread_submit, normalize_loopback_http_addr,
+        percent_encode_segment, request_frame_ticket,
     };
     use axum::{Json, Router, extract::Path, http::HeaderMap, routing::post};
-    use serde_json::{Value, json};
+    use serde_json::json;
     use std::sync::{Arc, Mutex};
+    use xylitol_host::primitives::exec::TOOL_OUTPUT_OMISSION_MARKER;
     use xylitol_host::{HostLockInfo, HostRequest};
     use xylitol_sdk::{
         CasRef, CorrelationId, EphemeralDelta, OutputStream, SessionId, ThreadId, ToolCallId,
@@ -1203,75 +1143,6 @@ mod tests {
                 ..
             }
         ));
-    }
-
-    #[test]
-    fn markdown_mermaid_returns_lines_for_valid_and_cjk_flowchart() {
-        let rendered = render_mermaid_host_value(&json!({
-            "source": "flowchart LR\n  A[请求入口] --> B[模型路由]",
-            "width": 80,
-        }))
-        .expect("render valid cjk flowchart");
-        let lines = rendered["lines"].as_array().expect("lines array");
-        assert!(!lines.is_empty());
-        let joined = lines
-            .iter()
-            .filter_map(Value::as_str)
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert!(joined.contains("请求入口"));
-        assert!(joined.contains("模型路由"));
-    }
-
-    #[test]
-    fn markdown_mermaid_degrades_invalid_input_and_zero_width_to_null() {
-        let invalid = render_mermaid_host_value(&json!({
-            "source": "not a diagram",
-            "width": 80,
-        }))
-        .expect("invalid input still resolves");
-        assert!(invalid["lines"].is_null());
-
-        let zero = render_mermaid_host_value(&json!({
-            "source": "flowchart LR\n  Alpha --> Beta",
-            "width": 0,
-        }))
-        .expect("zero width still resolves");
-        assert!(zero["lines"].is_null());
-    }
-
-    #[test]
-    fn markdown_mermaid_rejects_source_over_32_kib() {
-        let source = format!("flowchart LR\n{}", "A --> B\n".repeat(5000));
-        assert!(source.len() > MERMAID_MAX_SOURCE_BYTES);
-        let error = render_mermaid_host_value(&json!({
-            "source": source,
-            "width": 80,
-        }))
-        .expect_err("oversized source rejected");
-        assert!(error.contains("exceeds"));
-    }
-
-    #[test]
-    fn markdown_mermaid_degrades_malformed_inputs_without_abort() {
-        for source in [
-            "",
-            "not a diagram",
-            "flowchart LR\n  A -->",
-            "graph TD\n  A[unclosed",
-            "sequenceDiagram\n  Alice->>",
-            "\0\0\0",
-        ] {
-            let rendered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                render_mermaid_host_value(&json!({
-                    "source": source,
-                    "width": 80,
-                }))
-            }))
-            .expect("merman panic must not escape the host boundary");
-            let value = rendered.expect("malformed source still resolves");
-            assert!(value.get("lines").is_some());
-        }
     }
 
     #[test]
