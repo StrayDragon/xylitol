@@ -11,8 +11,14 @@ use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::sync::OnceLock;
+use xylitol_host::primitives::exec::{
+    TOOL_OUTPUT_CHUNK_MAX_BYTES, TOOL_OUTPUT_COALESCE_WINDOW, TOOL_OUTPUT_OMISSION_MARKER,
+    ToolOutputCoalescer,
+};
 use xylitol_host::{HostFrame, HostLockInfo, HostRequest, SurfacePatchInput, SwitchMode};
-use xylitol_sdk::{DecisionOutcome, DecisionToken, IdempotencyKey, SessionId, ThreadId};
+use xylitol_sdk::{
+    DecisionOutcome, DecisionToken, EphemeralDelta, IdempotencyKey, SessionId, ThreadId,
+};
 
 /// 允许 TSX 侧调用的受控 `nsh/host` 动词白名单（与 `app/nsh.json` 的 `capabilities.host` 对齐）。
 pub const ALLOWED_HOST_METHODS: &[&str] = &[
@@ -39,6 +45,61 @@ pub const ALLOWED_HOST_METHODS: &[&str] = &[
 
 /// `markdown.mermaid` 单次渲染允许的源码字节上限。
 pub const MERMAID_MAX_SOURCE_BYTES: usize = xylitol_host::MERMAID_MAX_SOURCE_BYTES;
+
+/// 桥接层对 `ToolOutputChunk` 的时间窗合并与单窗字节上限包装，保证 nsh 事件循环不被无界灌帧。
+struct BridgeDeltaCoalescer {
+    inner: ToolOutputCoalescer,
+}
+
+impl BridgeDeltaCoalescer {
+    fn new() -> Self {
+        Self {
+            inner: ToolOutputCoalescer::new(
+                TOOL_OUTPUT_COALESCE_WINDOW,
+                TOOL_OUTPUT_CHUNK_MAX_BYTES,
+            ),
+        }
+    }
+
+    fn deadline(&self) -> Option<tokio::time::Instant> {
+        self.inner.deadline()
+    }
+
+    fn flush(&mut self) -> Vec<EphemeralDelta> {
+        self.inner.flush()
+    }
+
+    fn push(&mut self, delta: EphemeralDelta, now: tokio::time::Instant) -> Vec<EphemeralDelta> {
+        let mut out = if self.inner.is_due(now) {
+            self.inner.flush()
+        } else {
+            Vec::new()
+        };
+        match delta {
+            EphemeralDelta::ToolOutputChunk {
+                thread_id,
+                correlation_id,
+                tool_call_id,
+                stream,
+                chunk,
+                offset_bytes,
+            } => self.inner.push(
+                thread_id,
+                correlation_id,
+                tool_call_id,
+                stream,
+                chunk,
+                offset_bytes,
+                now,
+            ),
+            other => {
+                out.extend(self.inner.flush());
+                out.push(other);
+            }
+        }
+        out
+    }
+}
 
 /// 为内嵌 `nsh` TUI 装配 `HostChannel`，绑定 `host.params` 与全部受控动词处理器。
 #[cfg(unix)]
@@ -486,20 +547,49 @@ pub fn configure_host_channel_with_lock(
                 }),
             );
 
+            let mut coalescer = BridgeDeltaCoalescer::new();
+            let flush_tool_output = |coalescer: &mut BridgeDeltaCoalescer| -> bool {
+                for delta in coalescer.flush() {
+                    if let Ok(val) = serde_json::to_value(delta)
+                        && sender.send("host.delta", val).ok() != Some(true)
+                    {
+                        return false;
+                    }
+                }
+                true
+            };
             loop {
-                let maybe_frame = tokio::select! {
-                    biased;
-                    _ = cancel.cancelled() => break,
-                    frame = rx.recv() => frame,
+                let maybe_frame = match coalescer.deadline() {
+                    Some(deadline) => tokio::select! {
+                        biased;
+                        _ = cancel.cancelled() => break,
+                        frame = rx.recv() => Some(frame),
+                        _ = tokio::time::sleep_until(deadline) => None,
+                    },
+                    None => tokio::select! {
+                        biased;
+                        _ = cancel.cancelled() => break,
+                        frame = rx.recv() => Some(frame),
+                    },
                 };
-                let Some(frame) = maybe_frame else {
-                    break;
+                let frame = match maybe_frame {
+                    None => {
+                        if !flush_tool_output(&mut coalescer) {
+                            break;
+                        }
+                        continue;
+                    }
+                    Some(None) => break,
+                    Some(Some(frame)) => frame,
                 };
                 if sender.is_closed() || cancel.is_cancelled() {
                     break;
                 }
                 match frame {
                     HostFrame::Fact { envelope } => {
+                        if !flush_tool_output(&mut coalescer) {
+                            break;
+                        }
                         if let Some(term_state) =
                             crate::term_status::state_from_fact(&envelope.payload)
                         {
@@ -512,9 +602,17 @@ pub fn configure_host_channel_with_lock(
                         }
                     }
                     HostFrame::Delta { delta } => {
-                        if let Ok(val) = serde_json::to_value(delta)
-                            && sender.send("host.delta", val).ok() != Some(true)
-                        {
+                        let emitted = coalescer.push(*delta, tokio::time::Instant::now());
+                        let mut send_failed = false;
+                        for delta in emitted {
+                            if let Ok(val) = serde_json::to_value(delta)
+                                && sender.send("host.delta", val).ok() != Some(true)
+                            {
+                                send_failed = true;
+                                break;
+                            }
+                        }
+                        if send_failed {
                             break;
                         }
                     }
@@ -902,7 +1000,8 @@ fn decode_model_switch(data: &Value) -> Result<HostRequest, String> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::{
-        MERMAID_MAX_SOURCE_BYTES, decode_cas_put, decode_model_switch, decode_thread_attach,
+        BridgeDeltaCoalescer, MERMAID_MAX_SOURCE_BYTES, TOOL_OUTPUT_CHUNK_MAX_BYTES,
+        TOOL_OUTPUT_OMISSION_MARKER, decode_cas_put, decode_model_switch, decode_thread_attach,
         decode_thread_submit, normalize_loopback_http_addr, percent_encode_segment,
         render_mermaid_host_value, request_frame_ticket,
     };
@@ -910,7 +1009,9 @@ mod tests {
     use serde_json::{Value, json};
     use std::sync::{Arc, Mutex};
     use xylitol_host::{HostLockInfo, HostRequest};
-    use xylitol_sdk::{CasRef, SessionId, ThreadId};
+    use xylitol_sdk::{
+        CasRef, CorrelationId, EphemeralDelta, OutputStream, SessionId, ThreadId, ToolCallId,
+    };
 
     #[test]
     fn decode_thread_attach_forwards_optional_thread_id_and_ignores_blank() {
@@ -1192,6 +1293,74 @@ mod tests {
     fn percent_encode_segment_escapes_path_separators() {
         assert_eq!(percent_encode_segment("thr_1"), "thr_1");
         assert_eq!(percent_encode_segment("a/b c"), "a%2Fb%20c");
+    }
+
+    #[test]
+    fn bridge_delta_coalescer_merges_tool_chunks_and_preserves_order() {
+        let thread_id = ThreadId::from("thr_1");
+        let correlation_id = CorrelationId::from("corr_1");
+        let tool_call_id = ToolCallId::from("tc_1");
+        let tool_chunk = |chunk: &str, offset_bytes: u64| EphemeralDelta::ToolOutputChunk {
+            thread_id: thread_id.clone(),
+            correlation_id: correlation_id.clone(),
+            tool_call_id: tool_call_id.clone(),
+            stream: OutputStream::Stdout,
+            chunk: chunk.to_owned(),
+            offset_bytes,
+        };
+        let mut coalescer = BridgeDeltaCoalescer::new();
+        let now = tokio::time::Instant::now();
+        assert!(coalescer.push(tool_chunk("ha", 0), now).is_empty());
+        assert!(coalescer.push(tool_chunk("llo", 2), now).is_empty());
+        let flushed = coalescer.flush();
+        assert_eq!(flushed.len(), 1);
+        match &flushed[0] {
+            EphemeralDelta::ToolOutputChunk { chunk, .. } => assert_eq!(chunk, "hallo"),
+            other => panic!("unexpected delta: {other:?}"),
+        }
+
+        assert!(coalescer.push(tool_chunk("tail", 5), now).is_empty());
+        let heartbeat = EphemeralDelta::TaskHeartbeat {
+            thread_id: thread_id.clone(),
+            correlation_id: correlation_id.clone(),
+            phase: "tool".into(),
+            elapsed_ms: 1,
+            rss_bytes: None,
+        };
+        let emitted = coalescer.push(heartbeat, now);
+        assert_eq!(emitted.len(), 2);
+        assert!(matches!(emitted[0], EphemeralDelta::ToolOutputChunk { .. }));
+        assert!(matches!(emitted[1], EphemeralDelta::TaskHeartbeat { .. }));
+    }
+
+    #[test]
+    fn bridge_delta_coalescer_caps_oversized_window() {
+        let mut coalescer = BridgeDeltaCoalescer::new();
+        let now = tokio::time::Instant::now();
+        let big = format!(
+            "{}{}",
+            "b".repeat(TOOL_OUTPUT_CHUNK_MAX_BYTES),
+            "BRIDGE_TAIL"
+        );
+        let delta = EphemeralDelta::ToolOutputChunk {
+            thread_id: ThreadId::from("thr_1"),
+            correlation_id: CorrelationId::from("corr_1"),
+            tool_call_id: ToolCallId::from("tc_1"),
+            stream: OutputStream::Stdout,
+            chunk: big,
+            offset_bytes: 0,
+        };
+        assert!(coalescer.push(delta, now).is_empty());
+        let flushed = coalescer.flush();
+        assert_eq!(flushed.len(), 1);
+        match &flushed[0] {
+            EphemeralDelta::ToolOutputChunk { chunk, .. } => {
+                assert!(chunk.len() <= TOOL_OUTPUT_CHUNK_MAX_BYTES);
+                assert!(chunk.starts_with(TOOL_OUTPUT_OMISSION_MARKER));
+                assert!(chunk.ends_with("BRIDGE_TAIL"));
+            }
+            other => panic!("unexpected delta: {other:?}"),
+        }
     }
 
     #[tokio::test]

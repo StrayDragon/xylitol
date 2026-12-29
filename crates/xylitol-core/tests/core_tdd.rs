@@ -2076,6 +2076,51 @@ impl Tool for CountingTool {
     }
 }
 
+struct FailingTool {
+    descriptor: ToolDescriptor,
+    calls: Arc<AtomicUsize>,
+}
+
+impl FailingTool {
+    fn new(wire_name: &str, calls: Arc<AtomicUsize>) -> Self {
+        Self {
+            descriptor: ToolDescriptor {
+                plugin_id: "test".into(),
+                wire_name: wire_name.into(),
+                version: "1.0.0".into(),
+                schema_digest: "test-digest".into(),
+                description: format!("failing tool {wire_name}"),
+                json_schema: serde_json::json!({"type": "object"}),
+                side_effect: SideEffectClass::ReadOnly,
+                idempotent_hint: true,
+            },
+            calls,
+        }
+    }
+}
+
+#[async_trait]
+impl Tool for FailingTool {
+    fn descriptor(&self) -> &ToolDescriptor {
+        &self.descriptor
+    }
+
+    async fn execute(
+        &self,
+        _ctx: ToolExecContext,
+        _arguments: serde_json::Value,
+    ) -> Result<ToolExecOutput, ToolError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Ok(ToolExecOutput::Completed {
+            is_error: true,
+            output: PayloadOrCas::Inline {
+                text: "boom".into(),
+            },
+            exit_code: Some(1),
+        })
+    }
+}
+
 fn tool_call_reply(wire_name: &str, tool_call_id: &str) -> LlmResponse {
     LlmResponse {
         model_id: "test-model".into(),
@@ -2412,4 +2457,275 @@ async fn read_only_inspecting_gate_persists_deny_reason_into_tool_call_aborted()
         other => panic!("unexpected fact: {other:?}"),
     }
     assert!(facts.iter().any(|f| f.fact_type == "turn.completed"));
+}
+
+#[tokio::test]
+async fn fuse_mid_batch_closes_unexecuted_tool_plans_as_aborted() {
+    let dir = TempDir::new().unwrap();
+    let store = Arc::new(InMemoryStore::default());
+    let mut cfg = default_cfg();
+    cfg.budget.max_consecutive_failures = 1;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let tool_calls = ["tc_1", "tc_2", "tc_3"]
+        .into_iter()
+        .map(|tc_id| ProviderToolCall {
+            tool_call_id: ToolCallId::from(tc_id),
+            wire_name: "fail".into(),
+            arguments_json: "{}".into(),
+        })
+        .collect();
+    let provider = Arc::new(ScriptedProvider::new(vec![LlmResponse {
+        model_id: "test-model".into(),
+        assistant_text: String::new(),
+        reasoning: None,
+        tool_calls,
+        usage: TokenUsage::default(),
+        finish_reason: FinishReason::ToolUse,
+    }]));
+    let engine = CoreEngine::new(CoreDependencies {
+        store: store.clone(),
+        cas: store.clone(),
+        snapshots: Arc::new(DirSnapshotMock::default()),
+        exec_driver: None,
+        decision_gate: None,
+        provider,
+        projector: None,
+        hooks: None,
+        upcasters: None,
+        clock: Some(Arc::new(ManualClock::new(1_000_000))),
+        default_config: cfg,
+        fact_bus_capacity: 64,
+        delta_bus_capacity: 64,
+        retry_base_backoff: Duration::ZERO,
+    });
+    engine.register_tool(Arc::new(FailingTool::new("fail", Arc::clone(&calls))));
+    let th = engine
+        .create_thread(CreateThreadRequest {
+            thread_id: Some(ThreadId::from("th_fuse_batch")),
+            session_id: None,
+            project_root: dir.path().to_path_buf(),
+            worktree_path: None,
+            parent_thread_id: None,
+            fork_at_seq: None,
+            title: None,
+            initial_goal: None,
+        })
+        .await
+        .unwrap();
+    engine
+        .submit_input(SubmitInputRequest {
+            thread_id: th.thread_id.clone(),
+            content: "run batch".into(),
+            attachments: vec![],
+            source: "test".into(),
+            idempotency_key: None,
+        })
+        .await
+        .unwrap();
+    engine.wait_turn_idle(&th.thread_id).await;
+
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let facts = store
+        .read_thread_facts(&th.thread_id, 0, 200)
+        .await
+        .unwrap();
+    let decoded: Vec<Fact> = facts
+        .iter()
+        .map(|f| serde_json::from_value(f.payload_json.clone()).unwrap())
+        .collect();
+    let planned: HashSet<ToolCallId> = decoded
+        .iter()
+        .filter_map(|f| match f {
+            Fact::ToolCallPlanned { tool_call_id, .. } => Some(tool_call_id.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        planned,
+        ["tc_1", "tc_2", "tc_3"]
+            .into_iter()
+            .map(ToolCallId::from)
+            .collect()
+    );
+    let aborted: HashSet<ToolCallId> = decoded
+        .iter()
+        .filter_map(|f| match f {
+            Fact::ToolCallAborted { tool_call_id, .. } => Some(tool_call_id.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        aborted,
+        ["tc_2", "tc_3"].into_iter().map(ToolCallId::from).collect()
+    );
+    assert!(decoded.iter().any(|f| matches!(
+        f,
+        Fact::ToolCallCompleted {
+            tool_call_id,
+            is_error: true,
+            ..
+        } if tool_call_id == &ToolCallId::from("tc_1")
+    )));
+    assert!(
+        decoded
+            .iter()
+            .any(|f| matches!(f, Fact::BudgetExhausted { .. }))
+    );
+}
+
+#[tokio::test]
+async fn fuse_meter_uses_active_epoch_context_estimate() {
+    let dir = TempDir::new().unwrap();
+    let store = Arc::new(InMemoryStore::default());
+    let mut cfg = default_cfg();
+    cfg.budget.max_total_tokens = Some(3_000);
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        LlmResponse {
+            model_id: "test-model".into(),
+            assistant_text: String::new(),
+            reasoning: None,
+            tool_calls: vec![ProviderToolCall {
+                tool_call_id: ToolCallId::from("tc_ok"),
+                wire_name: "ok".into(),
+                arguments_json: "{}".into(),
+            }],
+            usage: TokenUsage {
+                input_tokens: 1_000,
+                output_tokens: 1_000,
+                ..Default::default()
+            },
+            finish_reason: FinishReason::ToolUse,
+        },
+        LlmResponse {
+            model_id: "test-model".into(),
+            assistant_text: "done".into(),
+            reasoning: None,
+            tool_calls: vec![],
+            usage: TokenUsage {
+                input_tokens: 1_000,
+                output_tokens: 1_000,
+                ..Default::default()
+            },
+            finish_reason: FinishReason::Stop,
+        },
+    ]));
+    let engine = CoreEngine::new(CoreDependencies {
+        store: store.clone(),
+        cas: store.clone(),
+        snapshots: Arc::new(DirSnapshotMock::default()),
+        exec_driver: None,
+        decision_gate: None,
+        provider,
+        projector: None,
+        hooks: None,
+        upcasters: None,
+        clock: Some(Arc::new(ManualClock::new(1_000_000))),
+        default_config: cfg,
+        fact_bus_capacity: 64,
+        delta_bus_capacity: 64,
+        retry_base_backoff: Duration::ZERO,
+    });
+    let (tool, _) = CountingTool::new("ok", SideEffectClass::ReadOnly);
+    engine.register_tool(Arc::new(tool));
+    let th = engine
+        .create_thread(CreateThreadRequest {
+            thread_id: Some(ThreadId::from("th_fuse_meter")),
+            session_id: None,
+            project_root: dir.path().to_path_buf(),
+            worktree_path: None,
+            parent_thread_id: None,
+            fork_at_seq: None,
+            title: None,
+            initial_goal: None,
+        })
+        .await
+        .unwrap();
+    engine
+        .submit_input(SubmitInputRequest {
+            thread_id: th.thread_id.clone(),
+            content: "two steps".into(),
+            attachments: vec![],
+            source: "test".into(),
+            idempotency_key: None,
+        })
+        .await
+        .unwrap();
+    engine.wait_turn_idle(&th.thread_id).await;
+
+    let facts = store
+        .read_thread_facts(&th.thread_id, 0, 200)
+        .await
+        .unwrap();
+    let meter = facts
+        .iter()
+        .find_map(|f| {
+            serde_json::from_value::<Fact>(f.payload_json.clone())
+                .ok()
+                .and_then(|fact| match fact {
+                    Fact::BudgetExhausted { meter, .. } => Some(meter),
+                    _ => None,
+                })
+        })
+        .expect("budget.exhausted fact must be persisted");
+    assert_eq!(meter.total_input_tokens + meter.total_output_tokens, 4_000);
+    assert_eq!(meter.active_context_tokens_est, 2_000);
+}
+
+#[tokio::test]
+async fn direct_local_executor_bounds_drain_when_escaped_grandchild_holds_pipe() {
+    use xylitol_core::defaults::PIPE_DRAIN_TIMEOUT;
+
+    assert!(PIPE_DRAIN_TIMEOUT <= Duration::from_secs(2));
+    let dir = TempDir::new().unwrap();
+    let cas = Arc::new(InMemoryStore::default());
+    let exec = DirectLocalExecutor::new(cas)
+        .with_cancel_grace(Duration::from_millis(50))
+        .with_pipe_drain_timeout(Duration::from_millis(150));
+    let pid_file = dir.path().join("escaped.pid");
+    let script = format!(
+        "setsid bash -c 'echo $$ > \"{}\"; echo ESCAPED_READY; sleep 30' & wait",
+        pid_file.display()
+    );
+    let (delta_tx, mut delta_rx) = mpsc::channel(64);
+    let cancel = CancellationToken::new();
+    let cancel_for_task = cancel.clone();
+    let request = ExecRequest {
+        idempotency_key: IdempotencyKey::from("escaped_pipe:1"),
+        thread_id: ThreadId::from("th_escaped_pipe"),
+        project_root: dir.path().to_path_buf(),
+        command: CommandSpec::Shell { script },
+        cwd: dir.path().to_path_buf(),
+        env: BTreeMap::new(),
+        timeout: Duration::from_secs(30),
+        trace_ctx: TraceContext {
+            correlation_id: CorrelationId::from("corr_escaped_pipe"),
+            causation_id: None,
+        },
+    };
+    let handle =
+        tokio::spawn(async move { exec.execute(request, delta_tx, cancel_for_task).await });
+    let mut ready = false;
+    while !ready {
+        let delta = tokio::time::timeout(Duration::from_secs(5), delta_rx.recv())
+            .await
+            .expect("escaped grandchild ready timeout")
+            .expect("exec delta channel closed");
+        ready = delta.chunk.contains("ESCAPED_READY");
+    }
+    cancel.cancel();
+    let outcome = tokio::time::timeout(Duration::from_secs(3), handle)
+        .await
+        .expect("cancel must not block on escaped pipe holder")
+        .expect("exec task join")
+        .unwrap();
+    assert!(matches!(outcome, ExecOutcome::Aborted(_)));
+
+    if let Ok(raw_pid) = fs::read_to_string(&pid_file) {
+        if let Ok(pid) = raw_pid.trim().parse::<i32>() {
+            // ~keep 清理逃逸到新会话的孙进程组，避免测试残留后台 sleep。
+            unsafe {
+                libc::killpg(pid, libc::SIGKILL);
+            }
+        }
+    }
 }

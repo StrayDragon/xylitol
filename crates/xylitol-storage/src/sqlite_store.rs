@@ -1475,6 +1475,7 @@ fn apply_inline_projection(
                 params![epoch_id.as_str(), cmd.created_at_ms, tid],
             )
             .map_err(map_sql_err)?;
+            reset_budget_exhausted_thread(tx, tid, cmd.created_at_ms)?;
         }
         Fact::ContextEpochCompacted {
             closed_epoch_id,
@@ -1488,6 +1489,7 @@ fn apply_inline_projection(
                 params![*end_seq as i64, cmd.created_at_ms, closed_epoch_id.as_str()],
             )
             .map_err(map_sql_err)?;
+            reset_budget_exhausted_thread(tx, tid, cmd.created_at_ms)?;
         }
         Fact::ProjectRewound {
             from_checkpoint_id,
@@ -1568,6 +1570,22 @@ fn apply_inline_projection(
         _ => {}
     }
 
+    Ok(())
+}
+
+fn reset_budget_exhausted_thread(
+    tx: &Transaction<'_>,
+    thread_id: &str,
+    updated_at_ms: i64,
+) -> Result<(), StorageError> {
+    // ~keep 熔断后的手动 /compact 开启或压缩纪元时把线程复位为 idle，否则后续提交会被预算耗尽态卡死。
+    tx.execute(
+        "UPDATE threads
+         SET status = 'idle', consecutive_failures = 0, updated_at_ms = ?1
+         WHERE thread_id = ?2 AND status = 'budget_exhausted'",
+        params![updated_at_ms, thread_id],
+    )
+    .map_err(map_sql_err)?;
     Ok(())
 }
 

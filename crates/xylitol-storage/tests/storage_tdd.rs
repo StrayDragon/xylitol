@@ -351,6 +351,235 @@ async fn context_epoch_rollup_causal_invalidation_and_fts_truncation() {
     assert!(omega_hits.is_empty());
 }
 
+fn zero_meter() -> ResourceMeter {
+    ResourceMeter {
+        total_input_tokens: 0,
+        total_output_tokens: 0,
+        total_cached_tokens: 0,
+        total_cost_micros: 0,
+        active_context_tokens_est: 0,
+        context_window_limit: None,
+        elapsed_ms: 0,
+        remaining_cost_micros: None,
+        remaining_tokens: None,
+    }
+}
+
+#[tokio::test]
+async fn budget_exhausted_thread_resets_to_idle_on_epoch_compact_and_open() {
+    let dir = TempDir::new().expect("tempdir");
+    let proj = dir.path().join("proj");
+    fs::create_dir_all(&proj).expect("mkdir proj");
+    let store = SqliteStorage::open(dir.path().join("store")).expect("open store");
+
+    // ~keep 熔断态线程收到压缩纪元事实后必须复位为 idle 且清零连续失败，避免 /compact 后死锁。
+    store
+        .append(cmd_for(
+            "th_compact",
+            0,
+            "f_c1",
+            "c_c",
+            None,
+            Fact::ThreadCreated {
+                project_root: proj.clone(),
+                worktree_path: None,
+                parent_thread_id: None,
+                fork_at_seq: None,
+                session_id: None,
+                title: None,
+            },
+        ))
+        .await
+        .expect("create th_compact");
+    store
+        .append(cmd_for(
+            "th_compact",
+            1,
+            "f_c2",
+            "c_c",
+            None,
+            Fact::TurnStarted {
+                initial_checkpoint_id: None,
+            },
+        ))
+        .await
+        .expect("turn started th_compact");
+    store
+        .append(cmd_for(
+            "th_compact",
+            2,
+            "f_c3",
+            "c_c",
+            None,
+            Fact::ToolCallCompleted {
+                tool_call_id: ToolCallId::from("tc_c"),
+                wire_name: "bash".into(),
+                is_error: true,
+                output: PayloadOrCas::try_inline("boom").expect("inline"),
+                exit_code: Some(1),
+                duration_ms: 1,
+                recovered: false,
+            },
+        ))
+        .await
+        .expect("failed tool th_compact");
+    store
+        .append(cmd_for(
+            "th_compact",
+            3,
+            "f_c4",
+            "c_c",
+            None,
+            Fact::BudgetExhausted {
+                reason: FuseTripReason::TokenBudgetExceeded,
+                meter: zero_meter(),
+            },
+        ))
+        .await
+        .expect("budget exhausted th_compact");
+    let exhausted = store
+        .get_thread(&ThreadId::from("th_compact"))
+        .await
+        .expect("get thread")
+        .expect("thread exists");
+    assert_eq!(exhausted.status, ThreadStatus::BudgetExhausted);
+    assert_eq!(exhausted.consecutive_failures, 1);
+    store
+        .append(cmd_for(
+            "th_compact",
+            4,
+            "f_c5",
+            "c_c",
+            None,
+            Fact::ContextEpochCompacted {
+                closed_epoch_id: EpochId::from("ep_closed"),
+                end_seq: 4,
+                strategy: CompactionStrategy::SummaryAndRehydrate,
+                handoff_cas_ref: CasRef {
+                    blake3: "0".repeat(64),
+                    byte_len: 0,
+                    preview: String::new(),
+                    content_type: "text/markdown".into(),
+                    truncated: false,
+                },
+                tokens_before: 10,
+                tokens_after: 2,
+            },
+        ))
+        .await
+        .expect("compact epoch");
+    let reset = store
+        .get_thread(&ThreadId::from("th_compact"))
+        .await
+        .expect("get thread")
+        .expect("thread exists");
+    assert_eq!(reset.status, ThreadStatus::Idle);
+    assert_eq!(reset.consecutive_failures, 0);
+
+    store
+        .append(cmd_for(
+            "th_open",
+            0,
+            "f_o1",
+            "c_o",
+            None,
+            Fact::ThreadCreated {
+                project_root: proj,
+                worktree_path: None,
+                parent_thread_id: None,
+                fork_at_seq: None,
+                session_id: None,
+                title: None,
+            },
+        ))
+        .await
+        .expect("create th_open");
+    store
+        .append(cmd_for(
+            "th_open",
+            1,
+            "f_o2",
+            "c_o",
+            None,
+            Fact::TurnStarted {
+                initial_checkpoint_id: None,
+            },
+        ))
+        .await
+        .expect("turn started th_open");
+    store
+        .append(cmd_for(
+            "th_open",
+            2,
+            "f_o3",
+            "c_o",
+            None,
+            Fact::ToolCallCompleted {
+                tool_call_id: ToolCallId::from("tc_o"),
+                wire_name: "bash".into(),
+                is_error: true,
+                output: PayloadOrCas::try_inline("boom").expect("inline"),
+                exit_code: Some(1),
+                duration_ms: 1,
+                recovered: false,
+            },
+        ))
+        .await
+        .expect("failed tool th_open");
+    store
+        .append(cmd_for(
+            "th_open",
+            3,
+            "f_o4",
+            "c_o",
+            None,
+            Fact::BudgetExhausted {
+                reason: FuseTripReason::TokenBudgetExceeded,
+                meter: zero_meter(),
+            },
+        ))
+        .await
+        .expect("budget exhausted th_open");
+    let cfg_ref = store
+        .put_bytes(b"{}", "application/json")
+        .await
+        .expect("cfg ref");
+    let tool_ref = store
+        .put_bytes(b"{\"tools\":[]}", "application/json")
+        .await
+        .expect("tool ref");
+    store
+        .append(cmd_for(
+            "th_open",
+            4,
+            "f_o5",
+            "c_o",
+            None,
+            Fact::ContextEpochOpened {
+                epoch_id: EpochId::from("ep_opened"),
+                epoch_index: 1,
+                model_id: "test-model".into(),
+                manifest: EpochManifest {
+                    harness_config_hash: cfg_ref.blake3.clone(),
+                    tool_manifest_hash: tool_ref.blake3.clone(),
+                },
+                start_seq: 1,
+                handoff_cas_ref: None,
+                rollup: EpochRollup::default(),
+                open_reason: EpochOpenReason::Initial,
+            },
+        ))
+        .await
+        .expect("open epoch");
+    let opened = store
+        .get_thread(&ThreadId::from("th_open"))
+        .await
+        .expect("get thread")
+        .expect("thread exists");
+    assert_eq!(opened.status, ThreadStatus::Idle);
+    assert_eq!(opened.consecutive_failures, 0);
+}
+
 fn init_git_repo(path: &Path) {
     let run = |args: &[&str]| {
         let out = Command::new("git")

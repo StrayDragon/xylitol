@@ -2600,9 +2600,21 @@ impl CoreEngine {
         reason: FuseTripReason,
         elapsed_ms: u64,
     ) -> Result<(), CoreError> {
+        self.close_open_tool_plans_before_fuse(thread_id, correlation_id)
+            .await?;
         let latest = self.load_thread(thread_id).await?;
         let config = self.effective_config(thread_id);
-        let meter = build_meter(&latest, &config, elapsed_ms, None);
+        // ~keep 仪表必须按当前活跃纪元估算上下文占用，避免回退到跨纪元累计总 token 造成 ctx 100% 误报。
+        let active_context_tokens_est = match self.store.get_active_epoch(thread_id).await? {
+            Some(epoch) => {
+                let facts = self
+                    .read_decoded_thread_facts_from(thread_id, epoch.start_seq.saturating_sub(1))
+                    .await?;
+                Some(estimate_active_context_tokens(&facts))
+            }
+            None => None,
+        };
+        let meter = build_meter(&latest, &config, elapsed_ms, active_context_tokens_est);
         self.commit_fact(AppendFactCommand {
             thread_id: thread_id.clone(),
             expected_thread_seq: latest.head_thread_seq,
@@ -2615,6 +2627,61 @@ impl CoreEngine {
             payload: Fact::BudgetExhausted { reason, meter },
         })
         .await?;
+        Ok(())
+    }
+
+    async fn close_open_tool_plans_before_fuse(
+        &self,
+        thread_id: &ThreadId,
+        correlation_id: &CorrelationId,
+    ) -> Result<(), CoreError> {
+        let facts = self.read_decoded_thread_facts(thread_id).await?;
+        let mut closed_ids = std::collections::HashSet::new();
+        let mut planned_in_correlation = Vec::new();
+        for env in &facts {
+            if &env.correlation_id != correlation_id {
+                continue;
+            }
+            match &env.payload {
+                Fact::ToolCallCompleted { tool_call_id, .. }
+                | Fact::ToolCallAborted { tool_call_id, .. } => {
+                    closed_ids.insert(tool_call_id.clone());
+                }
+                Fact::ToolCallPlanned {
+                    tool_call_id,
+                    wire_name,
+                    ..
+                } => planned_in_correlation.push((tool_call_id.clone(), wire_name.clone())),
+                _ => {}
+            }
+        }
+        for (tool_call_id, wire_name) in planned_in_correlation {
+            if closed_ids.contains(&tool_call_id) {
+                continue;
+            }
+            let latest = self.load_thread(thread_id).await?;
+            self.commit_fact(AppendFactCommand {
+                thread_id: thread_id.clone(),
+                expected_thread_seq: latest.head_thread_seq,
+                fact_id: FactId::from(format!("f_{}", Uuid::now_v7())),
+                schema_version: CURRENT_FACT_SCHEMA_VERSION,
+                causation_id: None,
+                correlation_id: correlation_id.clone(),
+                idempotency_key: Some(IdempotencyKey::from(format!(
+                    "abort_fuse:{}:{}",
+                    correlation_id, tool_call_id
+                ))),
+                created_at_ms: self.clock.now_ms(),
+                payload: Fact::ToolCallAborted {
+                    tool_call_id,
+                    wire_name,
+                    reason: AbortReason::Cancelled,
+                    partial_output: None,
+                    duration_ms: 0,
+                },
+            })
+            .await?;
+        }
         Ok(())
     }
 

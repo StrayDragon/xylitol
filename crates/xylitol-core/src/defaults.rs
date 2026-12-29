@@ -15,6 +15,9 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use xylitol_sdk::*;
 
+/// 取消或超时回收进程组后，等待 stdout/stderr 读到 EOF 的兜底上限。
+pub const PIPE_DRAIN_TIMEOUT: Duration = Duration::from_secs(1);
+
 /// 通用唤醒前复核逻辑（供 `AutoAllowGate` 与未来交互/外部策略门复用）。
 pub fn default_verify_resume(
     pending: &PendingDecisionProjection,
@@ -108,6 +111,7 @@ impl DecisionGate for AutoAllowGate {
 pub struct DirectLocalExecutor {
     cas: Arc<dyn CasStore>,
     cancel_grace: Duration,
+    pipe_drain_timeout: Duration,
 }
 
 impl DirectLocalExecutor {
@@ -116,12 +120,19 @@ impl DirectLocalExecutor {
         Self {
             cas,
             cancel_grace: Duration::from_millis(1_500),
+            pipe_drain_timeout: PIPE_DRAIN_TIMEOUT,
         }
     }
 
     /// 自定义取消后从 `SIGTERM` 升级至 `SIGKILL` 的优雅等待窗口（便于测试加速）。
     pub fn with_cancel_grace(mut self, grace: Duration) -> Self {
         self.cancel_grace = grace;
+        self
+    }
+
+    /// 自定义进程组回收后等待管道读线程收口的兜底超时。
+    pub fn with_pipe_drain_timeout(mut self, timeout: Duration) -> Self {
+        self.pipe_drain_timeout = timeout;
         self
     }
 }
@@ -197,13 +208,14 @@ impl ExecDriver for DirectLocalExecutor {
         let (chunk_tx, chunk_rx) = mpsc::channel::<Vec<u8>>(32);
         let spool_task = tokio::spawn(spool_output_bounded(Arc::clone(&self.cas), chunk_rx));
 
-        let out_task = tokio::spawn(drain_pipe(
+        let mut out_task = tokio::spawn(drain_pipe(
             stdout,
             OutputStream::Stdout,
             delta_tx.clone(),
             chunk_tx.clone(),
         ));
-        let err_task = tokio::spawn(drain_pipe(stderr, OutputStream::Stderr, delta_tx, chunk_tx));
+        let mut err_task =
+            tokio::spawn(drain_pipe(stderr, OutputStream::Stderr, delta_tx, chunk_tx));
 
         let mut aborted = false;
         let mut timed_out = false;
@@ -224,9 +236,17 @@ impl ExecDriver for DirectLocalExecutor {
             }
         };
 
-        // ~keep 等待 stdout/stderr 管道读至 EOF，确保所有继承写端的孙进程均已退出，零僵尸残留。
-        let _ = out_task.await;
-        let _ = err_task.await;
+        // ~keep 逃逸进程组仍占住管道写端时，有界等待后中止读任务并立即按 Aborted 收口，避免 cancel_turn 永久挂起。
+        let drained = tokio::time::timeout(self.pipe_drain_timeout, async {
+            let _ = (&mut out_task).await;
+            let _ = (&mut err_task).await;
+        })
+        .await;
+        if drained.is_err() {
+            out_task.abort();
+            err_task.abort();
+            aborted = true;
+        }
 
         let (inline_or_preview, spill) = spool_task
             .await
