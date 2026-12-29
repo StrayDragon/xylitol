@@ -6,6 +6,8 @@
     "test": "bun test"
   },
   "devDependencies": {
+    "lovely-mermaid": "0.3.3",
+    "pele": "1.13.0",
     "xstate": "^5.19.0"
   }
 }
