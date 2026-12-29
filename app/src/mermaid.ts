@@ -12,8 +12,10 @@ export interface MermaidEngineOutput {
 }
 
 export interface MermaidRenderOptions {
+  // ~keep
   /** 未闭合围栏：保留上一有效帧并裁去 Web 端末尾不完整行。 */
   open?: boolean;
+  // ~keep
   /** 内联到 <svg style> 的主题变量；缺省读取当前 appearance 的语义 token。 */
   themeVars?: string;
 }
@@ -51,6 +53,7 @@ function cssTokenValue(name: string): string {
   return String(value);
 }
 
+// ~keep
 /** 生成当前 light/dark 外观下可直接内联进 SVG 的 --pele-* 变量声明。 */
 export function peleThemeVars(): string {
   const mapped = PELE_THEME_TOKEN_MAP.map(
@@ -60,6 +63,7 @@ export function peleThemeVars(): string {
   return `${mapped}${PELE_THEME_FONTS}--pele-radius:${radius};`;
 }
 
+// ~keep
 /** 将主题变量合并进 pele 根 <svg> 的 style，保证 data URI 图片脱离页面 CSS 后仍随明暗主题着色。 */
 export function injectPeleTheme(svg: string, vars: string = peleThemeVars()): string {
   if (!svg.startsWith("<svg")) return svg;
@@ -105,6 +109,7 @@ export function injectPeleTheme(svg: string, vars: string = peleThemeVars()): st
   );
 }
 
+// ~keep
 /** 未闭合围栏的统一切片器：TUI 保留原流式前缀，Web/GUI 裁去末尾不完整行后再交给 pele。 */
 export function sliceMermaidStreamSource(
   source: string,
@@ -117,6 +122,7 @@ export function sliceMermaidStreamSource(
   return lastNewline >= 0 ? source.slice(0, lastNewline) : "";
 }
 
+// ~keep
 /** 纯本地同步渲染原始结果（SVG 保持未注入主题，便于按当前 appearance 响应式重着色）。 */
 export function renderMermaidRaw(
   source: string,
@@ -147,6 +153,7 @@ export function renderMermaidRaw(
   }
 }
 
+// ~keep
 /** 带当前主题注入的统一同步渲染入口。 */
 export function renderMermaidSync(
   source: string,
@@ -161,6 +168,7 @@ export function renderMermaidSync(
   return result;
 }
 
+// ~keep
 /** TUI 文本图快捷入口：超宽或无法解析返回 null 走源码回退。 */
 export function renderMermaidAscii(source: string, width: number): string[] | null {
   return renderMermaidRaw(source, width, "ascii", false).lines;

@@ -22,8 +22,10 @@ import { safeHandler } from "./safe";
 import { LAYOUT, TONE_CLASSES, type SemanticTone } from "./tokens";
 
 export interface InputAnchorHandle {
+  // ~keep
   /** 当前输入区根节点（含 Composer 顶部 1 行保留槽），供 Overlay 定位。 */
   readonly node: Signal<ViewRef | null>;
+  // ~keep
   /** 当前输入区可见宽度（与输入框等宽），用于保持浮层严格等宽。 */
   readonly width: Signal<number>;
 }
