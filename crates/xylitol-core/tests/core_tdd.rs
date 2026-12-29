@@ -2720,12 +2720,12 @@ async fn direct_local_executor_bounds_drain_when_escaped_grandchild_holds_pipe()
         .unwrap();
     assert!(matches!(outcome, ExecOutcome::Aborted(_)));
 
-    if let Ok(raw_pid) = fs::read_to_string(&pid_file) {
-        if let Ok(pid) = raw_pid.trim().parse::<i32>() {
-            // ~keep 清理逃逸到新会话的孙进程组，避免测试残留后台 sleep。
-            unsafe {
-                libc::killpg(pid, libc::SIGKILL);
-            }
+    if let Ok(raw_pid) = fs::read_to_string(&pid_file)
+        && let Ok(pid) = raw_pid.trim().parse::<i32>()
+    {
+        // ~keep 清理逃逸到新会话的孙进程组，避免测试残留后台 sleep。
+        unsafe {
+            libc::killpg(pid, libc::SIGKILL);
         }
     }
 }
